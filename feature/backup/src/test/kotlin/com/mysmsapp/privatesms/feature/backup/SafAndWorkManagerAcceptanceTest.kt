@@ -54,6 +54,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.time.Duration.Companion.minutes
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -106,7 +107,7 @@ class SafAndWorkManagerAcceptanceTest {
 
     @Test
     fun scheduledWorkManagerBackups_runAcross14DaysOffline_verifyArchives_andRotateToKeepLast10() =
-        runTest {
+        runTest(timeout = 3.minutes) {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val safRoot = tempFolder.newFolder("saf_offline_14_days")
             val safGateway = DirectoryBackedSafTreeGateway(safRoot)
@@ -537,7 +538,7 @@ internal open class FakeBackupConfigRepository(
 
     override fun isNetworkAvailable(): Boolean = networkAvailable
 
-    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
+    override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
         BackupPayload(
             createdAtEpochMs = nowEpochMs,
             messages = messages,

@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -29,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ToggleableChecklistRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
@@ -208,18 +207,12 @@ internal fun OffboardingVaultAuthGateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onRequestBiometricUnlock,
                     shape = RoundedCornerShape(10.dp),
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = extended.primaryContainerSolid,
-                            contentColor = extended.onPrimaryContainerSolid,
-                        ),
                     modifier =
                         Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
                             .testTag("offboarding_unlock_biometric_btn"),
                 ) {
                     Text(text = stringResource(R.string.vault_detail_unlock_cta))
@@ -355,18 +348,12 @@ internal fun OffboardingFooterActions(
             Text(text = stringResource(R.string.offboarding_backup_first_cta))
         }
 
-        Button(
+        PrivateSmsPrimaryButton(
             onClick = onConfirmRestoreAndSwitch,
             shape = RoundedCornerShape(12.dp),
-            colors =
-                ButtonDefaults.buttonColors(
-                    containerColor = extended.primaryContainerSolid,
-                    contentColor = extended.onPrimaryContainerSolid,
-                ),
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag("offboarding_confirm_restore_and_switch_btn"),
         ) {
             val label =
@@ -404,8 +391,43 @@ private fun OffboardingHiddenThreadRow(
     val attLabel = if (thread.mmsAttachmentCount == 1) "1 attachment" else "${thread.mmsAttachmentCount} attachments"
     val subtitle = "$badgeText · $msgLabel · $attLabel"
     val rowTag = "offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"
-
-    if (!isLockedVaultRow) {
+    if (isLockedVaultRow) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = extended.surfaceLowest,
+            border = BorderStroke(width = 1.dp, color = extended.cardBorder),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .testTag(rowTag),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = stringResource(R.string.offboarding_locked_vault_thread_title),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = visibleTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    } else {
         ToggleableChecklistRow(
             title = visibleTitle,
             subtitle = subtitle,
@@ -415,46 +437,5 @@ private fun OffboardingHiddenThreadRow(
             borderColor = if (checked) MaterialTheme.colorScheme.primary else extended.cardBorder,
             modifier = Modifier.testTag(rowTag),
         )
-        return
-    }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = extended.surfaceLowest,
-        border =
-            BorderStroke(
-                width = 1.dp,
-                color = extended.cardBorder,
-            ),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggle)
-                .testTag(rowTag),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Lock,
-                contentDescription = stringResource(R.string.offboarding_locked_vault_thread_title),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(12.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = visibleTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
     }
 }

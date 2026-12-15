@@ -41,6 +41,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -275,6 +276,12 @@ class BackupSettingsComposeAndScreenshotTest {
                 }
             }
 
+        val unconfinedDispatchers =
+            object : com.mysmsapp.privatesms.core.common.DispatcherProvider {
+                override val io = Dispatchers.Unconfined
+                override val default = Dispatchers.Unconfined
+                override val main = Dispatchers.Unconfined
+            }
         val viewModel =
             BackupSettingsViewModel(
                 configRepository = repo,
@@ -285,9 +292,16 @@ class BackupSettingsComposeAndScreenshotTest {
                         driveSyncClient = DriveSyncClientFactory.create(logger),
                         logger = logger,
                         argon2Config = argon2Config,
+                        dispatcherProvider = unconfinedDispatchers,
                     ),
-                restoreManager = BackupRestoreManager(restoreStore, logger),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = restoreStore,
+                        logger = logger,
+                        dispatcherProvider = unconfinedDispatchers,
+                    ),
                 archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                dispatcherProvider = unconfinedDispatchers,
                 options =
                     com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
                         ioDispatcher = Dispatchers.Unconfined,
@@ -336,8 +350,8 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.waitForIdle()
 
         assertEquals(0, getPassphraseCalls.get())
-        assertEquals(1, restoreStore.currentMessages().size)
-        assertEquals("Restored from old phone", restoreStore.currentMessages().single().body)
+        assertEquals(1, runBlocking { restoreStore.currentMessages() }.size)
+        assertEquals("Restored from old phone", runBlocking { restoreStore.currentMessages() }.single().body)
 
         // 3. Re-open, switch to Recovery key tab, and unlock using the printable recovery key
         composeRule.onNodeWithTag("restore_psmsbak_btn").performScrollTo().performClick()
@@ -348,7 +362,7 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.waitForIdle()
 
         assertEquals(0, getPassphraseCalls.get())
-        assertEquals(1, restoreStore.currentMessages().size)
+        assertEquals(1, runBlocking { restoreStore.currentMessages() }.size)
     }
 
     @Test
@@ -393,8 +407,8 @@ class BackupSettingsComposeAndScreenshotTest {
                             pendingRestoreUnlock =
                                 PendingRestoreUnlock(
                                     archiveUriString =
-                                        "content://com.nutomic.syncthingandroid.documents/document/" +
-                                            "sms-backup-20261205-020000.psmsbak",
+                                        "content://com.nutomic.syncthingandroid.documents/" +
+                                            "document/sms-backup-20261205-020000.psmsbak",
                                     displayName = "sms-backup-20261205-020000.psmsbak",
                                     archiveSizeBytes = 15_518_924L,
                                 ),

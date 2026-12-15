@@ -46,7 +46,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
@@ -62,6 +61,7 @@ import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -133,6 +133,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
@@ -225,7 +227,9 @@ object AppRoutes {
     const val CONVERSATION_ARG_THREAD_ID = "threadId"
     const val CONVERSATION_ARG_HIGHLIGHT_SMS_ID = "highlightSmsId"
     const val CONVERSATION_PATTERN =
-        "$CONVERSATION?$CONVERSATION_ARG_SENDER={$CONVERSATION_ARG_SENDER}&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID={$CONVERSATION_ARG_HIGHLIGHT_SMS_ID}"
+        "$CONVERSATION?$CONVERSATION_ARG_SENDER={$CONVERSATION_ARG_SENDER}" +
+            "&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}" +
+            "&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID={$CONVERSATION_ARG_HIGHLIGHT_SMS_ID}"
     const val COMPOSE = ComposeDestination.ROUTE
     const val BLOCKING = BlockingDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
@@ -241,9 +245,9 @@ object AppRoutes {
         threadId: Long = -1L,
         highlightSmsId: String? = null,
     ): String =
-        "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(
-            senderAddress,
-        )}&$CONVERSATION_ARG_THREAD_ID=$threadId&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID=${Uri.encode(highlightSmsId.orEmpty())}"
+        "$CONVERSATION?$CONVERSATION_ARG_SENDER=${Uri.encode(senderAddress)}" +
+            "&$CONVERSATION_ARG_THREAD_ID=$threadId" +
+            "&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID=${Uri.encode(highlightSmsId.orEmpty())}"
 
     fun schedulerRoute(scheduleUuid: String? = null): String = SchedulerDestination.createRoute(scheduleUuid)
 }
@@ -472,6 +476,7 @@ class MainActivity : FragmentActivity() {
                     var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
+                    var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
                     val isAppLocked = isAppLockEnabled && !isAppUnlocked
 
                     fun showTrashUndoSnackbar(movedIds: List<Long>) {
@@ -562,7 +567,6 @@ class MainActivity : FragmentActivity() {
                                     val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                                     val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
                                     var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
-                                    var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
                                     var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                                     var inboxUndoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
                                     var retryingMmsThreadKeys by remember { mutableStateOf(setOf<String>()) }
@@ -1205,6 +1209,17 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             }
                                         },
+                                        onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
+                                        onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
+                                        onSelectSchedulePreset = conversationViewModel::onSelectSchedulePreset,
+                                        onAdjustCustomSchedule = conversationViewModel::onAdjustCustomSchedule,
+                                        onConfirmScheduleReply = conversationViewModel::onConfirmScheduleReply,
+                                        onDismissScheduleConfirmation = conversationViewModel::onDismissScheduleConfirmation,
+                                        onOpenSchedulerClick = {
+                                            navController.navigate(AppRoutes.SCHEDULER) {
+                                                launchSingleTop = true
+                                            }
+                                        },
                                     )
                                 }
 
@@ -1278,6 +1293,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         capabilities = capabilities,
                                         onOpenSourceSms = { smsId ->
+                                            activeSection = PrimarySectionTab.MESSAGES
                                             highlightedSmsId = smsId
                                             navController.navigate(AppRoutes.INBOX) {
                                                 launchSingleTop = true
@@ -1285,14 +1301,25 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onNavigateBottomTab = { tab ->
                                             when (tab) {
-                                                PrimaryBottomNavTab.MESSAGES ->
+                                                PrimaryBottomNavTab.MESSAGES -> {
+                                                    activeSection = PrimarySectionTab.MESSAGES
                                                     navController.navigate(AppRoutes.INBOX) {
                                                         launchSingleTop = true
                                                     }
+                                                }
+                                                PrimaryBottomNavTab.FINANCE -> {
+                                                    activeSection = PrimarySectionTab.FINANCE
+                                                    navController.navigate(AppRoutes.INBOX) {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
+                                                PrimaryBottomNavTab.SEARCH -> {
+                                                    activeSection = PrimarySectionTab.SEARCH
+                                                    navController.navigate(AppRoutes.INBOX) {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
                                                 PrimaryBottomNavTab.REMINDERS -> Unit
-                                                PrimaryBottomNavTab.FINANCE,
-                                                PrimaryBottomNavTab.SEARCH,
-                                                -> Unit
                                             }
                                         },
                                     )
@@ -1330,17 +1357,28 @@ class MainActivity : FragmentActivity() {
                                         initialSelectedScheduleUuid = selectedScheduleUuid,
                                         onNavigateBottomTab = { tab ->
                                             when (tab) {
-                                                PrimaryBottomNavTab.MESSAGES ->
+                                                PrimaryBottomNavTab.MESSAGES -> {
+                                                    activeSection = PrimarySectionTab.MESSAGES
                                                     navController.navigate(AppRoutes.INBOX) {
                                                         launchSingleTop = true
                                                     }
+                                                }
+                                                PrimaryBottomNavTab.FINANCE -> {
+                                                    activeSection = PrimarySectionTab.FINANCE
+                                                    navController.navigate(AppRoutes.INBOX) {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
+                                                PrimaryBottomNavTab.SEARCH -> {
+                                                    activeSection = PrimarySectionTab.SEARCH
+                                                    navController.navigate(AppRoutes.INBOX) {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
                                                 PrimaryBottomNavTab.REMINDERS ->
                                                     navController.navigate(AppRoutes.REMINDERS) {
                                                         launchSingleTop = true
                                                     }
-                                                PrimaryBottomNavTab.FINANCE,
-                                                PrimaryBottomNavTab.SEARCH,
-                                                -> Unit
                                             }
                                         },
                                     )
@@ -1453,7 +1491,8 @@ class MainActivity : FragmentActivity() {
                                                         }
                                                     } else {
                                                         preLockPinError =
-                                                            "Authenticate with biometrics or device lock before setting a Vault PIN for existing private items."
+                                                            "Authenticate with biometrics or device lock before " +
+                                                            "setting a Vault PIN for existing private items."
                                                     }
                                                 } finally {
                                                     SecretMemory.zeroize(pin)
@@ -2052,118 +2091,25 @@ fun InboxHomeScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             if (isSelectionMode) {
+                val selectionContentColor = LocalPrivateSmsExtendedColors.current.prominentContainer.content
                 val allPinned = selectedThreads.isNotEmpty() && selectedThreads.all { it.isPinned }
                 val allStarred = selectedThreads.isNotEmpty() && selectedThreads.all { it.isStarred }
                 val allArchived = selectedThreads.isNotEmpty() && selectedThreads.all { it.isArchived }
                 val anyUnread = selectedThreads.any { it.isUnread }
 
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(InboxTestTags.SELECTION_TOP_BAR),
-                ) {
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                IconButton(
-                                    onClick = { selectedThreadKeys = emptySet() },
-                                    modifier =
-                                        Modifier
-                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                            .testTag(InboxTestTags.SELECTION_CLOSE_BUTTON),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Close selection",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                                Text(
-                                    text = "${selectedThreadKeys.size} selected",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.testTag(InboxTestTags.SELECTION_COUNT_TEXT),
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        val targets = selectedThreads
-                                        selectedThreadKeys = emptySet()
-                                        onLockThreadsToVault(targets)
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Lock,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Lock to Vault",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(start = 4.dp),
-                                    )
-                                }
-                                TextButton(
-                                    onClick = {
-                                        val targets = selectedThreads
-                                        selectedThreadKeys = emptySet()
-                                        onMoveThreadsToTrash(targets)
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag(InboxTestTags.SELECTION_MOVE_TO_TRASH_BUTTON),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Move to Trash",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(start = 4.dp),
-                                    )
-                                }
-                            }
-                        }
-
+                PrivateSmsSelectionTopBar(
+                    selectedCount = selectedThreadKeys.size,
+                    onCloseSelection = { selectedThreadKeys = emptySet() },
+                    modifier = Modifier.testTag(InboxTestTags.SELECTION_TOP_BAR),
+                    closeButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_CLOSE_BUTTON),
+                    countTextModifier = Modifier.testTag(InboxTestTags.SELECTION_COUNT_TEXT),
+                    bottomContent = {
                         Row(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 4.dp),
+                                    .padding(horizontal = 12.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -2173,6 +2119,7 @@ fun InboxHomeScreen(
                                     selectedThreadKeys = emptySet()
                                     onTogglePinThreads(targets, !allPinned)
                                 },
+                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
@@ -2181,13 +2128,11 @@ fun InboxHomeScreen(
                                 Icon(
                                     imageVector = Icons.Filled.PushPin,
                                     contentDescription = if (allPinned) "Unpin selected" else "Pin selected",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = if (allPinned) "Unpin" else "Pin",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
@@ -2198,6 +2143,7 @@ fun InboxHomeScreen(
                                     selectedThreadKeys = emptySet()
                                     onToggleStarThreads(targets, !allStarred)
                                 },
+                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
@@ -2206,13 +2152,11 @@ fun InboxHomeScreen(
                                 Icon(
                                     imageVector = if (allStarred) Icons.Outlined.StarOutline else Icons.Filled.Star,
                                     contentDescription = if (allStarred) "Unstar selected" else "Star selected",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = if (allStarred) "Unstar" else "Star",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
@@ -2223,6 +2167,7 @@ fun InboxHomeScreen(
                                     selectedThreadKeys = emptySet()
                                     onToggleArchiveThreads(targets, !allArchived)
                                 },
+                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
@@ -2231,13 +2176,11 @@ fun InboxHomeScreen(
                                 Icon(
                                     imageVector = if (allArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
                                     contentDescription = if (allArchived) "Unarchive selected" else "Archive selected",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = if (allArchived) "Unarchive" else "Archive",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
@@ -2249,27 +2192,24 @@ fun InboxHomeScreen(
                                     selectedThreadKeys = emptySet()
                                     onToggleReadThreads(targets, anyUnread)
                                 },
+                                colors =
+                                    ButtonDefaults.textButtonColors(
+                                        contentColor = selectionContentColor,
+                                        disabledContentColor = selectionContentColor.copy(alpha = 0.45f),
+                                    ),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag(InboxTestTags.SELECTION_MARK_READ_BUTTON),
                             ) {
-                                val contentTint =
-                                    if (isSmsRoleHeld) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.45f)
-                                    }
                                 Icon(
                                     imageVector = if (anyUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
                                     contentDescription = if (anyUnread) "Mark selected as read" else "Mark selected as unread",
-                                    tint = contentTint,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = if (anyUnread) "Mark read" else "Mark unread",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = contentTint,
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
@@ -2280,6 +2220,7 @@ fun InboxHomeScreen(
                                     selectedThreadKeys = emptySet()
                                     moveToSheetThreads = targets
                                 },
+                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
@@ -2288,17 +2229,62 @@ fun InboxHomeScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
                                     contentDescription = "Move selected to category",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = "Move to",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
                         }
+                    },
+                ) {
+                    TextButton(
+                        onClick = {
+                            val targets = selectedThreads
+                            selectedThreadKeys = emptySet()
+                            onLockThreadsToVault(targets)
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Lock to Vault",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            val targets = selectedThreads
+                            selectedThreadKeys = emptySet()
+                            onMoveThreadsToTrash(targets)
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(InboxTestTags.SELECTION_MOVE_TO_TRASH_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Move to Trash",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
                     }
                 }
             } else {
@@ -2354,6 +2340,7 @@ fun InboxHomeScreen(
             }
         },
         floatingActionButton = {
+            val fabColors = LocalPrivateSmsExtendedColors.current.prominentContainer
             ExtendedFloatingActionButton(
                 onClick = onOpenComposeClick,
                 modifier =
@@ -2361,8 +2348,8 @@ fun InboxHomeScreen(
                         .heightIn(min = 48.dp)
                         .testTag(InboxTestTags.NEW_MESSAGE_FAB),
                 shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                containerColor = fabColors.container,
+                contentColor = fabColors.content,
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.Edit,
@@ -2491,6 +2478,74 @@ fun InboxHomeScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
 
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open Smart Reminders",
+                                onClick = onOpenRemindersClick,
+                            ).testTag("inbox_open_reminders_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Reminders",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Direct Boot travel & bill alerts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open Scheduled Messages queue",
+                                onClick = onOpenSchedulerClick,
+                            ).testTag("inbox_open_scheduler_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Scheduled SMS",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Per-segment radio ledger",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             if (visibleThreads.isEmpty()) {
                 InboxEmptyThreadsCard(
                     selectedTab = selectedTab,
@@ -2513,7 +2568,8 @@ fun InboxHomeScreen(
                 LazyColumn(
                     modifier =
                         Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag(InboxTestTags.THREADS_LIST),
                     contentPadding = PaddingValues(bottom = 96.dp),
                 ) {
@@ -2575,71 +2631,6 @@ fun InboxHomeScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Surface(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Open Smart Reminders",
-                                onClick = onOpenRemindersClick,
-                            ).testTag("inbox_open_reminders_card"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Reminders",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Direct Boot travel & bill alerts",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                Surface(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Open Scheduled Messages queue",
-                                onClick = onOpenSchedulerClick,
-                            ).testTag("inbox_open_scheduler_card"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Scheduled SMS",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Per-segment radio ledger",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
@@ -2935,12 +2926,14 @@ internal fun InboxThreadRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        val selectedAvatarColors = LocalPrivateSmsExtendedColors.current.prominentContainer
+        val accentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
         Box(
             modifier =
                 Modifier
                     .size(48.dp)
                     .background(
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else avatarBg,
+                        color = if (isSelected) selectedAvatarColors.container else avatarBg,
                         shape = CircleShape,
                     ),
             contentAlignment = Alignment.Center,
@@ -2949,7 +2942,7 @@ internal fun InboxThreadRow(
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = selectedAvatarColors.content,
                     modifier = Modifier.size(22.dp),
                 )
             } else {
@@ -3000,10 +2993,9 @@ internal fun InboxThreadRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (thread.isPinned) {
-                        Icon(
+                        PrivateSmsAccentIcon(
                             imageVector = Icons.Filled.PushPin,
                             contentDescription = "Pinned",
-                            tint = MaterialTheme.colorScheme.primary,
                             modifier =
                                 Modifier
                                     .size(15.dp)
@@ -3033,7 +3025,7 @@ internal fun InboxThreadRow(
                             ),
                         color =
                             if (thread.isUnread) {
-                                MaterialTheme.colorScheme.primary
+                                accentForeground
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -3052,14 +3044,13 @@ internal fun InboxThreadRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (thread.isMms) {
-                        Icon(
+                        PrivateSmsAccentIcon(
                             imageVector = Icons.Filled.Image,
                             contentDescription = "MMS attachment",
                             modifier =
                                 Modifier
                                     .padding(top = 2.dp)
                                     .size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Text(

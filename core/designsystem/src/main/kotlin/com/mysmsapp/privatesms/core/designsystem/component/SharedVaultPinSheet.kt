@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -29,7 +28,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -303,7 +301,7 @@ fun SharedVaultPinSheet(
                                 .size(14.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (filled) extended.primaryContainerSolid else Color.Transparent,
+                                    if (filled) extended.accentForeground else Color.Transparent,
                                 ).border(
                                     width = if (filled) 0.dp else 2.dp,
                                     color = if (filled) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
@@ -378,10 +376,9 @@ fun SharedVaultPinSheet(
                                 .size(56.dp)
                                 .testTag("vault_pin_key_biometric"),
                     ) {
-                        Icon(
+                        PrivateSmsAccentIcon(
                             imageVector = Icons.Outlined.Fingerprint,
                             contentDescription = strings.biometricKeyContentDescription,
-                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                     SharedPinKeypadDigitButton(
@@ -408,19 +405,13 @@ fun SharedVaultPinSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = { submit() },
                 enabled = !isBusy && !isThrottled && currentLength >= SHARED_MIN_PIN_LENGTH,
                 shape = RoundedCornerShape(12.dp),
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = extended.primaryContainerSolid,
-                        contentColor = extended.onPrimaryContainerSolid,
-                    ),
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("vault_pin_submit_btn"),
             ) {
                 Text(
@@ -431,18 +422,16 @@ fun SharedVaultPinSheet(
 
             if (mode == SharedVaultPinSheetMode.ENTER) {
                 Spacer(modifier = Modifier.height(6.dp))
-                TextButton(
+                PrivateSmsAccentTextButton(
                     onClick = onRequestDeviceLockRecovery,
                     enabled = !isBusy,
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
                             .testTag("vault_pin_forgot_btn"),
                 ) {
                     Text(
                         text = strings.forgotPinCta,
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

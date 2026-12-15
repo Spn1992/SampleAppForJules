@@ -26,12 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,8 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -515,29 +513,9 @@ fun AppLockScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
+                        PrivateSmsSwitch(
                             checked = isAppLockEnabled,
                             onCheckedChange = onToggleAppLock,
-                            thumbContent =
-                                if (isAppLockEnabled) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                            colors =
-                                SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                                    uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                ),
                             modifier = Modifier.testTag(AppLockTestTags.SWITCH),
                         )
                     }
@@ -602,8 +580,8 @@ fun AppLockScreen(
                                 "Vault PIN is configured and stored as a salted PBKDF2-HMAC-SHA256 hash " +
                                     "(600,000 iterations) in Keystore-wrapped storage."
                             } else {
-                                "Set up a 4 to 8 digit Vault PIN so you can unlock App Lock, Finance Passbook, " +
-                                    "and Private Vault when biometrics are unavailable."
+                                "Set up a 4 to 8 digit Vault PIN so you can unlock App Lock, " +
+                                    "Finance Passbook, and Private Vault when biometrics are unavailable."
                             },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -817,18 +795,12 @@ fun AppLockGateOverlay(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = ::launchBiometricPrompt,
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
                             .testTag(AppLockTestTags.GATE_BIOMETRIC_BTN),
                 ) {
                     Icon(

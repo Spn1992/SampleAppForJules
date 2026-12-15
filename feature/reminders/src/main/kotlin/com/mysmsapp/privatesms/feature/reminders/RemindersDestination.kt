@@ -41,7 +41,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,7 +69,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessage
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PerSegmentNeedsAttentionCard
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.SegmentStatusRowUiModel
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -292,12 +294,11 @@ fun RemindersScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TextButton(
+                        PrivateSmsAccentTextButton(
                             onClick = onOpenSchedulerClick,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier =
                                 Modifier
-                                    .heightIn(min = 48.dp)
                                     .testTag("reminders_open_scheduler_button")
                                     .semantics {
                                         contentDescription = "Open Scheduled Messages queue"
@@ -307,7 +308,6 @@ fun RemindersScreen(
                                 text = "Scheduled SMS",
                                 maxLines = 1,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                         OfflinePrivateBadge()
@@ -849,10 +849,9 @@ private fun ReminderDetailCard(
                         ReminderType.APPOINTMENT -> Icons.Outlined.EventAvailable
                         ReminderType.CUSTOM -> Icons.Outlined.Schedule
                     }
-                Icon(
+                PrivateSmsAccentIcon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
                     modifier =
                         Modifier
                             .padding(top = 2.dp)
@@ -875,7 +874,7 @@ private fun ReminderDetailCard(
                     Text(
                         text = item.scheduleSummary,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = LocalPrivateSmsExtendedColors.current.accentForeground,
                     )
                 }
             }

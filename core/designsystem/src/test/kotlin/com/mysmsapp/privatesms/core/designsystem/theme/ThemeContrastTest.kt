@@ -2,14 +2,20 @@ package com.mysmsapp.privatesms.core.designsystem.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
+/**
+ * Verifies WCAG 2.2 Level AA contrast ratios across all semantic [ColorPair],
+ * `accentForeground`, Material [ColorScheme], and extended color tokens in
+ * [LightColors], [DarkColors], [AmoledColors], [LightExtendedColors],
+ * [DarkExtendedColors], and [AmoledExtendedColors].
+ */
 class ThemeContrastTest {
     @Test
     fun `LightColors semantic pairs meet WCAG AA contrast`() {
@@ -32,16 +38,25 @@ class ThemeContrastTest {
     @Test
     fun `LightExtendedColors semantic pairs meet WCAG AA contrast`() {
         assertExtendedColorsContrast("LightExtendedColors", LightExtendedColors)
+        assertColorPairMeetsAa("LightExtendedColors.primaryAction", LightExtendedColors.primaryAction)
+        assertColorPairMeetsAa("LightExtendedColors.prominentContainer", LightExtendedColors.prominentContainer)
+        assertColorPairMeetsAa("LightExtendedColors.solidAction", LightExtendedColors.solidAction)
     }
 
     @Test
     fun `DarkExtendedColors semantic pairs meet WCAG AA contrast`() {
         assertExtendedColorsContrast("DarkExtendedColors", DarkExtendedColors)
+        assertColorPairMeetsAa("DarkExtendedColors.primaryAction", DarkExtendedColors.primaryAction)
+        assertColorPairMeetsAa("DarkExtendedColors.prominentContainer", DarkExtendedColors.prominentContainer)
+        assertColorPairMeetsAa("DarkExtendedColors.solidAction", DarkExtendedColors.solidAction)
     }
 
     @Test
     fun `AmoledExtendedColors semantic pairs meet WCAG AA contrast and use pure black surfaceLowest`() {
         assertExtendedColorsContrast("AmoledExtendedColors", AmoledExtendedColors)
+        assertColorPairMeetsAa("AmoledExtendedColors.primaryAction", AmoledExtendedColors.primaryAction)
+        assertColorPairMeetsAa("AmoledExtendedColors.prominentContainer", AmoledExtendedColors.prominentContainer)
+        assertColorPairMeetsAa("AmoledExtendedColors.solidAction", AmoledExtendedColors.solidAction)
         assertEquals(Color.Black, AmoledExtendedColors.surfaceLowest)
     }
 
@@ -55,6 +70,72 @@ class ThemeContrastTest {
         assertTrue(resolveUseDarkTheme(ThemePreference.DARK, systemDark = true))
         assertTrue(resolveUseDarkTheme(ThemePreference.AMOLED, systemDark = false))
         assertTrue(resolveUseDarkTheme(ThemePreference.AMOLED, systemDark = true))
+    }
+
+    @Test
+    fun `light accentForeground meets WCAG 2_2 AA on all light surfaces`() {
+        val surfaces =
+            linkedMapOf(
+                "LightColors.surface" to LightColors.surface,
+                "LightColors.background" to LightColors.background,
+                "LightColors.surfaceContainerLowest" to LightColors.surfaceContainerLowest,
+                "LightColors.surfaceContainerLow" to LightColors.surfaceContainerLow,
+                "LightColors.surfaceContainer" to LightColors.surfaceContainer,
+                "LightColors.surfaceContainerHigh" to LightColors.surfaceContainerHigh,
+                "LightColors.surfaceContainerHighest" to LightColors.surfaceContainerHighest,
+                "LightExtendedColors.surfaceLowest" to LightExtendedColors.surfaceLowest,
+                "LightExtendedColors.surfaceContainerLow" to LightExtendedColors.surfaceContainerLow,
+            )
+        surfaces.forEach { (name, surface) ->
+            assertContrastAtLeast(
+                label = "LightExtendedColors.accentForeground on $name",
+                foreground = LightExtendedColors.accentForeground,
+                background = surface,
+                minimumRatio = WCAG_AA_NORMAL_TEXT,
+            )
+        }
+    }
+
+    @Test
+    fun `dark accentForeground meets WCAG 2_2 AA on all dark and AMOLED surfaces`() {
+        val surfaces =
+            linkedMapOf(
+                "DarkColors.surface" to DarkColors.surface,
+                "DarkColors.background" to DarkColors.background,
+                "DarkColors.surfaceContainerLowest" to DarkColors.surfaceContainerLowest,
+                "DarkColors.surfaceContainerLow" to DarkColors.surfaceContainerLow,
+                "DarkColors.surfaceContainer" to DarkColors.surfaceContainer,
+                "DarkColors.surfaceContainerHigh" to DarkColors.surfaceContainerHigh,
+                "DarkColors.surfaceContainerHighest" to DarkColors.surfaceContainerHighest,
+                "AmoledColors.surface" to AmoledColors.surface,
+                "AmoledColors.background" to AmoledColors.background,
+                "AmoledColors.surfaceContainerLowest" to AmoledColors.surfaceContainerLowest,
+                "AmoledColors.surfaceContainerLow" to AmoledColors.surfaceContainerLow,
+                "AmoledColors.surfaceContainer" to AmoledColors.surfaceContainer,
+                "AmoledColors.surfaceContainerHigh" to AmoledColors.surfaceContainerHigh,
+                "AmoledColors.surfaceContainerHighest" to AmoledColors.surfaceContainerHighest,
+                "DarkExtendedColors.surfaceLowest" to DarkExtendedColors.surfaceLowest,
+                "DarkExtendedColors.surfaceContainerLow" to DarkExtendedColors.surfaceContainerLow,
+                "AmoledExtendedColors.surfaceLowest" to AmoledExtendedColors.surfaceLowest,
+                "AmoledExtendedColors.surfaceContainerLow" to AmoledExtendedColors.surfaceContainerLow,
+            )
+        surfaces.forEach { (name, surface) ->
+            assertContrastAtLeast(
+                label = "DarkExtendedColors.accentForeground on $name",
+                foreground = DarkExtendedColors.accentForeground,
+                background = surface,
+                minimumRatio = WCAG_AA_NORMAL_TEXT,
+            )
+        }
+    }
+
+    @Test
+    fun `legacy broken dark primaryContainer with onPrimary pair is rejected below AA`() {
+        val legacyBrokenRatio = contrastRatio(DarkColors.onPrimary, DarkColors.primaryContainer)
+        assertTrue(
+            legacyBrokenRatio < WCAG_AA_NON_TEXT,
+            "Expected legacy DarkColors.primaryContainer/onPrimary ($legacyBrokenRatio) to fail WCAG 2.2 AA",
+        )
     }
 
     private fun assertColorSchemeContrast(
@@ -79,6 +160,7 @@ class ThemeContrastTest {
                 "onSurfaceVariant on surface" to (scheme.onSurfaceVariant to scheme.surface),
                 "onSurfaceVariant on surfaceContainerLow" to (scheme.onSurfaceVariant to scheme.surfaceContainerLow),
                 "onSurfaceVariant on surfaceContainer" to (scheme.onSurfaceVariant to scheme.surfaceContainer),
+                "onSurfaceVariant on surfaceContainerHighest" to (scheme.onSurfaceVariant to scheme.surfaceContainerHighest),
                 "primary on surface" to (scheme.primary to scheme.surface),
                 "primary on surfaceContainerLow" to (scheme.primary to scheme.surfaceContainerLow),
                 "onError on error" to (scheme.onError to scheme.error),
@@ -86,10 +168,11 @@ class ThemeContrastTest {
             )
 
         pairs.forEach { (label, pair) ->
-            val ratio = contrastRatio(pair.first, pair.second)
-            assertTrue(
-                "$name: $label contrast ratio was %.2f:1 (expected >= %.1f:1)".format(ratio, WCAG_AA_NORMAL_TEXT),
-                ratio >= WCAG_AA_NORMAL_TEXT,
+            assertContrastAtLeast(
+                label = "$name: $label",
+                foreground = pair.first,
+                background = pair.second,
+                minimumRatio = WCAG_AA_NORMAL_TEXT,
             )
         }
     }
@@ -115,12 +198,44 @@ class ThemeContrastTest {
             )
 
         pairs.forEach { (label, pair) ->
-            val ratio = contrastRatio(pair.first, pair.second)
-            assertTrue(
-                "$name: $label contrast ratio was %.2f:1 (expected >= %.1f:1)".format(ratio, WCAG_AA_NORMAL_TEXT),
-                ratio >= WCAG_AA_NORMAL_TEXT,
+            assertContrastAtLeast(
+                label = "$name: $label",
+                foreground = pair.first,
+                background = pair.second,
+                minimumRatio = WCAG_AA_NORMAL_TEXT,
             )
         }
+    }
+
+    private fun assertColorPairMeetsAa(
+        label: String,
+        pair: ColorPair,
+    ) {
+        assertContrastAtLeast(
+            label = "$label (text >= 4.5:1)",
+            foreground = pair.content,
+            background = pair.container,
+            minimumRatio = WCAG_AA_NORMAL_TEXT,
+        )
+        assertContrastAtLeast(
+            label = "$label (non-text >= 3.0:1)",
+            foreground = pair.content,
+            background = pair.container,
+            minimumRatio = WCAG_AA_NON_TEXT,
+        )
+    }
+
+    private fun assertContrastAtLeast(
+        label: String,
+        foreground: Color,
+        background: Color,
+        minimumRatio: Double,
+    ) {
+        val ratio = contrastRatio(foreground, background)
+        assertTrue(
+            ratio >= minimumRatio,
+            "Contrast failure for $label: got ${"%.2f".format(ratio)}:1, expected >= $minimumRatio:1",
+        )
     }
 
     private fun contrastRatio(
@@ -135,20 +250,17 @@ class ThemeContrastTest {
     }
 
     private fun relativeLuminance(color: Color): Double {
-        val r = linearize(color.red.toDouble())
-        val g = linearize(color.green.toDouble())
-        val b = linearize(color.blue.toDouble())
+        val r = linearizeChannel(color.red.toDouble())
+        val g = linearizeChannel(color.green.toDouble())
+        val b = linearizeChannel(color.blue.toDouble())
         return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
-    private fun linearize(channel: Double): Double =
-        if (channel <= 0.04045) {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).pow(2.4)
-        }
+    private fun linearizeChannel(channel: Double): Double =
+        if (channel <= 0.04045) channel / 12.92 else ((channel + 0.055) / 1.055).pow(2.4)
 
-    private companion object {
-        const val WCAG_AA_NORMAL_TEXT = 4.5
+    companion object {
+        private const val WCAG_AA_NORMAL_TEXT = 4.5
+        private const val WCAG_AA_NON_TEXT = 3.0
     }
 }

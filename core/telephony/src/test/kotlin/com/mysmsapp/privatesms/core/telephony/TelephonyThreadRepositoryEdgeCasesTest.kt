@@ -315,12 +315,15 @@ class ThreadEdgeCaseFakeSmsProvider : ContentProvider() {
         val before = rows.size
         rows.removeAll { row ->
             val matchesThread =
-                selection == null || !selection.contains(Telephony.Sms.THREAD_ID) ||
+                selection == null ||
+                    !selection.contains(Telephony.Sms.THREAD_ID) ||
                     selectionArgs.isNullOrEmpty() ||
                     row.getAsLong(Telephony.Sms.THREAD_ID).toString() == selectionArgs[0]
             val matchesType =
-                selection == null || !selection.contains(Telephony.Sms.TYPE) ||
-                    selectionArgs == null || selectionArgs.size < 2 ||
+                selection == null ||
+                    !selection.contains(Telephony.Sms.TYPE) ||
+                    selectionArgs == null ||
+                    selectionArgs.size < 2 ||
                     row.getAsInteger(Telephony.Sms.TYPE).toString() == selectionArgs[1]
             matchesThread && matchesType
         }
@@ -400,7 +403,9 @@ class ThreadEdgeCaseFakeMmsProvider : ContentProvider() {
                 ),
             )
         for (mms in rows) {
-            if (selection != null && selectionArgs != null && selectionArgs.isNotEmpty() &&
+            if (selection != null &&
+                selectionArgs != null &&
+                selectionArgs.isNotEmpty() &&
                 selection.contains(Telephony.Mms.THREAD_ID) &&
                 mms.threadId.toString() != selectionArgs[0]
             ) {

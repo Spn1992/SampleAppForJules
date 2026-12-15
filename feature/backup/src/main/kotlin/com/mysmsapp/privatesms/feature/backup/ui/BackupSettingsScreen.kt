@@ -63,8 +63,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -106,10 +104,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
@@ -589,13 +591,8 @@ fun BackupSettingsScreen(
                 }
             },
             dismissButton = {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onDismissAppDataKeystoreWarning,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                     modifier = Modifier.testTag("keep_visible_drive_file_btn"),
                 ) {
                     Text("Keep visible drive.file")
@@ -721,13 +718,8 @@ fun BackupSettingsScreen(
                 }
             },
             dismissButton = {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = { onConfirmRestoreConflict(false) },
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                     modifier = Modifier.testTag("merge_keep_existing_btn"),
                 ) {
                     Text("Merge & keep existing")
@@ -917,20 +909,14 @@ private fun PrimarySafBackupCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onBackUpNow,
                     enabled = isSafActive && !state.isBackingUp,
                     shape = RoundedCornerShape(12.dp),
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier =
                         Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
                             .testTag("backup_now_btn"),
                 ) {
                     Icon(
@@ -1016,7 +1002,7 @@ private fun OptionalDriveSyncCard(
                     )
                 }
 
-                Switch(
+                PrivateSmsSwitch(
                     checked = driveEnabled,
                     onCheckedChange = onToggleDriveSync,
                     enabled = state.isDriveSupportedInFlavor,
@@ -1026,20 +1012,13 @@ private fun OptionalDriveSyncCard(
                                 Icon(
                                     imageVector = Icons.Filled.Check,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = LocalPrivateSmsExtendedColors.current.primaryAction.container,
                                     modifier = Modifier.size(14.dp),
                                 )
                             }
                         } else {
                             null
                         },
-                    colors =
-                        SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        ),
                     modifier = Modifier.testTag("drive_sync_switch"),
                 )
             }
@@ -1229,7 +1208,7 @@ private fun ScheduleAndEncryptionSection(
                     Modifier
                         .fillMaxWidth()
                         .testTag("restore_progress_indicator"),
-                color = MaterialTheme.colorScheme.primary,
+                color = LocalPrivateSmsExtendedColors.current.accentForeground,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             )
         }
@@ -1385,7 +1364,7 @@ private fun RestoreUnlockBottomSheet(
                             Modifier
                                 .fillMaxWidth()
                                 .testTag("unlock_progress_indicator"),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = LocalPrivateSmsExtendedColors.current.accentForeground,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     )
                 }
@@ -1890,16 +1869,13 @@ private fun SetBackupPassphraseDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
+                    PrivateSmsAccentTextButton(
                         onClick = clearAndDismiss,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("cancel_passphrase_btn"),
+                        modifier = Modifier.testTag("cancel_passphrase_btn"),
                     ) {
                         Text("Cancel")
                     }
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = {
                             val validationError = validateNewPassphrase(newPassphrase, confirmPassphrase)
                             if (validationError != null) {
@@ -1911,15 +1887,7 @@ private fun SetBackupPassphraseDialog(
                                 onSave(chars)
                             }
                         },
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("save_passphrase_btn"),
+                        modifier = Modifier.testTag("save_passphrase_btn"),
                     ) {
                         Text("Save passphrase")
                     }
@@ -1937,8 +1905,9 @@ private fun UnlockModeSegmentButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val selectedColors = LocalPrivateSmsExtendedColors.current.primaryAction
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        color = if (selected) selectedColors.container else Color.Transparent,
         shape = CircleShape,
         modifier =
             modifier
@@ -1955,7 +1924,7 @@ private fun UnlockModeSegmentButton(
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    tint = selectedColors.content,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -1964,7 +1933,7 @@ private fun UnlockModeSegmentButton(
                 style = MaterialTheme.typography.labelLarge,
                 color =
                     if (selected) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
+                        selectedColors.content
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },

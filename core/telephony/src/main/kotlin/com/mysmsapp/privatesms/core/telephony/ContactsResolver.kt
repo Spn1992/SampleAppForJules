@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.Manifest
-import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Resources
@@ -180,13 +179,21 @@ class AndroidContactsResolver
             var lookupKey: String? = null
 
             val cursor =
-                context.contentResolver.safeQuery(
-                    uri = contactUri,
-                    projection = CONTACT_URI_PROJECTION,
-                    selection = null,
-                    selectionArgs = null,
-                    sortOrder = null,
-                ) ?: return emptyList()
+                try {
+                    context.contentResolver.query(
+                        contactUri,
+                        CONTACT_URI_PROJECTION,
+                        null,
+                        null,
+                        null,
+                    )
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                } catch (_: RuntimeException) {
+                    null
+                } ?: return emptyList()
 
             cursor.use { c ->
                 if (c.moveToFirst()) {
@@ -542,20 +549,3 @@ private fun Cursor.readStringOrEmpty(columnName: String): String {
     val index = getColumnIndex(columnName)
     return if (index >= 0 && !isNull(index)) getString(index).orEmpty() else ""
 }
-
-private fun ContentResolver.safeQuery(
-    uri: Uri,
-    projection: Array<String>?,
-    selection: String?,
-    selectionArgs: Array<String>?,
-    sortOrder: String?,
-): Cursor? =
-    try {
-        query(uri, projection, selection, selectionArgs, sortOrder)
-    } catch (_: SecurityException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
-    } catch (_: RuntimeException) {
-        null
-    }

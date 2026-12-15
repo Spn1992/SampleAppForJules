@@ -493,10 +493,12 @@ class InPlaceIndexedRestoreAcceptanceTest {
         }
 
         val payload =
-            DeviceBackupPayloadProvider(
-                context = application,
-                databaseProvider = Provider { sourceDb },
-            ).collectPayload(futureBase)
+            runBlocking {
+                DeviceBackupPayloadProvider(
+                    context = application,
+                    databaseProvider = Provider { sourceDb },
+                ).collectPayload(futureBase)
+            }
         assertEquals(3, payload.reminders.size)
 
         val archiveBytes =
@@ -717,10 +719,12 @@ class InPlaceIndexedRestoreAcceptanceTest {
         }
 
         val payload =
-            DeviceBackupPayloadProvider(
-                context = application,
-                databaseProvider = Provider { sourceDb },
-            ).collectPayload(baseTime + 10_000L)
+            runBlocking {
+                DeviceBackupPayloadProvider(
+                    context = application,
+                    databaseProvider = Provider { sourceDb },
+                ).collectPayload(baseTime + 10_000L)
+            }
         assertEquals(4, payload.financeTransactions.size)
 
         val archiveBytes =

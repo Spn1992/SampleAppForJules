@@ -27,7 +27,6 @@
     <ID>CyclomaticComplexMethod:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun queryMmsPartsBatch(mmsIds: List&lt;Long&gt;): Map&lt;Long, MmsPartsPreview&gt;</ID>
     <ID>CyclomaticComplexMethod:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun queryMmsPartsPreview(mmsId: Long): MmsPartsPreview</ID>
     <ID>CyclomaticComplexMethod:BackupOrchestrator.kt$BackupOrchestrator$suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport</ID>
-    <ID>CyclomaticComplexMethod:BackupRestoreManager.kt$BackupRestoreManager$private fun restoreStreamingPsmsbk01( openArchiveStream: () -&gt; InputStream, credential: CoreBackupUnlockCredential, conflictPolicy: ConflictResolutionPolicy, blobSource: SidecarBlobSource?, stagingDirectory: File?, ): RestoreOutcome</ID>
     <ID>CyclomaticComplexMethod:BackupSettingsScreen.kt$@Composable fun BackupSettingsRoute( viewModel: BackupSettingsViewModel, onNavigateBack: () -&gt; Unit = {}, authSessionManager: VaultAuthSessionManager = remember { VaultAuthSessionManager() }, biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() }, )</ID>
     <ID>CyclomaticComplexMethod:DefaultSmsManifestComponents.kt$WapPushDeliverReceiver$override fun onReceive( context: Context, intent: Intent?, )</ID>
     <ID>CyclomaticComplexMethod:IncrementalSyncAndReconciliationTest.kt$BatchedMmsContentProvider$override fun query( uri: Uri, projection: Array&lt;out String&gt;?, selection: String?, selectionArgs: Array&lt;out String&gt;?, sortOrder: String?, ): Cursor</ID>
@@ -50,7 +49,6 @@
     <ID>CyclomaticComplexMethod:PassbookFormatters.kt$MerchantNormalizer$fun toDisplayTitle(rawMerchant: String): String</ID>
     <ID>CyclomaticComplexMethod:PassbookMultiStateLedgerTest.kt$PassbookMultiStateLedgerTest$@Test fun `security guardrails never persist full account or card digits and never import network clients`()</ID>
     <ID>CyclomaticComplexMethod:PassbookScreen.kt$@OptIn(ExperimentalLayoutApi::class) @Composable private fun ActivityTransactionRow( txn: FinancialTransaction, hideBalances: Boolean, onClick: () -&gt; Unit, )</ID>
-    <ID>CyclomaticComplexMethod:PersistentSmsRestoreStore.kt$PersistentSmsRestoreStore$override fun replaceReminders(reminders: List&lt;ReminderRecord&gt;)</ID>
     <ID>CyclomaticComplexMethod:RemindersDestination.kt$@Composable fun RemindersScreen( state: RemindersUiState, onBackClick: (() -&gt; Unit)? = null, onOpenSchedulerClick: () -&gt; Unit = {}, onAllowExactTimingClick: () -&gt; Unit = {}, onMarkReminderCompletedClick: (String) -&gt; Unit = {}, onRetryFailedSmsPartsClick: (String) -&gt; Unit = {}, onEditOrCancelSmsClick: (String) -&gt; Unit = {}, onOpenSourceSms: (String) -&gt; Unit = {}, onCreateReminder: (String, ReminderType, Long, String?) -&gt; Unit = { _, _, _, _ -&gt; }, capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault, onSelectBottomTab: (PrimaryBottomNavTab) -&gt; Unit = {}, showBottomNavBar: Boolean = true, modifier: Modifier = Modifier, )</ID>
     <ID>CyclomaticComplexMethod:RemindersViewModel.kt$RemindersViewModel$private fun buildUiState( reminders: List&lt;ReminderWithSchedules&gt;, messages: List&lt;ScheduledMessageWithParts&gt;, autoPayEntities: List&lt;SmartReminderEntity&gt;, canScheduleExactAlarms: Boolean, armedDirectBootCount: Int, ): RemindersUiState</ID>
     <ID>CyclomaticComplexMethod:RestoreFingerprinter.kt$RestoreFingerprinter.Companion$private fun mibEnumToCharset(mibEnum: Int): Charset?</ID>
@@ -81,9 +79,7 @@
     <ID>ImplicitDefaultLocale:SidecarBlobStreamingAcceptanceTest.kt$SidecarBlobStreamingAcceptanceTest.&lt;no name provided&gt;$String.format("%05d", i % 10_000)</ID>
     <ID>LargeClass:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader : TelephonyInboxThreadLoader</ID>
     <ID>LargeClass:BackupProductionWiringTest.kt$BackupProductionWiringTest</ID>
-    <ID>LargeClass:BackupSettingsViewModel.kt$BackupSettingsViewModel : ViewModel</ID>
     <ID>LargeClass:ComposeAndInboxAcceptanceTest.kt$ComposeAndInboxAcceptanceTest</ID>
-    <ID>LargeClass:ComposeScreen.kt$ComposeViewModel : ViewModel</ID>
     <ID>LargeClass:DirectBootAndSmsLedgerAcceptanceTest.kt$DirectBootAndSmsLedgerAcceptanceTest</ID>
     <ID>LargeClass:InPlaceIndexedRestoreAcceptanceTest.kt$InPlaceIndexedRestoreAcceptanceTest</ID>
     <ID>LargeClass:LiveConversationViewModel.kt$LiveConversationViewModel : ViewModel</ID>
@@ -92,6 +88,7 @@
     <ID>LargeClass:OkHttpGoogleDriveSyncClient.kt$OkHttpGoogleDriveSyncClient : DriveSyncClient</ID>
     <ID>LargeClass:PersistentSmsRestoreStore.kt$PersistentSmsRestoreStore : SmsRestoreStore</ID>
     <ID>LargeClass:SmsNotificationDispatcher.kt$AndroidSmsNotificationDispatcher : SmsNotificationDispatcher</ID>
+    <ID>LargeClass:StreamingBackupEngine.kt$StreamingBackupEngine</ID>
     <ID>LargeClass:StreamingBackupEngineTest.kt$StreamingBackupEngineTest</ID>
     <ID>LargeClass:TelephonyCustodyReceiversAndServiceTest.kt$TelephonyCustodyReceiversAndServiceTest</ID>
     <ID>LargeClass:VaultTrashStateMachine.kt$VaultTrashStateMachine</ID>
@@ -103,7 +100,6 @@
     <ID>LongMethod:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun queryMmsPageSafely( lastSeenId: Long, pageSize: Int, ): CursorPageResult</ID>
     <ID>LongMethod:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun queryMmsPartsBatch(mmsIds: List&lt;Long&gt;): Map&lt;Long, MmsPartsPreview&gt;</ID>
     <ID>LongMethod:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private fun querySmsPageSafely( lastSeenId: Long, pageSize: Int, ): CursorPageResult</ID>
-    <ID>LongMethod:BackupDeviceDataReaderTest.kt$BackupDeviceDataReaderTest$@Test fun mergeSmsBatch_overwriteConfirmed_updatesRowIndexAndMetadataAndPreventsSubsequentDuplicate()</ID>
     <ID>LongMethod:BackupDeviceDataReaderTest.kt$BackupDeviceDataReaderTest$@Test fun senderRuleAndReminderMappers_handleEdgeCasesAccurately()</ID>
     <ID>LongMethod:BackupEnvelopeHeader.kt$BackupEnvelopeHeader.Companion$@Throws(GeneralSecurityException::class) fun parseRawHeader(rawHeaderBytes: ByteArray): BackupEnvelopeHeader</ID>
     <ID>LongMethod:BackupEnvelopeHeader.kt$BackupEnvelopeHeader.Companion$internal fun assemble( backupId: UUID, createdAtEpochMillis: Long, slot1KdfSpec: Slot1KdfSpec, slot1Salt: ByteArray, slot1WrappedKeyset: ByteArray, slot2KdfAlgorithm: Slot2KdfAlgorithm, slot2Salt: ByteArray, slot2WrappedKeyset: ByteArray, expectedMacTagLength: Int, computeHeaderMac: (headerPrefixBytes: ByteArray) -&gt; ByteArray, ): BackupEnvelopeHeader</ID>
@@ -113,11 +109,11 @@
     <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$@Test fun crossDeviceRestore_withOverlappingProviderIds_insertsAll50WithoutOverwritesOrFalseConflicts_andReRestoreSkips100Percent()</ID>
     <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$@Test fun fullMetadataRoundTrip_preservesCategoriesLabelsRemindersPassbookFieldsReadSeenAndSmsTypesAcrossDbReopen()</ID>
     <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$@Test fun manualBackupAndPersistentRestore_roundTripSmsRulesAndFinanceWithoutDuplicates()</ID>
+    <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$@Test fun manualBackupAndStreamingRestore_2000Messages_keepsMainThreadNonBlocking()</ID>
     <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$@Test fun restoreWithoutDefaultSmsRole_returnsRoleRequired_writesZeroRows_andShowsRecoveryPromptInViewModel()</ID>
+    <ID>LongMethod:BackupProductionWiringTest.kt$BackupProductionWiringTest$private fun createDispatcherBackupFixture( namePrefix: String, ioDispatcher: CoroutineDispatcher, mainDispatcher: CoroutineDispatcher, expectedRestoreUri: String? = null, ): DispatcherBackupFixture</ID>
     <ID>LongMethod:BackupRecoveryKeySecurityTest.kt$BackupRecoveryKeySecurityTest$@Test fun recoveryKeyRequiresAuth_activatesFlagSecure_andClearsOnDismissAndBackgroundStop()</ID>
     <ID>LongMethod:BackupRecoveryKeySecurityTest.kt$BackupRecoveryKeySecurityTest$@Test fun recoveryKey_surfacesVisibleErrorBannerWhenNoPinConfiguredAndBiometricsUnavailable()</ID>
-    <ID>LongMethod:BackupRestoreManager.kt$BackupRestoreManager$private fun restoreStreamingPsmsbk01( openArchiveStream: () -&gt; InputStream, credential: CoreBackupUnlockCredential, conflictPolicy: ConflictResolutionPolicy, blobSource: SidecarBlobSource?, stagingDirectory: File?, ): RestoreOutcome</ID>
-    <ID>LongMethod:BackupRestoreManager.kt$SmsRestoreStore$fun mergeSmsBatch( batch: List&lt;SmsMessageRecord&gt;, conflictPolicy: ConflictResolutionPolicy, ): SmsBatchMergeStats</ID>
     <ID>LongMethod:BackupRestoreUnlockAndOAuthTest.kt$BackupRestoreUnlockAndOAuthTest$@Test fun onResolveRestoreConflict_reusesUserSuppliedCredential_streamsOnIoDispatcher_andZeroizesBuffer()</ID>
     <ID>LongMethod:BackupRestoreUnlockAndOAuthTest.kt$BackupRestoreUnlockAndOAuthTest$@Test fun setCustomBackupPassphrase_validatesLength_zeroizesInput_andEncryptsSubsequentBackups()</ID>
     <ID>LongMethod:BackupSettingsComposeAndScreenshotTest.kt$BackupSettingsComposeAndScreenshotTest$@Test fun restoreFromPsmsbak_opensUnlockDialog_acceptsPassphraseAndRecoveryKeyFromAnotherDevice_withoutCallingLocalPassphrase()</ID>
@@ -206,9 +202,6 @@
     <ID>LongMethod:PassbookMultiStateLedgerTest.kt$PassbookMultiStateLedgerTest$@Test fun `security guardrails never persist full account or card digits and never import network clients`()</ID>
     <ID>LongMethod:PassbookSemanticsTest.kt$PassbookSemanticsTest$@Test fun passbookSpendBarRowsAndLedgerChips_exposeRequiredAccessibilitySemantics()</ID>
     <ID>LongMethod:PassbookSemanticsTest.kt$PassbookSemanticsTest$private fun sampleSummary(): MonthlyPassbookSummary</ID>
-    <ID>LongMethod:PersistentSmsRestoreStore.kt$PersistentSmsRestoreStore$override fun replaceFinanceTransactions(transactions: List&lt;FinanceTransactionRecord&gt;)</ID>
-    <ID>LongMethod:PersistentSmsRestoreStore.kt$PersistentSmsRestoreStore$override fun replaceReminders(reminders: List&lt;ReminderRecord&gt;)</ID>
-    <ID>LongMethod:PersistentSmsRestoreStore.kt$PersistentSmsRestoreStore$private fun persistClassificationMetadata(links: List&lt;Pair&lt;Long, SmsMessageRecord&gt;&gt;)</ID>
     <ID>LongMethod:PreLockVaultPinGateTest.kt$PreLockVaultPinGateTest$@Test fun lockingWithoutPinConfigured_opensCreatePinGateAndCancelsWithoutLockingThenLocksAfterConfirm()</ID>
     <ID>LongMethod:PrivacySearchNotificationAndArchitectureTest.kt$PrivacySearchNotificationAndArchitectureTest$@Test fun architectureGuardrails_zeroNetworkCallsOutsideFeatureBackupAndStrictPermissions()</ID>
     <ID>LongMethod:PrivacySearchNotificationAndArchitectureTest.kt$PrivacySearchNotificationAndArchitectureTest$@Test fun inboxSearchAndNotifications_strictlyExcludeVaultOwnedAndTrashOwnedMessages()</ID>
@@ -232,8 +225,8 @@
     <ID>LongMethod:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$suspend fun dispatchDueMessage( scheduleUuid: String, nowEpochMillis: Long = System.currentTimeMillis(), ): Boolean</ID>
     <ID>LongMethod:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$suspend fun recomputeAggregateMessageState( scheduleUuid: String, nowEpochMillis: Long = System.currentTimeMillis(), ): ScheduledMessageState?</ID>
     <ID>LongMethod:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$suspend fun retryFailedParts( scheduleUuid: String, nowEpochMillis: Long = System.currentTimeMillis(), ): Int</ID>
+    <ID>LongMethod:ScheduledSmsRadioDispatcherEditTest.kt$ScheduledSmsRadioDispatcherEditTest$@Before fun setUp()</ID>
     <ID>LongMethod:SchedulerDestination.kt$SchedulerUiState.Companion$fun previewStitchMockupState(): SchedulerUiState</ID>
-    <ID>LongMethod:SchedulerViewModel.kt$SchedulerViewModel$private fun buildSchedulerUiState( allMessages: List&lt;ScheduledMessageWithParts&gt;, canScheduleExactAlarms: Boolean, armedDirectBootCount: Int, ): SchedulerUiState</ID>
     <ID>LongMethod:ScopedInboxRepositoryTest.kt$ScopedInboxRepositoryTest$@Test @Suppress("ktlint:standard:max-line-length") fun `persisted Move to Promotions rules protect OTPs, security, balance, debits, and mandates while keeping all messages in All Messages`()</ID>
     <ID>LongMethod:SecurityAndManifestGuardrailsTest.kt$SecurityAndManifestGuardrailsTest$@Test @Suppress("ktlint:standard:max-line-length") fun `AC1 merged AndroidManifest declares SCHEDULE_EXACT_ALARM and RECEIVE_BOOT_COMPLETED without USE_EXACT_ALARM and registers non-exported Direct Boot receivers`()</ID>
     <ID>LongMethod:SecurityAndManifestGuardrailsTest.kt$SecurityAndManifestGuardrailsTest$@Test fun `merged AndroidManifest enforces flavor network isolation and disables allowBackup`()</ID>
@@ -340,8 +333,6 @@
     <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private suspend fun streamMmsPages( startAfterId: Long, pageSize: Int, onPage: suspend (page: List&lt;RawProviderMessage&gt;, observedTotal: Int) -&gt; Unit, ): Boolean</ID>
     <ID>NestedBlockDepth:BackgroundInboxSorter.kt$ContentResolverTelephonyInboxThreadLoader$private suspend fun streamSmsPages( startAfterId: Long, pageSize: Int, onPage: suspend (page: List&lt;RawProviderMessage&gt;, observedTotal: Int) -&gt; Unit, ): Boolean</ID>
     <ID>NestedBlockDepth:BackupKeyDerivation.kt$BackupKeyDerivation$fun deriveSlot1KekFromHeader( passphrase: CharArray, salt: ByteArray, spec: Slot1KdfSpec, ): ByteArray</ID>
-    <ID>NestedBlockDepth:BackupOrchestrator.kt$BackupOrchestrator$suspend fun runBackupNow(nowEpochMs: Long): BackupExecutionReport</ID>
-    <ID>NestedBlockDepth:BackupRestoreManager.kt$SmsRestoreStore$fun mergeSmsBatch( batch: List&lt;SmsMessageRecord&gt;, conflictPolicy: ConflictResolutionPolicy, ): SmsBatchMergeStats</ID>
     <ID>NestedBlockDepth:JointSmsScorer.kt$JointSmsScorer$fun classify( sms: IncomingSms, scopedRules: List&lt;ScopedMoveRule&gt; = emptyList(), singleMessageOverrides: Map&lt;String, SingleMessageOverride&gt; = emptyMap(), ): ClassificationDecision</ID>
     <ID>NestedBlockDepth:MmsNotificationIndParser.kt$MmsNotificationIndParser$fun parse( pduBytes: ByteArray, receivedAtEpochSeconds: Long = System.currentTimeMillis() / 1000L, ): MmsNotificationInd?</ID>
     <ID>NestedBlockDepth:MmsTransportAndProviderRobolectricTest.kt$MmsTransportAndProviderRobolectricTest.InMemoryTelephonyMmsProvider$override fun update( uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array&lt;out String&gt;?, ): Int</ID>

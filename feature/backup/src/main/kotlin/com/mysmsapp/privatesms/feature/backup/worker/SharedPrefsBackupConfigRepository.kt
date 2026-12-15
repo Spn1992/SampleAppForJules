@@ -174,7 +174,7 @@ class SharedPrefsBackupConfigRepository(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    override fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = payloadProvider.collectPayload(nowEpochMs)
+    override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = payloadProvider.collectPayload(nowEpochMs)
 
     companion object {
         const val PREFS_NAME = "privatesms_backup_prefs"

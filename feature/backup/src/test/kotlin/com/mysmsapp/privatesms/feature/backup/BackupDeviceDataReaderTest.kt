@@ -132,7 +132,7 @@ class BackupDeviceDataReaderTest {
                 databaseProvider = countingDbProvider,
             )
         assertThrows(SecurityException::class.java) {
-            payloadProvider.collectPayload(1_765_000_000_000L)
+            runBlocking { payloadProvider.collectPayload(1_765_000_000_000L) }
         }
         assertEquals(
             "DeviceBackupPayloadProvider must throw SecurityException before querying Room",
@@ -147,7 +147,7 @@ class BackupDeviceDataReaderTest {
                 smsRoleController = ReaderTestSmsRoleController(held = true),
                 logger = PrivacySafeLogger(),
             )
-        assertEquals(emptyList<SmsMessageRecord>(), restoreStore.currentMessages())
+        assertEquals(emptyList<SmsMessageRecord>(), runBlocking { restoreStore.currentMessages() })
     }
 
     @Test
@@ -341,17 +341,14 @@ class BackupDeviceDataReaderTest {
                     labels = listOf("BANKING", "ALERT"),
                 )
 
-            val preservedStats = store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.KEEP_EXISTING)
+            val preservedStats = runBlocking { store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.KEEP_EXISTING) }
             assertEquals(0, preservedStats.inserted)
             assertEquals(0, preservedStats.conflictsOverwritten)
             assertEquals(1, preservedStats.conflictsPreserved)
             assertEquals("Original body at conflicting slot", smsProvider.allRows().single().body)
 
             val overwriteStats =
-                store.mergeSmsBatch(
-                    listOf(conflictingIncoming),
-                    ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-                )
+                runBlocking { store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.OVERWRITE_CONFIRMED) }
             assertEquals(0, overwriteStats.inserted)
             assertEquals(1, overwriteStats.conflictsOverwritten)
             assertEquals(0, overwriteStats.conflictsPreserved)
@@ -364,10 +361,7 @@ class BackupDeviceDataReaderTest {
             assertEquals("ALERT,BANKING", savedAudit.labelsCsv)
 
             val duplicateStats =
-                store.mergeSmsBatch(
-                    listOf(conflictingIncoming),
-                    ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-                )
+                runBlocking { store.mergeSmsBatch(listOf(conflictingIncoming), ConflictResolutionPolicy.OVERWRITE_CONFIRMED) }
             assertEquals(0, duplicateStats.inserted)
             assertEquals(0, duplicateStats.conflictsOverwritten)
             assertEquals(1, duplicateStats.duplicatesSkipped)

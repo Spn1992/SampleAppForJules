@@ -24,8 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -66,7 +65,6 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
  * selecting or restoring `VAULT_OWNED` conversations until Vault authentication succeeds.
  */
 @Composable
-@Suppress("CyclomaticComplexMethod")
 fun DefaultSmsOffboardingScreen(
     inventory: VaultTrashInventory,
     onNavigateBack: () -> Unit,
@@ -217,7 +215,6 @@ fun DefaultSmsOffboardingScreen(
  * (`eaecdb59cc4e4a50ae9c8183eddf5b25`).
  */
 @Composable
-@Suppress("CyclomaticComplexMethod")
 fun PrivateVaultManagementScreen(
     isUnlocked: Boolean,
     vaultMessages: List<MessageMetaRecord>,
@@ -320,7 +317,7 @@ fun PrivateVaultManagementScreen(
                             Text(
                                 text = stringResource(R.string.vault_detail_setup_pin_cta),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = extended.primaryContainerSolid,
+                                color = extended.accentForeground,
                             )
                         }
                     }
@@ -466,18 +463,12 @@ private fun LockedPrivateVaultContent(
                 }
             }
             Spacer(modifier = Modifier.height(20.dp))
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onRequestBiometricUnlock,
                 shape = RoundedCornerShape(12.dp),
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = extended.primaryContainerSolid,
-                        contentColor = extended.onPrimaryContainerSolid,
-                    ),
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("unlock_vault_biometric_btn"),
             ) {
                 Icon(
@@ -646,7 +637,7 @@ fun RecycleBinReviewScreen(
                                     Modifier
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(extended.primaryContainerSolid.copy(alpha = 0.12f)),
+                                        .background(extended.accentForeground.copy(alpha = 0.12f)),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Lock,
@@ -683,18 +674,12 @@ fun RecycleBinReviewScreen(
                                         .testTag("recycle_bin_auth_feedback"),
                             )
                         }
-                        Button(
+                        PrivateSmsPrimaryButton(
                             onClick = onRequestBiometricUnlock,
                             shape = RoundedCornerShape(percent = 50),
-                            colors =
-                                ButtonDefaults.buttonColors(
-                                    containerColor = extended.primaryContainerSolid,
-                                    contentColor = extended.onPrimaryContainerSolid,
-                                ),
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
                                     .testTag("recycle_bin_unlock_vault_btn"),
                         ) {
                             Icon(
