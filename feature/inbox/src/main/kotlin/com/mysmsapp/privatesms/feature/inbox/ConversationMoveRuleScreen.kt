@@ -78,7 +78,6 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -132,10 +131,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
@@ -1178,6 +1178,7 @@ private fun OutboundSmsBubble(
     onRetryClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val outboundColors = LocalPrivateSmsExtendedColors.current.prominentContainer
     val isFailed = meta.status == OutboundMessageStatus.FAILED
     val shape = RoundedCornerShape(
         topStart = 18.dp,
@@ -1185,9 +1186,9 @@ private fun OutboundSmsBubble(
         bottomEnd = 18.dp,
         bottomStart = 18.dp,
     )
-    val bgColor = if (isFailed) colors.errorContainer else colors.primaryContainer
-    val bodyColor = if (isFailed) colors.onErrorContainer else colors.onPrimaryContainer
-    val metaColor = colors.onPrimaryContainer.copy(alpha = 0.78f)
+    val bgColor = if (isFailed) colors.errorContainer else outboundColors.container
+    val bodyColor = if (isFailed) colors.onErrorContainer else outboundColors.content
+    val metaColor = outboundColors.content.copy(alpha = 0.85f)
     val borderStroke = outboundBubbleBorder(isHighlighted, isFailed, colors)
     val columnWidthModifier = outboundBubbleWidthModifier(isFailed, hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty())
 
@@ -2133,31 +2134,9 @@ private fun ConversationReplyBar(
                         ),
                     )
 
+                    val sendColors = LocalPrivateSmsExtendedColors.current.prominentContainer
                     Surface(
-                        color = if (canSchedule) colors.secondaryContainer else colors.surfaceContainerHigh,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("conversation_schedule_button")
-                            .clickable(
-                                enabled = canSchedule,
-                                role = Role.Button,
-                                onClickLabel = "Schedule SMS",
-                                onClick = onScheduleClick,
-                            ),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Schedule,
-                                contentDescription = "Schedule SMS",
-                                tint = if (canSchedule) colors.primary else colors.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
-
-                    Surface(
-                        color = if (canSend) colors.primaryContainer else colors.surfaceContainerHigh,
+                        color = if (canSend) sendColors.container else colors.surfaceContainerHigh,
                         shape = CircleShape,
                         modifier = Modifier
                             .size(48.dp)
@@ -2168,7 +2147,7 @@ private fun ConversationReplyBar(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
                                 contentDescription = if (isMms) "Send MMS" else "Send SMS",
-                                tint = if (canSend) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                tint = if (canSend) sendColors.content else colors.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp),
                             )
                         }
@@ -2388,16 +2367,11 @@ fun MessageActionsBottomSheetContent(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (detectedOtp != null) {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onCopyOtp,
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("message_action_copy_otp"),
                 ) {
                     Icon(
@@ -2649,12 +2623,11 @@ private fun CustomFolderPickerOverlay(
                         Text("Cancel")
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = { onSelectFolder(newFolderName.trim()) },
                         enabled = newFolderName.trim().isNotEmpty(),
                         shape = CircleShape,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
                             .testTag("custom_folder_save_button"),
                     ) {
                         Text("Use folder")
@@ -2801,17 +2774,12 @@ fun MoveMessageBottomSheetContent(
             Spacer(modifier = Modifier.height(18.dp))
 
             // Primary Action CTA
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onPrimaryMoveClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primaryContainer,
-                    contentColor = colors.onPrimaryContainer
-                ),
                 shape = CircleShape,
                 contentPadding = PaddingValues(vertical = 12.dp, horizontal = 20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag("primary_move_cta")
             ) {
                 val targetLabel = if (selectedDestination == SmsCategory.CUSTOM_FOLDER &&

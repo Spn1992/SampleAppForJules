@@ -29,13 +29,10 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +46,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 
 object ScheduleStatusTestTags {
@@ -135,20 +133,15 @@ fun ExactTimingPausedBanner(
                 }
             }
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onAllowExactTimingClick,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag(ScheduleStatusTestTags.ALLOW_EXACT_TIMING_BUTTON)
                     .semantics {
                         contentDescription = "Allow Exact Timing in Android Alarms and reminders settings"
                     },
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Text(
@@ -188,10 +181,9 @@ fun LockedRebootReadyStrip(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
+            PrivateSmsAccentIcon(
                 imageVector = Icons.Outlined.Lock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp),
             )
             Text(
@@ -304,7 +296,7 @@ fun PerSegmentNeedsAttentionCard(
                                 },
                                 contentDescription = null,
                                 tint = when {
-                                    isSent -> MaterialTheme.colorScheme.primary
+                                    isSent -> LocalPrivateSmsExtendedColors.current.accentForeground
                                     isFailed -> MaterialTheme.colorScheme.error
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
@@ -316,21 +308,16 @@ fun PerSegmentNeedsAttentionCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = { onRetryFailedPartsClick(item.scheduleUuid) },
                     enabled = item.failedPartCount > 0,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_BUTTON_PREFIX}${item.scheduleUuid}")
                         .semantics {
                             contentDescription = "${item.retryButtonLabel} for ${item.recipientTitle}"
                         },
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(
@@ -339,11 +326,10 @@ fun PerSegmentNeedsAttentionCard(
                     )
                 }
 
-                TextButton(
+                PrivateSmsAccentTextButton(
                     onClick = { onEditOrCancelClick(item.scheduleUuid) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("${ScheduleStatusTestTags.EDIT_OR_CANCEL_BUTTON_PREFIX}${item.scheduleUuid}")
                         .semantics {
                             contentDescription = "Edit or cancel scheduled message for ${item.recipientTitle}"
@@ -353,7 +339,6 @@ fun PerSegmentNeedsAttentionCard(
                     Text(
                         text = "Edit or cancel",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

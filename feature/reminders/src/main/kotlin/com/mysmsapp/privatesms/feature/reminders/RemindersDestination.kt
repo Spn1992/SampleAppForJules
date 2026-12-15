@@ -63,6 +63,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.ExactTimingPausedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.LockedRebootReadyStrip
@@ -284,11 +287,10 @@ fun RemindersScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    TextButton(
+                    PrivateSmsAccentTextButton(
                         onClick = onOpenSchedulerClick,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
                             .testTag("reminders_open_scheduler_button")
                             .semantics {
                                 contentDescription = "Open Scheduled Messages queue"
@@ -298,7 +300,6 @@ fun RemindersScreen(
                             text = "Scheduled SMS",
                             maxLines = 1,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     OfflinePrivateBadge()
@@ -797,10 +798,9 @@ private fun ReminderDetailCard(
                     ReminderType.APPOINTMENT -> Icons.Outlined.EventAvailable
                     ReminderType.CUSTOM -> Icons.Outlined.Schedule
                 }
-                Icon(
+                PrivateSmsAccentIcon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .size(22.dp),
@@ -822,7 +822,7 @@ private fun ReminderDetailCard(
                     Text(
                         text = item.scheduleSummary,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = LocalPrivateSmsExtendedColors.current.accentForeground,
                     )
                 }
             }
