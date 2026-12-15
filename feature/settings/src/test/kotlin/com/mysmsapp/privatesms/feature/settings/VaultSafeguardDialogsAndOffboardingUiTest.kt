@@ -205,7 +205,7 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
 
     private fun createLockedAuthSession(pin: String): VaultAuthSessionManager =
         VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-            unlockWithBiometricSuccess()
+            unlockVaultWithBiometricSuccess()
             configureVaultPin(pin.toCharArray())
             lockSession()
         }
