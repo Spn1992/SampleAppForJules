@@ -130,6 +130,7 @@ class AppLockScreenAndGateTest {
         }
         composeRule.waitForIdle()
         assertFalse(authSession.isAppLockEnabled.value)
+        assertFalse(authSession.isUnlocked.value)
     }
 
     @Test
@@ -222,6 +223,7 @@ class AppLockScreenAndGateTest {
             authSession.isAppUnlocked.value
         }
         composeRule.waitForIdle()
+        assertFalse(authSession.isUnlocked.value)
         assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.GATE_OVERLAY).fetchSemanticsNodes().size)
 
         // Simulating MainActivity.onStop() -> lockSession() immediately restores the lock gate
@@ -333,6 +335,7 @@ class AppLockScreenAndGateTest {
             authSession.isPinConfigured.value
         }
         assertTrue(authSession.isPinConfigured.value)
+        assertFalse(authSession.isUnlocked.value)
     }
 
     @Test

@@ -204,7 +204,7 @@ fun BackupSettingsRoute(
             onResult = { result ->
                 when (result) {
                     VaultBiometricAuthResult.Succeeded -> {
-                        authSessionManager.unlockWithBiometricSuccess()
+                        authSessionManager.verifyBiometricSuccess()
                         showRecoveryPinSheet = false
                         recoveryAuthError = null
                         viewModel.onRecoveryKeyAuthenticated()
@@ -399,7 +399,7 @@ fun BackupSettingsRoute(
                                 try {
                                     val matched =
                                         withContext(Dispatchers.Default) {
-                                            authSessionManager.unlockWithPin(pin)
+                                            authSessionManager.verifyPin(pin)
                                         }
                                     if (matched) {
                                         showRecoveryPinSheet = false

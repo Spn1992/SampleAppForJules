@@ -43,9 +43,11 @@ class VaultAuthSessionManager(
     private var storedIterations: Int = pbkdf2Iterations
     private var failedAttemptsCount: Int = 0
     private var throttledUntilMs: Long = 0L
-    private var lastActivityMillis: Long = 0L
+    private var vaultLastActivityMillis: Long = 0L
+    private var appLastActivityMillis: Long = 0L
     private var persistedAppLockEnabled: Boolean = false
     private var persistedReadError: Boolean = false
+    private var pinConfigurationAuthorized: Boolean = false
 
     private val _isUnlocked = MutableStateFlow(false)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
@@ -80,7 +82,7 @@ class VaultAuthSessionManager(
             persistedAppLockEnabled = enabled
             if (enabled) {
                 _isAppUnlocked.value = true
-                lastActivityMillis = clockMillis()
+                appLastActivityMillis = clockMillis()
             } else {
                 _isAppUnlocked.value = true
             }
@@ -95,13 +97,19 @@ class VaultAuthSessionManager(
         }
     }
 
+    fun revokePinConfigurationAuthorization() {
+        synchronized(lock) {
+            pinConfigurationAuthorized = false
+        }
+    }
+
     fun configureVaultPin(pin: CharArray) {
         try {
             require(pin.size in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }) {
                 "Vault PIN must be $MIN_PIN_LENGTH to $MAX_PIN_LENGTH digits."
             }
             synchronized(lock) {
-                check(_isUnlocked.value) {
+                check(_isUnlocked.value || pinConfigurationAuthorized) {
                     "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
                 }
             }
@@ -110,7 +118,7 @@ class VaultAuthSessionManager(
             var committed = false
             try {
                 synchronized(lock) {
-                    check(_isUnlocked.value) {
+                    check(_isUnlocked.value || pinConfigurationAuthorized) {
                         "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
                     }
                     val encoder = Base64.getEncoder()
@@ -132,6 +140,7 @@ class VaultAuthSessionManager(
                     failedAttemptsCount = 0
                     throttledUntilMs = 0L
                     persistedReadError = false
+                    pinConfigurationAuthorized = false
                     committed = true
                     publishStateLocked()
                 }
@@ -146,22 +155,113 @@ class VaultAuthSessionManager(
         }
     }
 
+    /**
+     * Unlocks Whole-App Lock via biometric/device-credential verification without unlocking Private Vault.
+     */
+    fun unlockAppLockWithBiometricSuccess() {
+        synchronized(lock) {
+            resetThrottleAfterBiometricLocked()
+            appLastActivityMillis = clockMillis()
+            _isAppUnlocked.value = true
+        }
+    }
+
+    /**
+     * Unlocks Whole-App Lock via PIN verification without unlocking Private Vault.
+     */
+    fun unlockAppLockWithPin(pin: CharArray): Boolean =
+        verifyPinWithAction(pin) { postNow ->
+            appLastActivityMillis = postNow
+            _isAppUnlocked.value = true
+        }
+
+    /**
+     * Unlocks Private Vault via biometric/device-credential verification without altering App Lock state.
+     */
+    fun unlockVaultWithBiometricSuccess() {
+        synchronized(lock) {
+            resetThrottleAfterBiometricLocked()
+            vaultLastActivityMillis = clockMillis()
+            _isUnlocked.value = true
+        }
+    }
+
+    /**
+     * Unlocks Private Vault via PIN verification without altering App Lock state.
+     */
+    fun unlockVaultWithPin(pin: CharArray): Boolean =
+        verifyPinWithAction(
+            pin = pin,
+            onMismatchLocked = { _isUnlocked.value = false },
+        ) { postNow ->
+            vaultLastActivityMillis = postNow
+            _isUnlocked.value = true
+        }
+
+    /**
+     * Records a one-shot biometric/device-credential verification (e.g., viewing a backup recovery key,
+     * disabling App Lock, or authorizing a PIN change) without unlocking Private Vault or App Lock.
+     */
+    fun verifyBiometricSuccess(allowPinConfiguration: Boolean = false) {
+        synchronized(lock) {
+            resetThrottleAfterBiometricLocked()
+            if (allowPinConfiguration) {
+                pinConfigurationAuthorized = true
+            }
+        }
+    }
+
+    /**
+     * One-shot PIN verification that enforces progressive throttling and zeroizes [pin] without
+     * unlocking Private Vault or Whole-App Lock.
+     */
+    fun verifyPin(pin: CharArray): Boolean = verifyPinWithAction(pin) { _ -> }
+
+    /**
+     * Legacy combined unlock helper retained for existing callers/tests; prefer explicit domain methods:
+     * [unlockVaultWithBiometricSuccess], [unlockAppLockWithBiometricSuccess], or [verifyBiometricSuccess].
+     */
     fun unlockWithBiometricSuccess() {
         synchronized(lock) {
-            val hadThrottleState = failedAttemptsCount != 0 || throttledUntilMs != 0L
-            failedAttemptsCount = 0
-            throttledUntilMs = 0L
-            lastActivityMillis = clockMillis()
-            if (hadThrottleState && storedSalt != null && storedPinHash != null) {
-                persistStateLocked()
-            }
-            publishStateLocked()
+            resetThrottleAfterBiometricLocked()
+            val now = clockMillis()
+            vaultLastActivityMillis = now
+            appLastActivityMillis = now
             _isUnlocked.value = true
             _isAppUnlocked.value = true
         }
     }
 
-    fun unlockWithPin(pin: CharArray): Boolean {
+    /**
+     * Legacy combined PIN unlock helper retained for existing callers/tests; prefer explicit domain methods:
+     * [unlockVaultWithPin], [unlockAppLockWithPin], or [verifyPin].
+     */
+    fun unlockWithPin(pin: CharArray): Boolean =
+        verifyPinWithAction(
+            pin = pin,
+            onMismatchLocked = { _isUnlocked.value = false },
+        ) { postNow ->
+            vaultLastActivityMillis = postNow
+            appLastActivityMillis = postNow
+            _isUnlocked.value = true
+            _isAppUnlocked.value = true
+        }
+
+    private fun resetThrottleAfterBiometricLocked() {
+        val hadThrottleState = failedAttemptsCount != 0 || throttledUntilMs != 0L
+        failedAttemptsCount = 0
+        throttledUntilMs = 0L
+        if (hadThrottleState && storedSalt != null && storedPinHash != null) {
+            persistStateLocked()
+        }
+        publishStateLocked()
+    }
+
+    private fun verifyPinWithAction(
+        pin: CharArray,
+        onMismatchLocked: () -> Unit = {},
+        onMatchLocked: (Long) -> Unit,
+    ): Boolean {
         try {
             val now = clockMillis()
             val saltCopy: ByteArray
@@ -190,18 +290,16 @@ class VaultAuthSessionManager(
                 if (matched) {
                     failedAttemptsCount = 0
                     throttledUntilMs = 0L
-                    lastActivityMillis = postNow
                     persistStateLocked()
                     publishStateLocked()
-                    _isUnlocked.value = true
-                    _isAppUnlocked.value = true
+                    onMatchLocked(postNow)
                 } else {
                     failedAttemptsCount += 1
                     val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(6))
                     throttledUntilMs = postNow + backoffSeconds * 1000L
                     persistStateLocked()
                     publishStateLocked()
-                    _isUnlocked.value = false
+                    onMismatchLocked()
                 }
             }
             return matched
@@ -217,15 +315,68 @@ class VaultAuthSessionManager(
 
     fun currentTimeMillis(): Long = clockMillis()
 
+    fun onVaultUserInteraction() {
+        synchronized(lock) {
+            val now = clockMillis()
+            if (_isUnlocked.value) {
+                if (now - vaultLastActivityMillis > inactivityTimeoutMillis) {
+                    _isUnlocked.value = false
+                } else {
+                    vaultLastActivityMillis = now
+                }
+            }
+        }
+    }
+
+    fun onAppUserInteraction() {
+        synchronized(lock) {
+            val now = clockMillis()
+            if (_isAppUnlocked.value && persistedAppLockEnabled) {
+                if (now - appLastActivityMillis > inactivityTimeoutMillis) {
+                    _isAppUnlocked.value = false
+                } else {
+                    appLastActivityMillis = now
+                }
+            } else if (_isAppUnlocked.value) {
+                appLastActivityMillis = now
+            }
+        }
+    }
+
     fun onUserInteraction() {
         synchronized(lock) {
             val now = clockMillis()
-            val anyUnlocked = _isUnlocked.value || _isAppUnlocked.value
-            if (anyUnlocked && now - lastActivityMillis > inactivityTimeoutMillis) {
+            if (_isUnlocked.value) {
+                if (now - vaultLastActivityMillis > inactivityTimeoutMillis) {
+                    _isUnlocked.value = false
+                } else {
+                    vaultLastActivityMillis = now
+                }
+            }
+            if (_isAppUnlocked.value) {
+                if (now - appLastActivityMillis > inactivityTimeoutMillis) {
+                    _isAppUnlocked.value = false
+                } else {
+                    appLastActivityMillis = now
+                }
+            }
+        }
+    }
+
+    fun checkVaultAutoLockOnTimeout() {
+        synchronized(lock) {
+            val now = clockMillis()
+            if (_isUnlocked.value && now - vaultLastActivityMillis >= inactivityTimeoutMillis) {
                 _isUnlocked.value = false
+            }
+        }
+    }
+
+    fun checkAppLockAutoLockOnTimeout() {
+        synchronized(lock) {
+            val now = clockMillis()
+            if (_isAppUnlocked.value && persistedAppLockEnabled && now - appLastActivityMillis >= inactivityTimeoutMillis) {
                 _isAppUnlocked.value = false
-            } else if (anyUnlocked) {
-                lastActivityMillis = now
             }
         }
     }
@@ -233,9 +384,10 @@ class VaultAuthSessionManager(
     fun checkAutoLockOnTimeout() {
         synchronized(lock) {
             val now = clockMillis()
-            val anyUnlocked = _isUnlocked.value || _isAppUnlocked.value
-            if (anyUnlocked && now - lastActivityMillis >= inactivityTimeoutMillis) {
+            if (_isUnlocked.value && now - vaultLastActivityMillis >= inactivityTimeoutMillis) {
                 _isUnlocked.value = false
+            }
+            if (_isAppUnlocked.value && now - appLastActivityMillis >= inactivityTimeoutMillis) {
                 _isAppUnlocked.value = false
             }
         }
@@ -243,6 +395,7 @@ class VaultAuthSessionManager(
 
     fun lockSession() {
         synchronized(lock) {
+            pinConfigurationAuthorized = false
             _isUnlocked.value = false
             _isAppUnlocked.value = false
         }

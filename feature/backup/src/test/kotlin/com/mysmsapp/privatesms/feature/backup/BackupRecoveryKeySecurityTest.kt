@@ -186,6 +186,7 @@ class BackupRecoveryKeySecurityTest {
             viewModel.uiState.value.printableRecoveryKey
                 .isNotEmpty(),
         )
+        assertFalse(authSession.isUnlocked.value)
         composeRule.onNodeWithTag("recovery_key_value").assertIsDisplayed()
         assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
 
@@ -205,6 +206,7 @@ class BackupRecoveryKeySecurityTest {
             viewModel.uiState.value.printableRecoveryKey
                 .isNotEmpty(),
         )
+        assertFalse(authSession.isUnlocked.value)
 
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         composeRule.waitForIdle()

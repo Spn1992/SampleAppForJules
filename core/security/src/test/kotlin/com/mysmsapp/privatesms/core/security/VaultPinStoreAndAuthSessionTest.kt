@@ -413,4 +413,105 @@ class VaultPinStoreAndAuthSessionTest {
         assertFalse(session.isUnlocked.value)
         assertFalse(session.isAppUnlocked.value)
     }
+
+    @Test
+    fun `app lock unlock and one-shot credential verification never unlock private vault`() {
+        var now = 200_000_000L
+        val session =
+            VaultAuthSessionManager(
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                unlockVaultWithBiometricSuccess()
+                configureVaultPin("3579".toCharArray())
+                setAppLockEnabled(true)
+                lockSession()
+            }
+        assertFalse(session.isUnlocked.value)
+        assertFalse(session.isAppUnlocked.value)
+
+        // Unlocking App Lock via biometric keeps Private Vault locked
+        session.unlockAppLockWithBiometricSuccess()
+        assertTrue(session.isAppUnlocked.value)
+        assertFalse(session.isUnlocked.value)
+
+        // Unlocking App Lock via PIN keeps Private Vault locked
+        session.lockSession()
+        assertTrue(session.unlockAppLockWithPin("3579".toCharArray()))
+        assertTrue(session.isAppUnlocked.value)
+        assertFalse(session.isUnlocked.value)
+
+        // One-shot biometric verification (e.g. Backup recovery key / disabling App Lock) keeps Vault locked
+        session.lockSession()
+        session.verifyBiometricSuccess()
+        assertFalse(session.isUnlocked.value)
+        assertFalse(session.isAppUnlocked.value)
+
+        // One-shot PIN verification (e.g. Backup recovery key) verifies and zeroizes PIN without unlocking Vault or App Lock
+        val recoveryPin = "3579".toCharArray()
+        assertTrue(session.verifyPin(recoveryPin))
+        assertTrue(recoveryPin.all { it == '\u0000' })
+        assertFalse(session.isUnlocked.value)
+        assertFalse(session.isAppUnlocked.value)
+
+        // One-shot biometric PIN-change authorization permits configureVaultPin once without unlocking Private Vault
+        session.verifyBiometricSuccess(allowPinConfiguration = true)
+        assertFalse(session.isUnlocked.value)
+        session.configureVaultPin("8642".toCharArray())
+        assertFalse(session.isUnlocked.value)
+        // Authorization is consumed after configureVaultPin; second call while locked must fail
+        assertThrows(IllegalStateException::class.java) {
+            session.configureVaultPin("1357".toCharArray())
+        }
+        assertTrue(session.verifyPin("8642".toCharArray()))
+    }
+
+    @Test
+    fun `vault and app lock track independent inactivity timestamps`() {
+        var now = 300_000_000L
+        val timeout = 5L * 60L * 1000L
+        val session =
+            VaultAuthSessionManager(
+                clockMillis = { now },
+                inactivityTimeoutMillis = timeout,
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                setAppLockEnabled(true)
+                lockSession()
+            }
+
+        // Scenario 1: Unlock App Lock, use app outside Vault for 10 minutes -> App Lock stays unlocked, Vault stays locked
+        session.unlockAppLockWithBiometricSuccess()
+        assertTrue(session.isAppUnlocked.value)
+        assertFalse(session.isUnlocked.value)
+
+        repeat(5) {
+            now += 2L * 60L * 1000L
+            session.onAppUserInteraction()
+            assertTrue(session.isAppUnlocked.value)
+            assertFalse(session.isUnlocked.value)
+        }
+        // Opening Vault triggers Vault timeout check -> must NOT expire active App Lock
+        session.checkVaultAutoLockOnTimeout()
+        assertTrue(session.isAppUnlocked.value)
+        assertFalse(session.isUnlocked.value)
+
+        // Scenario 2: Both Vault and App Lock unlocked; App stays active while Vault goes idle past 5 min
+        session.unlockVaultWithBiometricSuccess()
+        assertTrue(session.isUnlocked.value)
+        assertTrue(session.isAppUnlocked.value)
+
+        now += 3L * 60L * 1000L
+        session.onAppUserInteraction()
+        now += 3L * 60L * 1000L
+        // Vault is 6 min idle (expired), App Lock is 3 min idle (active)
+        session.checkAutoLockOnTimeout()
+        assertFalse(session.isUnlocked.value)
+        assertTrue(session.isAppUnlocked.value)
+
+        // Advance 2 more minutes -> App Lock now reaches 5 min idle and locks
+        now += 2L * 60L * 1000L
+        session.checkAppLockAutoLockOnTimeout()
+        assertFalse(session.isAppUnlocked.value)
+    }
 }
