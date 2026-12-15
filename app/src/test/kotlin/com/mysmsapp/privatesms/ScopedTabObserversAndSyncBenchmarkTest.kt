@@ -82,7 +82,6 @@ class ScopedTabObserversAndSyncBenchmarkTest {
         database.close()
     }
 
-    @Suppress("LongMethod")
     @Test
     fun `2500-SMS 10-batch sync on MESSAGES tab performs zero ViewModel processCorpus calls and keeps Search collector inactive`() {
         val activeSearchCollectors = AtomicInteger(0)

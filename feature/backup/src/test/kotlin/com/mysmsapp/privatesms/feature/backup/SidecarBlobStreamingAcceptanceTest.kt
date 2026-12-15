@@ -212,7 +212,6 @@ class SidecarBlobStreamingAcceptanceTest {
         assertEquals(partCount * partSizeBytes, streamingRestoreStore.totalRestoredAttachmentBytes)
     }
 
-    @Suppress("LongMethod")
     @Test
     fun hundredThousandArchivedSmsOntoPopulatedStore_completesUnderXmx256m() {
         val maxHeapBytes = Runtime.getRuntime().maxMemory()

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -147,6 +148,7 @@ fun PrivateSmsSelectionTopBar(
     modifier: Modifier = Modifier,
     closeButtonModifier: Modifier = Modifier,
     countTextModifier: Modifier = Modifier,
+    bottomContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val barColors = LocalPrivateSmsExtendedColors.current.prominentContainer
@@ -155,40 +157,43 @@ fun PrivateSmsSelectionTopBar(
         contentColor = barColors.content,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = if (bottomContent != null) 52.dp else 64.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(
-                    onClick = onCloseSelection,
-                    modifier = closeButtonModifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Close selection",
-                        tint = barColors.content,
+                    IconButton(
+                        onClick = onCloseSelection,
+                        modifier = closeButtonModifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close selection",
+                            tint = barColors.content,
+                        )
+                    }
+                    Text(
+                        text = "$selectedCount selected",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = barColors.content,
+                        modifier = countTextModifier,
                     )
                 }
-                Text(
-                    text = "$selectedCount selected",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = barColors.content,
-                    modifier = countTextModifier,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    content = actions,
                 )
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                content = actions,
-            )
+            bottomContent?.invoke()
         }
     }
 }
