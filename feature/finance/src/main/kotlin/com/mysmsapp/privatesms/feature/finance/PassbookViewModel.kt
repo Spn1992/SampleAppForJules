@@ -146,8 +146,10 @@ class PassbookViewModel(
     private val _uiState: MutableStateFlow<PassbookUiState> =
         MutableStateFlow(
             run {
+                val initialHydrated = financeAuthSessionManager.isAuthStateHydrated.value
                 val initialLockEnabled = financeAuthSessionManager.isFinanceLockEnabled.value
-                val initialLocked = initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value
+                val initialLocked =
+                    !initialHydrated || (initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value)
                 val effectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
                 PassbookUiState.empty(
                     referenceTimeMillis = effectiveRefTime,
@@ -161,10 +163,11 @@ class PassbookViewModel(
     init {
         viewModelScope.launch {
             combine(
+                financeAuthSessionManager.isAuthStateHydrated,
                 financeAuthSessionManager.isFinanceLockEnabled,
                 financeAuthSessionManager.isFinanceUnlocked,
-            ) { lockEnabled, unlocked ->
-                lockEnabled to (lockEnabled && !unlocked)
+            ) { hydrated, lockEnabled, unlocked ->
+                lockEnabled to (!hydrated || (lockEnabled && !unlocked))
             }.collect { (lockEnabled, locked) ->
                 _uiState.update { current ->
                     current.copy(
