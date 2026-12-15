@@ -200,7 +200,8 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             // Finance tab shows live Passbook computed from live Telephony SMS (never Nov 2026)
             composeRule.onNodeWithTag("nav_tab_FINANCE").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Passbook").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Passbook").fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodesWithText("₹1,450").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("₹1,450").assertIsDisplayed()

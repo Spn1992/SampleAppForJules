@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -502,7 +503,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
         }
         composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { authSession.isPinConfigured.value }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            authSession.isPinConfigured.value &&
+                composeRule.onAllNodesWithText("Confirm Vault PIN").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.waitForIdle()
 
         // Lock session and lock a conversation into Vault after PIN is configured
@@ -545,7 +549,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
         }
         composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { authSession.failedAttempts.value == 1 }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            authSession.failedAttempts.value == 1 &&
+                composeRule.onAllNodesWithTag("vault_pin_status_message").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
         assertFalse(authSession.isUnlocked.value)
         composeRule.onNodeWithTag("vault_pin_status_message").assertIsDisplayed()
