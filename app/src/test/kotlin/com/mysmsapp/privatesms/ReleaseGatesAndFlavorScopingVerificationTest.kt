@@ -244,6 +244,28 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verifyScriptFile.isFile)
         val verifyScript = verifyScriptFile.readText()
 
+        val pushSection = ci.substringAfter("push:").substringBefore("workflow_dispatch:")
+        assertFalse(pushSection.contains("stitch/**"), "on.push.branches must omit stitch/** wildcard")
+        assertFalse(pushSection.contains("feat/**"), "on.push.branches must omit feat/** wildcard")
+        assertTrue(pushSection.contains("main"), "on.push.branches must include main")
+        assertTrue(pushSection.contains("master"), "on.push.branches must include master")
+        assertTrue(
+            pushSection.contains("feat/calculator-spa-10429529913694183197"),
+            "on.push.branches must include the active default branch",
+        )
+        assertTrue(
+            ci.contains("github.event.pull_request.head.repo.full_name || github.repository"),
+            "concurrency.group must scope runs by head repository to isolate fork PRs",
+        )
+        assertTrue(
+            ci.contains("github.head_ref || github.ref_name"),
+            "concurrency.group must unify pull_request and push keys via github.head_ref || github.ref_name",
+        )
+        assertTrue(
+            ci.contains("cancel-in-progress: \${{ github.event_name == 'pull_request' }}"),
+            "concurrency.cancel-in-progress must cancel only pull_request runs",
+        )
+
         assertTrue(ci.contains("./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2"))
         assertTrue(ci.contains("./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2"))
         assertTrue(ci.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
