@@ -56,7 +56,6 @@ class SettingsAppearanceTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    @Suppress("LongMethod")
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `appearance card switches theme modes, toggles dynamic colour, and meets 48dp touch targets`() =

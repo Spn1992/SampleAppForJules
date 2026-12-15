@@ -2,12 +2,14 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
 import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -37,6 +39,8 @@ data class SettingsUiState(
     val unlockPhase: UnlockChecklistPhase = UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS,
     val statusAnnouncement: String? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
+    val leftSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_LEFT,
+    val rightSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_RIGHT,
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val dynamicColor: Boolean = false,
 )
@@ -48,12 +52,58 @@ sealed interface SettingsEffect {
 
 @HiltViewModel
 @Suppress("TooManyFunctions")
-class SettingsViewModel @Inject constructor(
+class SettingsViewModel private constructor(
     private val installSourceDetector: InstallSourceDetector,
     private val smsRoleController: SmsRoleController,
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val themePreferenceStore: ThemePreferenceStore,
+    private val swipeGesturePreferencesStore: SwipeGesturePreferencesStore?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        installSourceDetector: InstallSourceDetector,
+        smsRoleController: SmsRoleController,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        themePreferenceStore: ThemePreferenceStore,
+        swipeGesturePreferencesStore: SwipeGesturePreferencesStore,
+    ) : this(
+        installSourceDetector = installSourceDetector,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        themePreferenceStore = themePreferenceStore,
+        swipeGesturePreferencesStore = swipeGesturePreferencesStore,
+        internalMarker = Unit,
+    )
+
+    constructor(
+        installSourceDetector: InstallSourceDetector,
+        smsRoleController: SmsRoleController,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        themePreferenceStore: ThemePreferenceStore,
+    ) : this(
+        installSourceDetector = installSourceDetector,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        themePreferenceStore = themePreferenceStore,
+        swipeGesturePreferencesStore = null,
+        internalMarker = Unit,
+    )
+
+    constructor(
+        installSourceDetector: InstallSourceDetector,
+        smsRoleController: SmsRoleController,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        swipeGesturePreferencesStore: SwipeGesturePreferencesStore,
+    ) : this(
+        installSourceDetector = installSourceDetector,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        themePreferenceStore = InMemoryThemePreferenceStore(),
+        swipeGesturePreferencesStore = swipeGesturePreferencesStore,
+        internalMarker = Unit,
+    )
 
     constructor(
         installSourceDetector: InstallSourceDetector,
@@ -64,6 +114,8 @@ class SettingsViewModel @Inject constructor(
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = InMemoryThemePreferenceStore(),
+        swipeGesturePreferencesStore = null,
+        internalMarker = Unit,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -95,6 +147,18 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             backgroundInboxSorter.sortingState.collect { sortState ->
                 _uiState.update { it.copy(sortingState = sortState) }
+            }
+        }
+        if (swipeGesturePreferencesStore != null) {
+            viewModelScope.launch {
+                swipeGesturePreferencesStore.observePreferences().collect { prefs ->
+                    _uiState.update {
+                        it.copy(
+                            leftSwipeAction = prefs.leftSwipeAction,
+                            rightSwipeAction = prefs.rightSwipeAction,
+                        )
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -249,6 +313,30 @@ class SettingsViewModel @Inject constructor(
                 selectedOemSkin = skin,
                 isOemGuideExpanded = true,
             )
+        }
+    }
+
+    fun onSelectLeftSwipeAction(action: InboxSwipeAction) {
+        _uiState.update {
+            it.copy(
+                leftSwipeAction = action,
+                statusAnnouncement = "Left swipe set to ${action.label}.",
+            )
+        }
+        viewModelScope.launch {
+            swipeGesturePreferencesStore?.setLeftSwipeAction(action)
+        }
+    }
+
+    fun onSelectRightSwipeAction(action: InboxSwipeAction) {
+        _uiState.update {
+            it.copy(
+                rightSwipeAction = action,
+                statusAnnouncement = "Right swipe set to ${action.label}.",
+            )
+        }
+        viewModelScope.launch {
+            swipeGesturePreferencesStore?.setRightSwipeAction(action)
         }
     }
 

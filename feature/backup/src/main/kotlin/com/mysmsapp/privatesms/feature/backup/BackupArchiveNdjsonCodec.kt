@@ -92,6 +92,19 @@ object BackupArchiveNdjsonCodec {
         }
     }
 
+    suspend fun forEachRecordSuspend(
+        inputStream: InputStream,
+        onRecord: suspend (NdjsonArchiveRecord) -> Unit,
+    ) {
+        val reader = BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8), 32 * 1024)
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (line.isBlank()) continue
+            val record = json.decodeFromString<NdjsonArchiveRecord>(line)
+            onRecord(record)
+        }
+    }
+
     /**
      * Streams an authenticated NDJSON metadata stream and extracts all referenced sidecar blob
      * SHA-256 digests and per-blob key records without retaining SMS/MMS message lists in memory.

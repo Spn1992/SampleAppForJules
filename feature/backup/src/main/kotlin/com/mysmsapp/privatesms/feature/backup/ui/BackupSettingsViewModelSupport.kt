@@ -3,19 +3,84 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
-import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
-import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
-import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupExecutionReport
-import java.io.ByteArrayInputStream
-import java.io.IOException
-import java.io.InputStream
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+data class BackupSettingsViewModelOptions(
+    val onScheduleUpdated: (BackupScheduleConfig) -> Unit = {},
+    val clockEpochMs: () -> Long = { System.currentTimeMillis() },
+    val isDriveSupportedOverride: Boolean? = null,
+    val ioDispatcher: CoroutineDispatcher? = null,
+)
+
+internal fun buildInitialBackupSettingsUiState(
+    configRepository: BackupConfigRepository,
+    nowEpochMs: Long,
+    driveSupported: Boolean,
+): BackupSettingsUiState {
+    val saf = configRepository.getSafFolderConfig()
+    val drive = configRepository.getDriveSyncStatus()
+    return BackupSettingsUiState(
+        safFolder = saf,
+        lastVerifiedLabel = formatSafMetadata(saf),
+        isDriveSupportedInFlavor = driveSupported,
+        driveStatus = if (driveSupported) drive else drive.copy(enabled = false),
+        driveBannerAlert = if (driveSupported) DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs) else null,
+        printableRecoveryKey = "",
+        scheduleConfig = configRepository.getScheduleConfig(),
+    )
+}
+
+internal fun refreshBackupSettingsUiState(
+    current: BackupSettingsUiState,
+    configRepository: BackupConfigRepository,
+    nowEpochMs: Long,
+): BackupSettingsUiState {
+    val saf = configRepository.getSafFolderConfig()
+    val drive = configRepository.getDriveSyncStatus()
+    return current.copy(
+        safFolder = saf,
+        lastVerifiedLabel = formatSafMetadata(saf),
+        driveStatus = if (current.isDriveSupportedInFlavor) drive else drive.copy(enabled = false),
+        driveBannerAlert = if (current.isDriveSupportedInFlavor) {
+            DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs)
+        } else {
+            null
+        },
+        scheduleConfig = configRepository.getScheduleConfig(),
+    )
+}
+
+@Suppress("TooGenericExceptionCaught")
+internal suspend fun exchangeDriveAuthCodeSafely(
+    driveOAuthClient: DriveOAuthClient,
+    code: String,
+    pending: DriveOAuthRequest,
+    ioDispatcher: CoroutineDispatcher,
+): DriveOAuthResult = try {
+    withContext(ioDispatcher) {
+        driveOAuthClient.exchangeAuthorizationCode(
+            code = code,
+            codeVerifier = pending.codeVerifier,
+            redirectUri = pending.redirectUri,
+        )
+    }
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    DriveOAuthResult.Failed(
+        errorType = DriveOAuthErrorType.INVALID_GRANT,
+        message = e.message ?: "Google Drive sign-in failed",
+    )
+}
 
 internal suspend fun persistDriveOAuthOutcome(
     result: DriveOAuthResult,
@@ -58,33 +123,6 @@ internal fun recordDriveOAuthErrorIfEnabled(
     if (current.enabled) {
         configRepository.updateDriveSyncStatus(current.copy(lastErrorType = errorType))
     }
-}
-
-data class BackupSettingsViewModelOptions(
-    val onScheduleUpdated: (BackupScheduleConfig) -> Unit = {},
-    val clockEpochMs: () -> Long = { System.currentTimeMillis() },
-    val isDriveSupportedOverride: Boolean? = null,
-    val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-)
-
-internal fun zeroizeBackupCredential(credential: BackupUnlockCredential?) {
-    if (credential is BackupUnlockCredential.Passphrase) {
-        SecretMemory.zeroize(credential.value)
-    }
-}
-
-internal fun buildArchiveStreamOpener(
-    archiveBytes: ByteArray?,
-    archiveUriString: String?,
-    streamOpener: BackupArchiveStreamOpener,
-): () -> InputStream = when {
-    archiveBytes != null -> {
-        { ByteArrayInputStream(archiveBytes) }
-    }
-    archiveUriString != null -> {
-        { streamOpener.openInputStream(archiveUriString) }
-    }
-    else -> throw IOException("No archive source available")
 }
 
 internal fun hasUsableDriveToken(
@@ -133,39 +171,4 @@ internal fun formatSafMetadata(saf: SafFolderConfig?): String {
         String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
     }
     return "Last verified · $formattedSize (.psmsbak)"
-}
-
-internal fun applyRestoreOutcomeState(
-    current: BackupSettingsUiState,
-    archiveUriString: String?,
-    archiveBytes: ByteArray?,
-    credential: BackupUnlockCredential,
-    outcome: RestoreOutcome,
-): Pair<BackupSettingsUiState, Boolean> = when (outcome) {
-    is RestoreOutcome.Completed -> current.copy(
-        isRestoring = false,
-        pendingRestoreUnlock = null,
-        pendingRestoreConfirmation = null,
-        lastRestoreSummary = outcome.summary,
-        statusMessage = "Restored ${outcome.summary.messagesInserted} messages (${outcome.summary.duplicatesSkipped} duplicates skipped)",
-    ) to false
-
-    is RestoreOutcome.ConfirmationRequired -> current.copy(
-        isRestoring = false,
-        pendingRestoreUnlock = null,
-        pendingRestoreConfirmation = PendingRestoreConfirmation(
-            archiveUriString = archiveUriString,
-            archiveBytes = archiveBytes,
-            conflictingMessageCount = outcome.conflictingMessageCount,
-            totalArchiveMessages = outcome.totalArchiveMessages,
-            credential = credential,
-        ),
-    ) to true
-
-    is RestoreOutcome.RoleRequired -> current.copy(
-        isRestoring = false,
-        pendingRestoreUnlock = null,
-        pendingRestoreConfirmation = null,
-        statusMessage = outcome.reason,
-    ) to false
 }

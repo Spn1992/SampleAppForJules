@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
@@ -37,6 +38,7 @@ import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -154,19 +156,30 @@ class BackupRestoreUnlockAndOAuthTest {
         }
         val fakeDriveClient = FakeRecordingDriveSyncClient()
         val fakeOAuthClient = FakeTestDriveOAuthClient(nextExchangeResult, nextRefreshResult)
+        val testDispatcherProvider = object : DispatcherProvider {
+            override val io = ioDispatcher
+            override val default = ioDispatcher
+            override val main = ioDispatcher
+        }
         val orchestrator = BackupOrchestrator(
             configRepository = repo,
             safStorage = SafBackupStorage(gateway, logger),
             driveSyncClient = fakeDriveClient,
             logger = logger,
             argon2Config = fastArgon2Config,
+            dispatcherProvider = testDispatcherProvider,
             driveOAuthClient = fakeOAuthClient,
         )
         val viewModel = BackupSettingsViewModel(
             configRepository = repo,
             orchestrator = orchestrator,
-            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+            restoreManager = BackupRestoreManager(
+                store = InMemorySmsRestoreStore(),
+                logger = logger,
+                dispatcherProvider = testDispatcherProvider,
+            ),
             driveOAuthClient = fakeOAuthClient,
+            dispatcherProvider = testDispatcherProvider,
             options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
                 clockEpochMs = { now },
                 isDriveSupportedOverride = true,
@@ -176,10 +189,40 @@ class BackupRestoreUnlockAndOAuthTest {
         return DriveOAuthFixture(repo, fakeDriveClient, fakeOAuthClient, viewModel)
     }
 
+    private fun createConflictRestoreViewModel(
+        repo: FakeBackupConfigRepository,
+        restoreStore: InMemorySmsRestoreStore,
+        archiveBytes: ByteArray,
+        streamOpenCount: AtomicInteger,
+        dispatchers: DispatcherProvider,
+    ): BackupSettingsViewModel {
+        val logger = PrivacySafeLogger()
+        return BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator = BackupOrchestrator(
+                configRepository = repo,
+                safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder("conflict_saf")), logger),
+                driveSyncClient = FakeRecordingDriveSyncClient(),
+                logger = logger,
+                argon2Config = fastArgon2Config,
+                dispatcherProvider = dispatchers,
+            ),
+            restoreManager = BackupRestoreManager(store = restoreStore, logger = logger, dispatcherProvider = dispatchers),
+            archiveStreamOpener = BackupArchiveStreamOpener { uri ->
+                assertEquals("content://saf/other-device.psmsbak", uri)
+                streamOpenCount.incrementAndGet()
+                ByteArrayInputStream(archiveBytes)
+            },
+            dispatcherProvider = dispatchers,
+            options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(ioDispatcher = dispatchers.io),
+        )
+    }
+
     @Test
     fun onResolveRestoreConflict_reusesUserSuppliedCredential_streamsOnIoDispatcher_andZeroizesBuffer() = runTest {
+        val mainDispatcher = StandardTestDispatcher(testScheduler)
         val ioDispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        Dispatchers.setMain(mainDispatcher)
         try {
             val oldDevicePassphrase = "old-device-secret-passphrase"
             val archiveBytes = createEncryptedArchive(
@@ -188,22 +231,22 @@ class BackupRestoreUnlockAndOAuthTest {
                 recoveryKey = RecoveryKey.generate(),
             )
             val restoreStore = InMemorySmsRestoreStore(initialMessages = listOf(conflictSms("Original local message body")))
-            val logger = PrivacySafeLogger()
             val getPassphraseCalls = AtomicInteger(0)
             val streamOpenCount = AtomicInteger(0)
             val repo = object : FakeBackupConfigRepository(passphrase = "different-local-passphrase".toCharArray()) {
                 override fun getPassphraseChars(): CharArray = super.getPassphraseChars().also { getPassphraseCalls.incrementAndGet() }
             }
-            val viewModel = BackupSettingsViewModel(
-                configRepository = repo,
-                orchestrator = BackupOrchestrator(repo, SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder("conflict_saf")), logger), FakeRecordingDriveSyncClient(), logger, argon2Config = fastArgon2Config),
-                restoreManager = BackupRestoreManager(restoreStore, logger),
-                archiveStreamOpener = BackupArchiveStreamOpener { uri ->
-                    assertEquals("content://saf/other-device.psmsbak", uri)
-                    streamOpenCount.incrementAndGet()
-                    ByteArrayInputStream(archiveBytes)
-                },
-                options = com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+            val testDispatchers = object : DispatcherProvider {
+                override val io = ioDispatcher
+                override val default = ioDispatcher
+                override val main = mainDispatcher
+            }
+            val viewModel = createConflictRestoreViewModel(
+                repo = repo,
+                restoreStore = restoreStore,
+                archiveBytes = archiveBytes,
+                streamOpenCount = streamOpenCount,
+                dispatchers = testDispatchers,
             )
             advanceUntilIdle()
 
@@ -389,7 +432,6 @@ class BackupRestoreUnlockAndOAuthTest {
         }
     }
 
-    @Suppress("LongMethod")
     @Test
     fun corruptedCredentialFiles_recoverInKeystoreStoreAndViewModelWithoutCrashing() = runTest {
         val mainDispatcher = StandardTestDispatcher(testScheduler)
