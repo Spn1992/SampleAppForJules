@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
@@ -22,6 +21,7 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import dagger.Binds
@@ -176,7 +176,12 @@ class AndroidSmsRadioTransport
             sentIntent: PendingIntent,
         ) {
             ensureSendSmsPermission()
-            val manager = resolveSmsManager(subId)
+            val manager =
+                SmsManagerResolver.resolve(
+                    context = context,
+                    subId = subId,
+                    policy = SmsManagerResolver.SubscriptionPolicy.RAW_NULLABLE,
+                )
             manager.sendTextMessage(recipientAddress, null, text, sentIntent, null)
         }
 
@@ -187,7 +192,12 @@ class AndroidSmsRadioTransport
             sentIntents: List<PendingIntent>,
         ) {
             ensureSendSmsPermission()
-            val manager = resolveSmsManager(subId)
+            val manager =
+                SmsManagerResolver.resolve(
+                    context = context,
+                    subId = subId,
+                    policy = SmsManagerResolver.SubscriptionPolicy.RAW_NULLABLE,
+                )
             manager.sendMultipartTextMessage(
                 recipientAddress,
                 null,
@@ -205,19 +215,6 @@ class AndroidSmsRadioTransport
                 ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 throw SecurityException("SEND_SMS permission is required to dispatch scheduled SMS")
-            }
-        }
-
-        private fun resolveSmsManager(subId: Int?): SmsManager {
-            val base = context.getSystemService(SmsManager::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && base != null) {
-                return if (subId != null) base.createForSubscriptionId(subId) else base
-            }
-            @Suppress("DEPRECATION")
-            return if (subId != null) {
-                SmsManager.getSmsManagerForSubscriptionId(subId)
-            } else {
-                base ?: SmsManager.getDefault()
             }
         }
     }

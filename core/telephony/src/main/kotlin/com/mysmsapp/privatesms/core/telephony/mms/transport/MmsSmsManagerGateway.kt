@@ -3,10 +3,8 @@ package com.mysmsapp.privatesms.core.telephony.mms.transport
 import android.app.PendingIntent
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.telephony.SmsManager
-import android.telephony.SubscriptionManager
+import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,7 +43,13 @@ class AndroidMmsSmsManagerGateway
     constructor(
         @ApplicationContext private val context: Context,
     ) : MmsSmsManagerGateway {
-        override fun getCarrierConfigValues(subscriptionId: Int): Bundle? = resolveSmsManager(subscriptionId).carrierConfigValues
+        override fun getCarrierConfigValues(subscriptionId: Int): Bundle? =
+            SmsManagerResolver
+                .resolve(
+                    context = context,
+                    subId = subscriptionId,
+                    policy = SmsManagerResolver.SubscriptionPolicy.VALIDATED_EXPLICIT,
+                ).carrierConfigValues
 
         override fun sendMultimediaMessage(
             subscriptionId: Int,
@@ -54,13 +58,18 @@ class AndroidMmsSmsManagerGateway
             configOverrides: Bundle?,
             sentIntent: PendingIntent?,
         ) {
-            resolveSmsManager(subscriptionId).sendMultimediaMessage(
-                context,
-                contentUri,
-                locationUrl,
-                configOverrides,
-                sentIntent,
-            )
+            SmsManagerResolver
+                .resolve(
+                    context = context,
+                    subId = subscriptionId,
+                    policy = SmsManagerResolver.SubscriptionPolicy.VALIDATED_EXPLICIT,
+                ).sendMultimediaMessage(
+                    context,
+                    contentUri,
+                    locationUrl,
+                    configOverrides,
+                    sentIntent,
+                )
         }
 
         override fun downloadMultimediaMessage(
@@ -70,34 +79,17 @@ class AndroidMmsSmsManagerGateway
             configOverrides: Bundle?,
             downloadedIntent: PendingIntent?,
         ) {
-            resolveSmsManager(subscriptionId).downloadMultimediaMessage(
-                context,
-                locationUrl,
-                contentUri,
-                configOverrides,
-                downloadedIntent,
-            )
-        }
-
-        @Suppress("DEPRECATION")
-        private fun resolveSmsManager(subscriptionId: Int): SmsManager {
-            val hasExplicitSub =
-                subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
-                    subscriptionId >= 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val systemSmsManager = context.getSystemService(SmsManager::class.java)
-                if (systemSmsManager != null) {
-                    return if (hasExplicitSub) {
-                        systemSmsManager.createForSubscriptionId(subscriptionId)
-                    } else {
-                        systemSmsManager
-                    }
-                }
-            }
-            return if (hasExplicitSub) {
-                SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
-            } else {
-                SmsManager.getDefault()
-            }
+            SmsManagerResolver
+                .resolve(
+                    context = context,
+                    subId = subscriptionId,
+                    policy = SmsManagerResolver.SubscriptionPolicy.VALIDATED_EXPLICIT,
+                ).downloadMultimediaMessage(
+                    context,
+                    locationUrl,
+                    contentUri,
+                    configOverrides,
+                    downloadedIntent,
+                )
         }
     }
