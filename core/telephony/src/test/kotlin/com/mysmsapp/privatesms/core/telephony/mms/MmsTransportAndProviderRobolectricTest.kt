@@ -75,6 +75,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -164,6 +165,7 @@ class MmsTransportAndProviderRobolectricTest {
     @After
     fun tearDown() {
         MmsTransferResultReceiver.testCoordinatorOverride = null
+        MmsTransferResultReceiver.testDispatcherOverride = null
         stagingStore.stagingDirectory().listFiles()?.forEach { it.delete() }
         mmsContentProvider.reset(context.cacheDir)
     }
@@ -257,6 +259,7 @@ class MmsTransportAndProviderRobolectricTest {
             }
         sentCall.sentIntent!!.send(context, Activity.RESULT_OK, fillIn)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
+        runBlocking { MmsTransferResultReceiver.lastDispatchedJob?.join() }
 
         // Staged cache file MUST be deleted immediately after PendingIntent callback completes
         assertFalse("Staged PDU file must be deleted right after callback", stagingStore.exists(inFlight.slotId))
@@ -636,6 +639,7 @@ class MmsTransportAndProviderRobolectricTest {
         context.contentResolver.openOutputStream(dlCall.contentUri)!!.use { it.write(MmsPduCodec.encode(retrievePdu)) }
         dlCall.downloadedIntent!!.send(context, Activity.RESULT_OK, Intent())
         Shadows.shadowOf(Looper.getMainLooper()).idle()
+        runBlocking { MmsTransferResultReceiver.lastDispatchedJob?.join() }
 
         assertFalse("Staged file must be deleted after callback", stagingStore.exists(downloading.slotId))
         assertNull("Notification row must be superseded", mmsContentProvider.getRawMmsRow(downloading.mmsId))
@@ -666,6 +670,7 @@ class MmsTransportAndProviderRobolectricTest {
             .sentIntent!!
             .send(context, SmsManager.MMS_ERROR_DATA_DISABLED, Intent())
         Shadows.shadowOf(Looper.getMainLooper()).idle()
+        runBlocking { MmsTransferResultReceiver.lastDispatchedJob?.join() }
         assertEquals(
             Telephony.Mms.MESSAGE_BOX_FAILED,
             persistenceAdapter.readPersistedMessage(initial.mmsId)!!.messageBox,
@@ -701,6 +706,7 @@ class MmsTransportAndProviderRobolectricTest {
         val fillIn = Intent().putExtra(SmsManager.EXTRA_MMS_DATA, okSendConf)
         retryCall.sentIntent!!.send(context, Activity.RESULT_OK, fillIn)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
+        runBlocking { MmsTransferResultReceiver.lastDispatchedJob?.join() }
 
         val sentAfterRetry = persistenceAdapter.readPersistedMessage(initial.mmsId)!!
         assertEquals(Telephony.Mms.MESSAGE_BOX_SENT, sentAfterRetry.messageBox)

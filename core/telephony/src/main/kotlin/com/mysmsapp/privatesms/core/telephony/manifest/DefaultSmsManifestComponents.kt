@@ -36,6 +36,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.internal.GeneratedComponentManagerHolder
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -411,7 +412,22 @@ class HeadlessSmsSendService(
  * Internal unexported receiver handling asynchronous `SmsManager.downloadMultimediaMessage`
  * completion callbacks.
  */
-class MmsDownloadResultReceiver : BroadcastReceiver() {
+class MmsDownloadResultReceiver(
+    private val persistenceHandlerOverride: InboundMmsPersistenceHandler? = null,
+    private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : BroadcastReceiver() {
+    constructor() : this(
+        persistenceHandlerOverride = null,
+        asyncDispatcher = Dispatchers.IO,
+    )
+
+    private val receiverScope =
+        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
+
+    @Volatile
+    internal var lastAsyncJob: Job? = null
+        private set
+
     override fun onReceive(
         context: Context,
         intent: Intent?,
@@ -420,12 +436,25 @@ class MmsDownloadResultReceiver : BroadcastReceiver() {
         val mmsId = intent.getLongExtra(EXTRA_MMS_ID, -1L)
         if (mmsId <= 0L) return
         val stagingUri = intent.getStringExtra(EXTRA_STAGING_URI)?.let(Uri::parse)
-        val deps = TelephonyCustodyDependencyResolver.resolve(context)
-        if (resultCode == Activity.RESULT_OK) {
-            deps.inboundMmsHandler.markMmsDownloadCompleted(mmsId, stagingUri)
-        } else {
-            deps.inboundMmsHandler.markMmsDownloadRetryable(mmsId)
-        }
+        val capturedResultCode = resultCode
+        val appContext = context.applicationContext ?: context
+        val pendingResult = goAsync()
+
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    val handler =
+                        persistenceHandlerOverride
+                            ?: TelephonyCustodyDependencyResolver.resolve(appContext).inboundMmsHandler
+                    if (capturedResultCode == Activity.RESULT_OK) {
+                        handler.markMmsDownloadCompleted(mmsId, stagingUri)
+                    } else {
+                        handler.markMmsDownloadRetryable(mmsId)
+                    }
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
     }
 
     companion object {
@@ -441,11 +470,20 @@ class MmsDownloadResultReceiver : BroadcastReceiver() {
 class QuickReplySendStatusReceiver(
     private val accessGuardOverride: TelephonyAccessGuard? = null,
     private val outboundHandlerOverride: OutboundSmsCustodyHandler? = null,
+    private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BroadcastReceiver() {
     constructor() : this(
         accessGuardOverride = null,
         outboundHandlerOverride = null,
+        asyncDispatcher = Dispatchers.IO,
     )
+
+    private val receiverScope =
+        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
+
+    @Volatile
+    internal var lastAsyncJob: Job? = null
+        private set
 
     override fun onReceive(
         context: Context,
@@ -462,17 +500,27 @@ class QuickReplySendStatusReceiver(
         if (!guard.canAcceptInboundCustody()) return
 
         val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
+        val smsUri = intent.data
         val recipient = intent.getStringExtra(EXTRA_RECIPIENT).orEmpty()
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
         val totalParts = intent.getIntExtra(EXTRA_TOTAL_PARTS, 1)
+        val capturedResultCode = resultCode
+        val pendingResult = goAsync()
 
-        handler.onSendStatusResult(
-            smsUri = intent.data,
-            recipient = recipient,
-            partIndex = partIndex,
-            totalParts = totalParts,
-            resultCode = resultCode,
-        )
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    handler.onSendStatusResult(
+                        smsUri = smsUri,
+                        recipient = recipient,
+                        partIndex = partIndex,
+                        totalParts = totalParts,
+                        resultCode = capturedResultCode,
+                    )
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
     }
 
     companion object {
