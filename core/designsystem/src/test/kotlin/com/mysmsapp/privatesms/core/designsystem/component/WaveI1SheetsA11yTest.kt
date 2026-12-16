@@ -4,8 +4,11 @@ import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -173,5 +176,44 @@ class WaveI1SheetsA11yTest {
         }
         composeRule.waitForIdle()
         assertTrue("Back press must close SharedVaultPinSheet", closed)
+    }
+
+    @Test
+    fun sheets_renderWithoutCrashingInsideOuterVerticalScrollColumn() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    SharedVaultPinSheet(
+                        isPinConfigured = true,
+                        remainingThrottleSeconds = 0L,
+                        errorMessage = null,
+                        isBusy = false,
+                        onClose = {},
+                        onRequestBiometricUnlock = {},
+                        onRequestDeviceLockRecovery = {},
+                        onSubmitPinForUnlock = {},
+                        onConfigureNewPin = {},
+                    )
+                    ScheduleSendBottomSheet(
+                        selectedPreset = ScheduleSendPreset.LATER_TODAY,
+                        customScheduledEpochMillis = null,
+                        simAndPartSummary = "SIM 1 · 1 SMS part",
+                        canScheduleExactAlarms = true,
+                        onSelectPreset = {},
+                        onAdjustCustomSchedule = { _, _ -> },
+                        onConfirmClick = {},
+                        onCancelClick = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.sheet).performScrollTo().assertIsDisplayed()
     }
 }

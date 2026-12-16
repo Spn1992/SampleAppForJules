@@ -556,6 +556,7 @@ fun BackupSettingsRoute(
                             },
                         )
                     },
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             }
         }

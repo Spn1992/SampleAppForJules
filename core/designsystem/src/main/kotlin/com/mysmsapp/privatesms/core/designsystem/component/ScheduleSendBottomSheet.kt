@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -213,275 +214,278 @@ fun ScheduleSendBottomSheet(
         shadowElevation = 10.dp,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
     ) {
-        Column(
-            modifier =
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val contentModifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScrollIfBounded(constraints.hasBoundedHeight)
                     .imePadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier =
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(32.dp)
-                        .height(4.dp)
-                        .background(
-                            color = colors.outlineVariant,
-                            shape = CircleShape,
-                        ),
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                    modifier = Modifier.semantics { heading() },
-                )
-                if (simAndPartSummary.isNotBlank()) {
-                    Text(
-                        text = simAndPartSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-
-            if (editableBodyText != null && onEditableBodyChanged != null) {
-                OutlinedTextField(
-                    value = editableBodyText,
-                    onValueChange = onEditableBodyChanged,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .testTag(testTags.bodyInput),
-                    label = { Text("Message text") },
-                    maxLines = 3,
-                    shape = RoundedCornerShape(12.dp),
-                )
-            } else if (!bodyLockedNote.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = bodyLockedNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
-
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
             Column(
-                modifier = Modifier.selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = contentModifier,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ScheduleSendPresetRow(
-                    icon = Icons.Outlined.Schedule,
-                    label = laterTodayLabel,
-                    trailingTime = laterTodayTimeText,
-                    selected = selectedPreset == ScheduleSendPreset.LATER_TODAY,
-                    showChevron = false,
-                    onClick = { onSelectPreset(ScheduleSendPreset.LATER_TODAY) },
-                    testTag = testTags.presetLaterToday,
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(32.dp)
+                            .height(4.dp)
+                            .background(
+                                color = colors.outlineVariant,
+                                shape = CircleShape,
+                            ),
                 )
 
-                ScheduleSendPresetRow(
-                    icon = Icons.Outlined.Schedule,
-                    label = tomorrowMorningLabel,
-                    trailingTime = tomorrowMorningTimeText,
-                    selected = selectedPreset == ScheduleSendPreset.TOMORROW_MORNING,
-                    showChevron = false,
-                    onClick = { onSelectPreset(ScheduleSendPreset.TOMORROW_MORNING) },
-                    testTag = testTags.presetTomorrowMorning,
-                )
-
-                val customSummary =
-                    if (
-                        selectedPreset == ScheduleSendPreset.CUSTOM && customScheduledEpochMillis != null
-                    ) {
-                        ScheduleSendTimeCalculator.formatDateTime(customScheduledEpochMillis)
-                    } else {
-                        ""
-                    }
-                ScheduleSendPresetRow(
-                    icon = Icons.Outlined.CalendarToday,
-                    label = "Pick date & time",
-                    trailingTime = customSummary,
-                    selected = selectedPreset == ScheduleSendPreset.CUSTOM,
-                    showChevron = selectedPreset != ScheduleSendPreset.CUSTOM,
-                    onClick = { onSelectPreset(ScheduleSendPreset.CUSTOM) },
-                    testTag = testTags.presetCustom,
-                )
-            }
-
-            if (selectedPreset == ScheduleSendPreset.CUSTOM) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(-1L, 0L) },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag(testTags.customMinusDay)
-                                .semantics { contentDescription = "Subtract one day" },
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("-1 Day", style = MaterialTheme.typography.labelMedium)
-                    }
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(1L, 0L) },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag(testTags.customPlusDay)
-                                .semantics { contentDescription = "Add one day" },
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("+1 Day", style = MaterialTheme.typography.labelMedium)
-                    }
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(0L, -15L) },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag(testTags.customMinus15Min)
-                                .semantics { contentDescription = "Subtract fifteen minutes" },
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("-15m", style = MaterialTheme.typography.labelMedium)
-                    }
-                    OutlinedButton(
-                        onClick = { onAdjustCustomSchedule(0L, 60L) },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag(testTags.customPlusHour)
-                                .semantics { contentDescription = "Add one hour" },
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("+1 Hr", style = MaterialTheme.typography.labelMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    if (simAndPartSummary.isNotBlank()) {
+                        Text(
+                            text = simAndPartSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
                     }
                 }
-            }
 
-            if (!validationError.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.errorContainer,
+                if (editableBodyText != null && onEditableBodyChanged != null) {
+                    OutlinedTextField(
+                        value = editableBodyText,
+                        onValueChange = onEditableBodyChanged,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .testTag(testTags.bodyInput),
+                        label = { Text("Message text") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                } else if (!bodyLockedNote.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = bodyLockedNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ScheduleSendPresetRow(
+                        icon = Icons.Outlined.Schedule,
+                        label = laterTodayLabel,
+                        trailingTime = laterTodayTimeText,
+                        selected = selectedPreset == ScheduleSendPreset.LATER_TODAY,
+                        showChevron = false,
+                        onClick = { onSelectPreset(ScheduleSendPreset.LATER_TODAY) },
+                        testTag = testTags.presetLaterToday,
+                    )
+
+                    ScheduleSendPresetRow(
+                        icon = Icons.Outlined.Schedule,
+                        label = tomorrowMorningLabel,
+                        trailingTime = tomorrowMorningTimeText,
+                        selected = selectedPreset == ScheduleSendPreset.TOMORROW_MORNING,
+                        showChevron = false,
+                        onClick = { onSelectPreset(ScheduleSendPreset.TOMORROW_MORNING) },
+                        testTag = testTags.presetTomorrowMorning,
+                    )
+
+                    val customSummary =
+                        if (
+                            selectedPreset == ScheduleSendPreset.CUSTOM && customScheduledEpochMillis != null
+                        ) {
+                            ScheduleSendTimeCalculator.formatDateTime(customScheduledEpochMillis)
+                        } else {
+                            ""
+                        }
+                    ScheduleSendPresetRow(
+                        icon = Icons.Outlined.CalendarToday,
+                        label = "Pick date & time",
+                        trailingTime = customSummary,
+                        selected = selectedPreset == ScheduleSendPreset.CUSTOM,
+                        showChevron = selectedPreset != ScheduleSendPreset.CUSTOM,
+                        onClick = { onSelectPreset(ScheduleSendPreset.CUSTOM) },
+                        testTag = testTags.presetCustom,
+                    )
+                }
+
+                if (selectedPreset == ScheduleSendPreset.CUSTOM) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onAdjustCustomSchedule(-1L, 0L) },
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag(testTags.customMinusDay)
+                                    .semantics { contentDescription = "Subtract one day" },
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("-1 Day", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = { onAdjustCustomSchedule(1L, 0L) },
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag(testTags.customPlusDay)
+                                    .semantics { contentDescription = "Add one day" },
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("+1 Day", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = { onAdjustCustomSchedule(0L, -15L) },
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag(testTags.customMinus15Min)
+                                    .semantics { contentDescription = "Subtract fifteen minutes" },
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("-15m", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = { onAdjustCustomSchedule(0L, 60L) },
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag(testTags.customPlusHour)
+                                    .semantics { contentDescription = "Add one hour" },
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("+1 Hr", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                if (!validationError.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.errorContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(testTags.validationError)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = colors.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = validationError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+
+                Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .testTag(testTags.validationError)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag(testTags.exactAlarmNotice),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    if (!canScheduleExactAlarms) {
                         Icon(
                             imageVector = Icons.Outlined.WarningAmber,
                             contentDescription = null,
                             tint = colors.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = validationError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onErrorContainer,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
-                }
-            }
-
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                        .testTag(testTags.exactAlarmNotice),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (!canScheduleExactAlarms) {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = null,
-                        tint = colors.error,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-                Text(
-                    text =
-                        if (canScheduleExactAlarms) {
-                            "Exact timing enabled · Works after reboot"
-                        } else {
-                            "Approximate timing (±10 min) · Exact alarm permission is off"
-                        },
-                    style = MaterialTheme.typography.labelSmall,
-                    color =
-                        if (canScheduleExactAlarms) {
-                            colors.onSurfaceVariant
-                        } else {
-                            colors.error
-                        },
-                )
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(
-                    onClick = onConfirmClick,
-                    enabled = confirmEnabled && validationError.isNullOrBlank(),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(testTags.confirmButton)
-                            .semantics { contentDescription = confirmButtonText },
-                    shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = colors.primaryContainer,
-                            contentColor = colors.onPrimary,
-                        ),
-                ) {
                     Text(
-                        text = confirmButtonText,
-                        style = MaterialTheme.typography.labelLarge,
+                        text =
+                            if (canScheduleExactAlarms) {
+                                "Exact timing enabled · Works after reboot"
+                            } else {
+                                "Approximate timing (±10 min) · Exact alarm permission is off"
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color =
+                            if (canScheduleExactAlarms) {
+                                colors.onSurfaceVariant
+                            } else {
+                                colors.error
+                            },
                     )
                 }
 
-                TextButton(
-                    onClick = onCancelClick,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(testTags.cancelButton)
-                            .semantics { contentDescription = "Cancel scheduling" },
-                    shape = CircleShape,
-                ) {
-                    Text(
-                        text = "Cancel",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
-                    )
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = onConfirmClick,
+                        enabled = confirmEnabled && validationError.isNullOrBlank(),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(testTags.confirmButton)
+                                .semantics { contentDescription = confirmButtonText },
+                        shape = CircleShape,
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = colors.primaryContainer,
+                                contentColor = colors.onPrimary,
+                            ),
+                    ) {
+                        Text(
+                            text = confirmButtonText,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    TextButton(
+                        onClick = onCancelClick,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(testTags.cancelButton)
+                                .semantics { contentDescription = "Cancel scheduling" },
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.primary,
+                        )
+                    }
                 }
             }
         }
@@ -593,3 +597,11 @@ private fun ScheduleSendPresetRow(
         }
     }
 }
+
+@Composable
+private fun Modifier.verticalScrollIfBounded(hasBoundedHeight: Boolean): Modifier =
+    if (hasBoundedHeight) {
+        verticalScroll(rememberScrollState())
+    } else {
+        this
+    }
