@@ -175,6 +175,17 @@ jobs:
       - name: Run debug and release unit, Robolectric, and Compose UI tests
         run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
+      - name: Upload unit test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            **/build/test-results/**
+            **/build/reports/tests/**
+          if-no-files-found: ignore
+          retention-days: 14
+
   static-analysis-and-sbom:
     runs-on: ubuntu-latest
     steps:
@@ -197,6 +208,28 @@ jobs:
           "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
             --sbom app/build/reports/sbom/standardRelease.cdx.json \
             --sbom app/build/reports/sbom/offlineRelease.cdx.json
+
+      - name: Upload static analysis reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-analysis-reports
+          path: |
+            **/build/reports/lint-results*
+            build/reports/detekt/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Licensee and CycloneDX SBOM reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: licensee-and-sbom-reports
+          path: |
+            app/build/reports/licensee/**
+            app/build/reports/sbom/**
+          if-no-files-found: warn
+          retention-days: 14
 
   build-and-verify:
     if: always()
