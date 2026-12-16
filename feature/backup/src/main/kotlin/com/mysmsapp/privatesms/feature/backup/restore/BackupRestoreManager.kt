@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
+import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
 import com.mysmsapp.privatesms.feature.backup.MmsFingerprintInput
 import com.mysmsapp.privatesms.feature.backup.MmsPartDigest
@@ -29,6 +30,7 @@ import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.SenderAddressNormalizer
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
+import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import kotlinx.coroutines.runBlocking
@@ -1073,20 +1075,24 @@ private fun decryptAndVerifyLegacyStream(
     stream: InputStream,
     credential: CoreBackupUnlockCredential,
     expectedPlaintextSha256Hex: String?,
-) = PsmsbakArchiveCodec.decryptAndVerify(stream.use { it.readBytes() }, credential).also { verified ->
-    if (expectedPlaintextSha256Hex != null &&
-        !SecretMemory.constantTimeEquals(
-            expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
-            verified.header.payloadSha256Hex
-                .lowercase()
-                .encodeToByteArray(),
-        )
-    ) {
-        throw GeneralSecurityException(
-            "Restore verification failed: legacy archive SHA-256 does not match expected checksum",
-        )
+) = PsmsbakArchiveCodec
+    .decryptAndVerify(
+        stream.use { it.readBytesBounded(MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES) },
+        credential,
+    ).also { verified ->
+        if (expectedPlaintextSha256Hex != null &&
+            !SecretMemory.constantTimeEquals(
+                expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
+                verified.header.payloadSha256Hex
+                    .lowercase()
+                    .encodeToByteArray(),
+            )
+        ) {
+            throw GeneralSecurityException(
+                "Restore verification failed: legacy archive SHA-256 does not match expected checksum",
+            )
+        }
     }
-}
 
 @Suppress("LongParameterList")
 private fun restoreAttachmentPart(
