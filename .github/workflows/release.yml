@@ -25,31 +25,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-verify:
+  verify-quick-and-version:
     runs-on: ubuntu-latest
     outputs:
       release_tag: ${{ steps.validate-version.outputs.release_tag }}
       version_name: ${{ steps.validate-version.outputs.version_name }}
-      cert_sha256_colon: ${{ steps.verify-apks.outputs.cert_sha256_colon }}
-      cert_sha256_hex: ${{ steps.verify-apks.outputs.cert_sha256_hex }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
-
-      - name: Set up Android SDK (API 35)
-        uses: android-actions/setup-android@v4
-        with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
-          log-accepted-android-sdk-licenses: false
 
       - name: Validate release tag against gradle.properties
         id: validate-version
@@ -93,60 +78,51 @@ jobs:
             echo "version_name=$VERSION_NAME"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Provision production release signing keystore
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          SECRET_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          SECRET_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          SECRET_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      - name: Install verified security scanners and run secrets scan (gitleaks)
         run: |
           set -euo pipefail
-          MISSING_SECRETS=()
-          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING_SECRETS+=("RELEASE_KEYSTORE_BASE64")
-          [ -z "$SECRET_STORE_PASSWORD" ] && MISSING_SECRETS+=("RELEASE_STORE_PASSWORD")
-          [ -z "$SECRET_KEY_ALIAS" ] && MISSING_SECRETS+=("RELEASE_KEY_ALIAS")
-          [ -z "$SECRET_KEY_PASSWORD" ] && MISSING_SECRETS+=("RELEASE_KEY_PASSWORD")
-
-          if [ "${#MISSING_SECRETS[@]}" -gt 0 ]; then
-            echo "::error::Missing required production signing secret(s): ${MISSING_SECRETS[*]}. Ephemeral keystores are forbidden for releases."
-            exit 1
-          fi
-
-          KEYSTORE_PATH="$RUNNER_TEMP/privatesms-release.jks"
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
-          chmod 600 "$KEYSTORE_PATH"
-
-          if [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "::error::Decoded production keystore at $KEYSTORE_PATH is empty."
-            exit 1
-          fi
-
-          keytool -list -keystore "$KEYSTORE_PATH" -alias "$SECRET_KEY_ALIAS" -storepass:env SECRET_STORE_PASSWORD >/dev/null
-
-          {
-            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=$KEYSTORE_PATH"
-            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=$SECRET_STORE_PASSWORD"
-            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=$SECRET_KEY_ALIAS"
-            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD=$SECRET_KEY_PASSWORD"
-          } >> "$GITHUB_ENV"
-
-      - name: Make scripts executable
-        run: chmod +x gradlew scripts/ci/verify_restricted_onboarding.sh
-
-      - name: Install security scanners and run secrets scan (gitleaks)
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/security-bin"
-          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz
-          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/security-bin" gitleaks
-          rm -f "$RUNNER_TEMP/gitleaks.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/security-bin/osv-scanner" \
-            https://github.com/google/osv-scanner/releases/download/v2.0.2/osv-scanner_linux_amd64
-          chmod +x "$RUNNER_TEMP/security-bin/gitleaks" "$RUNNER_TEMP/security-bin/osv-scanner"
+          chmod +x scripts/ci/install_security_scanners.sh
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
 
-      - name: Verify architecture boundaries, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed release flavors
+      - name: Self-test CI restricted-settings adb orchestration script
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci/verify_restricted_onboarding.sh
+          ./scripts/ci/verify_restricted_onboarding.sh --self-test
+
+  verify-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Run unit, Robolectric, and Compose UI tests
+        run: |
+          ./gradlew \
+            --dependency-verification=strict \
+            test \
+            --max-workers=2
+
+  verify-static-and-sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Install verified security scanners (osv-scanner)
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci/install_security_scanners.sh
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
+
+      - name: Verify architecture boundaries, dependency graphs, bytecode, manifests, and network isolation
         run: |
           set -euo pipefail
           ./gradlew \
@@ -162,6 +138,93 @@ jobs:
             verifyNetworkIsolation \
             verifyOfflineManifestNoInternet \
             --max-workers=2
+
+      - name: Run release Android Lint, Detekt, license reports, CycloneDX SBOM generation, and CVE scan (osv-scanner)
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            --dependency-verification=strict \
+            lintRelease \
+            lintStandardRelease \
+            lintOfflineRelease \
+            detekt \
+            :app:licensee \
+            generateReleaseCycloneDxSbom \
+            --max-workers=2
+          test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
+          test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
+          test -s app/build/reports/sbom/standardRelease.cdx.json
+          test -s app/build/reports/sbom/offlineRelease.cdx.json
+          "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
+            --sbom app/build/reports/sbom/standardRelease.cdx.json \
+            --sbom app/build/reports/sbom/offlineRelease.cdx.json
+          ./gradlew --stop
+
+      - name: Upload CycloneDX SBOMs for signing and packaging job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-sboms
+          path: |
+            app/build/reports/sbom/standardRelease.cdx.json
+            app/build/reports/sbom/offlineRelease.cdx.json
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-and-package:
+    needs:
+      - verify-quick-and-version
+      - verify-unit-tests
+      - verify-static-and-sbom
+    runs-on: ubuntu-latest
+    outputs:
+      cert_sha256_colon: ${{ steps.verify-apks.outputs.cert_sha256_colon }}
+      cert_sha256_hex: ${{ steps.verify-apks.outputs.cert_sha256_hex }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Assemble production-signed release APKs and verify 16 KB alignment
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/privatesms-release.jks"
+          cleanup_keystore() {
+            if [ -f "$KEYSTORE_PATH" ]; then
+              shred -u "$KEYSTORE_PATH" 2>/dev/null || rm -f "$KEYSTORE_PATH"
+            fi
+          }
+          trap cleanup_keystore EXIT
+
+          MISSING_SECRETS=()
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING_SECRETS+=("RELEASE_KEYSTORE_BASE64")
+          [ -z "$ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD" ] && MISSING_SECRETS+=("RELEASE_STORE_PASSWORD")
+          [ -z "$ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS" ] && MISSING_SECRETS+=("RELEASE_KEY_ALIAS")
+          [ -z "$ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD" ] && MISSING_SECRETS+=("RELEASE_KEY_PASSWORD")
+
+          if [ "${#MISSING_SECRETS[@]}" -gt 0 ]; then
+            echo "::error::Missing required production signing secret(s): ${MISSING_SECRETS[*]}. Ephemeral keystores are forbidden for releases."
+            exit 1
+          fi
+
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded production keystore at $KEYSTORE_PATH is empty."
+            exit 1
+          fi
+
+          keytool -list -keystore "$KEYSTORE_PATH" -alias "$ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS" -storepass:env ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD >/dev/null
+
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$KEYSTORE_PATH"
+
           # Serialize release R8 minification tasks so standardRelease and offlineRelease
           # never run R8 concurrently inside the 2560m Gradle daemon heap on 7 GB CI runners.
           ./gradlew \
@@ -173,6 +236,19 @@ jobs:
             :app:assembleOfflineRelease \
             verifyNative16KbAlignment \
             --max-workers=2
+          ./gradlew --stop
+
+      - name: Shred decoded production keystore and stop Gradle daemon
+        if: always()
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/privatesms-release.jks"
+          if [ -f "$KEYSTORE_PATH" ]; then
+            shred -u "$KEYSTORE_PATH" 2>/dev/null || rm -f "$KEYSTORE_PATH"
+          fi
+          if [ -x ./gradlew ]; then
+            ./gradlew --stop || true
+          fi
 
       - name: Verify release APK signatures, metadata stripping, offline permissions, R8 seeds, and record signing fingerprint
         id: verify-apks
@@ -224,36 +300,11 @@ jobs:
             echo "cert_sha256_colon=$CERT_SHA256_COLON"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Run unit, Robolectric, and Compose UI tests
-        run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            test \
-            --max-workers=2
-
-      - name: Run release Android Lint, Detekt, license reports, CycloneDX SBOM generation, and CVE scan (osv-scanner)
-        run: |
-          set -euo pipefail
-          ./gradlew \
-            --dependency-verification=strict \
-            lintRelease \
-            lintStandardRelease \
-            lintOfflineRelease \
-            detekt \
-            :app:licensee \
-            generateReleaseCycloneDxSbom \
-            --max-workers=2
-          test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
-          test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
-          test -s app/build/reports/sbom/standardRelease.cdx.json
-          test -s app/build/reports/sbom/offlineRelease.cdx.json
-          "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
-            --sbom app/build/reports/sbom/standardRelease.cdx.json \
-            --sbom app/build/reports/sbom/offlineRelease.cdx.json
-          ./gradlew --stop
-
-      - name: Self-test CI restricted-settings adb orchestration script
-        run: ./scripts/ci/verify_restricted_onboarding.sh --self-test
+      - name: Download CycloneDX SBOMs from verification job
+        uses: actions/download-artifact@v4
+        with:
+          name: release-sboms
+          path: ${{ runner.temp }}/release-sboms
 
       - name: Stage release assets and generate SHA256SUMS.txt
         run: |
@@ -264,8 +315,8 @@ jobs:
 
           cp app/build/outputs/apk/standard/release/app-standard-release.apk "$STAGING_DIR/app-standard-release.apk"
           cp app/build/outputs/apk/offline/release/app-offline-release.apk "$STAGING_DIR/app-offline-release.apk"
-          cp app/build/reports/sbom/standardRelease.cdx.json "$STAGING_DIR/standardRelease.cdx.json"
-          cp app/build/reports/sbom/offlineRelease.cdx.json "$STAGING_DIR/offlineRelease.cdx.json"
+          cp "$RUNNER_TEMP/release-sboms/standardRelease.cdx.json" "$STAGING_DIR/standardRelease.cdx.json"
+          cp "$RUNNER_TEMP/release-sboms/offlineRelease.cdx.json" "$STAGING_DIR/offlineRelease.cdx.json"
 
           (
             cd "$STAGING_DIR"
@@ -287,7 +338,9 @@ jobs:
           retention-days: 1
 
   publish-release:
-    needs: build-and-verify
+    needs:
+      - verify-quick-and-version
+      - sign-and-package
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -323,10 +376,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           TARGET_SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.build-and-verify.outputs.release_tag }}
-          VERSION_NAME: ${{ needs.build-and-verify.outputs.version_name }}
-          CERT_SHA256_COLON: ${{ needs.build-and-verify.outputs.cert_sha256_colon }}
-          CERT_SHA256_HEX: ${{ needs.build-and-verify.outputs.cert_sha256_hex }}
+          RELEASE_TAG: ${{ needs.verify-quick-and-version.outputs.release_tag }}
+          VERSION_NAME: ${{ needs.verify-quick-and-version.outputs.version_name }}
+          CERT_SHA256_COLON: ${{ needs.sign-and-package.outputs.cert_sha256_colon }}
+          CERT_SHA256_HEX: ${{ needs.sign-and-package.outputs.cert_sha256_hex }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
