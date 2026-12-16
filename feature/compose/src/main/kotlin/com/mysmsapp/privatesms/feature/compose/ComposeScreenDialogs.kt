@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 
 @Composable
@@ -40,26 +41,10 @@ internal fun ComposeScreenDialogs(
     onDismissMultiNumberContactDialog: () -> Unit,
 ) {
     if (uiState.showSimPermissionRationale) {
-        AlertDialog(
-            onDismissRequest = onDismissSimPermissionRationale,
-            modifier = Modifier.testTag(ComposeTestTags.SIM_PERMISSION_DIALOG),
-            title = { Text("Choose which SIM sends your SMS") },
-            text = {
-                Text(
-                    "Allow phone state access so MySMSApp can list your active SIM cards. " +
-                        "If you decline, messages still send using your default SIM.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onConfirmSimPermissionRequest) {
-                    Text("Allow")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissSimPermissionRationale) {
-                    Text("Use default SIM")
-                }
-            },
+        SimPermissionRationaleDialog(
+            onConfirm = onConfirmSimPermissionRequest,
+            onDismiss = onDismissSimPermissionRationale,
+            dialogTestTag = ComposeTestTags.SIM_PERMISSION_DIALOG,
         )
     }
     if (uiState.showContactsPermissionRationale) {

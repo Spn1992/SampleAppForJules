@@ -7,6 +7,8 @@ import android.content.Context
 import android.database.Cursor
 import android.provider.BaseColumns
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
@@ -154,7 +156,17 @@ class AndroidMmsProviderPersistenceAdapter
     constructor(
         @ApplicationContext private val context: Context,
         private val accessGuard: TelephonyAccessGuard,
+        private val activeSimProvider: ActiveSimProvider,
     ) : MmsProviderPersistenceAdapter {
+        constructor(
+            context: Context,
+            accessGuard: TelephonyAccessGuard,
+        ) : this(
+            context = context,
+            accessGuard = accessGuard,
+            activeSimProvider = EmptyActiveSimProvider,
+        )
+
         private val resolver: ContentResolver
             get() = context.contentResolver
 
@@ -317,16 +329,7 @@ class AndroidMmsProviderPersistenceAdapter
             supersededNotificationMmsId: Long?,
         ): Long {
             requireInboundCustodyAuthorized()
-            val participants =
-                buildSet {
-                    pdu.from
-                        ?.address
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let(::add)
-                    pdu.to.mapTo(this) { it.address }
-                    pdu.cc.mapTo(this) { it.address }
-                }.filter { it.isNotBlank() }.toSet()
-            val threadId = resolveOrFallbackThreadId(participants)
+            val threadId = resolveOrFallbackThreadId(resolveInboundGroupParticipants(pdu))
 
             val carrierSentAt =
                 if (pdu.dateEpochSeconds > 0L) {
@@ -336,26 +339,13 @@ class AndroidMmsProviderPersistenceAdapter
                 }
 
             val values =
-                ContentValues().apply {
-                    put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
-                    put(Telephony.Mms.MESSAGE_TYPE, MmsMessageType.RETRIEVE_CONF.wireOctet)
-                    put(Telephony.Mms.MMS_VERSION, pdu.mmsVersion.wireOctet)
-                    pdu.transactionId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.TRANSACTION_ID, it) }
-                    pdu.messageId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.MESSAGE_ID, it) }
-                    put(Telephony.Mms.CONTENT_TYPE, pdu.contentType.normalizedMimeType)
-                    put(Telephony.Mms.PRIORITY, pdu.priority.wireOctet)
-                    put(Telephony.Mms.RETRIEVE_STATUS, pdu.retrieveStatus.wireOctet)
-                    put(Telephony.Mms.MESSAGE_SIZE, pdu.parts.sumOf { it.payload.size })
-                    put(Telephony.Mms.READ, 0)
-                    put(Telephony.Mms.SEEN, 0)
-                    put(Telephony.Mms.SUBSCRIPTION_ID, subscriptionId)
-                    if (threadId > 0L) {
-                        put(Telephony.Mms.THREAD_ID, threadId)
-                    }
-                    putSubjectIfPresent(pdu.subject)
-                    putMmsDate(receivedAt)
-                    putMmsDateSent(carrierSentAt)
-                }
+                buildRetrievedMmsContentValues(
+                    pdu = pdu,
+                    subscriptionId = subscriptionId,
+                    threadId = threadId,
+                    receivedAt = receivedAt,
+                    carrierSentAt = carrierSentAt,
+                )
 
             val mmsUri =
                 resolver.insert(Telephony.Mms.CONTENT_URI, values)
@@ -376,6 +366,59 @@ class AndroidMmsProviderPersistenceAdapter
             }
             return mmsId
         }
+
+        private fun resolveInboundGroupParticipants(pdu: RetrieveConfPdu): Set<String> {
+            val rawParticipants =
+                buildList {
+                    listOfNotNull(pdu.from)
+                        .plus(pdu.to)
+                        .plus(pdu.cc)
+                        .forEach { addr ->
+                            addr.address
+                                .trim()
+                                .takeIf { it.isNotEmpty() && !it.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true) }
+                                ?.let(::add)
+                        }
+                }
+            val selfNumbers =
+                if (activeSimProvider.hasReadPhoneStatePermission()) {
+                    activeSimProvider.getActiveSimPhoneNumbers()
+                } else {
+                    emptySet()
+                }
+            return ActiveSimProvider
+                .filterOutSelfNumbers(rawParticipants, selfNumbers)
+                .ifEmpty { rawParticipants.distinct() }
+                .toSet()
+        }
+
+        private fun buildRetrievedMmsContentValues(
+            pdu: RetrieveConfPdu,
+            subscriptionId: Int,
+            threadId: Long,
+            receivedAt: EpochMillis,
+            carrierSentAt: EpochMillis,
+        ): ContentValues =
+            ContentValues().apply {
+                put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+                put(Telephony.Mms.MESSAGE_TYPE, MmsMessageType.RETRIEVE_CONF.wireOctet)
+                put(Telephony.Mms.MMS_VERSION, pdu.mmsVersion.wireOctet)
+                pdu.transactionId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.TRANSACTION_ID, it) }
+                pdu.messageId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.MESSAGE_ID, it) }
+                put(Telephony.Mms.CONTENT_TYPE, pdu.contentType.normalizedMimeType)
+                put(Telephony.Mms.PRIORITY, pdu.priority.wireOctet)
+                put(Telephony.Mms.RETRIEVE_STATUS, pdu.retrieveStatus.wireOctet)
+                put(Telephony.Mms.MESSAGE_SIZE, pdu.parts.sumOf { it.payload.size })
+                put(Telephony.Mms.READ, 0)
+                put(Telephony.Mms.SEEN, 0)
+                put(Telephony.Mms.SUBSCRIPTION_ID, subscriptionId)
+                if (threadId > 0L) {
+                    put(Telephony.Mms.THREAD_ID, threadId)
+                }
+                putSubjectIfPresent(pdu.subject)
+                putMmsDate(receivedAt)
+                putMmsDateSent(carrierSentAt)
+            }
 
         /**
          * Updates carrier delivery status on matching sent MMS rows ONLY when an authentic

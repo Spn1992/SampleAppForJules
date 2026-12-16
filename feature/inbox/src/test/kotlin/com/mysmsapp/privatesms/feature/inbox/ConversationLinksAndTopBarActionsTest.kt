@@ -1,0 +1,298 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ConversationLinksAndTopBarActionsTest {
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val appContext = ApplicationProvider.getApplicationContext<Context>()
+                val shadowPm = Shadows.shadowOf(appContext.packageManager)
+                val info =
+                    ActivityInfo().apply {
+                        packageName = appContext.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                shadowPm.addOrUpdateActivity(info)
+                assertTrue(ComponentName(appContext, ComponentActivity::class.java).className.isNotEmpty())
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `ConversationLinkDetector detects URLs phones and emails without false-positiving on 6-digit OTPs`() {
+        val text = "OTP 482910. Track at https://example.com/order?id=1 or call +91 98201 44510 or email help@example.org."
+        val spans = ConversationLinkDetector.detectLinks(text)
+
+        assertEquals(3, spans.size)
+        assertEquals(DetectedLinkKind.URL, spans[0].kind)
+        assertEquals("https://example.com/order?id=1", spans[0].normalizedTarget)
+        assertEquals(DetectedLinkKind.PHONE, spans[1].kind)
+        assertEquals("+919820144510", spans[1].normalizedTarget)
+        assertEquals(DetectedLinkKind.EMAIL, spans[2].kind)
+        assertEquals("help@example.org", spans[2].normalizedTarget)
+    }
+
+    @Test
+    fun `assessUrlSafety flags http IP punycode shortener apk and unsaved or OTP contexts`() {
+        val cleanSaved =
+            ConversationLinkDetector.assessUrlSafety(
+                url = "https://example.com/docs",
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertFalse(cleanSaved.requiresConfirmation)
+        assertTrue(cleanSaved.riskSignals.isEmpty())
+
+        val riskyHttpApk =
+            ConversationLinkDetector.assessUrlSafety(
+                url = "http://192.168.1.5/update.apk",
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertTrue(riskyHttpApk.requiresConfirmation)
+        assertTrue(UrlRiskSignal.INSECURE_HTTP in riskyHttpApk.riskSignals)
+        assertTrue(UrlRiskSignal.IP_HOST in riskyHttpApk.riskSignals)
+        assertTrue(UrlRiskSignal.APK_DOWNLOAD in riskyHttpApk.riskSignals)
+
+        val punycode =
+            ConversationLinkDetector.assessUrlSafety(
+                url = "https://xn--pple-43d.com/login",
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertTrue(punycode.requiresConfirmation)
+        assertTrue(UrlRiskSignal.PUNYCODE_HOST in punycode.riskSignals)
+
+        val shortener =
+            ConversationLinkDetector.assessUrlSafety(
+                url = "https://bit.ly/3xyz",
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertTrue(shortener.requiresConfirmation)
+        assertTrue(UrlRiskSignal.URL_SHORTENER in shortener.riskSignals)
+
+        val unsavedClean =
+            ConversationLinkDetector.assessUrlSafety(
+                url = "https://example.com/docs",
+                isSavedContact = false,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertTrue(unsavedClean.requiresConfirmation)
+    }
+
+    @Test
+    fun `top bar shows Call and View contact for saved phone sender and hides them for TRAI header`() {
+        var calledNumber: String? = null
+        var openedContact: Pair<String, String?>? = null
+        val savedState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                contactDisplayName = "Ananya Sharma",
+                contactLookupKey = "lookup-ananya-1",
+                messages = listOf(sampleEvaluatedMessage("m1", "+919820144510", "Hey there")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = savedState,
+                        onCallSender = { calledNumber = it },
+                        onOpenOrAddContact = { phone, key -> openedContact = phone to key },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_call_button").assertIsDisplayed().performClick()
+        assertEquals("+919820144510", calledNumber)
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_contact_action").assertIsDisplayed()
+        composeRule.onNodeWithText("View contact").assertIsDisplayed().performClick()
+        assertEquals("+919820144510" to "lookup-ananya-1", openedContact)
+    }
+
+    @Test
+    fun `top bar hides Call and Contact actions for TRAI header and short code senders`() {
+        val traiState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("AD-HDFCBK-S"),
+                messages = listOf(sampleEvaluatedMessage("m1", "AD-HDFCBK-S", "Account alert")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(state = traiState)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_call_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_contact_action").assertDoesNotExist()
+    }
+
+    @Test
+    fun `unsaved sender shows Add to contacts and non-link bubble tap and long-press still work`() {
+        var selectedId: String? = null
+        var longPressedId: String? = null
+        var openedContact: Pair<String, String?>? = null
+        val unsavedState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = listOf(sampleEvaluatedMessage("m1", "+919820144510", "Plain message body")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = unsavedState,
+                        onSelectMessage = { selectedId = it },
+                        onLongPressMessage = { longPressedId = it },
+                        onOpenOrAddContact = { phone, key -> openedContact = phone to key },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_bubble_m1").performClick()
+        assertEquals("m1", selectedId)
+
+        composeRule.onNodeWithTag("sms_bubble_m1").performTouchInput { longClick() }
+        assertEquals("m1", longPressedId)
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithText("Add to contacts").assertIsDisplayed().performClick()
+        assertEquals("+919820144510" to null, openedContact)
+    }
+
+    @Test
+    fun `UrlSafetyConfirmationDialog shows full URL and handles Open in browser and Copy link`() {
+        var opened = false
+        var copied = false
+        val assessment =
+            ConversationLinkDetector.assessUrlSafety(
+                url = "https://bit.ly/suspicious-link",
+                isSavedContact = false,
+                isOtpMessage = true,
+                hasPhishingBanner = false,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                UrlSafetyConfirmationDialog(
+                    assessment = assessment,
+                    onOpenInBrowser = { opened = true },
+                    onCopyLink = { copied = true },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_url_safety_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("https://bit.ly/suspicious-link").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_url_safety_copy").performClick()
+        assertTrue(copied)
+        composeRule.onNodeWithTag("conversation_url_safety_open").performClick()
+        assertTrue(opened)
+    }
+
+    private fun sampleEvaluatedMessage(
+        id: String,
+        sender: String,
+        body: String,
+        labels: Set<MessageLabel> = emptySet(),
+    ): EvaluatedSmsMessage {
+        val header = TraiHeaderParser.parse(sender)
+        return EvaluatedSmsMessage(
+            sms =
+                IncomingSms(
+                    messageId = id,
+                    sender = sender,
+                    body = body,
+                    timestampEpochMs = 1_700_000_000_000L,
+                    formattedTime = "10:15 AM",
+                ),
+            decision =
+                ClassificationDecision(
+                    messageId = id,
+                    category = SmsCategory.PERSONAL,
+                    labels = labels,
+                    transactionScore = 0.0,
+                    promotionScore = 0.0,
+                    confidence = 1.0,
+                    traiHeader = header,
+                    normalizedTemplateHash = "tpl-$id",
+                    winningRuleId = "rule-personal",
+                    rulePackVersion = "1.0",
+                    whyIsThisHere =
+                        WhyIsThisHereInfo(
+                            traiSuffix = header.suffix,
+                            traiSignalSummary = "Personal conversation.",
+                            traiPriorWeight = 0.0,
+                            winningRuleId = "rule-personal",
+                            winningSignalSummary = "Personal message.",
+                            compactCardSummary = "Personal message",
+                            passbookNote = "Not a financial transaction.",
+                        ),
+                ),
+            financialTransaction = null,
+        )
+    }
+}

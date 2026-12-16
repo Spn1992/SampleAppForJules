@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -25,7 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
 import com.mysmsapp.privatesms.core.designsystem.component.SplitAttachPickerMenu
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
@@ -39,8 +38,11 @@ internal fun ComposeControlsAndCounterRow(
     onAttachVisualMediaClick: (() -> Unit)?,
     onAttachDocumentClick: (() -> Unit)?,
 ) {
-    var simMenuExpanded by remember { mutableStateOf(false) }
     var attachMenuExpanded by remember { mutableStateOf(false) }
+    val simOptions =
+        remember(uiState.availableSims) {
+            uiState.availableSims.map { SimSelectorOption(it.subscriptionId, it.chipLabel) }
+        }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -51,46 +53,17 @@ internal fun ComposeControlsAndCounterRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box {
-                SimSelectorChip(
-                    label = uiState.selectedSimChipLabel,
-                    onClickLabel =
-                        if (!uiState.hasReadPhoneStatePermission) {
-                            "Request SIM permission"
-                        } else {
-                            "Switch SIM"
-                        },
-                    onClick = {
-                        when {
-                            !uiState.hasReadPhoneStatePermission -> onRequestSimPermissionRationale()
-                            uiState.availableSims.size > 1 -> simMenuExpanded = true
-                        }
-                    },
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    labelStyle = MaterialTheme.typography.labelMedium,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.SIM_CHIP),
-                )
-
-                DropdownMenu(
-                    expanded = simMenuExpanded,
-                    onDismissRequest = { simMenuExpanded = false },
-                ) {
-                    for (sim in uiState.availableSims) {
-                        DropdownMenuItem(
-                            text = { Text(sim.chipLabel) },
-                            onClick = {
-                                simMenuExpanded = false
-                                onSelectSim(sim.subscriptionId)
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                    }
-                }
-            }
+            DualSimSelectorChip(
+                selectedSimLabel = uiState.selectedSimChipLabel,
+                availableSims = simOptions,
+                hasReadPhoneStatePermission = uiState.hasReadPhoneStatePermission,
+                onSelectSim = onSelectSim,
+                onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                chipTestTag = ComposeTestTags.SIM_CHIP,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                contentColor = MaterialTheme.colorScheme.primary,
+                labelStyle = MaterialTheme.typography.labelMedium,
+            )
 
             Box {
                 val hasSplitPickers = onAttachVisualMediaClick != null || onAttachDocumentClick != null
