@@ -47,7 +47,11 @@ Before producing any release APK or AAB:
 
 1. **Run Full Static, Checksum, License, Alignment & Unit Verification**:
    ```bash
-   ./gradlew --dependency-verification=strict check test --max-workers=2
+   ./scripts/ci/verify_gradle_gates.sh --max-workers=2
+   ```
+   For release-only local verification (isolation gates, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs), run:
+   ```bash
+   ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
    ```
 2. **Verify Release R8 Shrinking, Narrow Tink Seeds, Log Stripping & Metadata Stripping**:
    - `isMinifyEnabled = true` and `isShrinkResources = true` are active on `release` buildTypes in `AndroidApplicationConventionPlugin`, with `dependenciesInfo.includeInApk = false`, `dependenciesInfo.includeInBundle = false`, and `vcsInfo.include = false` omitting `sdkDependencyData.pb` and `META-INF/version-control-info.textproto`.
@@ -74,7 +78,7 @@ Before producing any release APK or AAB:
    You can also trigger `.github/workflows/release.yml` manually via `workflow_dispatch`, subject to strict ref guardrails:
    - Manual dispatch is **only** permitted when run from the repository's default branch or an existing `v*` tag. Runs triggered from unreviewed feature branches fail immediately in `validate-version` before `sign-and-package` requests `release` environment approval or accesses signing secrets.
    - If `inputs.tag` (or the default `v<versionName>` tag) already exists in Git and points to a different commit than the checked-out commit, `validate-version` fails with an error.
-3. The workflow validates the ref and confirms that the Git tag matches `gradle.properties`, runs the unprivileged verification suite (`gitleaks`, unit/Robolectric/Compose tests, Gradle isolation checks, Lint, Detekt, Licensee, `generateReleaseCycloneDxSbom`, and `osv-scanner`), pauses for **`release` environment approval** before running `sign-and-package` (which requires all four environment-scoped signing secrets and verifies `apksigner`, `zipalign`, `aapt2`, R8 Tink `seeds.txt`, and `SHA256SUMS.txt`), and then runs `publish-release` (also protected by `environment: release`) using an **idempotent draft-then-publish** flow:
+3. The workflow validates the ref and confirms that the Git tag matches `gradle.properties`, runs the unprivileged verification suite (`gitleaks`, `./scripts/ci/verify_gradle_gates.sh --stage test`, `./scripts/ci/verify_gradle_gates.sh --stage static` covering Lint, Detekt, Spotless, Licensee, and `generateReleaseCycloneDxSbom`, plus `osv-scanner`), pauses for **`release` environment approval** before running `sign-and-package` (which requires all four environment-scoped signing secrets, runs `./scripts/ci/verify_gradle_gates.sh --stage release-build` for isolation gates, serialized release R8 assembly, and 16 KB alignment, and verifies `apksigner`, `zipalign`, `aapt2`, R8 Tink `seeds.txt`, and `SHA256SUMS.txt`), and then runs `publish-release` (also protected by `environment: release`) using an **idempotent draft-then-publish** flow:
    - Checks `gh release view "$RELEASE_TAG" --json isDraft` **before** emitting provenance attestations.
    - Creates a draft GitHub Release (`gh release create --draft`) and uploads all five release assets (`app-standard-release.apk`, `app-offline-release.apk`, `standardRelease.cdx.json`, `offlineRelease.cdx.json`, `SHA256SUMS.txt`).
    - Emits GitHub build provenance attestations via `actions/attest-build-provenance@v2` only after draft creation and asset upload succeed.

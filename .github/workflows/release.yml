@@ -132,11 +132,7 @@ jobs:
         uses: ./.github/actions/setup-android-gradle
 
       - name: Run unit, Robolectric, and Compose UI tests
-        run: |
-          ./gradlew \
-            --dependency-verification=strict \
-            test \
-            --max-workers=2
+        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
   verify-static-and-sbom:
     runs-on: ubuntu-latest
@@ -154,35 +150,10 @@ jobs:
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
 
-      - name: Verify architecture boundaries, dependency graphs, bytecode, manifests, and network isolation
+      - name: Run release Android Lint, Detekt, Spotless, license reports, CycloneDX SBOM generation, and CVE scan (osv-scanner)
         run: |
           set -euo pipefail
-          ./gradlew \
-            --dependency-verification=strict \
-            verifyArchitectureBoundaries \
-            verifyResolvedDependencies \
-            verifyBytecodeIsolation \
-            :app:processOfflineDebugManifest \
-            :app:processOfflineReleaseManifest \
-            :app:processStandardDebugManifest \
-            :app:processStandardReleaseManifest \
-            verifyManifestPermissionsAndIsolation \
-            verifyNetworkIsolation \
-            verifyOfflineManifestNoInternet \
-            --max-workers=2
-
-      - name: Run release Android Lint, Detekt, license reports, CycloneDX SBOM generation, and CVE scan (osv-scanner)
-        run: |
-          set -euo pipefail
-          ./gradlew \
-            --dependency-verification=strict \
-            lintRelease \
-            lintStandardRelease \
-            lintOfflineRelease \
-            detekt \
-            :app:licensee \
-            generateReleaseCycloneDxSbom \
-            --max-workers=2
+          ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
           test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
           test -s app/build/reports/sbom/standardRelease.cdx.json
@@ -190,7 +161,6 @@ jobs:
           "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
             --sbom app/build/reports/sbom/standardRelease.cdx.json \
             --sbom app/build/reports/sbom/offlineRelease.cdx.json
-          ./gradlew --stop
 
       - name: Upload CycloneDX SBOMs for signing and packaging job
         uses: actions/upload-artifact@v4
@@ -259,29 +229,15 @@ jobs:
 
           export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$KEYSTORE_PATH"
 
-          # Serialize release R8 minification tasks so standardRelease and offlineRelease
-          # never run R8 concurrently inside the 2560m Gradle daemon heap on 7 GB CI runners.
-          ./gradlew \
-            --dependency-verification=strict \
-            :app:assembleStandardRelease \
-            --max-workers=2
-          ./gradlew \
-            --dependency-verification=strict \
-            :app:assembleOfflineRelease \
-            verifyNative16KbAlignment \
-            --max-workers=2
-          ./gradlew --stop
+          ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
 
-      - name: Shred decoded production keystore and stop Gradle daemon
+      - name: Shred decoded production keystore
         if: always()
         run: |
           set -euo pipefail
           KEYSTORE_PATH="$RUNNER_TEMP/privatesms-release.jks"
           if [ -f "$KEYSTORE_PATH" ]; then
             shred -u "$KEYSTORE_PATH" 2>/dev/null || rm -f "$KEYSTORE_PATH"
-          fi
-          if [ -x ./gradlew ]; then
-            ./gradlew --stop || true
           fi
 
       - name: Verify release APK signatures, metadata stripping, offline permissions, R8 seeds, and record signing fingerprint
