@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -90,6 +91,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -1500,10 +1502,16 @@ private fun RestoreUnlockBottomSheet(
     onConfirmUnlock: (BackupUnlockCredential) -> Unit,
     onUseSavedDeviceKey: () -> Unit,
 ) {
+    FlagSecureScreenEffect(enabled = true)
     var mode by remember(pendingUnlock.displayName) { mutableStateOf(RestoreUnlockMode.PASSPHRASE) }
     var secretInput by remember(pendingUnlock.displayName) { mutableStateOf("") }
     var showSecret by remember(pendingUnlock.displayName) { mutableStateOf(false) }
     var useSavedDeviceKey by remember(pendingUnlock.displayName) { mutableStateOf(false) }
+    DisposableEffect(pendingUnlock.displayName) {
+        onDispose {
+            secretInput = ""
+        }
+    }
     val dismissAndClear = {
         secretInput = ""
         onDismiss()
@@ -1749,6 +1757,17 @@ private fun RestoreUnlockCredentialInput(
                     PasswordVisualTransformation()
                 } else {
                     VisualTransformation.None
+                },
+            keyboardOptions =
+                if (isPassphrase) {
+                    KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                    )
+                } else {
+                    KeyboardOptions(
+                        autoCorrectEnabled = false,
+                    )
                 },
             colors =
                 OutlinedTextFieldDefaults.colors(
