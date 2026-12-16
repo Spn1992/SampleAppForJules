@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -198,6 +199,8 @@ import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.DefaultSmsRoleBanner
 import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
+import com.mysmsapp.privatesms.feature.offers.OffersDestination
+import com.mysmsapp.privatesms.feature.offers.OffersRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
@@ -240,6 +243,7 @@ object AppRoutes {
     const val COMPOSE = ComposeDestination.ROUTE
     const val BLOCKING = BlockingDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
+    const val OFFERS = OffersDestination.ROUTE
     const val SCHEDULER = SchedulerDestination.ROUTE
     const val SCHEDULER_PATTERN = SchedulerDestination.ROUTE_PATTERN
     const val SETTINGS = "settings"
@@ -779,6 +783,11 @@ class MainActivity : FragmentActivity() {
                                                     highlightedSmsId = smsId
                                                     activeSection = PrimarySectionTab.MESSAGES
                                                 },
+                                                onOpenOffersClick = {
+                                                    navController.navigate(AppRoutes.OFFERS) {
+                                                        launchSingleTop = true
+                                                    }
+                                                },
                                             )
                                         },
                                         highlightedAllMessagesContent = { smsId ->
@@ -814,6 +823,11 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onOpenRemindersClick = {
                                             navController.navigate(AppRoutes.REMINDERS) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenOffersClick = {
+                                            navController.navigate(AppRoutes.OFFERS) {
                                                 launchSingleTop = true
                                             }
                                         },
@@ -1489,6 +1503,22 @@ class MainActivity : FragmentActivity() {
                                             hiddenMessages.hasExistingProtectedVaultItems(),
                                     )
                                 }
+
+                                composable(AppRoutes.OFFERS) {
+                                    OffersRoute(
+                                        onBackClick = { navController.popBackStack() },
+                                        onOpenSourceSms = { smsId, senderAddress ->
+                                            navController.navigate(
+                                                AppRoutes.conversationRoute(
+                                                    senderAddress = senderAddress,
+                                                    highlightSmsId = smsId,
+                                                ),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                    )
+                                }
                             }
 
                             val activePendingLock = pendingVaultLockAction
@@ -1946,21 +1976,25 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory =
 
 @Suppress("CyclomaticComplexMethod")
 @Composable
-private fun HighlightedAllMessagesSection(
+internal fun HighlightedAllMessagesSection(
     highlightedSmsId: String,
     onBackToInbox: () -> Unit,
     onOpenHighlightedMessage: (String, String) -> Unit = { _, _ -> },
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(highlightedSmsId) {
-        passbookViewModel.highlightSourceSms(highlightedSmsId)
+    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(highlightedSmsId, passbookState.isFinanceLocked) {
+        if (passbookState.isFinanceLocked) {
+            passbookViewModel.highlightSourceSms(null)
+        } else {
+            passbookViewModel.highlightSourceSms(highlightedSmsId)
+        }
     }
     DisposableEffect(passbookViewModel) {
         onDispose {
             passbookViewModel.highlightSourceSms(null)
         }
     }
-    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier =
@@ -1981,13 +2015,45 @@ private fun HighlightedAllMessagesSection(
                 label = { Text("Back to Inbox") },
             )
         }
-        AllMessagesScreen(
-            messages = passbookState.messages,
-            highlightedSmsId = highlightedSmsId,
-            onMessageClick = { record ->
-                onOpenHighlightedMessage(record.senderAddress, record.smsId)
-            },
-        )
+        if (passbookState.isFinanceLocked) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(24.dp)
+                        .testTag("highlighted_all_messages_locked_state"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Finance Passbook is locked",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "Unlock Finance Passbook to inspect source SMS messages.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = onBackToInbox,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = { Text("Return to Inbox") },
+                    )
+                }
+            }
+        } else {
+            AllMessagesScreen(
+                messages = passbookState.messages,
+                highlightedSmsId = highlightedSmsId,
+                onMessageClick = { record ->
+                    onOpenHighlightedMessage(record.senderAddress, record.smsId)
+                },
+            )
+        }
     }
 }
 
@@ -2016,6 +2082,7 @@ internal fun MainWorkspaceShell(
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
+    onOpenOffersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
     onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
@@ -2069,6 +2136,7 @@ internal fun MainWorkspaceShell(
                             onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
                             onOpenComposeClick = onOpenComposeClick,
                             onOpenRemindersClick = onOpenRemindersClick,
+                            onOpenOffersClick = onOpenOffersClick,
                             onOpenSchedulerClick = onOpenSchedulerClick,
                             onOpenThreadClick = onOpenThreadClick,
                             onLockThreadsToVault = onLockThreadsToVault,
@@ -2154,6 +2222,7 @@ fun InboxHomeScreen(
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenSampleConversationClick: () -> Unit = {},
     onOpenRemindersClick: () -> Unit = {},
+    onOpenOffersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
     threads: List<InboxThreadSummary> = emptyList(),
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
@@ -2436,6 +2505,21 @@ fun InboxHomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         OfflinePrivateBadge()
+                        if (selectedTab == InboxFilterTab.PROMOTIONS) {
+                            IconButton(
+                                onClick = onOpenOffersClick,
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("inbox_promotions_offers_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LocalOffer,
+                                    contentDescription = "Open Offers",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                         if (onOpenVaultAndRecycleBinClick != null) {
                             IconButton(
                                 onClick = onOpenVaultAndRecycleBinClick,
@@ -2620,6 +2704,53 @@ fun InboxHomeScreen(
                         onOpenSchedulerClick = onOpenSchedulerClick,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
+                }
+
+                if (selectedTab == InboxFilterTab.PROMOTIONS) {
+                    item(key = "promotions_offers_entry") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .heightIn(min = 48.dp)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Open Offers hub",
+                                        onClick = onOpenOffersClick,
+                                    ).testTag("inbox_promotions_offers_banner"),
+                        ) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LocalOffer,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Offers & Coupon Codes",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Text(
+                                        text = "Offline · One-tap copy from Promotions SMS",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 item(key = "sorting_status_card") {

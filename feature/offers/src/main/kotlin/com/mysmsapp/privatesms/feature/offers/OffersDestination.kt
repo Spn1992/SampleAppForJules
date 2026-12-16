@@ -1,8 +1,8 @@
 package com.mysmsapp.privatesms.feature.offers
 
 /**
- * Typed navigation destination descriptor for :feature:offers.
- * Concrete UI screens remain scoped to Phases 3-6 per SPEC.md Section 10 (no placeholder screens).
+ * Typed navigation destination descriptor for `:feature:offers`.
+ * Surfaces persisted offline promotional coupons mined strictly from local SMS.
  */
 object OffersDestination {
     const val ROUTE = "offers"

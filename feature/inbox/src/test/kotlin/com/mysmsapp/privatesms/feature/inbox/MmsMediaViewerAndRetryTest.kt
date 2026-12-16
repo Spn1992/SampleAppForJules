@@ -8,10 +8,13 @@ import android.content.pm.ProviderInfo
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Telephony
+import android.telephony.SubscriptionManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -423,6 +426,64 @@ class MmsMediaViewerAndRetryTest {
         composeRule.onNodeWithText("Dismiss").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_mms_status_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun `IncomingMmsDownloadStatusCard formats slot label and falls back without raw subscriptionId`() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Column {
+                    IncomingMmsDownloadStatusCard(
+                        mmsMeta =
+                            MmsMessageMeta(
+                                mmsId = 91L,
+                                downloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                                messageSizeBytes = 204_800L,
+                                subscriptionId = 15,
+                                simLabel = "SIM 2",
+                            ),
+                        shape = RoundedCornerShape(16.dp),
+                        onRetryMmsDownload = {},
+                    )
+                    IncomingMmsDownloadStatusCard(
+                        mmsMeta =
+                            MmsMessageMeta(
+                                mmsId = 92L,
+                                downloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                                subscriptionId = 15,
+                                simLabel = null,
+                            ),
+                        shape = RoundedCornerShape(16.dp),
+                        onRetryMmsDownload = {},
+                    )
+                    IncomingMmsDownloadStatusCard(
+                        mmsMeta =
+                            MmsMessageMeta(
+                                mmsId = 93L,
+                                downloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                                subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                                simLabel = null,
+                            ),
+                        shape = RoundedCornerShape(16.dp),
+                        onRetryMmsDownload = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("Enable Mobile Data on SIM 2 to retrieve this 200 KB attachment")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Enable Mobile Data on SIM 1 to retrieve this MMS attachment")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Enable Mobile Data on your SIM to retrieve this MMS attachment")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("SIM 15", substring = true)
+            .assertDoesNotExist()
     }
 
     private fun captureGoldenScreenshot(path: String) {

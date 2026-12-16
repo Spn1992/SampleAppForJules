@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.app.Activity
 import android.content.Context
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
@@ -49,6 +52,8 @@ import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,6 +64,7 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayInputStream
@@ -85,6 +91,8 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                     Room
                         .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
                         .allowMainThreadQueries()
+                        .setQueryExecutor(Runnable::run)
+                        .setTransactionExecutor(Runnable::run)
                         .build()
             }
 
@@ -420,7 +428,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val provider = UiTestTelephonyProvider()
         val smsId = provider.seedSms("+919855544433", "Persisted PIN protected secret")
-        val dao = db.vaultTrashDao()
+        val dao = ObservingVaultTrashDao(db.vaultTrashDao())
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("pin_ui_files"), EphemeralAesGcmKeyWrapper())
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
@@ -457,6 +465,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                     )
                 }
             }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            dao.hasObservedInitialStates()
         }
         composeRule.waitForIdle()
 
@@ -822,6 +834,27 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("+919877711111").assertIsDisplayed()
         composeRule.onNodeWithText("Restore 2 selected & switch SMS app").assertIsDisplayed()
     }
+}
+
+private class ObservingVaultTrashDao(
+    private val delegate: VaultTrashDao,
+) : VaultTrashDao by delegate {
+    @Volatile
+    private var vaultStateEmitted: Boolean = false
+
+    @Volatile
+    private var trashStateEmitted: Boolean = false
+
+    fun hasObservedInitialStates(): Boolean = vaultStateEmitted && trashStateEmitted
+
+    override fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>> =
+        delegate.observeMessagesByState(state).onEach {
+            when (state) {
+                MessageStorageState.VAULT_OWNED -> vaultStateEmitted = true
+                MessageStorageState.TRASH_OWNED -> trashStateEmitted = true
+                else -> Unit
+            }
+        }
 }
 
 internal class FakeVaultBiometricAuthenticator(

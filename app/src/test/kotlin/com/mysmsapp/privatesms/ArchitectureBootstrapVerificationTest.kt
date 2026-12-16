@@ -347,9 +347,11 @@ class ArchitectureBootstrapVerificationTest {
             combinedCiContent.contains("android-actions/setup-android@v3"),
             "ci.yml and its composite actions must not use android-actions/setup-android@v3 (its default 'tools' SDK package was removed upstream)",
         )
+        val pinnedSetupAndroidRegex =
+            Regex("""uses:\s*android-actions/setup-android@[0-9a-f]{40}\s+#\s*v4(?:\.[0-9]+)*\b""")
         assertTrue(
-            combinedCiContent.contains("android-actions/setup-android@v4"),
-            "ci.yml (or its setup-android-gradle composite action) must use android-actions/setup-android@v4",
+            pinnedSetupAndroidRegex.containsMatchIn(combinedCiContent),
+            "ci.yml (or setup-android-gradle) must pin android-actions/setup-android to a 40-char SHA with a # v4 comment",
         )
         assertFalse(
             combinedCiContent.contains("actions/setup-java@v4"),
@@ -358,6 +360,36 @@ class ArchitectureBootstrapVerificationTest {
         assertFalse(
             combinedCiContent.contains("actions/checkout@v4"),
             "ci.yml and its composite actions must not use Node 20 actions/checkout@v4",
+        )
+
+        val usesLineRegex = Regex("""^\s*(?:-\s+)?uses:\s*(.+)$""")
+        val pinnedExternalActionRegex =
+            Regex("""^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}(?:\s+#.*)?$""")
+        val yamlFiles =
+            listOf(File(repoRoot, ".github/workflows"), File(repoRoot, ".github/actions"))
+                .filter(File::exists)
+                .flatMap { dir -> dir.walkTopDown().filter { it.isFile && (it.extension == "yml" || it.extension == "yaml") }.toList() }
+        assertTrue(yamlFiles.isNotEmpty(), "Expected GitHub Actions workflow/action YAML files under .github/")
+
+        val unpinnedUses =
+            yamlFiles.flatMap { file ->
+                val relPath = file.relativeTo(repoRoot).invariantSeparatorsPath
+                file.readLines().mapIndexedNotNull { idx, rawLine ->
+                    val trimmedLine = rawLine.trim()
+                    if (trimmedLine.startsWith("#")) return@mapIndexedNotNull null
+                    val value =
+                        usesLineRegex
+                            .matchEntire(rawLine)
+                            ?.groupValues
+                            ?.get(1)
+                            ?.trim() ?: return@mapIndexedNotNull null
+                    if (value.startsWith("./")) return@mapIndexedNotNull null
+                    if (pinnedExternalActionRegex.matches(value)) null else "$relPath:${idx + 1}: $value"
+                }
+            }
+        assertTrue(
+            unpinnedUses.isEmpty(),
+            "All external GitHub Actions uses: references must be pinned to 40-char commit SHAs:\n${unpinnedUses.joinToString("\n")}",
         )
     }
 

@@ -7,20 +7,90 @@ set -euo pipefail
 #      Enhanced Confirmation Mode (`PACKAGE_SOURCE_DOWNLOADED_FILE` = 4)
 #
 # Usage:
-#   ./scripts/ci/verify_restricted_onboarding.sh [--mode both|default|sideload] [--app-apk PATH] [--test-apk PATH]
+#   ./scripts/ci/verify_restricted_onboarding.sh [--flavor offline|standard] [--mode both|default|sideload] [--app-apk PATH] [--test-apk PATH]
 #   ./scripts/ci/verify_restricted_onboarding.sh --self-test
 
-PACKAGE_ID="com.mysmsapp.privatesms.offline.debug"
-TEST_PACKAGE_ID="${PACKAGE_ID}.test"
-TEST_RUNNER="${TEST_PACKAGE_ID}/androidx.test.runner.AndroidJUnitRunner"
+SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+
+OFFLINE_APP_APK="app/build/outputs/apk/offline/debug/app-offline-debug.apk"
+OFFLINE_TEST_APK="app/build/outputs/apk/androidTest/offline/debug/app-offline-debug-androidTest.apk"
+STANDARD_APP_APK="app/build/outputs/apk/standard/debug/app-standard-debug.apk"
+STANDARD_TEST_APK="app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk"
+
+PACKAGE_ID=""
+TEST_PACKAGE_ID=""
+TEST_RUNNER=""
+APP_ASSEMBLE_TASK=""
+TEST_ASSEMBLE_TASK=""
 TEST_CLASS="com.mysmsapp.privatesms.RestrictedSettingsInstrumentationTest"
 
+FLAVOR=""
+RESOLVED_FLAVOR=""
 MODE="both"
-APP_APK="app/build/outputs/apk/offline/debug/app-offline-debug.apk"
-TEST_APK="app/build/outputs/apk/androidTest/offline/debug/app-offline-debug-androidTest.apk"
+APP_APK=""
+TEST_APK=""
 SELF_TEST=false
 ADB_WAIT_TIMEOUT_SECONDS="${ADB_WAIT_TIMEOUT_SECONDS:-180}"
 INSTRUMENT_TIMEOUT_SECONDS="${INSTRUMENT_TIMEOUT_SECONDS:-300}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ./scripts/ci/verify_restricted_onboarding.sh [--flavor offline|standard] [--mode both|default|sideload] [--app-apk PATH] [--test-apk PATH]
+  ./scripts/ci/verify_restricted_onboarding.sh --self-test
+
+Options:
+  --flavor offline|standard  Explicitly select the debug flavor and package ID:
+                               offline  -> com.mysmsapp.privatesms.offline.debug
+                               standard -> com.mysmsapp.privatesms.debug
+                             When omitted, defaults to offline and falls back to
+                             standard if only standardDebug APKs are present.
+  --mode both|default|sideload
+                             Install modes to verify (default: both).
+  --app-apk PATH             Override path to the app debug APK.
+  --test-apk PATH            Override path to the androidTest debug APK.
+  --self-test                Run mocked adb verification tests without an emulator.
+  -h, --help                 Show this help message.
+EOF
+}
+
+resolve_flavor_coordinates() {
+  local flavor="$1"
+  case "$flavor" in
+    offline)
+      PACKAGE_ID="com.mysmsapp.privatesms.offline.debug"
+      APP_ASSEMBLE_TASK=":app:assembleOfflineDebug"
+      TEST_ASSEMBLE_TASK=":app:assembleOfflineDebugAndroidTest"
+      ;;
+    standard)
+      PACKAGE_ID="com.mysmsapp.privatesms.debug"
+      APP_ASSEMBLE_TASK=":app:assembleStandardDebug"
+      TEST_ASSEMBLE_TASK=":app:assembleStandardDebugAndroidTest"
+      ;;
+    *)
+      echo "Invalid --flavor '${flavor}' (expected offline or standard)" >&2
+      exit 2
+      ;;
+  esac
+  RESOLVED_FLAVOR="$flavor"
+  TEST_PACKAGE_ID="${PACKAGE_ID}.test"
+  TEST_RUNNER="${TEST_PACKAGE_ID}/androidx.test.runner.AndroidJUnitRunner"
+}
+
+infer_flavor_from_path() {
+  local apk_path="$1"
+  case "$apk_path" in
+    *standard/debug*|*app-standard-debug*)
+      echo "standard"
+      ;;
+    *offline/debug*|*app-offline-debug*)
+      echo "offline"
+      ;;
+    *)
+      echo ""
+      ;;
+  esac
+}
 
 run_with_timeout() {
   local timeout_seconds="$1"
@@ -51,20 +121,60 @@ run_with_timeout() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mode)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --mode (expected default, sideload, or both)" >&2
+        exit 2
+      fi
       MODE="$2"
       shift 2
       ;;
+    --mode=*)
+      MODE="${1#*=}"
+      shift
+      ;;
+    --flavor)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --flavor (expected offline or standard)" >&2
+        exit 2
+      fi
+      FLAVOR="$2"
+      shift 2
+      ;;
+    --flavor=*)
+      FLAVOR="${1#*=}"
+      shift
+      ;;
     --app-apk)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --app-apk" >&2
+        exit 2
+      fi
       APP_APK="$2"
       shift 2
       ;;
+    --app-apk=*)
+      APP_APK="${1#*=}"
+      shift
+      ;;
     --test-apk)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --test-apk" >&2
+        exit 2
+      fi
       TEST_APK="$2"
       shift 2
+      ;;
+    --test-apk=*)
+      TEST_APK="${1#*=}"
+      shift
       ;;
     --self-test)
       SELF_TEST=true
       shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
       ;;
     *)
       echo "Unknown argument: $1" >&2
@@ -78,15 +188,15 @@ run_self_test() {
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' RETURN
 
-  local log_file="${tmp_dir}/adb_calls.log"
-  local fake_app="${tmp_dir}/app-debug.apk"
-  local fake_test="${tmp_dir}/app-debug-androidTest.apk"
-  touch "$fake_app" "$fake_test"
+  local offline_log="${tmp_dir}/adb_offline.log"
+  local fake_offline_app="${tmp_dir}/app-offline-debug.apk"
+  local fake_offline_test="${tmp_dir}/app-offline-debug-androidTest.apk"
+  touch "$fake_offline_app" "$fake_offline_test"
 
   mkdir -p "${tmp_dir}/bin"
   cat > "${tmp_dir}/bin/adb" <<EOF
 #!/usr/bin/env bash
-echo "\$*" >> "${log_file}"
+echo "\$*" >> "${offline_log}"
 if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
   echo "35"
 elif [[ "\$*" == *"am instrument"* ]]; then
@@ -96,19 +206,101 @@ exit 0
 EOF
   chmod +x "${tmp_dir}/bin/adb"
 
-  PATH="${tmp_dir}/bin:${PATH}" "$0" --mode both --app-apk "$fake_app" --test-apk "$fake_test"
+  # 1. Verify offlineDebug package ID, runner, plain install, and API 35 --package-source 4
+  PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" --flavor offline --mode both --app-apk "$fake_offline_app" --test-apk "$fake_offline_test"
 
-  grep -Fq "install -r ${fake_app}" "$log_file"
-  grep -Fq "installMode default_adb" "$log_file"
-  grep -Fq "install --package-source 4 ${fake_app}" "$log_file"
-  grep -Fq "installMode sideload_restricted" "$log_file"
-  grep -Fq "packageSourceFlagSupported true" "$log_file"
+  grep -Fq "uninstall com.mysmsapp.privatesms.offline.debug" "$offline_log"
+  grep -Fq "uninstall com.mysmsapp.privatesms.offline.debug.test" "$offline_log"
+  grep -Fq "install -r ${fake_offline_app}" "$offline_log"
+  grep -Fq "installMode default_adb" "$offline_log"
+  grep -Fq "install --package-source 4 ${fake_offline_app}" "$offline_log"
+  grep -Fq "installMode sideload_restricted" "$offline_log"
+  grep -Fq "packageSourceFlagSupported true" "$offline_log"
+  grep -Fq "com.mysmsapp.privatesms.offline.debug.test/androidx.test.runner.AndroidJUnitRunner" "$offline_log"
 
-  # Also verify API 33/34 fallback where AOSP pm install predates --package-source
-  local fallback_log="${tmp_dir}/adb_fallback.log"
+  # 2. Verify explicit --flavor standard resolves com.mysmsapp.privatesms.debug
+  local standard_log="${tmp_dir}/adb_standard.log"
+  local fake_standard_app="${tmp_dir}/app-standard-debug.apk"
+  local fake_standard_test="${tmp_dir}/app-standard-debug-androidTest.apk"
+  touch "$fake_standard_app" "$fake_standard_test"
+
   cat > "${tmp_dir}/bin/adb" <<EOF
 #!/usr/bin/env bash
-echo "\$*" >> "${fallback_log}"
+echo "\$*" >> "${standard_log}"
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "35"
+elif [[ "\$*" == *"am instrument"* ]]; then
+  echo "OK (1 test)"
+fi
+exit 0
+EOF
+  chmod +x "${tmp_dir}/bin/adb"
+
+  PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" --flavor standard --mode both --app-apk "$fake_standard_app" --test-apk "$fake_standard_test"
+
+  grep -Fq "uninstall com.mysmsapp.privatesms.debug" "$standard_log"
+  grep -Fq "uninstall com.mysmsapp.privatesms.debug.test" "$standard_log"
+  grep -Fq "install -r ${fake_standard_app}" "$standard_log"
+  grep -Fq "install --package-source 4 ${fake_standard_app}" "$standard_log"
+  grep -Fq "com.mysmsapp.privatesms.debug.test/androidx.test.runner.AndroidJUnitRunner" "$standard_log"
+  if grep -Fq "com.mysmsapp.privatesms.offline.debug" "$standard_log"; then
+    echo "Unexpected offline package ID found during standard flavor self-test" >&2
+    return 1
+  fi
+
+  # 3. Verify auto-fallback to standardDebug when only standardDebug APKs exist in workspace
+  local fallback_ws="${tmp_dir}/standard-workspace"
+  local fallback_ws_log="${tmp_dir}/adb_standard_autofallback.log"
+  mkdir -p "${fallback_ws}/app/build/outputs/apk/standard/debug" \
+           "${fallback_ws}/app/build/outputs/apk/androidTest/standard/debug"
+  touch "${fallback_ws}/${STANDARD_APP_APK}" "${fallback_ws}/${STANDARD_TEST_APK}"
+
+  cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "${fallback_ws_log}"
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "35"
+elif [[ "\$*" == *"am instrument"* ]]; then
+  echo "OK (1 test)"
+fi
+exit 0
+EOF
+  chmod +x "${tmp_dir}/bin/adb"
+
+  (cd "$fallback_ws" && PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" --mode both)
+
+  grep -Fq "uninstall com.mysmsapp.privatesms.debug" "$fallback_ws_log"
+  grep -Fq "install -r ${STANDARD_APP_APK}" "$fallback_ws_log"
+  grep -Fq "install --package-source 4 ${STANDARD_APP_APK}" "$fallback_ws_log"
+  grep -Fq "com.mysmsapp.privatesms.debug.test/androidx.test.runner.AndroidJUnitRunner" "$fallback_ws_log"
+  if grep -Fq "com.mysmsapp.privatesms.offline.debug" "$fallback_ws_log"; then
+    echo "Unexpected offline package ID found during standardDebug auto-fallback self-test" >&2
+    return 1
+  fi
+
+  # 4. Verify missing-APK error messages align with the selected flavor
+  local empty_ws="${tmp_dir}/empty-workspace"
+  mkdir -p "$empty_ws"
+  local missing_offline_err="${tmp_dir}/missing_offline.err"
+  local missing_standard_err="${tmp_dir}/missing_standard.err"
+
+  if (cd "$empty_ws" && "$SCRIPT_PATH" --flavor offline --mode default >/dev/null 2>"$missing_offline_err"); then
+    echo "Expected failure when offlineDebug APK is missing" >&2
+    return 1
+  fi
+  grep -Fq "./gradlew :app:assembleOfflineDebug" "$missing_offline_err"
+
+  if (cd "$empty_ws" && "$SCRIPT_PATH" --flavor standard --mode default >/dev/null 2>"$missing_standard_err"); then
+    echo "Expected failure when standardDebug APK is missing" >&2
+    return 1
+  fi
+  grep -Fq "./gradlew :app:assembleStandardDebug" "$missing_standard_err"
+
+  # 5. Verify API 33/34 fallback where AOSP pm install predates --package-source (offline + standard)
+  local fallback_offline_log="${tmp_dir}/adb_fallback_offline.log"
+  cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "${fallback_offline_log}"
 if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
   echo "34"
 elif [[ "\$*" == *"--package-source"* ]]; then
@@ -121,11 +313,31 @@ exit 0
 EOF
   chmod +x "${tmp_dir}/bin/adb"
 
-  PATH="${tmp_dir}/bin:${PATH}" "$0" --mode sideload --app-apk "$fake_app" --test-apk "$fake_test"
-  grep -Fq "appops set ${PACKAGE_ID} ACCESS_RESTRICTED_SETTINGS deny" "$fallback_log"
-  grep -Fq "packageSourceFlagSupported false" "$fallback_log"
+  PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" --flavor offline --mode sideload --app-apk "$fake_offline_app" --test-apk "$fake_offline_test"
+  grep -Fq "appops set com.mysmsapp.privatesms.offline.debug ACCESS_RESTRICTED_SETTINGS deny" "$fallback_offline_log"
+  grep -Fq "packageSourceFlagSupported false" "$fallback_offline_log"
 
-  # Verify timeout guardrails fail fast with exit 124 when adb hangs
+  local fallback_standard_log="${tmp_dir}/adb_fallback_standard.log"
+  cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "${fallback_standard_log}"
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "33"
+elif [[ "\$*" == *"--package-source"* ]]; then
+  echo "Error: Unknown option: --package-source" >&2
+  exit 1
+elif [[ "\$*" == *"am instrument"* ]]; then
+  echo "OK (1 test)"
+fi
+exit 0
+EOF
+  chmod +x "${tmp_dir}/bin/adb"
+
+  PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" --flavor standard --mode sideload --app-apk "$fake_standard_app" --test-apk "$fake_standard_test"
+  grep -Fq "appops set com.mysmsapp.privatesms.debug ACCESS_RESTRICTED_SETTINGS deny" "$fallback_standard_log"
+  grep -Fq "packageSourceFlagSupported false" "$fallback_standard_log"
+
+  # 6. Verify timeout guardrails fail fast with exit 124 when adb hangs
   if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
     local wait_err="${tmp_dir}/adb_wait_timeout.err"
     cat > "${tmp_dir}/bin/adb" <<EOF
@@ -138,7 +350,7 @@ EOF
     chmod +x "${tmp_dir}/bin/adb"
 
     local wait_status=0
-    ADB_WAIT_TIMEOUT_SECONDS=1 PATH="${tmp_dir}/bin:${PATH}" "$0" --mode default --app-apk "$fake_app" --test-apk "$fake_test" >/dev/null 2>"$wait_err" || wait_status=$?
+    ADB_WAIT_TIMEOUT_SECONDS=1 PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" --flavor offline --mode default --app-apk "$fake_offline_app" --test-apk "$fake_offline_test" >/dev/null 2>"$wait_err" || wait_status=$?
     if [[ "$wait_status" -ne 124 ]]; then
       echo "Expected exit code 124 for hung adb wait-for-device, got ${wait_status}" >&2
       return 1
@@ -158,7 +370,7 @@ EOF
     chmod +x "${tmp_dir}/bin/adb"
 
     local instrument_status=0
-    INSTRUMENT_TIMEOUT_SECONDS=1 PATH="${tmp_dir}/bin:${PATH}" "$0" --mode default --app-apk "$fake_app" --test-apk "$fake_test" >/dev/null 2>"$instrument_err" || instrument_status=$?
+    INSTRUMENT_TIMEOUT_SECONDS=1 PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" --flavor offline --mode default --app-apk "$fake_offline_app" --test-apk "$fake_offline_test" >/dev/null 2>"$instrument_err" || instrument_status=$?
     if [[ "$instrument_status" -ne 124 ]]; then
       echo "Expected exit code 124 for hung adb shell am instrument, got ${instrument_status}" >&2
       return 1
@@ -166,7 +378,7 @@ EOF
     grep -Fq "Timed out after 1s while running adb shell am instrument (default_adb)" "$instrument_err"
   fi
 
-  echo "Self-test passed: verified plain 'adb install', API 35+ 'adb install --package-source 4', API 33-34 appops fallback, and adb timeout guardrails."
+  echo "Self-test passed: verified offlineDebug & standardDebug flavor resolution (including auto-fallback), plain 'adb install', API 35+ 'adb install --package-source 4', API 33-34 appops fallback, and adb timeout guardrails."
 }
 
 if [[ "$SELF_TEST" == "true" ]]; then
@@ -174,21 +386,49 @@ if [[ "$SELF_TEST" == "true" ]]; then
   exit 0
 fi
 
-if [[ ! -f "$APP_APK" && -f "app/build/outputs/apk/standard/debug/app-standard-debug.apk" ]]; then
-  APP_APK="app/build/outputs/apk/standard/debug/app-standard-debug.apk"
+if [[ -n "$FLAVOR" ]]; then
+  resolve_flavor_coordinates "$FLAVOR"
+else
+  inferred_flavor=""
+  if [[ -n "$APP_APK" ]]; then
+    inferred_flavor="$(infer_flavor_from_path "$APP_APK")"
+  fi
+  if [[ -z "$inferred_flavor" && -n "$TEST_APK" ]]; then
+    inferred_flavor="$(infer_flavor_from_path "$TEST_APK")"
+  fi
+
+  if [[ -n "$inferred_flavor" ]]; then
+    resolve_flavor_coordinates "$inferred_flavor"
+  elif [[ -z "$APP_APK" && -z "$TEST_APK" && ! -f "$OFFLINE_APP_APK" && ( -f "$STANDARD_APP_APK" || ( ! -f "$OFFLINE_TEST_APK" && -f "$STANDARD_TEST_APK" ) ) ]]; then
+    resolve_flavor_coordinates "standard"
+  else
+    resolve_flavor_coordinates "offline"
+  fi
 fi
 
-if [[ ! -f "$TEST_APK" && -f "app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk" ]]; then
-  TEST_APK="app/build/outputs/apk/androidTest/standard/debug/app-standard-debug-androidTest.apk"
+if [[ -z "$APP_APK" ]]; then
+  if [[ "$RESOLVED_FLAVOR" == "standard" ]]; then
+    APP_APK="$STANDARD_APP_APK"
+  else
+    APP_APK="$OFFLINE_APP_APK"
+  fi
+fi
+
+if [[ -z "$TEST_APK" ]]; then
+  if [[ "$RESOLVED_FLAVOR" == "standard" ]]; then
+    TEST_APK="$STANDARD_TEST_APK"
+  else
+    TEST_APK="$OFFLINE_TEST_APK"
+  fi
 fi
 
 if [[ ! -f "$APP_APK" ]]; then
-  echo "Missing app APK at $APP_APK. Run ./gradlew :app:assembleStandardDebug first." >&2
+  echo "Missing ${RESOLVED_FLAVOR} app APK at $APP_APK. Run ./gradlew ${APP_ASSEMBLE_TASK} first." >&2
   exit 1
 fi
 
 if [[ ! -f "$TEST_APK" ]]; then
-  echo "Missing androidTest APK at $TEST_APK. Run ./gradlew :app:assembleStandardDebugAndroidTest first." >&2
+  echo "Missing ${RESOLVED_FLAVOR} androidTest APK at $TEST_APK. Run ./gradlew ${TEST_ASSEMBLE_TASK} first." >&2
   exit 1
 fi
 

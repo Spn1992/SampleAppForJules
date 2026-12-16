@@ -172,11 +172,18 @@ class PassbookViewModel(
                 val effectiveLockEnabled = lockEnabled || hasReadError
                 effectiveLockEnabled to (!hydrated || (effectiveLockEnabled && !unlocked))
             }.collect { (lockEnabled, locked) ->
+                if (locked) {
+                    allMessagesLoadJob?.cancel()
+                    sourceSmsLookupJob?.cancel()
+                }
                 _uiState.update { current ->
                     current.copy(
                         isFinanceLockEnabled = lockEnabled,
                         isFinanceLocked = locked,
                         selectedTransactionId = if (locked) null else current.selectedTransactionId,
+                        loadedSelectedSourceSms = if (locked) null else current.loadedSelectedSourceSms,
+                        highlightedSmsId = if (locked) null else current.highlightedSmsId,
+                        messages = if (locked) emptyList() else current.messages,
                     )
                 }
             }
@@ -311,7 +318,7 @@ class PassbookViewModel(
                             repo.getSmsById(txn.sourceSmsId)
                         }
                     _uiState.update { current ->
-                        if (current.selectedTransactionId == transactionId) {
+                        if (!current.isFinanceLocked && current.selectedTransactionId == transactionId) {
                             current.copy(loadedSelectedSourceSms = loaded)
                         } else {
                             current
@@ -323,6 +330,16 @@ class PassbookViewModel(
 
     fun highlightSourceSms(smsId: String?) {
         allMessagesLoadJob?.cancel()
+        if (_uiState.value.isFinanceLocked) {
+            _uiState.update { current ->
+                current.copy(
+                    highlightedSmsId = null,
+                    selectedTransactionId = null,
+                    messages = emptyList(),
+                )
+            }
+            return
+        }
         _uiState.update { current ->
             current.copy(
                 highlightedSmsId = smsId,
@@ -339,7 +356,7 @@ class PassbookViewModel(
                             repo.getAllMessagesSnapshot()
                         }
                     _uiState.update { current ->
-                        if (current.highlightedSmsId == smsId) {
+                        if (!current.isFinanceLocked && current.highlightedSmsId == smsId) {
                             current.copy(messages = snapshot)
                         } else {
                             current

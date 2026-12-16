@@ -52,7 +52,7 @@ All changes in this repository must follow these rules:
    - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
 
 ## 6. Build & Verification Commands
-- **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests, pushes to `main`, `master`, and `feat/calculator-spa-10429529913694183197`, and manual `workflow_dispatch` events.
+- **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests, pushes to `main`, `master`, and `feat/calculator-spa-10429529913694183197`, daily nightly `schedule` runs (`17 3 * * *` UTC), and manual `workflow_dispatch` events. Pull requests run `build-and-verify` without waiting on emulators; tracked-branch pushes, nightly schedule runs, and `workflow_dispatch` automatically run `instrumented-sideload-matrix` across API levels 33, 34, and 35 after `build-and-verify`.
 - **Gradle Configuration Cache**: `org.gradle.configuration-cache=true` is enabled by default in `gradle.properties`. Every new custom Gradle task MUST be implemented as a typed `DefaultTask` subclass with annotated input/output properties (`@InputFiles`, `@InputFile`, `@InputDirectory`, `@OutputFile`, `@Internal`) and injected `ExecOperations` rather than capturing `Project`/`subprojects`/`file(...)`/`projectDir` or invoking `ProcessBuilder` inside `doLast`.
 - Format and verify Kotlin (`.kt`) and Gradle Kotlin DSL (`.kts`) code style across all modules (enforced via `.editorconfig`, Spotless, and ktlint):
   ```bash
@@ -81,6 +81,16 @@ All changes in this repository must follow these rules:
   ```bash
   ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
+  ```
+- Run restricted-settings sideload onboarding instrumentation locally against an Android 13–15 emulator or device (`--flavor offline` targets `com.mysmsapp.privatesms.offline.debug`, `--flavor standard` targets `com.mysmsapp.privatesms.debug`; omitting `--flavor` defaults to `offline` and auto-falls back to `standard` when only `standardDebug` APKs exist):
+  ```bash
+  # Offline flavor (default, matches CI instrumented-sideload-matrix)
+  ./gradlew --dependency-verification=strict :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest
+  ./scripts/ci/verify_restricted_onboarding.sh --flavor offline --mode both
+
+  # Standard flavor
+  ./gradlew --dependency-verification=strict :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest
+  ./scripts/ci/verify_restricted_onboarding.sh --flavor standard --mode both
   ```
 - Install and run the tracked local pre-commit hook (configures `git config core.hooksPath .githooks` and runs `gitleaks`, `.github/` YAML validation, shell script syntax/self-tests, and fast strict Gradle static guardrails including Detekt and Spotless):
   ```bash
