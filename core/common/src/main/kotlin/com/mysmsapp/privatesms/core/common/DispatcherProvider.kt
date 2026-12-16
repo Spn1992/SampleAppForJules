@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.core.common
 
-import com.mysmsapp.privatesms.core.model.AppError
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -31,14 +30,4 @@ abstract class DispatchersModule {
     @Binds
     @Singleton
     abstract fun bindDispatcherProvider(impl: DefaultDispatcherProvider): DispatcherProvider
-}
-
-sealed interface AppResult<out T> {
-    data class Success<T>(
-        val value: T,
-    ) : AppResult<T>
-
-    data class Failure(
-        val error: AppError,
-    ) : AppResult<Nothing>
 }

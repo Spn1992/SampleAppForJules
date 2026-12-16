@@ -72,7 +72,7 @@ internal data class UrlSafetyAssessment(
 internal object ConversationLinkDetector {
     private val urlRegex =
         Regex(
-            pattern = """(?i)\b((?:https?://|www\.)[^\s<>()\[\]{}"']+)""",
+            pattern = """(?i)\b((?:https?://|www\.)[^\s<>()\[\]{}"'|^`\\]+)""",
         )
 
     private val emailRegex =
@@ -199,14 +199,22 @@ internal object ConversationLinkDetector {
         isOtpMessage: Boolean,
         hasPhishingBanner: Boolean,
     ): UrlSafetyAssessment {
+        val trimmed = url.trim()
         val normalized =
-            if (url.startsWith("www.", ignoreCase = true)) {
-                "https://$url"
+            if (trimmed.startsWith("www.", ignoreCase = true)) {
+                "https://$trimmed"
             } else {
-                url.trim()
+                trimmed
             }
-        val signals = collectUrlRiskSignals(normalized)
-        val contextReasons = collectUrlContextReasons(isSavedContact, isOtpMessage, hasPhishingBanner)
+        val parsedUrl = ParsedUrlComponents.parse(normalized)
+        val signals = collectUrlRiskSignals(normalized, parsedUrl)
+        val contextReasons =
+            collectUrlContextReasons(
+                isSavedContact = isSavedContact,
+                isOtpMessage = isOtpMessage,
+                hasPhishingBanner = hasPhishingBanner,
+                isStrictlyValidUrl = parsedUrl.isStrictlyValid,
+            )
         val decodedDisplay =
             runCatching {
                 URLDecoder.decode(normalized, "UTF-8")
@@ -221,12 +229,15 @@ internal object ConversationLinkDetector {
         )
     }
 
-    private fun collectUrlRiskSignals(normalized: String): List<UrlRiskSignal> {
-        val parsed = runCatching { URI(normalized) }.getOrNull()
-        val scheme = parsed?.scheme?.lowercase(Locale.ROOT).orEmpty()
-        val host = parsed?.host?.lowercase(Locale.ROOT).orEmpty()
-        val path = parsed?.path?.lowercase(Locale.ROOT).orEmpty()
+    private fun collectUrlRiskSignals(
+        normalized: String,
+        parsedUrl: ParsedUrlComponents,
+    ): List<UrlRiskSignal> {
+        val scheme = parsedUrl.scheme
+        val host = parsedUrl.host
+        val path = parsedUrl.path
         val lowerNormalized = normalized.lowercase(Locale.ROOT)
+        val pathWithoutQueryOrFragment = lowerNormalized.substringBefore('#').substringBefore('?')
         return buildList {
             if (scheme == "http" || lowerNormalized.startsWith("http://")) {
                 add(UrlRiskSignal.INSECURE_HTTP)
@@ -237,10 +248,10 @@ internal object ConversationLinkDetector {
             if (host.split('.').any { it.startsWith("xn--") }) {
                 add(UrlRiskSignal.PUNYCODE_HOST)
             }
-            if (host in urlShortenerHosts) {
+            if (ParsedUrlComponents.isShortenerHost(host, urlShortenerHosts)) {
                 add(UrlRiskSignal.URL_SHORTENER)
             }
-            if (path.endsWith(".apk") || lowerNormalized.substringBefore('?').endsWith(".apk")) {
+            if (path.endsWith(".apk") || pathWithoutQueryOrFragment.endsWith(".apk")) {
                 add(UrlRiskSignal.APK_DOWNLOAD)
             }
         }
@@ -250,6 +261,7 @@ internal object ConversationLinkDetector {
         isSavedContact: Boolean,
         isOtpMessage: Boolean,
         hasPhishingBanner: Boolean,
+        isStrictlyValidUrl: Boolean,
     ): List<String> =
         buildList {
             if (!isSavedContact) {
@@ -260,6 +272,9 @@ internal object ConversationLinkDetector {
             }
             if (hasPhishingBanner) {
                 add("Conversation has a phishing alert")
+            }
+            if (!isStrictlyValidUrl) {
+                add("URL contains unusual or malformed characters")
             }
         }
 
@@ -277,6 +292,89 @@ internal object ConversationLinkDetector {
             end--
         }
         return end
+    }
+}
+
+private data class ParsedUrlComponents(
+    val scheme: String,
+    val host: String,
+    val path: String,
+    val isStrictlyValid: Boolean,
+) {
+    companion object {
+        fun parse(normalized: String): ParsedUrlComponents {
+            val strictUri = runCatching { URI(normalized) }.getOrNull()
+            val strictHost = strictUri?.host
+            if (strictUri != null && !strictHost.isNullOrBlank()) {
+                return ParsedUrlComponents(
+                    scheme = strictUri.scheme?.lowercase(Locale.ROOT).orEmpty(),
+                    host = strictHost.lowercase(Locale.ROOT),
+                    path = strictUri.path?.lowercase(Locale.ROOT).orEmpty(),
+                    isStrictlyValid = true,
+                )
+            }
+            return parseFallback(normalized)
+        }
+
+        fun isShortenerHost(
+            host: String,
+            shortenerHosts: Set<String>,
+        ): Boolean {
+            if (host.isEmpty()) return false
+            val normalizedHost = host.trimEnd('.').removePrefix("www.")
+            return normalizedHost in shortenerHosts ||
+                shortenerHosts.any { shortener -> normalizedHost.endsWith(".$shortener") }
+        }
+
+        private fun parseFallback(normalized: String): ParsedUrlComponents {
+            val schemeEnd = normalized.indexOf("://")
+            val scheme =
+                if (schemeEnd > 0) {
+                    normalized.substring(0, schemeEnd).lowercase(Locale.ROOT)
+                } else {
+                    ""
+                }
+            val afterScheme =
+                if (schemeEnd >= 0) {
+                    normalized.substring(schemeEnd + 3)
+                } else {
+                    normalized
+                }
+            val authorityEnd =
+                afterScheme
+                    .indexOfAny(charArrayOf('/', '?', '#'))
+                    .let { if (it < 0) afterScheme.length else it }
+            val rawAuthority = afterScheme.substring(0, authorityEnd)
+            val remainder = afterScheme.substring(authorityEnd)
+            val path =
+                if (remainder.startsWith("/")) {
+                    remainder.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+                } else {
+                    ""
+                }
+            return ParsedUrlComponents(
+                scheme = scheme,
+                host = extractHostFromAuthority(rawAuthority),
+                path = path,
+                isStrictlyValid = false,
+            )
+        }
+
+        private fun extractHostFromAuthority(rawAuthority: String): String {
+            val hostPort = rawAuthority.substringAfterLast('@')
+            val host =
+                if (hostPort.startsWith("[")) {
+                    val closingBracket = hostPort.indexOf(']')
+                    if (closingBracket > 0) {
+                        hostPort.substring(0, closingBracket + 1)
+                    } else {
+                        hostPort
+                    }
+                } else {
+                    hostPort.substringBefore(':')
+                }
+            return host.trim().lowercase(Locale.ROOT)
+        }
     }
 }
 
@@ -484,11 +582,12 @@ internal fun launchOpenUrlIntent(
     context: Context,
     url: String,
 ): String? {
+    val trimmed = url.trim()
     val normalized =
-        if (url.startsWith("www.", ignoreCase = true)) {
-            "https://$url"
+        if (trimmed.startsWith("www.", ignoreCase = true)) {
+            "https://$trimmed"
         } else {
-            url.trim()
+            trimmed
         }
     val intent =
         Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
