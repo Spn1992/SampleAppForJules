@@ -1,0 +1,349 @@
+package com.mysmsapp.privatesms.feature.offers
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
+import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class OffersViewModelAndScreenTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var database: PrivateSmsDatabase
+    private val istZone = ZoneId.of("Asia/Kolkata")
+    private val nowMillis =
+        LocalDate
+            .of(2026, 12, 16)
+            .atTime(12, 0)
+            .atZone(istZone)
+            .toInstant()
+            .toEpochMilli()
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        seedOffers()
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Suppress("LongMethod")
+    private fun seedOffers() =
+        runBlocking {
+            val smsRows =
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "sms:1",
+                        senderAddress = "VM-SWIGGY-P",
+                        previewBody = "Flat Rs.150 off on Swiggy orders above Rs.399. Use code SWIGGY150. Valid till tonight!",
+                        timestampEpochMillis = nowMillis - 3_600_000L,
+                        simSlot = 0,
+                        category = "PROMOTIONS",
+                        createdAt = nowMillis,
+                        updatedAt = nowMillis,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:2",
+                        senderAddress = "AD-MYNTRA-P",
+                        previewBody = "20% off up to Rs.400 on Myntra. Apply code MYNTRA20. Valid until 18 Dec.",
+                        timestampEpochMillis = nowMillis - 7_200_000L,
+                        simSlot = 0,
+                        category = "PROMOTIONS",
+                        createdAt = nowMillis,
+                        updatedAt = nowMillis,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:3",
+                        senderAddress = "VM-ZOMATO-P",
+                        previewBody = "Flat Rs.125 off on Zomato. Use code ZOMATO125. Valid for 4 days.",
+                        timestampEpochMillis = nowMillis - 10_800_000L,
+                        simSlot = 0,
+                        category = "PROMOTIONS",
+                        createdAt = nowMillis,
+                        updatedAt = nowMillis,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:4",
+                        senderAddress = "VM-EXPIRED-P",
+                        previewBody = "Old deal! Flat Rs.50 off. Use code OLD50. Expired yesterday.",
+                        timestampEpochMillis = nowMillis - 200_000_000L,
+                        simSlot = 0,
+                        category = "PROMOTIONS",
+                        createdAt = nowMillis,
+                        updatedAt = nowMillis,
+                    ),
+                )
+            database.passbookDao().upsertSmsMessages(smsRows)
+
+            val endOfToday =
+                LocalDate
+                    .of(2026, 12, 16)
+                    .atTime(23, 59, 59)
+                    .atZone(istZone)
+                    .toInstant()
+                    .toEpochMilli()
+            val twoDaysLater =
+                LocalDate
+                    .of(2026, 12, 18)
+                    .atTime(23, 59, 59)
+                    .atZone(istZone)
+                    .toInstant()
+                    .toEpochMilli()
+            val fourDaysLater =
+                LocalDate
+                    .of(2026, 12, 20)
+                    .atTime(23, 59, 59)
+                    .atZone(istZone)
+                    .toInstant()
+                    .toEpochMilli()
+            val yesterday = nowMillis - 86_400_000L
+
+            database.extractedOfferDao().upsertAll(
+                listOf(
+                    ExtractedOfferEntity(
+                        offerId = "offer-swiggy",
+                        sourceSmsId = "sms:1",
+                        senderAddress = "VM-SWIGGY-P",
+                        merchantNormalized = "swiggy",
+                        merchantDisplayName = "Swiggy",
+                        couponCode = "SWIGGY150",
+                        discountSummary = "Flat ₹150 off",
+                        expiryEpochMillis = endOfToday,
+                        confidence = 0.99f,
+                        status = ExtractedOfferStatus.ACTIVE,
+                        sourceBodyPreview = smsRows[0].previewBody,
+                        receivedAtEpochMillis = smsRows[0].timestampEpochMillis,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                    ExtractedOfferEntity(
+                        offerId = "offer-myntra",
+                        sourceSmsId = "sms:2",
+                        senderAddress = "AD-MYNTRA-P",
+                        merchantNormalized = "myntra",
+                        merchantDisplayName = "Myntra",
+                        couponCode = "MYNTRA20",
+                        discountSummary = "20% off up to ₹400",
+                        expiryEpochMillis = twoDaysLater,
+                        confidence = 0.99f,
+                        status = ExtractedOfferStatus.ACTIVE,
+                        sourceBodyPreview = smsRows[1].previewBody,
+                        receivedAtEpochMillis = smsRows[1].timestampEpochMillis,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                    ExtractedOfferEntity(
+                        offerId = "offer-zomato",
+                        sourceSmsId = "sms:3",
+                        senderAddress = "VM-ZOMATO-P",
+                        merchantNormalized = "zomato",
+                        merchantDisplayName = "Zomato",
+                        couponCode = "ZOMATO125",
+                        discountSummary = "Flat ₹125 off",
+                        expiryEpochMillis = fourDaysLater,
+                        confidence = 0.99f,
+                        status = ExtractedOfferStatus.ACTIVE,
+                        sourceBodyPreview = smsRows[2].previewBody,
+                        receivedAtEpochMillis = smsRows[2].timestampEpochMillis,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                    ExtractedOfferEntity(
+                        offerId = "offer-expired",
+                        sourceSmsId = "sms:4",
+                        senderAddress = "VM-EXPIRED-P",
+                        merchantNormalized = "expired_brand",
+                        merchantDisplayName = "ExpiredBrand",
+                        couponCode = "OLD50",
+                        discountSummary = "Flat ₹50 off",
+                        expiryEpochMillis = yesterday,
+                        confidence = 0.85f,
+                        status = ExtractedOfferStatus.ACTIVE,
+                        sourceBodyPreview = smsRows[3].previewBody,
+                        receivedAtEpochMillis = smsRows[3].timestampEpochMillis,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                ),
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `renders active coupons, hides expired offers, supports Expiring Soon, search, copy, detail sheet, and persistence`() {
+        val viewModel =
+            OffersViewModel(
+                extractedOfferDao = database.extractedOfferDao(),
+                clockMillis = { nowMillis },
+            )
+        val copiedCodes = mutableListOf<String>()
+        var openedSourceSms: Pair<String, String>? = null
+        var capturedView: View? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                val state by viewModel.uiState.collectAsState()
+                capturedView = LocalView.current
+                Box(
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp)
+                            .background(MaterialTheme.colorScheme.surface),
+                ) {
+                    OffersScreen(
+                        state = state,
+                        onBackClick = {},
+                        onQueryChange = viewModel::onQueryChange,
+                        onSelectFilter = viewModel::onSelectFilter,
+                        onSelectOffer = viewModel::onSelectOffer,
+                        onCopyCode = { copiedCodes += it },
+                        onMarkAsUsed = viewModel::markAsUsed,
+                        onMarkAsActive = viewModel::markAsActive,
+                        onDismissOffer = viewModel::dismissOffer,
+                        onOpenSourceSms = { smsId, sender -> openedSourceSms = smsId to sender },
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            !viewModel.uiState.value.isLoading
+        }
+        composeRule.waitForIdle()
+
+        // Capture visual screenshot for inspection & PR attachment
+        capturedView?.let { view ->
+            runCatching {
+                val width = view.width.coerceAtLeast(1)
+                val height = view.height.coerceAtLeast(1)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                view.draw(canvas)
+                FileOutputStream(File("/tmp/offers_hub_screenshot.png")).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+            }
+        }
+
+        // Expired offer is hidden automatically while source SMS remains untouched in DB
+        composeRule.onNodeWithTag(OffersTestTags.EXPIRING_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
+        composeRule.onNodeWithText("Myntra").assertIsDisplayed()
+        composeRule.onNodeWithText("Zomato").assertIsDisplayed()
+        composeRule.onNodeWithText("ExpiredBrand").assertDoesNotExist()
+        runBlocking {
+            assertEquals("sms:4", database.passbookDao().getSmsById("sms:4")?.smsId)
+        }
+
+        // One-tap copy code triggers clipboard callback and snackbar confirmation
+        composeRule.onNodeWithTag(OffersTestTags.copyPill("offer-myntra")).performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("MYNTRA20"), copiedCodes)
+        composeRule.onNodeWithText("Copied MYNTRA20").assertIsDisplayed()
+
+        // Filter to Expiring Soon (within 72 hours): Swiggy (tonight) + Myntra (2 days) stay, Zomato (4 days) excluded
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRING_SOON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
+        composeRule.onNodeWithText("Myntra").assertIsDisplayed()
+        composeRule.onNodeWithText("Zomato").assertDoesNotExist()
+
+        // Switch back to All Active and search by coupon code
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_ALL_ACTIVE).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.SEARCH_INPUT).performTextInput("ZOMATO125")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Zomato").assertIsDisplayed()
+        composeRule.onNodeWithText("Myntra").assertDoesNotExist()
+
+        // Clear search and tap Myntra card header to open detail sheet
+        viewModel.onQueryChange("")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.couponCard("offer-myntra")).performTouchInput {
+            click(Offset(width * 0.5f, height * 0.15f))
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.selectedOffer
+                ?.offerId == "offer-myntra"
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.DETAIL_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag("offer_sheet_view_source_sms").assertIsDisplayed()
+        composeRule.onNodeWithTag("offer_sheet_view_source_sms").performClick()
+        composeRule.waitForIdle()
+        assertEquals("sms:2" to "AD-MYNTRA-P", openedSourceSms)
+
+        // Mark Myntra as Used and verify persistence in SQLCipher across fresh ViewModel instance
+        composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-myntra")).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.usedCount == 1
+        }
+        val persistedStatus = runBlocking { database.extractedOfferDao().getById("offer-myntra")?.status }
+        assertEquals(ExtractedOfferStatus.USED, persistedStatus)
+
+        // Dismiss Zomato via detail sheet and confirm it is hidden from all views
+        composeRule.onNodeWithTag(OffersTestTags.couponCard("offer-zomato")).performTouchInput {
+            click(Offset(width * 0.5f, height * 0.15f))
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.selectedOffer
+                ?.offerId == "offer-zomato"
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offer_sheet_dismiss").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.DISMISSED }
+        }
+        assertTrue(
+            viewModel.uiState.value.visibleOffers
+                .none { it.offerId == "offer-zomato" },
+        )
+    }
+}

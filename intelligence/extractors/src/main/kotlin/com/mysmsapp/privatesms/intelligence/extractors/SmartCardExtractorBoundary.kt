@@ -64,3 +64,35 @@ interface SmartCardExtractorBoundary {
         nowEpochMillis: Long = input.timestampEpochMillis,
     ): ExtractedSmartCard? = null
 }
+
+/**
+ * Input payload for on-device promotional coupon extraction.
+ */
+data class CouponExtractionInput(
+    val smsId: String,
+    val sender: String,
+    val body: String,
+    val timestampEpochMillis: Long,
+    val phishingFlagged: Boolean = false,
+)
+
+/**
+ * Deterministic coupon/offer record extracted strictly offline from a local promotional SMS.
+ */
+data class ExtractedCoupon(
+    val sourceSmsId: String,
+    val senderAddress: String,
+    val merchantNormalized: String,
+    val merchantDisplayName: String,
+    val couponCode: String?,
+    val discountSummary: String,
+    val expiryEpochMillis: Long?,
+    val confidence: Float,
+)
+
+/**
+ * Architectural boundary for `:intelligence:extractors` offline promotional coupon extraction.
+ */
+interface CouponExtractorBoundary {
+    fun extract(input: CouponExtractionInput): ExtractedCoupon? = null
+}

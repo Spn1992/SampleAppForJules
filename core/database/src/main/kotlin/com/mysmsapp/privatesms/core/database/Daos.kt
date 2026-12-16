@@ -195,6 +195,9 @@ interface PassbookDao {
     @Query("DELETE FROM financial_transactions WHERE sourceSmsId IN (:smsIds)")
     suspend fun deleteTransactionsByPrimarySourceSmsIds(smsIds: List<String>): Int
 
+    @Query("DELETE FROM extracted_offers WHERE source_sms_id IN (:smsIds)")
+    suspend fun deleteExtractedOffersBySourceSmsIds(smsIds: List<String>): Int
+
     @Query("DELETE FROM sms_message_meta WHERE smsId IN (:smsIds)")
     suspend fun deleteSmsMessagesByIds(smsIds: List<String>): Int
 
@@ -307,6 +310,7 @@ interface PassbookDao {
         var deletedMessages = 0
         var deletedTransactions = 0
         for (chunk in smsIds.distinct().chunked(DELETE_CHUNK_SIZE)) {
+            deleteExtractedOffersBySourceSmsIds(chunk)
             deleteRemindersBySourceSmsIds(chunk)
             deleteUserOverridesBySourceSmsIds(chunk)
             deletedTransactions += deleteTransactionsBySourceSmsIds(chunk)
@@ -402,4 +406,57 @@ interface ReminderDao {
 
     @Query("DELETE FROM reminders WHERE reminder_id = :reminderId")
     suspend fun deleteById(reminderId: String)
+}
+
+@Dao
+interface ExtractedOfferDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(offers: List<ExtractedOfferEntity>)
+
+    @Upsert
+    suspend fun upsertAll(offers: List<ExtractedOfferEntity>)
+
+    @Query(
+        """
+        SELECT * FROM extracted_offers
+        ORDER BY
+            CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
+            expiry_epoch_millis ASC,
+            received_at_epoch_millis DESC
+        """,
+    )
+    fun observeAllOffers(): Flow<List<ExtractedOfferEntity>>
+
+    @Query(
+        """
+        SELECT * FROM extracted_offers
+        ORDER BY
+            CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
+            expiry_epoch_millis ASC,
+            received_at_epoch_millis DESC
+        """,
+    )
+    suspend fun getAllOffersSnapshot(): List<ExtractedOfferEntity>
+
+    @Query("SELECT * FROM extracted_offers WHERE offer_id = :offerId LIMIT 1")
+    suspend fun getById(offerId: String): ExtractedOfferEntity?
+
+    @Query(
+        """
+        UPDATE extracted_offers
+        SET status = :status, updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE offer_id = :offerId
+        """,
+    )
+    suspend fun updateStatus(
+        offerId: String,
+        status: String,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Query("DELETE FROM extracted_offers WHERE source_sms_id IN (:smsIds)")
+    suspend fun deleteBySourceSmsIds(smsIds: List<String>): Int
+
+    @Query("SELECT COUNT(*) FROM extracted_offers")
+    suspend fun countAll(): Int
 }
