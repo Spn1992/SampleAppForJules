@@ -619,6 +619,60 @@ class BackupRecoveryKeySecurityTest {
                 ?.duplicatesSkipped,
         )
     }
+
+    @Test
+    fun restoreUnlockBottomSheet_enablesFlagSecure_andClearsOnDismiss() {
+        val env = BackupAuthTestFixtures.createEnv(tempFolder.newFolder("restore_flag_secure_saf"))
+        val archiveBytes = BackupAuthTestFixtures.createEncryptedArchive(env)
+        val authSession = BackupAuthTestFixtures.lockedAuthSessionWithPin("4829")
+        val biometric = BackupAuthTestFixtures.MutableBiometricAuthenticator(VaultBiometricAuthResult.Cancelled)
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsRoute(
+                    viewModel = env.viewModel,
+                    authSessionManager = authSession,
+                    biometricAuthenticator = biometric,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertFalse(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+
+        env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "secure-restore.psmsbak")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("restore_unlock_modal").assertIsDisplayed()
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+
+        // Switching to plaintext recovery key mode must keep FLAG_SECURE active.
+        composeRule.onNodeWithTag("unlock_mode_recovery_key").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unlock_credential_input").performTextInput("K7M9-P4Q2")
+        composeRule.waitForIdle()
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+
+        // Dismissing the sheet must clear FLAG_SECURE when it was not previously set.
+        composeRule.onNodeWithTag("unlock_cancel_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(null, env.viewModel.uiState.value.pendingRestoreUnlock)
+        assertFalse(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+
+        // If another surface already acquired FLAG_SECURE, dismissing the sheet preserves it.
+        composeRule.runOnUiThread {
+            FlagSecureWindowController.acquireFlagSecure(composeRule.activity.window)
+        }
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+        env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "secure-restore-nested.psmsbak")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_unlock_modal").assertIsDisplayed()
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+
+        composeRule.onNodeWithTag("unlock_cancel_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(null, env.viewModel.uiState.value.pendingRestoreUnlock)
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+    }
 }
 
 private object BackupAuthTestFixtures {
