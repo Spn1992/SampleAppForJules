@@ -1,8 +1,6 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import android.Manifest
-import android.content.Context
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,7 +10,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -34,14 +30,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.ContactPage
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -89,6 +78,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomShe
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -129,7 +122,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
-import kotlin.math.max
 
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
 
@@ -1550,9 +1542,11 @@ fun ComposeScreen(
                 )
 
                 if (uiState.pendingAttachments.isNotEmpty()) {
-                    ComposeAttachmentStrip(
-                        attachments = uiState.pendingAttachments,
+                    StagedAttachmentStrip(
+                        attachments = uiState.pendingAttachments.map { it.toStagedAttachmentItem() },
                         onRemoveAttachment = onRemoveAttachment,
+                        stripTestTag = ComposeTestTags.ATTACHMENT_STRIP,
+                        removeButtonTestTag = { index -> "compose_remove_attachment_$index" },
                     )
                 }
 
@@ -1788,7 +1782,7 @@ private fun ContactSuggestionAvatar(
                 null
             } else {
                 withContext(Dispatchers.IO) {
-                    decodeSampledComposeThumbnail(context, photoUri, maxDimensionPx = 128)
+                    decodeSampledLocalImage(context, photoUri, maxDimensionPx = 128)
                 }
             }
     }
@@ -1819,187 +1813,16 @@ private fun ContactSuggestionAvatar(
     }
 }
 
-@Composable
-private fun ComposeAttachmentStrip(
-    attachments: List<DraftMmsAttachment>,
-    onRemoveAttachment: (String) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(top = 4.dp, bottom = 2.dp)
-                .testTag(ComposeTestTags.ATTACHMENT_STRIP),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        attachments.forEachIndexed { index, attachment ->
-            if (attachment.isImage) {
-                Box(
-                    modifier = Modifier.size(56.dp),
-                ) {
-                    ComposeLocalThumbnail(
-                        uriString = attachment.uri,
-                        contentDescription = attachment.displayName,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp)),
-                    )
-                    IconButton(
-                        onClick = { onRemoveAttachment(attachment.uri) },
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 12.dp, y = (-12).dp)
-                                .size(48.dp)
-                                .testTag("compose_remove_attachment_$index"),
-                    ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.inverseSurface.copy(alpha = 0.85f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${attachment.displayName}",
-                                tint = colors.inverseOnSurface,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
-                }
-            } else {
-                val chipIcon =
-                    when {
-                        attachment.isVCard -> Icons.Outlined.ContactPage
-                        attachment.isAudio -> Icons.Outlined.AudioFile
-                        attachment.isVideo -> Icons.Outlined.Videocam
-                        else -> Icons.Outlined.Description
-                    }
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier.heightIn(min = 56.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = chipIcon,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = attachment.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.sizeIn(maxWidth = 140.dp),
-                        )
-                        IconButton(
-                            onClick = { onRemoveAttachment(attachment.uri) },
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("compose_remove_attachment_$index"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${attachment.displayName}",
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ComposeLocalThumbnail(
-    uriString: String,
-    contentDescription: String,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uriString) {
-        value =
-            withContext(Dispatchers.IO) {
-                decodeSampledComposeThumbnail(context, uriString, maxDimensionPx = 192)
-            }
-    }
-
-    val loaded = bitmap
-    if (loaded != null) {
-        Image(
-            bitmap = loaded,
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
-    } else {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = modifier,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Image,
-                    contentDescription = contentDescription,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-    }
-}
-
-private fun decodeSampledComposeThumbnail(
-    context: Context,
-    uriString: String,
-    maxDimensionPx: Int,
-): ImageBitmap? {
-    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
-    val resolver = context.contentResolver
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    val boundsOk =
-        runCatching {
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            }
-            bounds.outWidth > 0 && bounds.outHeight > 0
-        }.getOrDefault(false)
-    if (!boundsOk) return null
-
-    var sampleSize = 1
-    while (bounds.outWidth / (sampleSize * 2) >= maxDimensionPx &&
-        bounds.outHeight / (sampleSize * 2) >= maxDimensionPx
-    ) {
-        sampleSize *= 2
-    }
-
-    val decodeOpts =
-        BitmapFactory.Options().apply {
-            inSampleSize = max(1, sampleSize)
-        }
-    return runCatching {
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
-        }
-    }.getOrNull()
-}
+private fun DraftMmsAttachment.toStagedAttachmentItem(): StagedAttachmentItem =
+    StagedAttachmentItem(
+        uri = uri,
+        displayName = displayName,
+        kind =
+            when {
+                isImage -> StagedAttachmentKind.IMAGE
+                isVCard -> StagedAttachmentKind.VCARD
+                isAudio -> StagedAttachmentKind.AUDIO
+                isVideo -> StagedAttachmentKind.VIDEO
+                else -> StagedAttachmentKind.FILE
+            },
+    )

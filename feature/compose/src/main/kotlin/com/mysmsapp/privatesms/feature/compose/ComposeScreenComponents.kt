@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -28,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.SplitAttachPickerMenu
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 
@@ -119,45 +118,15 @@ internal fun ComposeControlsAndCounterRow(
                 }
 
                 if (hasSplitPickers) {
-                    DropdownMenu(
+                    SplitAttachPickerMenu(
                         expanded = attachMenuExpanded,
                         onDismissRequest = { attachMenuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Photos & videos") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.PhotoLibrary,
-                                    contentDescription = null,
-                                )
-                            },
-                            onClick = {
-                                attachMenuExpanded = false
-                                (onAttachVisualMediaClick ?: onAttachClick).invoke()
-                            },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag(ComposeTestTags.ATTACH_MENU_MEDIA),
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Audio & contact card") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Description,
-                                    contentDescription = null,
-                                )
-                            },
-                            onClick = {
-                                attachMenuExpanded = false
-                                (onAttachDocumentClick ?: onAttachClick).invoke()
-                            },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag(ComposeTestTags.ATTACH_MENU_FILES),
-                        )
-                    }
+                        onFallbackAttachClick = onAttachClick,
+                        onAttachVisualMediaClick = onAttachVisualMediaClick,
+                        onAttachDocumentClick = onAttachDocumentClick,
+                        mediaItemTestTag = ComposeTestTags.ATTACH_MENU_MEDIA,
+                        filesItemTestTag = ComposeTestTags.ATTACH_MENU_FILES,
+                    )
                 }
             }
         }
