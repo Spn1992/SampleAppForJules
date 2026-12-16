@@ -11,10 +11,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
@@ -80,6 +80,19 @@ data class ExtractedManifestBlobs(
  * stream in O(1) memory under `-Xmx256m`.
  */
 object BackupArchiveNdjsonCodec {
+    /**
+     * Maximum byte length permitted for a single NDJSON line (excluding `\n` / `\r\n` terminator).
+     *
+     * Large enough for legitimate long MMS metadata records with many parts while preventing
+     * malformed or adversarial unterminated lines from exhausting JVM heap memory.
+     */
+    const val DEFAULT_MAX_LINE_BYTES: Int = 2 * 1024 * 1024
+
+    private const val STREAM_BUFFER_SIZE_BYTES: Int = 32 * 1024
+    private const val INITIAL_LINE_BUFFER_BYTES: Int = 1024
+    private const val CR_BYTE: Byte = '\r'.code.toByte()
+    private const val LF_BYTE: Byte = '\n'.code.toByte()
+
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -89,14 +102,20 @@ object BackupArchiveNdjsonCodec {
 
     fun openWriter(outputStream: OutputStream): NdjsonRecordWriter =
         NdjsonRecordWriter(
-            BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 32 * 1024),
+            BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), STREAM_BUFFER_SIZE_BYTES),
         )
 
     fun forEachRecord(
         inputStream: InputStream,
         onRecord: (NdjsonArchiveRecord) -> Unit,
+    ) = forEachRecord(inputStream, DEFAULT_MAX_LINE_BYTES, onRecord)
+
+    fun forEachRecord(
+        inputStream: InputStream,
+        maxLineBytes: Int,
+        onRecord: (NdjsonArchiveRecord) -> Unit,
     ) {
-        val reader = BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8), 32 * 1024)
+        val reader = BoundedUtf8LineReader(inputStream, maxLineBytes)
         while (true) {
             val line = reader.readLine() ?: break
             if (line.isBlank()) continue
@@ -108,8 +127,14 @@ object BackupArchiveNdjsonCodec {
     suspend fun forEachRecordSuspend(
         inputStream: InputStream,
         onRecord: suspend (NdjsonArchiveRecord) -> Unit,
+    ) = forEachRecordSuspend(inputStream, DEFAULT_MAX_LINE_BYTES, onRecord)
+
+    suspend fun forEachRecordSuspend(
+        inputStream: InputStream,
+        maxLineBytes: Int,
+        onRecord: suspend (NdjsonArchiveRecord) -> Unit,
     ) {
-        val reader = BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8), 32 * 1024)
+        val reader = BoundedUtf8LineReader(inputStream, maxLineBytes)
         while (true) {
             val line = reader.readLine() ?: break
             if (line.isBlank()) continue
@@ -122,10 +147,14 @@ object BackupArchiveNdjsonCodec {
      * Streams an authenticated NDJSON metadata stream and extracts all referenced sidecar blob
      * SHA-256 digests and per-blob key records without retaining SMS/MMS message lists in memory.
      */
-    fun extractManifestBlobs(inputStream: InputStream): ExtractedManifestBlobs {
+    @JvmOverloads
+    fun extractManifestBlobs(
+        inputStream: InputStream,
+        maxLineBytes: Int = DEFAULT_MAX_LINE_BYTES,
+    ): ExtractedManifestBlobs {
         val referencedShas = LinkedHashSet<String>()
         val blobRefs = LinkedHashMap<String, SidecarBlobReference>()
-        forEachRecord(inputStream) { record ->
+        forEachRecord(inputStream, maxLineBytes) { record ->
             when (record) {
                 is NdjsonArchiveRecord.BlobRef -> {
                     val normalizedSha = record.record.sha256Hex.lowercase()
@@ -151,6 +180,120 @@ object BackupArchiveNdjsonCodec {
             referencedBlobShas = referencedShas,
             blobReferencesBySha = blobRefs,
         )
+    }
+
+    private class BoundedUtf8LineReader(
+        private val input: InputStream,
+        private val maxLineBytes: Int,
+    ) {
+        init {
+            require(maxLineBytes > 0) { "maxLineBytes must be positive, got $maxLineBytes" }
+        }
+
+        private val readBuffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+        private var pos = 0
+        private var limit = 0
+        private val lineBuffer = ExposedByteArrayOutputStream(minOf(INITIAL_LINE_BUFFER_BYTES, maxLineBytes))
+
+        fun readLine(): String? {
+            lineBuffer.reset()
+            var sawAnyBytes = false
+
+            while (true) {
+                if (pos >= limit && !refillBuffer()) {
+                    if (!sawAnyBytes) return null
+                    if (lineBuffer.size() > maxLineBytes) throw lineTooLongException()
+                    return lineBuffer.toUtf8String()
+                }
+
+                sawAnyBytes = true
+                val newlineIdx = findNewline(readBuffer, pos, limit)
+                if (newlineIdx >= 0) {
+                    appendLineEndingChunk(newlineIdx)
+                    pos = newlineIdx + 1
+                    return lineBuffer.toUtf8String()
+                }
+                appendNonTerminatedChunk()
+                pos = limit
+            }
+        }
+
+        private fun refillBuffer(): Boolean {
+            while (true) {
+                val bytesRead = input.read(readBuffer)
+                if (bytesRead < 0) return false
+                if (bytesRead > 0) {
+                    pos = 0
+                    limit = bytesRead
+                    return true
+                }
+            }
+        }
+
+        private fun appendLineEndingChunk(newlineIdx: Int) {
+            val chunkLen = newlineIdx - pos
+            val effectiveChunkLen =
+                if (chunkLen > 0 && readBuffer[newlineIdx - 1] == CR_BYTE) {
+                    chunkLen - 1
+                } else {
+                    if (chunkLen == 0 && lineBuffer.size() > 0 && lineBuffer.lastByte() == CR_BYTE) {
+                        lineBuffer.trimLastByte()
+                    }
+                    chunkLen
+                }
+
+            if (lineBuffer.size() + effectiveChunkLen > maxLineBytes) {
+                throw lineTooLongException()
+            }
+            if (effectiveChunkLen > 0) {
+                lineBuffer.write(readBuffer, pos, effectiveChunkLen)
+            }
+        }
+
+        private fun appendNonTerminatedChunk() {
+            val chunkLen = limit - pos
+            val projectedSize = lineBuffer.size() + chunkLen
+            val isSplitCrlfBoundary = projectedSize == maxLineBytes + 1 && readBuffer[limit - 1] == CR_BYTE
+            if (projectedSize > maxLineBytes && !isSplitCrlfBoundary) {
+                throw lineTooLongException()
+            }
+            lineBuffer.write(readBuffer, pos, chunkLen)
+        }
+
+        private fun findNewline(
+            buffer: ByteArray,
+            start: Int,
+            end: Int,
+        ): Int {
+            for (index in start until end) {
+                if (buffer[index] == LF_BYTE) {
+                    return index
+                }
+            }
+            return -1
+        }
+
+        private fun lineTooLongException(): IOException =
+            IOException("NDJSON archive line exceeds maximum allowed length of $maxLineBytes bytes")
+    }
+
+    private class ExposedByteArrayOutputStream(
+        initialCapacity: Int,
+    ) : ByteArrayOutputStream(initialCapacity) {
+        fun lastByte(): Byte = buf[count - 1]
+
+        fun trimLastByte() {
+            if (count > 0) {
+                count -= 1
+            }
+        }
+
+        fun toUtf8String(): String =
+            if (count == 0) {
+                ""
+            } else {
+                String(buf, 0, count, StandardCharsets.UTF_8)
+            }
     }
 
     class NdjsonRecordWriter internal constructor(
