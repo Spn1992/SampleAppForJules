@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -64,12 +63,10 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
@@ -128,11 +125,16 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.SampledLocalImageThumbnail
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.SplitAttachPickerMenu
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -1388,10 +1390,11 @@ private fun MmsPartsBlock(
         for (part in parts) {
             when {
                 part.isImage ->
-                    LocalMmsImageThumbnail(
+                    SampledLocalImageThumbnail(
                         uriString = part.partUri.toString(),
                         contentDescription = part.filename ?: "MMS photo",
                         maxDimensionPx = 640,
+                        placeholderIconSize = 28.dp,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -1832,83 +1835,6 @@ private fun MmsAttachmentFileChip(
     }
 }
 
-@Composable
-private fun LocalMmsImageThumbnail(
-    uriString: String,
-    contentDescription: String,
-    maxDimensionPx: Int,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uriString, key2 = maxDimensionPx) {
-        value =
-            withContext(Dispatchers.IO) {
-                decodeSampledLocalImage(context, uriString, maxDimensionPx)
-            }
-    }
-
-    val loaded = bitmap
-    if (loaded != null) {
-        Image(
-            bitmap = loaded,
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
-    } else {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = modifier,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Image,
-                    contentDescription = contentDescription,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-        }
-    }
-}
-
-private fun decodeSampledLocalImage(
-    context: Context,
-    uriString: String,
-    maxDimensionPx: Int,
-): ImageBitmap? {
-    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
-    val resolver = context.contentResolver
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    val boundsOk =
-        runCatching {
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            }
-            bounds.outWidth > 0 && bounds.outHeight > 0
-        }.getOrDefault(false)
-    if (!boundsOk) return null
-
-    var sampleSize = 1
-    while (bounds.outWidth / (sampleSize * 2) >= maxDimensionPx &&
-        bounds.outHeight / (sampleSize * 2) >= maxDimensionPx
-    ) {
-        sampleSize *= 2
-    }
-
-    val decodeOpts =
-        BitmapFactory.Options().apply {
-            inSampleSize = max(1, sampleSize)
-        }
-    return runCatching {
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
-        }
-    }.getOrNull()
-}
-
 internal fun formatAttachmentSizeText(sizeBytes: Long): String? =
     when {
         sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
@@ -2008,45 +1934,15 @@ private fun ConversationReplyAttachButton(
         }
 
         if (hasSplitPickers) {
-            DropdownMenu(
+            SplitAttachPickerMenu(
                 expanded = attachMenuExpanded,
                 onDismissRequest = { attachMenuExpanded = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Photos & videos") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.PhotoLibrary,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        attachMenuExpanded = false
-                        (onAttachVisualMediaClick ?: onAttachClick).invoke()
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("conversation_attach_menu_media"),
-                )
-                DropdownMenuItem(
-                    text = { Text("Audio & contact card") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Description,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        attachMenuExpanded = false
-                        (onAttachDocumentClick ?: onAttachClick).invoke()
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("conversation_attach_menu_files"),
-                )
-            }
+                onFallbackAttachClick = onAttachClick,
+                onAttachVisualMediaClick = onAttachVisualMediaClick,
+                onAttachDocumentClick = onAttachDocumentClick,
+                mediaItemTestTag = "conversation_attach_menu_media",
+                filesItemTestTag = "conversation_attach_menu_files",
+            )
         }
     }
 }
@@ -2273,9 +2169,11 @@ private fun ConversationReplyBar(
 
                 // Middle Strip: Removable draft attachment thumbnails / file chips
                 if (pendingAttachments.isNotEmpty()) {
-                    ConversationReplyAttachmentStrip(
-                        pendingAttachments = pendingAttachments,
+                    StagedAttachmentStrip(
+                        attachments = pendingAttachments.map { it.toStagedAttachmentItem() },
                         onRemoveAttachment = onRemoveAttachment,
+                        stripTestTag = "conversation_attachment_strip",
+                        removeButtonTestTag = { index -> "remove_attachment_$index" },
                     )
                 }
 
@@ -2424,113 +2322,19 @@ private fun ConversationReplySimChip(
     }
 }
 
-@Composable
-private fun ConversationReplyAttachmentStrip(
-    pendingAttachments: List<DraftMmsAttachment>,
-    onRemoveAttachment: (String) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 2.dp)
-                .testTag("conversation_attachment_strip"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        pendingAttachments.forEachIndexed { index, attachment ->
-            if (attachment.isImage) {
-                Box(modifier = Modifier.size(56.dp)) {
-                    LocalMmsImageThumbnail(
-                        uriString = attachment.uri,
-                        contentDescription = attachment.displayName,
-                        maxDimensionPx = 192,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp)),
-                    )
-                    IconButton(
-                        onClick = { onRemoveAttachment(attachment.uri) },
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 12.dp, y = (-12).dp)
-                                .size(48.dp)
-                                .testTag("remove_attachment_$index"),
-                    ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.inverseSurface.copy(alpha = 0.85f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${attachment.displayName}",
-                                tint = colors.inverseOnSurface,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
-                }
-            } else {
-                val chipIcon =
-                    when {
-                        attachment.isVCard -> Icons.Outlined.ContactPage
-                        attachment.isAudio -> Icons.Outlined.AudioFile
-                        attachment.isVideo -> Icons.Outlined.Videocam
-                        else -> Icons.Outlined.Description
-                    }
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier.heightIn(min = 56.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = chipIcon,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = attachment.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 132.dp),
-                        )
-                        IconButton(
-                            onClick = { onRemoveAttachment(attachment.uri) },
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("remove_attachment_$index"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${attachment.displayName}",
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+private fun DraftMmsAttachment.toStagedAttachmentItem(): StagedAttachmentItem =
+    StagedAttachmentItem(
+        uri = uri,
+        displayName = displayName,
+        kind =
+            when {
+                isImage -> StagedAttachmentKind.IMAGE
+                isVCard -> StagedAttachmentKind.VCARD
+                isAudio -> StagedAttachmentKind.AUDIO
+                isVideo -> StagedAttachmentKind.VIDEO
+                else -> StagedAttachmentKind.FILE
+            },
+    )
 
 @Composable
 fun MessageActionsBottomSheetContent(
