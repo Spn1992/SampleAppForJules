@@ -19,6 +19,7 @@ permissions:
 jobs:
   quick-checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -41,6 +42,7 @@ jobs:
 
   build-and-sign-apks:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -165,6 +167,7 @@ jobs:
 
   unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -188,6 +191,7 @@ jobs:
 
   static-analysis-and-sbom:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -239,6 +243,7 @@ jobs:
       - unit-tests
       - static-analysis-and-sbom
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Verify all parallel CI jobs succeeded
         env:
@@ -264,6 +269,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     needs: build-and-verify
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -287,6 +293,7 @@ jobs:
           ./gradlew :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest --no-daemon
 
       - name: Run both plain adb install & adb install --package-source 4 on emulator
+        timeout-minutes: 30
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api-level }}

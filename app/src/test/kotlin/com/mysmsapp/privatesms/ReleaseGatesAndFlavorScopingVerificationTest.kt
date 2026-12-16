@@ -453,4 +453,61 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(publishRelease.contains("id-token: write"))
         assertTrue(publishRelease.contains("attestations: write"))
     }
+
+    @Test
+    fun `every GitHub Actions workflow job sets a positive timeout-minutes of 90 or less`() {
+        val workflowsDir = File(repoRoot, ".github/workflows")
+        val workflowFiles =
+            workflowsDir
+                .listFiles { file -> file.isFile && (file.extension == "yml" || file.extension == "yaml") }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        assertTrue(workflowFiles.isNotEmpty(), "Expected at least one workflow file under .github/workflows")
+
+        val jobHeaderRegex = Regex("""^  ([A-Za-z0-9_-]+):\s*$""")
+        val topLevelKeyRegex = Regex("""^[A-Za-z0-9_-]+:""")
+        val jobTimeoutRegex = Regex("""^    timeout-minutes:\s*(\d+)\s*(?:#.*)?$""")
+
+        workflowFiles.forEach { workflowFile ->
+            val lines = workflowFile.readLines()
+            val jobsStartIndex = lines.indexOfFirst { it.trimEnd() == "jobs:" }
+            assertTrue(jobsStartIndex >= 0, "${workflowFile.name} must define a top-level jobs: section")
+
+            val jobs = linkedMapOf<String, MutableList<String>>()
+            var currentJob: String? = null
+            for (line in lines.drop(jobsStartIndex + 1)) {
+                if (topLevelKeyRegex.containsMatchIn(line)) {
+                    break
+                }
+                val jobMatch = jobHeaderRegex.matchEntire(line)
+                if (jobMatch != null) {
+                    currentJob = jobMatch.groupValues[1]
+                    jobs[currentJob] = mutableListOf()
+                } else if (currentJob != null) {
+                    jobs.getValue(currentJob).add(line)
+                }
+            }
+
+            assertTrue(jobs.isNotEmpty(), "${workflowFile.name} must define at least one job")
+            jobs.forEach { (jobName, jobLines) ->
+                val timeoutMatch = jobLines.firstNotNullOfOrNull { jobTimeoutRegex.matchEntire(it) }
+                assertTrue(
+                    timeoutMatch != null,
+                    "${workflowFile.name} job '$jobName' must set job-level timeout-minutes",
+                )
+                val timeoutMinutes = timeoutMatch!!.groupValues[1].toInt()
+                assertTrue(
+                    timeoutMinutes in 1..90,
+                    "${workflowFile.name} job '$jobName' timeout-minutes ($timeoutMinutes) must be in 1..90",
+                )
+            }
+        }
+
+        val ci = File(workflowsDir, "ci.yml").readText()
+        assertTrue(
+            Regex("""timeout-minutes:\s*30\s*\n\s+uses:\s*reactivecircus/android-emulator-runner@v2""")
+                .containsMatchIn(ci),
+            "ci.yml must set step-level timeout-minutes: 30 on reactivecircus/android-emulator-runner@v2",
+        )
+    }
 }
