@@ -73,4 +73,10 @@ All changes in this repository must follow these rules:
   ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
   ```
+- Install and run the tracked local pre-commit hook (configures `git config core.hooksPath .githooks` and runs `gitleaks`, `.github/` YAML validation, shell script syntax/self-tests, and fast strict Gradle static guardrails including Detekt and Spotless):
+  ```bash
+  ./gradlew installGitHooks
+  ./.githooks/pre-commit
+  ```
+  - On Linux, install `gitleaks` with pinned SHA-256 verification via `./scripts/ci/install_security_scanners.sh /usr/local/bin` (or pass another writable directory on `PATH`).
 - Never commit secrets, keystores, real SMS samples, or mockup reference files from `/tmp/stitch/design`.
