@@ -50,8 +50,25 @@ class TelephonySyncReconciler(
     private val stateMachine: VaultTrashStateMachine,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val ioDispatcher: CoroutineDispatcher? = null,
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
 ) {
     private val syncMutex = Mutex()
+    private val simMetadataHelper =
+        SimMetadataBackfillHelper(
+            dao = dao,
+            providerGateway = providerGateway,
+            activeSimProvider = activeSimProvider,
+            clockMillis = clockMillis,
+        )
+
+    suspend fun backfillSimMetadataIfNeeded(): Int {
+        val dispatcher = ioDispatcher
+        return if (dispatcher != null) {
+            withContext(dispatcher) { syncMutex.withLock { simMetadataHelper.backfillMissingMetadata() } }
+        } else {
+            syncMutex.withLock { simMetadataHelper.backfillMissingMetadata() }
+        }
+    }
 
     suspend fun reconcileWithProvider(triggeredUri: String? = null): SyncReconciliationReport {
         val dispatcher = ioDispatcher
@@ -282,6 +299,7 @@ class TelephonySyncReconciler(
         val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
         val vaultedAddresses = vaultedThreads.map { it.normalizedAddressKey }.toSet()
         val now = clockMillis()
+        val slotBySubId = simMetadataHelper.activeSimSlotMap()
 
         reconcileExistingMetas(
             existingMetas = dao.getAllMessageMetas(),
@@ -291,6 +309,7 @@ class TelephonySyncReconciler(
             suppressedMmsIds = suppressedMmsIds,
             now = now,
             diffState = diffState,
+            slotBySubId = slotBySubId,
         )
 
         val (newSmsIds, smsSuppressed) =
@@ -335,6 +354,7 @@ class TelephonySyncReconciler(
         suppressedMmsIds: Set<Long>,
         now: Long,
         diffState: CollectionDiffState,
+        slotBySubId: Map<Int, Int>,
     ) {
         for (meta in existingMetas) {
             when (meta.storageState) {
@@ -349,6 +369,7 @@ class TelephonySyncReconciler(
                         suppressedMmsIds = suppressedMmsIds,
                         now = now,
                         diffState = diffState,
+                        slotBySubId = slotBySubId,
                     )
             }
         }
@@ -363,6 +384,7 @@ class TelephonySyncReconciler(
         suppressedMmsIds: Set<Long>,
         now: Long,
         diffState: CollectionDiffState,
+        slotBySubId: Map<Int, Int>,
     ) {
         val pid = meta.providerMessageId ?: return
         val providerMeta =
@@ -371,28 +393,40 @@ class TelephonySyncReconciler(
                 MessageProtocol.MMS -> providerMmsById[pid]?.also { diffState.existingMmsProviderIds += pid }
             }
         if (providerMeta == null) {
-            val hasTombstone =
-                when (meta.protocol) {
-                    MessageProtocol.SMS -> pid in suppressedSmsIds
-                    MessageProtocol.MMS -> pid in suppressedMmsIds
-                }
-            if (hasTombstone) {
-                diffState.suppressedMatches += 1
-            } else {
-                dao.deleteMessageMetaById(meta.messageMetaId)
-                dao.deleteFtsEntry(meta.messageMetaId)
-                diffState.prunedCount += 1
-            }
+            pruneMissingProviderMeta(meta, pid, suppressedSmsIds, suppressedMmsIds, diffState)
             return
         }
-        if (meta.isRead != providerMeta.isRead || meta.timestampMillis != providerMeta.dateEpochMillis) {
-            dao.updateMessageMeta(
-                meta.copy(
-                    isRead = providerMeta.isRead,
-                    timestampMillis = providerMeta.dateEpochMillis,
-                    updatedAtMillis = now,
-                ),
+        val (nextSubId, nextSimSlot) = simMetadataHelper.mergeSimMetadata(meta, providerMeta.subId, slotBySubId)
+        val updated =
+            meta.copy(
+                isRead = providerMeta.isRead,
+                timestampMillis = providerMeta.dateEpochMillis,
+                subscriptionId = nextSubId,
+                simSlot = nextSimSlot,
             )
+        if (updated != meta) {
+            dao.updateMessageMeta(updated.copy(updatedAtMillis = now))
+        }
+    }
+
+    private suspend fun pruneMissingProviderMeta(
+        meta: MessageMetaEntity,
+        pid: Long,
+        suppressedSmsIds: Set<Long>,
+        suppressedMmsIds: Set<Long>,
+        diffState: CollectionDiffState,
+    ) {
+        val hasTombstone =
+            when (meta.protocol) {
+                MessageProtocol.SMS -> pid in suppressedSmsIds
+                MessageProtocol.MMS -> pid in suppressedMmsIds
+            }
+        if (hasTombstone) {
+            diffState.suppressedMatches += 1
+        } else {
+            dao.deleteMessageMetaById(meta.messageMetaId)
+            dao.deleteFtsEntry(meta.messageMetaId)
+            diffState.prunedCount += 1
         }
     }
 
@@ -449,6 +483,7 @@ class TelephonySyncReconciler(
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
     ): Boolean {
+        val (subscriptionId, simSlot) = simMetadataHelper.resolveSimMetadata(sms.subId)
         val meta =
             MessageMetaEntity(
                 threadId = sms.originalThreadId,
@@ -464,6 +499,8 @@ class TelephonySyncReconciler(
                 mmsPhotoCount = 0,
                 createdAtMillis = now,
                 updatedAtMillis = now,
+                subscriptionId = subscriptionId,
+                simSlot = simSlot,
             )
         val insertedId = dao.insertMessageMeta(meta)
         dao.upsertFtsEntry(
@@ -488,6 +525,7 @@ class TelephonySyncReconciler(
         vaultedAddresses: Set<String>,
     ): Boolean {
         val parsed = buildMmsMetaFields(mms)
+        val (subscriptionId, simSlot) = simMetadataHelper.resolveSimMetadata(mms.pdu.subId)
         val meta =
             MessageMetaEntity(
                 threadId = mms.pdu.originalThreadId,
@@ -503,6 +541,8 @@ class TelephonySyncReconciler(
                 mmsPhotoCount = parsed.imageParts,
                 createdAtMillis = now,
                 updatedAtMillis = now,
+                subscriptionId = subscriptionId,
+                simSlot = simSlot,
             )
         val insertedId = dao.insertMessageMeta(meta)
         dao.upsertFtsEntry(

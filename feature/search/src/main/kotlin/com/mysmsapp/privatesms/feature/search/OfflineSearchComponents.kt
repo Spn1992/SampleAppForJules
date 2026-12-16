@@ -1,0 +1,417 @@
+package com.mysmsapp.privatesms.feature.search
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CurrencyRupee
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+@Composable
+internal fun OfflineSearchHeader() {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Offline Search",
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.onSurface,
+            modifier = Modifier.semantics { heading() },
+        )
+        Surface(
+            color = colors.surfaceContainerLow,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier.testTag("offline_search_local_badge"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "Local",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OfflineSearchFilterRow(
+    filters: SearchFilterCriteria,
+    isDualSimAvailable: Boolean,
+    onToggleCategoryFilter: (SmsCategory) -> Unit,
+    onCycleDateRange: () -> Unit,
+    onCycleSimFilter: () -> Unit,
+    onToggleAttachmentsOnly: () -> Unit,
+    onToggleAmountOnly: () -> Unit,
+    onClearFilters: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("offline_search_filters_row"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CategoryFilterChip(
+            selected = filters.category == SmsCategory.TRANSACTIONS,
+            label = "Transactions",
+            testTag = "search_filter_transactions",
+            onClick = { onToggleCategoryFilter(SmsCategory.TRANSACTIONS) },
+        )
+        CategoryFilterChip(
+            selected = filters.category == SmsCategory.PROMOTIONS,
+            label = "Promotions",
+            testTag = "search_filter_promotions",
+            onClick = { onToggleCategoryFilter(SmsCategory.PROMOTIONS) },
+        )
+        CategoryFilterChip(
+            selected = filters.category == SmsCategory.PERSONAL,
+            label = "Personal",
+            testTag = "search_filter_personal",
+            onClick = { onToggleCategoryFilter(SmsCategory.PERSONAL) },
+        )
+        if (isDualSimAvailable) {
+            FilterChip(
+                selected = filters.simFilter != SearchSimFilter.ANY,
+                onClick = onCycleSimFilter,
+                leadingIcon = {
+                    Icon(
+                        imageVector =
+                            if (filters.simFilter != SearchSimFilter.ANY) {
+                                Icons.Default.Check
+                            } else {
+                                Icons.Outlined.SimCard
+                            },
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text(filters.simFilter.label) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_filter_sim"),
+            )
+        }
+        FilterChip(
+            selected = filters.dateRange != SearchDateRange.ANY,
+            onClick = onCycleDateRange,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.CalendarToday,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text(filters.dateRange.label) },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_date"),
+        )
+        FilterChip(
+            selected = filters.attachmentsOnly,
+            onClick = onToggleAttachmentsOnly,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.AttachFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text("Attachments") },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_attachments"),
+        )
+        FilterChip(
+            selected = filters.amountOnly,
+            onClick = onToggleAmountOnly,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.CurrencyRupee,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text("Amounts") },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_amounts"),
+        )
+        if (filters.hasActiveFilters) {
+            TextButton(
+                onClick = onClearFilters,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_clear_filters_button"),
+            ) {
+                Text("Reset")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryFilterChip(
+    selected: Boolean,
+    label: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        leadingIcon =
+            if (selected) {
+                {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else {
+                null
+            },
+        label = { Text(label) },
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .testTag(testTag),
+    )
+}
+
+@Composable
+internal fun OfflineSearchResultCard(
+    item: MessageMetaRecord,
+    query: String,
+    category: SmsCategory?,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val highlightedPreview =
+        buildHighlightedPreview(
+            text = item.previewSummary,
+            query = query,
+            highlightBg = colors.secondaryContainer,
+            highlightFg = colors.onSecondaryContainer,
+        )
+    Surface(
+        color = colors.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .testTag("offline_search_result_${item.messageMetaId}"),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = item.displayTitle.ifBlank { item.address },
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = formatSearchTimestamp(item.timestampMillis),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Text(
+                text = highlightedPreview,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.simSlot != null || category != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    item.simSlot?.let { slot ->
+                        SearchMetadataBadge(
+                            label = "SIM $slot",
+                            containerColor = colors.surface,
+                            contentColor = colors.onSurfaceVariant,
+                            borderColor = colors.outlineVariant,
+                            testTag = "offline_search_result_sim_${item.messageMetaId}",
+                        )
+                    }
+                    category?.let { cat ->
+                        SearchMetadataBadge(
+                            label = categoryBadgeLabel(cat),
+                            containerColor = colors.secondaryContainer,
+                            contentColor = colors.onSecondaryContainer,
+                            borderColor = null,
+                            testTag = "offline_search_result_category_${item.messageMetaId}",
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchMetadataBadge(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color?,
+    testTag: String,
+) {
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(999.dp),
+        border = borderColor?.let { BorderStroke(1.dp, it) },
+        modifier = Modifier.testTag(testTag),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
+}
+
+internal fun buildHighlightedPreview(
+    text: String,
+    query: String,
+    highlightBg: Color,
+    highlightFg: Color,
+): AnnotatedString {
+    val tokens =
+        query
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+    if (tokens.isEmpty() || text.isEmpty()) {
+        return AnnotatedString(text)
+    }
+    val lowerText = text.lowercase(Locale.US)
+    val style =
+        SpanStyle(
+            background = highlightBg,
+            color = highlightFg,
+            fontWeight = FontWeight.SemiBold,
+        )
+    return buildAnnotatedString {
+        append(text)
+        for (token in tokens) {
+            val lowerToken = token.lowercase(Locale.US)
+            var startIndex = lowerText.indexOf(lowerToken)
+            while (startIndex >= 0) {
+                val endIndex = (startIndex + lowerToken.length).coerceAtMost(text.length)
+                addStyle(style = style, start = startIndex, end = endIndex)
+                startIndex = lowerText.indexOf(lowerToken, startIndex = endIndex)
+            }
+        }
+    }
+}
+
+internal fun formatSearchTimestamp(
+    timestampMillis: Long,
+    nowMillis: Long = System.currentTimeMillis(),
+): String {
+    if (timestampMillis <= 0L) return ""
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val msgCal = Calendar.getInstance().apply { timeInMillis = timestampMillis }
+    val sameDay =
+        nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+            nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "h:mm a" else "MMM d"
+    return SimpleDateFormat(pattern, Locale.US).format(Date(timestampMillis))
+}
+
+internal fun categoryBadgeLabel(category: SmsCategory): String =
+    when (category) {
+        SmsCategory.TRANSACTIONS -> "Transactions"
+        SmsCategory.PROMOTIONS -> "Promotions"
+        SmsCategory.PERSONAL -> "Personal"
+        SmsCategory.SPAM -> "Spam"
+        SmsCategory.GENERAL -> "General"
+        SmsCategory.CUSTOM_FOLDER -> "Custom"
+    }
+
+internal fun buildMatchSummaryText(resultCount: Int): String {
+    val noun = if (resultCount == 1) "match" else "matches"
+    return "Showing $resultCount $noun across full inbox history"
+}

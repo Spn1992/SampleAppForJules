@@ -19,7 +19,17 @@ data class MessageMetaRecord(
     val mmsPhotoCount: Int,
     val trashedAtMillis: Long?,
     val purgeEligibleAtMillis: Long?,
+    val subscriptionId: Int? = null,
+    val simSlot: Int? = null,
 ) {
+    fun canonicalMessageId(): String? {
+        val providerId = providerMessageId ?: return null
+        return when (protocol) {
+            MessageProtocol.SMS -> "sms:$providerId"
+            MessageProtocol.MMS -> "mms:$providerId"
+        }
+    }
+
     fun remainingDaysUntilPurge(nowMillis: Long): Int {
         val purgeAt = purgeEligibleAtMillis ?: return 0
         val remainingMillis = (purgeAt - nowMillis).coerceAtLeast(0L)

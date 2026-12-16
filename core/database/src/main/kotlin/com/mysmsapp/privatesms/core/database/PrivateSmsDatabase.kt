@@ -834,6 +834,22 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v8 -> v9 migration adding nullable `subscription_id` and `sim_slot` columns
+     * plus a composite index on `message_meta` for accurate dual-SIM offline search filtering.
+     */
+    val MIGRATION_8_9: Migration =
+        object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `message_meta` ADD COLUMN `subscription_id` INTEGER")
+                db.execSQL("ALTER TABLE `message_meta` ADD COLUMN `sim_slot` INTEGER")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_sim_slot` " +
+                        "ON `message_meta` (`storage_state`, `sim_slot`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -843,6 +859,7 @@ object DatabaseMigrations {
             MIGRATION_5_6,
             MIGRATION_6_7,
             MIGRATION_7_8,
+            MIGRATION_8_9,
         )
 }
 
@@ -876,7 +893,7 @@ object DatabaseMigrations {
         ThreadTriageStateEntity::class,
         InboxThreadSummaryEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

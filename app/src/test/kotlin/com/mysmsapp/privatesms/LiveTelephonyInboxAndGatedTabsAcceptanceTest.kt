@@ -225,12 +225,12 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             composeRule.onNodeWithTag("nav_tab_SEARCH").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule
-                    .onAllNodesWithText("Offline Search (RRN, UMN, Merchant, Sender)")
+                    .onAllNodesWithTag("offline_search_input")
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
             composeRule
-                .onNodeWithText("Offline Search (RRN, UMN, Merchant, Sender)")
+                .onNodeWithTag("offline_search_input")
                 .performTextInput("Swiggy")
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithText("AX-HDFCBK-S").fetchSemanticsNodes().isNotEmpty() &&

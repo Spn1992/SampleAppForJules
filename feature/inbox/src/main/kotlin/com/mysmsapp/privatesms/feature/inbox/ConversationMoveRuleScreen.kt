@@ -387,10 +387,33 @@ fun ConversationMoveRuleScreen(
             var previousOldestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
             var previousOldestLazyIndex by remember(state.threadHeader.rawSender) { mutableStateOf<Int?>(null) }
             var hasInitializedScroll by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+            var lastScrolledHighlightId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
 
             val currentTimelineItems by rememberUpdatedState(messageListState.timelineItems)
             val currentHeaderCount by rememberUpdatedState(headerCount)
             val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+
+            LaunchedEffect(
+                state.highlightedMessageId,
+                messageListState.timelineItems,
+                headerCount,
+                state.hasMoreOlderMessages,
+                state.isLoadingOlderMessages,
+            ) {
+                val targetId = state.highlightedMessageId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+                if (targetId == lastScrolledHighlightId) return@LaunchedEffect
+                val targetTimelineIndex =
+                    messageListState.timelineItems.indexOfFirst { item ->
+                        item is ConversationTimelineItem.MessageItem &&
+                            item.entry.item.sms.messageId == targetId
+                    }
+                if (targetTimelineIndex >= 0) {
+                    listState.scrollToItem(index = (headerCount + targetTimelineIndex).coerceAtLeast(0))
+                    lastScrolledHighlightId = targetId
+                } else if (state.hasMoreOlderMessages && !state.isLoadingOlderMessages) {
+                    currentOnLoadOlderMessages()
+                }
+            }
 
             LaunchedEffect(messageListState.timelineItems, headerCount) {
                 val items = messageListState.timelineItems

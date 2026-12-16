@@ -52,6 +52,7 @@ data class ProviderMessageMetadata(
     val dateEpochMillis: Long,
     val isRead: Boolean,
     val status: Int? = null,
+    val subId: Int = -1,
 )
 
 data class InsertedProviderMessage(
@@ -83,6 +84,7 @@ interface TelephonyProviderGateway {
                 dateEpochMillis = sms.dateMillis,
                 isRead = sms.read,
                 status = sms.status,
+                subId = sms.subId,
             )
         }
 
@@ -93,6 +95,7 @@ interface TelephonyProviderGateway {
                 dateEpochMillis = EpochMillis.fromMmsProvider(mms.pdu.dateSeconds).value,
                 isRead = mms.pdu.read,
                 status = mms.pdu.status,
+                subId = mms.pdu.subId,
             )
         }
 
@@ -179,6 +182,7 @@ class AndroidTelephonyProviderGateway(
                             dateEpochMillis = cursor.readSmsDate().value,
                             isRead = cursor.getIntOrDefault(Telephony.Sms.READ, 0) != 0,
                             status = cursor.getNullableInt(Telephony.Sms.STATUS),
+                            subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1),
                         )
                 }
             }
@@ -204,6 +208,7 @@ class AndroidTelephonyProviderGateway(
                             dateEpochMillis = cursor.readMmsDate().value,
                             isRead = cursor.getIntOrDefault(Telephony.Mms.READ, 0) != 0,
                             status = cursor.getNullableInt(Telephony.Mms.STATUS),
+                            subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
                         )
                 }
             }
@@ -631,6 +636,7 @@ class AndroidTelephonyProviderGateway(
                 Telephony.Sms.DATE,
                 Telephony.Sms.READ,
                 Telephony.Sms.STATUS,
+                Telephony.Sms.SUBSCRIPTION_ID,
             )
 
         private val MMS_METADATA_PROJECTION =
@@ -639,6 +645,7 @@ class AndroidTelephonyProviderGateway(
                 Telephony.Mms.DATE,
                 Telephony.Mms.READ,
                 Telephony.Mms.STATUS,
+                Telephony.Mms.SUBSCRIPTION_ID,
             )
 
         private val SMS_ENVELOPE_PROJECTION =

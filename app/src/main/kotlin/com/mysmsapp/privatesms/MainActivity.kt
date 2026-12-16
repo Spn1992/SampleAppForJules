@@ -87,6 +87,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -484,7 +485,7 @@ class MainActivity : FragmentActivity() {
                     var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
-                    var activeSection by remember { mutableStateOf(PrimarySectionTab.MESSAGES) }
+                    var activeSection by rememberSaveable { mutableStateOf(PrimarySectionTab.MESSAGES) }
                     val isAppLocked = isAppLockEnabled && !isAppUnlocked
 
                     fun showTrashUndoSnackbar(movedIds: List<Long>) {
@@ -813,11 +814,12 @@ class MainActivity : FragmentActivity() {
                                                 launchSingleTop = true
                                             }
                                         },
-                                        onOpenSearchConversation = { sender, threadId ->
+                                        onOpenSearchConversation = { sender, threadId, highlightSmsId ->
                                             navController.navigate(
                                                 AppRoutes.conversationRoute(
                                                     senderAddress = sender,
                                                     threadId = threadId,
+                                                    highlightSmsId = highlightSmsId,
                                                 ),
                                             ) {
                                                 launchSingleTop = true
@@ -1927,7 +1929,7 @@ internal fun MainWorkspaceShell(
     onOpenSchedulerClick: () -> Unit = {},
     onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
-    onOpenSearchConversation: (String, Long) -> Unit = { _, _ -> },
+    onOpenSearchConversation: (String, Long, String?) -> Unit = { _, _, _ -> },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
     onTogglePinThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
@@ -2035,8 +2037,11 @@ internal fun MainWorkspaceShell(
                             results = filtered,
                             query = query,
                             onQueryChange = { query = it },
-                            onOpenConversation = { sender -> onOpenSearchConversation(sender, -1L) },
-                            onOpenConversationThread = onOpenSearchConversation,
+                            onOpenConversation = { sender -> onOpenSearchConversation(sender, -1L, null) },
+                            onOpenConversationThread = { sender, threadId ->
+                                onOpenSearchConversation(sender, threadId, null)
+                            },
+                            onOpenConversationResult = onOpenSearchConversation,
                         )
                     } else {
                         OfflineSearchRoute(
@@ -2760,6 +2765,7 @@ internal fun OfflineSearchTab(
     onQueryChange: (String) -> Unit,
     onOpenConversation: (String) -> Unit,
     onOpenConversationThread: ((String, Long) -> Unit)? = null,
+    onOpenConversationResult: ((String, Long, String?) -> Unit)? = null,
 ) {
     FeatureOfflineSearchTab(
         results = results,
@@ -2767,6 +2773,7 @@ internal fun OfflineSearchTab(
         onQueryChange = onQueryChange,
         onOpenConversation = onOpenConversation,
         onOpenConversationThread = onOpenConversationThread,
+        onOpenConversationResult = onOpenConversationResult,
     )
 }
 
