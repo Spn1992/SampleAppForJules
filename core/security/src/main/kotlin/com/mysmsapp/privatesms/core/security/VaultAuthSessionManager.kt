@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.core.security
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +27,7 @@ class VaultAuthSessionManager(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val inactivityTimeoutMillis: Long = DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
     private val pbkdf2Iterations: Int = DEFAULT_PBKDF2_ITERATIONS,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
 ) {
     @Inject
     constructor(
@@ -34,6 +37,7 @@ class VaultAuthSessionManager(
         clockMillis = { System.currentTimeMillis() },
         inactivityTimeoutMillis = DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
         pbkdf2Iterations = DEFAULT_PBKDF2_ITERATIONS,
+        ioDispatcher = Dispatchers.IO,
     )
 
     private val lock = Any()
@@ -47,6 +51,12 @@ class VaultAuthSessionManager(
     private var lastAppActivityMillis: Long = 0L
     private var persistedAppLockEnabled: Boolean = false
     private var persistedReadError: Boolean = false
+    private var requestedWriteGeneration: Long = 0L
+    private var hydratedOnce: Boolean = false
+    private var appLockMutatedBeforeHydration: Boolean = false
+    private var pinMutatedBeforeHydration: Boolean = false
+    private var throttleMutatedBeforeHydration: Boolean = false
+    private var sessionUnlockedBeforeHydration: Boolean = false
     private var pinConfigurationAuthorized: Boolean = false
 
     private val _isUnlocked = MutableStateFlow(false)
@@ -73,21 +83,44 @@ class VaultAuthSessionManager(
     private val _isAppUnlocked = MutableStateFlow(false)
     val isAppUnlocked: StateFlow<Boolean> = _isAppUnlocked.asStateFlow()
 
-    init {
-        loadPersistedStateLocked()
+    private val persistenceActor =
+        SerializedPinStoreActor(
+            ioDispatcher = ioDispatcher,
+            readFromStore = { pinStore.read() },
+            writeToStore = { record -> pinStore.write(record) },
+            onHydrated = ::applyHydratedResult,
+            nextSnapshotToPersist = ::nextSnapshotIfPending,
+        )
+
+    val isAuthStateHydrated: StateFlow<Boolean> = persistenceActor.isHydrated
+
+    suspend fun awaitHydration() {
+        persistenceActor.awaitHydration()
+    }
+
+    suspend fun flushPendingPersistence() {
+        persistenceActor.awaitHydration()
+        val targetGeneration = synchronized(lock) { requestedWriteGeneration }
+        persistenceActor.awaitPersistedGeneration(targetGeneration)
     }
 
     fun setAppLockEnabled(enabled: Boolean) {
-        synchronized(lock) {
-            persistedAppLockEnabled = enabled
-            if (enabled) {
+        val shouldPersist =
+            synchronized(lock) {
+                persistedAppLockEnabled = enabled
+                if (enabled) {
+                    lastAppActivityMillis = clockMillis()
+                }
+                if (!hydratedOnce) {
+                    appLockMutatedBeforeHydration = true
+                    sessionUnlockedBeforeHydration = true
+                }
                 _isAppUnlocked.value = true
-                lastAppActivityMillis = clockMillis()
-            } else {
-                _isAppUnlocked.value = true
+                publishStateLocked()
+                queueWriteIfWritableLocked()
             }
-            persistStateLocked()
-            publishStateLocked()
+        if (shouldPersist) {
+            persistenceActor.enqueueWrite()
         }
     }
 
@@ -121,17 +154,6 @@ class VaultAuthSessionManager(
                     check(_isUnlocked.value || pinConfigurationAuthorized) {
                         "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
                     }
-                    val encoder = Base64.getEncoder()
-                    pinStore.write(
-                        VaultPinRecord(
-                            saltBase64 = encoder.encodeToString(salt),
-                            pinHashBase64 = encoder.encodeToString(hash),
-                            pbkdf2Iterations = pbkdf2Iterations,
-                            failedAttempts = 0,
-                            throttledUntilMillis = 0L,
-                            appLockEnabled = persistedAppLockEnabled,
-                        ),
-                    )
                     storedSalt?.let { SecretMemory.zeroize(it) }
                     storedPinHash?.let { SecretMemory.zeroize(it) }
                     storedSalt = salt
@@ -141,7 +163,12 @@ class VaultAuthSessionManager(
                     throttledUntilMs = 0L
                     persistedReadError = false
                     pinConfigurationAuthorized = false
+                    if (!hydratedOnce) {
+                        pinMutatedBeforeHydration = true
+                        throttleMutatedBeforeHydration = true
+                    }
                     committed = true
+                    requestedWriteGeneration += 1L
                     publishStateLocked()
                 }
             } finally {
@@ -150,6 +177,7 @@ class VaultAuthSessionManager(
                     SecretMemory.zeroize(hash)
                 }
             }
+            persistenceActor.enqueueWrite()
         } finally {
             SecretMemory.zeroize(pin)
         }
@@ -175,19 +203,31 @@ class VaultAuthSessionManager(
         scope: PinVerificationScope,
         allowPinConfiguration: Boolean = false,
     ) {
-        synchronized(lock) {
-            val hadThrottleState = failedAttemptsCount != 0 || throttledUntilMs != 0L
-            failedAttemptsCount = 0
-            throttledUntilMs = 0L
-            val now = clockMillis()
-            if (hadThrottleState && storedSalt != null && storedPinHash != null) {
-                persistStateLocked()
+        val now = clockMillis()
+        val shouldPersist =
+            synchronized(lock) {
+                val hadThrottleState = failedAttemptsCount != 0 || throttledUntilMs != 0L
+                failedAttemptsCount = 0
+                throttledUntilMs = 0L
+                if (!hydratedOnce) {
+                    throttleMutatedBeforeHydration = true
+                    if (scope != PinVerificationScope.ACTION_ONLY) {
+                        sessionUnlockedBeforeHydration = true
+                    }
+                }
+                publishStateLocked()
+                applyScopeUnlockLocked(scope = scope, nowMillis = now)
+                if (allowPinConfiguration) {
+                    pinConfigurationAuthorized = true
+                }
+                if (hadThrottleState && storedSalt != null && storedPinHash != null) {
+                    queueWriteIfWritableLocked()
+                } else {
+                    false
+                }
             }
-            publishStateLocked()
-            applyScopeUnlockLocked(scope = scope, nowMillis = now)
-            if (allowPinConfiguration) {
-                pinConfigurationAuthorized = true
-            }
+        if (shouldPersist) {
+            persistenceActor.enqueueWrite()
         }
     }
 
@@ -217,12 +257,32 @@ class VaultAuthSessionManager(
                     SecretMemory.zeroize(saltCopy)
                     SecretMemory.zeroize(expectedCopy)
                 }
-            synchronized(lock) {
-                recordPinVerificationOutcomeLocked(
-                    matched = matched,
-                    scope = scope,
-                    nowMillis = clockMillis(),
-                )
+            val postNow = clockMillis()
+            val shouldPersist =
+                synchronized(lock) {
+                    if (!hydratedOnce) {
+                        throttleMutatedBeforeHydration = true
+                        if (matched && scope != PinVerificationScope.ACTION_ONLY) {
+                            sessionUnlockedBeforeHydration = true
+                        }
+                    }
+                    if (matched) {
+                        failedAttemptsCount = 0
+                        throttledUntilMs = 0L
+                    } else {
+                        failedAttemptsCount += 1
+                        val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(6))
+                        throttledUntilMs = postNow + backoffSeconds * 1000L
+                    }
+                    publishPinVerificationOutcomeLocked(
+                        matched = matched,
+                        scope = scope,
+                        nowMillis = postNow,
+                    )
+                    queueWriteIfWritableLocked()
+                }
+            if (shouldPersist) {
+                persistenceActor.enqueueWrite()
             }
             return matched
         } finally {
@@ -230,23 +290,15 @@ class VaultAuthSessionManager(
         }
     }
 
-    private fun recordPinVerificationOutcomeLocked(
+    private fun publishPinVerificationOutcomeLocked(
         matched: Boolean,
         scope: PinVerificationScope,
         nowMillis: Long,
     ) {
+        publishStateLocked()
         if (matched) {
-            failedAttemptsCount = 0
-            throttledUntilMs = 0L
-            persistStateLocked()
-            publishStateLocked()
             applyScopeUnlockLocked(scope = scope, nowMillis = nowMillis)
         } else {
-            failedAttemptsCount += 1
-            val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(6))
-            throttledUntilMs = nowMillis + backoffSeconds * 1000L
-            persistStateLocked()
-            publishStateLocked()
             when (scope) {
                 PinVerificationScope.VAULT -> _isUnlocked.value = false
                 PinVerificationScope.APP -> _isAppUnlocked.value = false
@@ -367,54 +419,100 @@ class VaultAuthSessionManager(
         }
     }
 
-    private fun loadPersistedStateLocked() {
-        val readResult = runCatching { pinStore.read() }
-        if (readResult.isFailure) {
+    private fun applyHydratedResult(readResult: Result<VaultPinRecord>): Boolean =
+        synchronized(lock) {
+            if (readResult.isFailure) {
+                applyHydratedFailureLocked()
+            } else {
+                applyHydratedRecordLocked(readResult.getOrThrow())
+            }
+            if (persistedReadError) {
+                requestedWriteGeneration = 0L
+            }
+            hydratedOnce = true
+            publishStateLocked()
+            !persistedReadError && requestedWriteGeneration > 0L
+        }
+
+    private fun applyHydratedFailureLocked() {
+        if (!pinMutatedBeforeHydration) {
             persistedReadError = true
             storedSalt = null
             storedPinHash = null
             storedIterations = pbkdf2Iterations
+        }
+        if (!throttleMutatedBeforeHydration) {
             failedAttemptsCount = 0
             throttledUntilMs = 0L
+        }
+        if (!sessionUnlockedBeforeHydration) {
             _isUnlocked.value = false
             _isAppUnlocked.value = false
-            publishStateLocked()
-            return
         }
-        val record = readResult.getOrThrow()
+    }
+
+    private fun applyHydratedRecordLocked(record: VaultPinRecord) {
+        if (!pinMutatedBeforeHydration) {
+            applyHydratedPinLocked(record)
+        }
+        applyHydratedThrottleLocked(record)
+        if (!appLockMutatedBeforeHydration) {
+            persistedAppLockEnabled = record.appLockEnabled
+        }
+        if (!sessionUnlockedBeforeHydration) {
+            _isAppUnlocked.value = false
+        }
+    }
+
+    private fun applyHydratedPinLocked(record: VaultPinRecord) {
         val decodedSalt = record.saltBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
         val decodedHash = record.pinHashBase64?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
         val hasCorruptedBase64 =
             (record.saltBase64 != null && decodedSalt == null) ||
                 (record.pinHashBase64 != null && decodedHash == null)
-        if (hasCorruptedBase64) {
-            persistedReadError = true
-            storedSalt = null
-            storedPinHash = null
-        } else {
-            persistedReadError = false
-            storedSalt = decodedSalt
-            storedPinHash = decodedHash
-        }
+        persistedReadError = hasCorruptedBase64
+        storedSalt = if (hasCorruptedBase64) null else decodedSalt
+        storedPinHash = if (hasCorruptedBase64) null else decodedHash
         storedIterations = if (record.pbkdf2Iterations > 0) record.pbkdf2Iterations else pbkdf2Iterations
-        failedAttemptsCount = record.failedAttempts.coerceAtLeast(0)
-        throttledUntilMs = record.throttledUntilMillis.coerceAtLeast(0L)
-        persistedAppLockEnabled = record.appLockEnabled
-        _isAppUnlocked.value = false
-        publishStateLocked()
     }
 
-    private fun persistStateLocked() {
+    private fun applyHydratedThrottleLocked(record: VaultPinRecord) {
+        if (!throttleMutatedBeforeHydration) {
+            failedAttemptsCount = record.failedAttempts.coerceAtLeast(0)
+            throttledUntilMs = record.throttledUntilMillis.coerceAtLeast(0L)
+            return
+        }
+        val diskHadThrottle = record.failedAttempts > 0 || record.throttledUntilMillis > 0L
+        val hasPinMaterial = storedSalt != null && storedPinHash != null
+        if (diskHadThrottle && hasPinMaterial) {
+            requestedWriteGeneration += 1L
+        }
+    }
+
+    private fun nextSnapshotIfPending(persistedGeneration: Long): Pair<Long, VaultPinRecord>? =
+        synchronized(lock) {
+            if (persistedReadError || requestedWriteGeneration <= persistedGeneration) {
+                null
+            } else {
+                requestedWriteGeneration to buildRecordLocked()
+            }
+        }
+
+    private fun queueWriteIfWritableLocked(): Boolean {
+        if (persistedReadError) return false
+        requestedWriteGeneration += 1L
+        return true
+    }
+
+    private fun buildRecordLocked(): VaultPinRecord {
         val encoder = Base64.getEncoder()
-        pinStore.write(
-            VaultPinRecord(
-                saltBase64 = storedSalt?.let { encoder.encodeToString(it) },
-                pinHashBase64 = storedPinHash?.let { encoder.encodeToString(it) },
-                pbkdf2Iterations = storedIterations,
-                failedAttempts = failedAttemptsCount,
-                throttledUntilMillis = throttledUntilMs,
-                appLockEnabled = persistedAppLockEnabled,
-            ),
+        return VaultPinRecord(
+            saltBase64 = storedSalt?.let { encoder.encodeToString(it) },
+            pinHashBase64 = storedPinHash?.let { encoder.encodeToString(it) },
+            pbkdf2Iterations = storedIterations,
+            failedAttempts = failedAttemptsCount,
+            throttledUntilMillis = throttledUntilMs,
+            appLockEnabled = persistedAppLockEnabled,
         )
     }
 

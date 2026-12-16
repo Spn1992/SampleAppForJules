@@ -456,15 +456,16 @@ class MainActivity : FragmentActivity() {
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
                 val authSessionManager = remember { vaultAuthSessionManager.get() }
+                val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
                 val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
                 val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
 
-                // Keep FLAG_SECURE active whenever whole-app lock is enabled so TaskSnapshotController
-                // cannot capture unredacted Recents thumbnails before onStop() runs.
-                FlagSecureScreenEffect(enabled = isAppLockEnabled)
+                // Keep FLAG_SECURE active during hydration and whenever whole-app lock is enabled so
+                // TaskSnapshotController cannot capture unredacted Recents thumbnails before lock state loads.
+                FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockEnabled)
 
-                // Hold NavHost creation until OnboardingCompletionState leaves Loading (Requirement 14)
-                if (onboardingState == OnboardingCompletionState.Loading) {
+                // Hold NavHost creation until OnboardingCompletionState leaves Loading and auth state hydrates
+                if (onboardingState == OnboardingCompletionState.Loading || !isAuthStateHydrated) {
                     Surface(
                         modifier =
                             Modifier

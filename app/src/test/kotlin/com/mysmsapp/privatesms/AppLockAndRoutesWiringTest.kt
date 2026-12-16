@@ -6,6 +6,8 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -29,12 +31,17 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
+import com.mysmsapp.privatesms.core.security.VaultPinRecord
+import com.mysmsapp.privatesms.core.security.VaultPinStore
 import com.mysmsapp.privatesms.feature.applock.AppLockGateOverlay
 import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
 import com.mysmsapp.privatesms.feature.applock.ApplockDestination
 import com.mysmsapp.privatesms.feature.settings.SettingsScreen
 import com.mysmsapp.privatesms.feature.settings.SettingsTestTags
 import com.mysmsapp.privatesms.feature.settings.SettingsUiState
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -47,6 +54,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -210,5 +220,120 @@ class AppLockAndRoutesWiringTest {
         authSession.setAppLockEnabled(false)
         composeRule.waitForIdle()
         assertFalse(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+    }
+
+    @Test
+    fun failClosedStartup_holdsLoadingGateAndFlagSecureUntilHydrationThenShowsAppLockGate() {
+        val readStarted = CountDownLatch(1)
+        val allowRead = CountDownLatch(1)
+        val gatedStore = createLatchGatedVaultPinStore(readStarted, allowRead, appLockEnabled = true)
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "startup-hydration-io") }
+        try {
+            val authSession =
+                VaultAuthSessionManager(
+                    pinStore = gatedStore,
+                    pbkdf2Iterations = 10_000,
+                    ioDispatcher = executor.asCoroutineDispatcher(),
+                )
+            assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+            assertFalse(authSession.isAuthStateHydrated.value)
+
+            composeRule.setContent {
+                FailClosedStartupHarness(
+                    authSession = authSession,
+                    biometricAuthenticator = noOpAvailableBiometricAuthenticator(),
+                )
+            }
+            composeRule.waitForIdle()
+
+            // Before hydration completes: LOADING_GATE is shown, FLAG_SECURE is active, NavHost not rendered
+            composeRule.onNodeWithTag(InboxTestTags.LOADING_GATE).assertIsDisplayed()
+            assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+            assertEquals(0, composeRule.onAllNodesWithTag("underlying_navhost_content").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.GATE_OVERLAY).fetchSemanticsNodes().size)
+
+            // Complete hydration -> AppLockGateOverlay renders immediately and FLAG_SECURE remains active
+            allowRead.countDown()
+            runBlocking { authSession.awaitHydration() }
+            composeRule.waitForIdle()
+
+            assertEquals(0, composeRule.onAllNodesWithTag(InboxTestTags.LOADING_GATE).fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+            assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+        } finally {
+            allowRead.countDown()
+            executor.shutdownNow()
+        }
+    }
+}
+
+private fun createLatchGatedVaultPinStore(
+    readStarted: CountDownLatch,
+    allowRead: CountDownLatch,
+    appLockEnabled: Boolean,
+): VaultPinStore =
+    object : VaultPinStore {
+        override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+
+        override fun read(): VaultPinRecord {
+            readStarted.countDown()
+            allowRead.await(5, TimeUnit.SECONDS)
+            return VaultPinRecord(appLockEnabled = appLockEnabled)
+        }
+
+        override fun write(record: VaultPinRecord) = Unit
+
+        override fun clear() = Unit
+    }
+
+private fun noOpAvailableBiometricAuthenticator(): VaultBiometricAuthenticator =
+    object : VaultBiometricAuthenticator {
+        override fun checkAvailability(
+            context: Context,
+            allowDeviceCredentialFallback: Boolean,
+        ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+        override fun authenticate(
+            activity: Activity,
+            request: VaultBiometricPromptRequest,
+            onResult: (VaultBiometricAuthResult) -> Unit,
+        ) = Unit
+    }
+
+@androidx.compose.runtime.Composable
+private fun FailClosedStartupHarness(
+    authSession: VaultAuthSessionManager,
+    biometricAuthenticator: VaultBiometricAuthenticator,
+) {
+    MySmsTheme {
+        val isAuthStateHydrated by authSession.isAuthStateHydrated.collectAsState()
+        val isAppLockEnabled by authSession.isAppLockEnabled.collectAsState()
+        val isAppUnlocked by authSession.isAppUnlocked.collectAsState()
+        val isAppLocked = isAppLockEnabled && !isAppUnlocked
+
+        FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockEnabled)
+        if (!isAuthStateHydrated) {
+            Surface(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .testTag(InboxTestTags.LOADING_GATE),
+                color = MaterialTheme.colorScheme.surface,
+            ) {}
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Text(
+                    text = "Private Inbox Thread",
+                    modifier = Modifier.testTag("underlying_navhost_content"),
+                )
+                if (isAppLocked) {
+                    AppLockGateOverlay(
+                        authSessionManager = authSession,
+                        biometricAuthenticator = biometricAuthenticator,
+                        appName = "MySMSApp",
+                    )
+                }
+            }
+        }
     }
 }
