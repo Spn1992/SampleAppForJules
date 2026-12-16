@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -65,8 +66,11 @@ data class SharedVaultPinSheetStrings(
     val titleCreate: String = "Create Vault PIN",
     val titleConfirm: String = "Confirm Vault PIN",
     val subtitleEnter: String? = null,
-    val subtitleCreate: String = "Choose a 4 to 8 digit PIN to unlock protected surfaces when biometrics are unavailable.",
+    val subtitleCreate: String =
+        "Choose a 4 to 8 digit PIN to unlock App Lock and Private Vault when biometrics are unavailable.",
     val subtitleConfirm: String = "Re-enter your new Vault PIN to confirm.",
+    val noDeviceScreenLockNotice: String =
+        "No device screen lock detected. Remember this PIN, because forgotten-PIN recovery requires a device screen lock.",
     val closeContentDescription: String = "Close PIN sheet",
     val dotsDescriptionFormat: (Int, Int) -> String = { current, total ->
         "PIN entry: $current of $total digits entered"
@@ -91,6 +95,7 @@ data class SharedVaultPinSheetStrings(
  * Entered digits are held exclusively in fixed-size [CharArray] buffers and zeroized
  * immediately on submission, cancellation, or disposal.
  */
+@Suppress("CyclomaticComplexMethod")
 @Composable
 fun SharedVaultPinSheet(
     isPinConfigured: Boolean,
@@ -103,6 +108,7 @@ fun SharedVaultPinSheet(
     onSubmitPinForUnlock: (CharArray) -> Unit,
     onConfigureNewPin: (CharArray) -> Unit,
     modifier: Modifier = Modifier,
+    isBiometricAvailable: Boolean = true,
     strings: SharedVaultPinSheetStrings = SharedVaultPinSheetStrings(),
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
@@ -311,6 +317,41 @@ fun SharedVaultPinSheet(
                 }
             }
 
+            val showNoScreenLockNotice =
+                !isBiometricAvailable &&
+                    (mode == SharedVaultPinSheetMode.CREATE || mode == SharedVaultPinSheetMode.CONFIRM) &&
+                    strings.noDeviceScreenLockNotice.isNotBlank()
+            if (showNoScreenLockNotice) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("vault_pin_no_screen_lock_notice"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = strings.noDeviceScreenLockNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+
             if (!activeStatusMessage.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -330,8 +371,10 @@ fun SharedVaultPinSheet(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
-            } else {
+            } else if (!showNoScreenLockNotice) {
                 Spacer(modifier = Modifier.height(12.dp))
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
             }
 
             Column(
@@ -368,18 +411,22 @@ fun SharedVaultPinSheet(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
-                        onClick = onRequestBiometricUnlock,
-                        enabled = !isBusy,
-                        modifier =
-                            Modifier
-                                .size(56.dp)
-                                .testTag("vault_pin_key_biometric"),
-                    ) {
-                        PrivateSmsAccentIcon(
-                            imageVector = Icons.Outlined.Fingerprint,
-                            contentDescription = strings.biometricKeyContentDescription,
-                        )
+                    if (isBiometricAvailable) {
+                        IconButton(
+                            onClick = onRequestBiometricUnlock,
+                            enabled = !isBusy,
+                            modifier =
+                                Modifier
+                                    .size(56.dp)
+                                    .testTag("vault_pin_key_biometric"),
+                        ) {
+                            PrivateSmsAccentIcon(
+                                imageVector = Icons.Outlined.Fingerprint,
+                                contentDescription = strings.biometricKeyContentDescription,
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.size(56.dp))
                     }
                     SharedPinKeypadDigitButton(
                         digit = '0',
@@ -420,7 +467,7 @@ fun SharedVaultPinSheet(
                 )
             }
 
-            if (mode == SharedVaultPinSheetMode.ENTER) {
+            if (mode == SharedVaultPinSheetMode.ENTER && isBiometricAvailable) {
                 Spacer(modifier = Modifier.height(6.dp))
                 PrivateSmsAccentTextButton(
                     onClick = onRequestDeviceLockRecovery,

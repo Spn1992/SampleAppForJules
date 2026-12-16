@@ -51,6 +51,7 @@
     <string name="vault_pin_sheet_title_confirm">Confirm Vault PIN</string>
     <string name="vault_pin_sheet_subtitle_create">Choose a 4 to 8 digit PIN to unlock Private Vault when biometrics are unavailable.</string>
     <string name="vault_pin_sheet_subtitle_confirm">Re-enter your new Vault PIN to confirm.</string>
+    <string name="vault_pin_no_screen_lock_notice">No device screen lock detected. Remember this PIN, because forgotten-PIN recovery requires a device screen lock.</string>
     <string name="vault_pin_sheet_close_cd">Close PIN sheet</string>
     <string name="vault_pin_dots_cd">PIN entry: %1$d of %2$d digits entered</string>
     <string name="vault_pin_key_biometric_cd">Use biometrics</string>
