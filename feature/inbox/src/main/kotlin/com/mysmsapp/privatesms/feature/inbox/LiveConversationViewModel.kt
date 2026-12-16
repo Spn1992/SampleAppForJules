@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
@@ -150,6 +151,9 @@ class LiveConversationViewModel(
     private var starredObserveJob: Job? = null
     private var draftSaveJob: Job? = null
     private var loadOlderJob: Job? = null
+    private var simRefreshJob: Job? = null
+    private var manualSelectedSubscriptionId: Int? = null
+    private var persistedThreadSubscriptionId: Int? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
     private var loadedThreadRecords: List<ThreadSmsRecord> = emptyList()
     private var hasMoreOlderMessages: Boolean = false
@@ -223,7 +227,7 @@ class LiveConversationViewModel(
         allowMarkAsReadForBind = allowMarkAsRead
         initialBindCompleted = false
         resetStateForConversationBind(normalized = normalized, normalizedHighlight = normalizedHighlight)
-        refreshSimAndRoleState()
+        refreshSimAndRoleStateInternal(expectedGeneration = generation)
         observeStarredMessages()
 
         observeJob =
@@ -262,6 +266,9 @@ class LiveConversationViewModel(
         starredObserveJob?.cancel()
         draftSaveJob?.cancel()
         loadOlderJob?.cancel()
+        simRefreshJob?.cancel()
+        manualSelectedSubscriptionId = null
+        persistedThreadSubscriptionId = null
         loadedThreadRecords = emptyList()
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
@@ -280,6 +287,7 @@ class LiveConversationViewModel(
                 activeSheetMode = ActiveSheetMode.NONE,
                 replyDraft = "",
                 isDraftSaved = false,
+                selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
                 highlightedMessageId = normalizedHighlight,
                 hasMoreOlderMessages = false,
                 isLoadingOlderMessages = false,
@@ -308,6 +316,10 @@ class LiveConversationViewModel(
             }
         if (bindGeneration.get() != generation) return
         boundThreadId = resolvedThreadId
+
+        val loadedPersistedSubId = loadPersistedThreadSim(threadId = resolvedThreadId, address = normalized)
+        if (bindGeneration.get() != generation) return
+        persistedThreadSubscriptionId = loadedPersistedSubId
 
         val preLoadSignature =
             telephonyThreadRepository.readThreadSignature(
@@ -659,6 +671,7 @@ class LiveConversationViewModel(
         }
         if (page.records.isEmpty()) {
             clearLoadedMessages(expectedGeneration)
+            applyResolvedSimSelection(expectedGeneration)
             return false
         }
 
@@ -713,14 +726,21 @@ class LiveConversationViewModel(
                 evaluateThreadRecordsDelta(threadRecords, resolvedSender, expectedGeneration)
             } ?: return
         if (bindGeneration.get() != expectedGeneration) return
-        val outboundMeta = buildOutboundMetaMap(threadRecords)
-        val mmsMeta = buildMmsMetaMap(threadRecords)
         val latestDateLabel =
             threadRecords.lastOrNull()?.let {
                 formatDaySeparatorLabel(it.timestampEpochMs)
             } ?: "Today"
 
         _uiState.update { current ->
+            val outboundMeta = buildOutboundMetaMap(threadRecords, current.availableSims)
+            val mmsMeta = buildMmsMetaMap(threadRecords, current.availableSims)
+            val resolvedSubId =
+                resolveEffectiveSubscriptionId(
+                    availableSims = current.availableSims,
+                    manualSubscriptionId = manualSelectedSubscriptionId,
+                    persistedThreadSubscriptionId = persistedThreadSubscriptionId,
+                    threadRecords = threadRecords,
+                )
             val selected =
                 evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
                     ?: evaluated.lastOrNull()
@@ -732,6 +752,7 @@ class LiveConversationViewModel(
                 messages = evaluated,
                 outboundMetaByMessageId = outboundMeta,
                 mmsMetaByMessageId = mmsMeta,
+                selectedSubscriptionId = resolvedSubId,
                 selectedMessageId = selected?.sms?.messageId,
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
                 hasMoreOlderMessages = hasMoreOlder,
@@ -833,9 +854,11 @@ class LiveConversationViewModel(
         }
     }
 
-    private fun buildOutboundMetaMap(records: List<ThreadSmsRecord>): Map<String, OutboundMessageMeta> {
+    private fun buildOutboundMetaMap(
+        records: List<ThreadSmsRecord>,
+        activeSims: List<ActiveSimSlot>,
+    ): Map<String, OutboundMessageMeta> {
         val result = LinkedHashMap<String, OutboundMessageMeta>()
-        val activeSims = _uiState.value.availableSims
         for (rec in records) {
             val state = rec.outboundState ?: continue
             val uiStatus =
@@ -844,23 +867,21 @@ class LiveConversationViewModel(
                     OutboundDeliveryState.SENT -> OutboundMessageStatus.SENT
                     OutboundDeliveryState.FAILED -> OutboundMessageStatus.FAILED
                 }
-            val simLabel =
-                activeSims
-                    .firstOrNull { it.subscriptionId == rec.subId }
-                    ?.let { "SIM ${it.slotNumber}" }
-                    ?: SubscriptionIdExtractor.formatSimBadgeLabel(rec.subId)
             result[rec.stableMessageId] =
                 OutboundMessageMeta(
                     providerUri = rec.providerUri.toString(),
                     status = uiStatus,
-                    simLabel = simLabel,
+                    simLabel = resolveSimLabel(rec.subId, activeSims),
                     subscriptionId = rec.subId,
                 )
         }
         return result
     }
 
-    private fun buildMmsMetaMap(records: List<ThreadSmsRecord>): Map<String, MmsMessageMeta> {
+    private fun buildMmsMetaMap(
+        records: List<ThreadSmsRecord>,
+        activeSims: List<ActiveSimSlot>,
+    ): Map<String, MmsMessageMeta> {
         val transferStates =
             mmsTransportCoordinator
                 ?.transferStates
@@ -896,36 +917,108 @@ class LiveConversationViewModel(
                     messageSizeBytes = rec.mmsMessageSizeBytes,
                     subscriptionId = rec.subId,
                     errorState = failedErrorsByMmsId[rec.providerId],
+                    simLabel = resolveSimLabel(rec.subId, activeSims),
                 )
         }
         return result
     }
 
     fun refreshSimAndRoleState() {
-        viewModelScope.launch {
-            val (hasPerm, sims, roleHeld) =
-                withContext(ioDispatcher) {
-                    val perm = activeSimProvider.hasReadPhoneStatePermission()
-                    val activeSims = if (perm) activeSimProvider.getActiveSims() else emptyList()
-                    val held = smsRoleController?.isSmsRoleHeld() ?: true
-                    Triple(perm, activeSims, held)
-                }
-            _uiState.update { current ->
-                val retainedSubId =
-                    if (sims.any { it.subscriptionId == current.selectedSubscriptionId }) {
-                        current.selectedSubscriptionId
-                    } else {
-                        sims.firstOrNull { it.isDefaultSms }?.subscriptionId
-                            ?: sims.firstOrNull()?.subscriptionId
-                            ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        refreshSimAndRoleStateInternal(expectedGeneration = bindGeneration.get())
+    }
+
+    private fun refreshSimAndRoleStateInternal(expectedGeneration: Long) {
+        simRefreshJob?.cancel()
+        simRefreshJob =
+            viewModelScope.launch {
+                val (hasPerm, sims, roleHeld) =
+                    withContext(ioDispatcher) {
+                        val perm = activeSimProvider.hasReadPhoneStatePermission()
+                        val activeSims = if (perm) activeSimProvider.getActiveSims() else emptyList()
+                        val held = smsRoleController?.isSmsRoleHeld() ?: true
+                        Triple(perm, activeSims, held)
                     }
-                current.copy(
-                    hasReadPhoneStatePermission = hasPerm,
-                    availableSims = sims,
-                    selectedSubscriptionId = retainedSubId,
-                    isSmsRoleHeld = roleHeld,
-                )
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                _uiState.update { current ->
+                    val resolvedSubId =
+                        resolveEffectiveSubscriptionId(
+                            availableSims = sims,
+                            manualSubscriptionId = manualSelectedSubscriptionId,
+                            persistedThreadSubscriptionId = persistedThreadSubscriptionId,
+                            threadRecords = loadedThreadRecords,
+                        )
+                    val updatedOutboundMeta =
+                        current.outboundMetaByMessageId.mapValues { (_, meta) ->
+                            meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
+                        }
+                    val updatedMmsMeta =
+                        current.mmsMetaByMessageId.mapValues { (_, meta) ->
+                            meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
+                        }
+                    current.copy(
+                        hasReadPhoneStatePermission = hasPerm,
+                        availableSims = sims,
+                        selectedSubscriptionId = resolvedSubId,
+                        outboundMetaByMessageId = updatedOutboundMeta,
+                        mmsMetaByMessageId = updatedMmsMeta,
+                        isSmsRoleHeld = roleHeld,
+                    )
+                }
             }
+    }
+
+    private fun applyResolvedSimSelection(expectedGeneration: Long) {
+        if (bindGeneration.get() != expectedGeneration) return
+        _uiState.update { current ->
+            val resolvedSubId =
+                resolveEffectiveSubscriptionId(
+                    availableSims = current.availableSims,
+                    manualSubscriptionId = manualSelectedSubscriptionId,
+                    persistedThreadSubscriptionId = persistedThreadSubscriptionId,
+                    threadRecords = loadedThreadRecords,
+                )
+            current.copy(selectedSubscriptionId = resolvedSubId)
+        }
+    }
+
+    private suspend fun loadPersistedThreadSim(
+        threadId: Long,
+        address: String,
+    ): Int? =
+        withContext(ioDispatcher) {
+            val dao = appMetadataDao ?: return@withContext null
+            val primaryKey = threadSimMetadataKey(threadId = threadId, address = address)
+            val primaryValue = primaryKey?.let { dao.getByKey(it)?.metadataValue?.toIntOrNull() }
+            if (primaryValue != null && primaryValue >= 0) {
+                return@withContext primaryValue
+            }
+            if (threadId > 0L) {
+                val addressKey = threadSimMetadataKey(threadId = -1L, address = address)
+                val fallbackValue = addressKey?.let { dao.getByKey(it)?.metadataValue?.toIntOrNull() }
+                if (fallbackValue != null && fallbackValue >= 0) {
+                    return@withContext fallbackValue
+                }
+            }
+            null
+        }
+
+    private suspend fun persistThreadSimSelection(
+        threadId: Long,
+        address: String,
+        subscriptionId: Int,
+    ) {
+        val dao = appMetadataDao ?: return
+        val key = threadSimMetadataKey(threadId = threadId, address = address) ?: return
+        withContext(ioDispatcher) {
+            val now = System.currentTimeMillis()
+            dao.upsert(
+                AppMetadataEntity(
+                    metadataKey = key,
+                    metadataValue = subscriptionId.toString(),
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
         }
     }
 
@@ -1278,8 +1371,21 @@ class LiveConversationViewModel(
     }
 
     fun onSelectSim(subscriptionId: Int) {
+        manualSelectedSubscriptionId = subscriptionId
+        persistedThreadSubscriptionId = subscriptionId.takeIf { it >= 0 }
         _uiState.update { it.copy(selectedSubscriptionId = subscriptionId) }
         recalculateMmsBudget()
+        if (subscriptionId >= 0) {
+            val threadId = boundThreadId
+            val address = boundSenderAddress?.trim().orEmpty()
+            viewModelScope.launch {
+                persistThreadSimSelection(
+                    threadId = threadId,
+                    address = address,
+                    subscriptionId = subscriptionId,
+                )
+            }
+        }
     }
 
     private fun recalculateMmsBudget() {
@@ -2005,6 +2111,7 @@ class LiveConversationViewModel(
     companion object {
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
+        private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
 
         private val BUBBLE_TIME_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("h:mm a", Locale.US)
@@ -2026,6 +2133,50 @@ class LiveConversationViewModel(
                 else -> null
             }
         }
+
+        internal fun threadSimMetadataKey(
+            threadId: Long,
+            address: String,
+        ): String? {
+            val trimmed = address.trim()
+            return when {
+                threadId > 0L -> "${THREAD_SIM_KEY_PREFIX}thread:$threadId"
+                trimmed.isNotEmpty() -> "${THREAD_SIM_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
+                else -> null
+            }
+        }
+
+        internal fun resolveEffectiveSubscriptionId(
+            availableSims: List<ActiveSimSlot>,
+            manualSubscriptionId: Int?,
+            persistedThreadSubscriptionId: Int?,
+            threadRecords: List<ThreadSmsRecord>,
+        ): Int {
+            if (availableSims.isEmpty()) {
+                return SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            }
+            val activeIds = availableSims.mapTo(HashSet(availableSims.size)) { it.subscriptionId }
+            val resolved =
+                when {
+                    manualSubscriptionId != null && manualSubscriptionId in activeIds -> manualSubscriptionId
+                    persistedThreadSubscriptionId != null && persistedThreadSubscriptionId in activeIds ->
+                        persistedThreadSubscriptionId
+                    else ->
+                        threadRecords.lastOrNull { it.subId >= 0 && it.subId in activeIds }?.subId
+                            ?: availableSims.firstOrNull { it.isDefaultSms }?.subscriptionId
+                            ?: availableSims.first().subscriptionId
+                }
+            return resolved
+        }
+
+        internal fun resolveSimLabel(
+            subscriptionId: Int,
+            activeSims: List<ActiveSimSlot>,
+        ): String? =
+            activeSims
+                .firstOrNull { it.subscriptionId == subscriptionId }
+                ?.let { "SIM ${it.slotNumber}" }
+                ?: SubscriptionIdExtractor.formatSimBadgeLabel(subscriptionId)
 
         private fun formatBubbleTime(timestampEpochMs: Long): String {
             if (timestampEpochMs <= 0L) return ""
