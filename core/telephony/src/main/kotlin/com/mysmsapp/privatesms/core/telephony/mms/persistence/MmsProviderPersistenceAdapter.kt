@@ -156,7 +156,7 @@ class AndroidMmsProviderPersistenceAdapter
             subscriptionId: Int,
             now: EpochMillis,
         ): Long {
-            requireAuthorized()
+            requireHistoricalTelephonyAuthorized()
             val recipients = (pdu.to + pdu.cc + pdu.bcc).map { it.address }.filter { it.isNotBlank() }.toSet()
             val threadId = resolveOrFallbackThreadId(recipients)
 
@@ -212,7 +212,7 @@ class AndroidMmsProviderPersistenceAdapter
             responseStatus: MmsResponseStatus,
             sentAt: EpochMillis,
         ): Boolean {
-            requireAuthorized()
+            requireInboundCustodyAuthorized()
             val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
             val updates =
                 ContentValues().apply {
@@ -230,7 +230,7 @@ class AndroidMmsProviderPersistenceAdapter
             mmsId: Long,
             responseStatus: MmsResponseStatus?,
         ): Boolean {
-            requireAuthorized()
+            requireInboundCustodyAuthorized()
             val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
             val updates =
                 ContentValues().apply {
@@ -247,7 +247,7 @@ class AndroidMmsProviderPersistenceAdapter
             subscriptionId: Int,
             receivedAt: EpochMillis,
         ): Long {
-            requireAuthorized()
+            requireInboundCustodyAuthorized()
             val senderSet = listOfNotNull(pdu.from?.address).filter { it.isNotBlank() }.toSet()
             val threadId = resolveOrFallbackThreadId(senderSet)
 
@@ -286,7 +286,7 @@ class AndroidMmsProviderPersistenceAdapter
             receivedAt: EpochMillis,
             supersededNotificationMmsId: Long?,
         ): Long {
-            requireAuthorized()
+            requireInboundCustodyAuthorized()
             val participants =
                 buildSet {
                     pdu.from
@@ -352,7 +352,7 @@ class AndroidMmsProviderPersistenceAdapter
          * `M-Delivery.ind` (`0x86`) arrives from the carrier MMSC (`SPEC.md` Section 4.1).
          */
         override fun applyDeliveryReport(pdu: DeliveryIndPdu): Int {
-            requireAuthorized()
+            requireInboundCustodyAuthorized()
             val updates =
                 ContentValues().apply {
                     put(Telephony.Mms.STATUS, pdu.status.wireOctet)
@@ -366,7 +366,7 @@ class AndroidMmsProviderPersistenceAdapter
         }
 
         override fun readPersistedMessage(mmsId: Long): PersistedMmsRecord? {
-            requireAuthorized()
+            requireHistoricalTelephonyAuthorized()
             val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
             val headerCursor = resolver.query(rowUri, MMS_HEADER_PROJECTION, null, null, null) ?: return null
             headerCursor.use { cursor ->
@@ -531,8 +531,16 @@ class AndroidMmsProviderPersistenceAdapter
             }.getOrDefault(0L)
         }
 
-        private fun requireAuthorized() {
-            if (!accessGuard.canAccessTelephonyProvider()) {
+        private fun requireInboundCustodyAuthorized() {
+            if (!accessGuard.canAcceptInboundCustody()) {
+                throw IllegalStateException(
+                    "Blocked Telephony.Mms custody access while ROLE_SMS is not held",
+                )
+            }
+        }
+
+        private fun requireHistoricalTelephonyAuthorized() {
+            if (!accessGuard.canReadHistoricalTelephony()) {
                 throw IllegalStateException(
                     "Blocked Telephony.Mms access while onboarding is incomplete or ROLE_SMS is not held",
                 )

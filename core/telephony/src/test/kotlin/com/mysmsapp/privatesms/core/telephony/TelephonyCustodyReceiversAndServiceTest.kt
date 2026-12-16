@@ -1,30 +1,39 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.role.RoleManager
 import android.content.ContentProvider
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import android.provider.BaseColumns
 import android.provider.Settings
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import androidx.core.content.FileProvider
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
+import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
@@ -43,6 +52,25 @@ import com.mysmsapp.privatesms.core.telephony.manifest.WapPushDeliverReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.MmsNotificationInd
 import com.mysmsapp.privatesms.core.telephony.mms.MmsNotificationIndParser
 import com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsMessageType
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
+import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.SmilDocumentBuilder
+import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentType
+import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentTypeCodec
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.AndroidMmsProviderPersistenceAdapter
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduFileProvider
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
+import com.mysmsapp.privatesms.core.telephony.mms.transport.DefaultMmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferResultReceiver
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -153,7 +181,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                 assertFalse(guard.canReadHistoricalTelephony())
 
                 val coldWakeupPdus =
-                    buildMultipart3gppSmsDeliverPdus(
+                    SmsDeliverPduTestFactory.buildMultipart3gppSmsDeliverPdus(
                         e164Digits = "919876543210",
                         parts =
                             listOf(
@@ -206,7 +234,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                 assertFalse("History reads must still be blocked during Step 5", guard.canReadHistoricalTelephony())
 
                 val step5Pdus =
-                    buildMultipart3gppSmsDeliverPdus(
+                    SmsDeliverPduTestFactory.buildMultipart3gppSmsDeliverPdus(
                         e164Digits = "919811122233",
                         parts =
                             listOf(
@@ -800,7 +828,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                     )
 
                 val pdus =
-                    buildMultipart3gppSmsDeliverPdus(
+                    SmsDeliverPduTestFactory.buildMultipart3gppSmsDeliverPdus(
                         e164Digits = "919876543210",
                         parts = listOf("Confidential vaulted message"),
                         refNumber = 0x55,
@@ -839,69 +867,287 @@ class TelephonyCustodyReceiversAndServiceTest {
             }
         }
 
-    /**
-     * Builds valid 3GPP TS 23.040 `SMS-DELIVER` PDUs with UCS-2 (`DCS = 0x08`) and 8-bit UDH
-     * concatenated reference headers so AOSP `Telephony.Sms.Intents.getMessagesFromIntent` decodes
-     * real `SmsMessage` instances.
-     */
-    private fun buildMultipart3gppSmsDeliverPdus(
-        e164Digits: String,
-        parts: List<String>,
-        refNumber: Int,
-    ): Array<Any> {
-        val bcdAddr = encodeBcdSemiOctets(e164Digits)
-        // 2026-12-07 10:15:30 UTC in semi-octet swapped BCD
-        val scts = byteArrayOf(0x62, 0x21, 0x70, 0x01, 0x51, 0x03, 0x00)
+    @Test
+    @Suppress("ktlint:standard:max-line-length")
+    fun `WapPushDeliverReceiver routed via DefaultMmsTransportCoordinator persists MMS during Loading and Incomplete states and rejects without ROLE_SMS`() =
+        runTest {
+            val pausedDispatcher = StandardTestDispatcher(testScheduler)
+            val dsScope = CoroutineScope(SupervisorJob() + pausedDispatcher)
+            val dataStore =
+                PreferenceDataStoreFactory.create(
+                    scope = dsScope,
+                    produceFile = { File(tempFolder.newFolder("wap_coord_prefs"), "mysms_onboarding_prefs.preferences_pb") },
+                )
+            val realStore = DataStoreOnboardingStateStore(dataStore = dataStore, ioDispatcher = pausedDispatcher)
+            val roleController = FakeSmsRoleController(roleHeld = true)
+            val fixture = SmsDeliverPduTestFactory.createCoordinatorFixture(context, TelephonyAccessGuard(realStore, roleController))
+            try {
+                // Phase A: Cold wakeup (Loading) -> persists NotificationInd, downloads, and persists RetrieveConf via PendingIntent
+                assertEquals(OnboardingCompletionState.Loading, realStore.completionStateSync())
+                SmsDeliverPduTestFactory.deliverAndVerifyDownload(fixture, "cold-wap-1")
+                assertEquals(1, mmsProvider.mmsRows.size)
+                assertEquals(
+                    MmsMessageType.RETRIEVE_CONF.wireOctet,
+                    mmsProvider.mmsRows.values
+                        .last()
+                        .getAsInteger(Telephony.Mms.MESSAGE_TYPE),
+                )
 
-        return parts
-            .mapIndexed { idx, partText ->
-                val out = ByteArrayOutputStream()
-                // SMSC length = 0
-                out.write(0x00)
-                // First octet: SMS-DELIVER (0x00) + MMS (0x04) + UDHI (0x40 when multipart)
-                val hasUdh = parts.size > 1
-                out.write(if (hasUdh) 0x44 else 0x04)
-                // TP-OA: digit count, international E.164 (0x91), BCD digits
-                out.write(e164Digits.length)
-                out.write(0x91)
-                out.write(bcdAddr)
-                // TP-PID = 0x00, TP-DCS = 0x08 (UCS-2 UTF-16BE)
-                out.write(0x00)
-                out.write(0x08)
-                // TP-SCTS (7 bytes)
-                out.write(scts)
+                // Phase B: Step 5 (Incomplete with ROLE_SMS held) -> persists without throwing IllegalStateException
+                pausedDispatcher.scheduler.advanceUntilIdle()
+                assertEquals(
+                    OnboardingCompletionState.Incomplete,
+                    realStore.completionState.first { it != OnboardingCompletionState.Loading },
+                )
+                SmsDeliverPduTestFactory.deliverAndVerifyDownload(fixture, "step5-wap-2")
+                assertEquals(2, mmsProvider.mmsRows.size)
 
-                val textBytes = partText.toByteArray(StandardCharsets.UTF_16BE)
-                if (hasUdh) {
-                    val udh =
-                        byteArrayOf(
-                            0x05,
-                            0x00,
-                            0x03,
-                            (refNumber and 0xFF).toByte(),
-                            parts.size.toByte(),
-                            (idx + 1).toByte(),
-                        )
-                    out.write(udh.size + textBytes.size)
-                    out.write(udh)
-                    out.write(textBytes)
-                } else {
-                    out.write(textBytes.size)
-                    out.write(textBytes)
+                // Phase C: ROLE_SMS revoked -> zero additional Telephony.Mms writes
+                roleController.roleHeld = false
+                fixture.receiver.onReceive(context, SmsDeliverPduTestFactory.buildWapIntent("revoked-wap-3"))
+                assertEquals(2, mmsProvider.mmsRows.size)
+                assertEquals(2, fixture.gateway.downloadCalls.size)
+            } finally {
+                MmsTransferResultReceiver.testCoordinatorOverride = null
+                fixture.stagingStore
+                    .stagingDirectory()
+                    .listFiles()
+                    ?.forEach { it.delete() }
+                dsScope.cancel()
+            }
+        }
+
+    private data class WapPushCoordinatorFixture(
+        val context: Context,
+        val receiver: WapPushDeliverReceiver,
+        val coordinator: DefaultMmsTransportCoordinator,
+        val gateway: RecordingMmsCoordinatorGateway,
+        val stagingStore: MmsPduStagingStore,
+    )
+
+    private object SmsDeliverPduTestFactory {
+        fun createCoordinatorFixture(
+            context: Context,
+            guard: TelephonyAccessGuard,
+        ): WapPushCoordinatorFixture {
+            val providerInfo =
+                ProviderInfo().apply {
+                    authority = MmsPduFileProvider.authorityFor(context)
+                    exported = false
+                    grantUriPermissions = true
                 }
-                out.toByteArray() as Any
-            }.toTypedArray()
+            Robolectric.buildContentProvider(MmsPduFileProvider::class.java).create(providerInfo)
+            val stagingStore =
+                MmsPduStagingStore(
+                    context = context,
+                    uriResolver = { ctx, file -> FileProvider.getUriForFile(ctx, MmsPduFileProvider.authorityFor(ctx), file) },
+                    clockEpochMs = { 1_796_800_123_456L },
+                )
+            val gateway = RecordingMmsCoordinatorGateway()
+            val coordinator =
+                DefaultMmsTransportCoordinator(
+                    context = context,
+                    accessGuard = guard,
+                    carrierConfigResolver = AndroidMmsCarrierConfigResolver(gateway),
+                    attachmentPreparer = MmsAttachmentPreparer(),
+                    stagingStore = stagingStore,
+                    pruneScheduler =
+                        object : MmsStagedFilePruneScheduler {
+                            override fun scheduleOrphanPrune(
+                                initialDelayMinutes: Long,
+                                maxAgeMillis: Long,
+                            ) = Unit
+                        },
+                    persistenceAdapter = AndroidMmsProviderPersistenceAdapter(context, guard),
+                    smsManagerGateway = gateway,
+                    logger = NoOpAuditLogger,
+                    clockEpochMs = { 1_796_800_123_456L },
+                )
+            MmsTransferResultReceiver.testCoordinatorOverride = coordinator
+            val receiver =
+                WapPushDeliverReceiver().also {
+                    it.accessGuard = guard
+                    it.mmsTransportCoordinator = coordinator
+                }
+            return WapPushCoordinatorFixture(context, receiver, coordinator, gateway, stagingStore)
+        }
+
+        fun buildWapIntent(txId: String): Intent {
+            val bytes =
+                MmsPduCodec.encode(
+                    NotificationIndPdu(
+                        transactionId = txId,
+                        from = MmsAddress("+919876543210"),
+                        subject = MmsEncodedText.utf8("MMS custody"),
+                        messageSizeBytes = 1024L,
+                        expirySeconds = 86_400L,
+                        contentLocation = "http://10.40.1.9/mms/$txId",
+                    ),
+                )
+            return Intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION).apply {
+                type = WapPushDeliverReceiver.MMS_WAP_PUSH_MIME_TYPE
+                putExtra(WapPushDeliverReceiver.EXTRA_WAP_PUSH_DATA, bytes)
+                putExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, 1)
+            }
+        }
+
+        fun deliverAndVerifyDownload(
+            fixture: WapPushCoordinatorFixture,
+            txId: String,
+        ) {
+            fixture.receiver.onReceive(fixture.context, buildWapIntent(txId))
+            val dl = fixture.gateway.downloadCalls.last()
+            val state =
+                fixture.coordinator.transferStates.value.values
+                    .last() as MmsTransferState.Downloading
+            val retrieve =
+                RetrieveConfPdu(
+                    transactionId = txId,
+                    messageId = "msg-$txId",
+                    dateEpochSeconds = 1_796_800_120L,
+                    from = MmsAddress("+919876543210"),
+                    to = listOf(MmsAddress("+919800000001")),
+                    contentType =
+                        WspContentType(
+                            mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
+                            typeParam = WspContentTypeCodec.MIME_SMIL,
+                            startParam = "<smil>",
+                        ),
+                    parts = SmilDocumentBuilder.assembleMultipartRelatedParts(textBody = "Custody body", attachments = emptyList()),
+                )
+            fixture.context.contentResolver
+                .openOutputStream(dl.second)!!
+                .use { it.write(MmsPduCodec.encode(retrieve)) }
+            dl.third!!.send(fixture.context, Activity.RESULT_OK, Intent())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(fixture.stagingStore.exists(state.slotId))
+        }
+
+        /**
+         * Builds valid 3GPP TS 23.040 `SMS-DELIVER` PDUs with UCS-2 (`DCS = 0x08`) and 8-bit UDH
+         * concatenated reference headers so AOSP `Telephony.Sms.Intents.getMessagesFromIntent` decodes
+         * real `SmsMessage` instances.
+         */
+        fun buildMultipart3gppSmsDeliverPdus(
+            e164Digits: String,
+            parts: List<String>,
+            refNumber: Int,
+        ): Array<Any> {
+            val bcdAddr = encodeBcdSemiOctets(e164Digits)
+            // 2026-12-07 10:15:30 UTC in semi-octet swapped BCD
+            val scts = byteArrayOf(0x62, 0x21, 0x70, 0x01, 0x51, 0x03, 0x00)
+
+            return parts
+                .mapIndexed { idx, partText ->
+                    val out = ByteArrayOutputStream()
+                    // SMSC length = 0
+                    out.write(0x00)
+                    // First octet: SMS-DELIVER (0x00) + MMS (0x04) + UDHI (0x40 when multipart)
+                    val hasUdh = parts.size > 1
+                    out.write(if (hasUdh) 0x44 else 0x04)
+                    // TP-OA: digit count, international E.164 (0x91), BCD digits
+                    out.write(e164Digits.length)
+                    out.write(0x91)
+                    out.write(bcdAddr)
+                    // TP-PID = 0x00, TP-DCS = 0x08 (UCS-2 UTF-16BE)
+                    out.write(0x00)
+                    out.write(0x08)
+                    // TP-SCTS (7 bytes)
+                    out.write(scts)
+
+                    val textBytes = partText.toByteArray(StandardCharsets.UTF_16BE)
+                    if (hasUdh) {
+                        val udh =
+                            byteArrayOf(
+                                0x05,
+                                0x00,
+                                0x03,
+                                (refNumber and 0xFF).toByte(),
+                                parts.size.toByte(),
+                                (idx + 1).toByte(),
+                            )
+                        out.write(udh.size + textBytes.size)
+                        out.write(udh)
+                        out.write(textBytes)
+                    } else {
+                        out.write(textBytes.size)
+                        out.write(textBytes)
+                    }
+                    out.toByteArray() as Any
+                }.toTypedArray()
+        }
+
+        private fun encodeBcdSemiOctets(digits: String): ByteArray {
+            val padded = if (digits.length % 2 == 0) digits else "${digits}F"
+            val result = ByteArray(padded.length / 2)
+            for (i in result.indices) {
+                val low = Character.digit(padded[i * 2], 16)
+                val high = if (padded[i * 2 + 1] == 'F') 0x0F else Character.digit(padded[i * 2 + 1], 16)
+                result[i] = ((high shl 4) or low).toByte()
+            }
+            return result
+        }
     }
 
-    private fun encodeBcdSemiOctets(digits: String): ByteArray {
-        val padded = if (digits.length % 2 == 0) digits else "${digits}F"
-        val result = ByteArray(padded.length / 2)
-        for (i in result.indices) {
-            val low = Character.digit(padded[i * 2], 16)
-            val high = if (padded[i * 2 + 1] == 'F') 0x0F else Character.digit(padded[i * 2 + 1], 16)
-            result[i] = ((high shl 4) or low).toByte()
+    private class RecordingMmsCoordinatorGateway : MmsSmsManagerGateway {
+        val downloadCalls = mutableListOf<Triple<String, Uri, PendingIntent?>>()
+
+        override fun getCarrierConfigValues(subscriptionId: Int): Bundle? = null
+
+        override fun sendMultimediaMessage(
+            subscriptionId: Int,
+            contentUri: Uri,
+            locationUrl: String?,
+            configOverrides: Bundle?,
+            sentIntent: PendingIntent?,
+        ) = Unit
+
+        override fun downloadMultimediaMessage(
+            subscriptionId: Int,
+            locationUrl: String,
+            contentUri: Uri,
+            configOverrides: Bundle?,
+            downloadedIntent: PendingIntent?,
+        ) {
+            downloadCalls += Triple(locationUrl, contentUri, downloadedIntent)
         }
-        return result
+    }
+
+    private object NoOpAuditLogger : AppLogger {
+        override fun info(
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+        ) = Unit
+
+        override fun warn(
+            tag: String,
+            event: LogEvent,
+            attributes: Map<String, LogAttributeValue>,
+        ) = Unit
+
+        override fun error(
+            tag: String,
+            event: LogEvent,
+            throwable: Throwable?,
+            attributes: Map<String, LogAttributeValue>,
+        ) = Unit
+
+        override fun info(
+            tag: String,
+            event: String,
+        ) = Unit
+
+        override fun warn(
+            tag: String,
+            event: String,
+        ) = Unit
+
+        override fun error(
+            tag: String,
+            event: String,
+            throwableClass: String?,
+        ) = Unit
     }
 
     class FakeSmsContentProvider : ContentProvider() {
@@ -1139,7 +1385,10 @@ class TelephonyCustodyReceiversAndServiceTest {
             uri: Uri,
             selection: String?,
             selectionArgs: Array<out String>?,
-        ): Int = 0
+        ): Int {
+            val id = uri.lastPathSegment?.toLongOrNull() ?: return 0
+            return if (mmsRows.remove(id) != null) 1 else 0
+        }
 
         companion object {
             private val DEFAULT_MMS_COLS =

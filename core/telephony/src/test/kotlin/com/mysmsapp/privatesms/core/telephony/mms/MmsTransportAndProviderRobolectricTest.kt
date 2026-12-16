@@ -22,10 +22,13 @@ import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.FileProvider
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
+import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -65,16 +68,26 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferResultReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -84,9 +97,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MmsTransportAndProviderRobolectricTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     private lateinit var context: Context
     private lateinit var mmsContentProvider: InMemoryTelephonyMmsProvider
     private lateinit var roleController: FakeSmsRoleController
@@ -484,6 +501,197 @@ class MmsTransportAndProviderRobolectricTest {
         assertTrue(MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_HTTP_FAILURE, 503).canRetry)
     }
 
+    @Test
+    @Suppress("ktlint:standard:max-line-length")
+    fun `WapPushDeliverReceiver and MmsTransferResultReceiver persist inbound MMS during Loading and Incomplete onboarding while blocking history reads and outbound sends`() =
+        runTest {
+            val pausedDispatcher = StandardTestDispatcher(testScheduler)
+            val dsScope = CoroutineScope(SupervisorJob() + pausedDispatcher)
+            try {
+                val dataStore =
+                    PreferenceDataStoreFactory.create(
+                        scope = dsScope,
+                        produceFile = { File(tempFolder.newFolder("mms_cold_prefs"), "mysms_onboarding_prefs.preferences_pb") },
+                    )
+                val realStore = DataStoreOnboardingStateStore(dataStore = dataStore, ioDispatcher = pausedDispatcher)
+                val coldGuard = TelephonyAccessGuard(realStore, roleController)
+                val coldPersistence = AndroidMmsProviderPersistenceAdapter(context, coldGuard)
+                val coldCoordinator = createCoordinator(coldGuard, coldPersistence)
+                MmsTransferResultReceiver.testCoordinatorOverride = coldCoordinator
+
+                // Phase A: Cold wakeup (OnboardingCompletionState.Loading)
+                assertEquals(OnboardingCompletionState.Loading, realStore.completionStateSync())
+                assertTrue(coldGuard.canAcceptInboundCustody())
+                assertFalse(coldGuard.canReadHistoricalTelephony())
+                deliverAndCompleteInboundMms(
+                    guard = coldGuard,
+                    coordinator = coldCoordinator,
+                    txId = "cold-tx-01",
+                    messageId = "cold-msg-01",
+                    expectedDownloadIndex = 0,
+                )
+                assertHistoricalReadsAndSendsBlocked(coldPersistence, coldCoordinator, mmsId = 100L)
+
+                // Phase B: Step 5 of onboarding (OnboardingCompletionState.Incomplete with ROLE_SMS held)
+                pausedDispatcher.scheduler.advanceUntilIdle()
+                val resolved = realStore.completionState.first { it != OnboardingCompletionState.Loading }
+                assertEquals(OnboardingCompletionState.Incomplete, resolved)
+                deliverAndCompleteInboundMms(
+                    guard = coldGuard,
+                    coordinator = coldCoordinator,
+                    txId = "step5-tx-02",
+                    messageId = "step5-msg-02",
+                    expectedDownloadIndex = 1,
+                )
+                assertEquals(2, mmsContentProvider.rawMmsCount())
+                assertTrue(
+                    mmsContentProvider.allRawMmsRows().all {
+                        it.getAsInteger(Telephony.Mms.MESSAGE_TYPE) == MmsMessageType.RETRIEVE_CONF.wireOctet
+                    },
+                )
+                assertHistoricalReadsAndSendsBlocked(coldPersistence, coldCoordinator, mmsId = 101L)
+            } finally {
+                dsScope.cancel()
+            }
+        }
+
+    @Test
+    fun `WapPushDeliverReceiver rejects inbound MMS with zero Telephony Mms writes when ROLE_SMS is not held`() {
+        roleController.holdsRole = false
+        val notifBytes = encodeSampleNotificationInd(txId = "revoked-tx-01")
+        val receiver =
+            WapPushDeliverReceiver().also {
+                it.accessGuard = accessGuard
+                it.mmsTransportCoordinator = coordinator
+            }
+        receiver.onReceive(context, buildWapPushIntent(notifBytes, subId = 1))
+
+        assertEquals(0, mmsContentProvider.rawMmsCount())
+        assertTrue(smsGateway.downloadCalls.isEmpty())
+
+        val directOutcome = coordinator.handleInboundWapPush(notifBytes, subscriptionId = 1)
+        assertTrue(directOutcome is InboundWapPushOutcome.Rejected)
+        assertEquals(
+            MmsErrorCode.DEFAULT_SMS_ROLE_REQUIRED,
+            (directOutcome as InboundWapPushOutcome.Rejected).error.code,
+        )
+        assertEquals(0, mmsContentProvider.rawMmsCount())
+    }
+
+    private fun createCoordinator(
+        guard: TelephonyAccessGuard,
+        adapter: AndroidMmsProviderPersistenceAdapter,
+    ): DefaultMmsTransportCoordinator =
+        DefaultMmsTransportCoordinator(
+            context = context,
+            accessGuard = guard,
+            carrierConfigResolver = AndroidMmsCarrierConfigResolver(smsGateway),
+            attachmentPreparer = MmsAttachmentPreparer(),
+            stagingStore = stagingStore,
+            pruneScheduler = pruneScheduler,
+            persistenceAdapter = adapter,
+            smsManagerGateway = smsGateway,
+            logger = capturingLogger,
+            clockEpochMs = { 1_796_800_123_456L },
+        )
+
+    private fun deliverAndCompleteInboundMms(
+        guard: TelephonyAccessGuard,
+        coordinator: DefaultMmsTransportCoordinator,
+        txId: String,
+        messageId: String,
+        expectedDownloadIndex: Int,
+    ) {
+        val receiver =
+            WapPushDeliverReceiver().also {
+                it.accessGuard = guard
+                it.mmsTransportCoordinator = coordinator
+            }
+        receiver.onReceive(context, buildWapPushIntent(encodeSampleNotificationInd(txId), subId = 1))
+
+        assertEquals(expectedDownloadIndex + 1, smsGateway.downloadCalls.size)
+        val dlCall = smsGateway.downloadCalls[expectedDownloadIndex]
+        val downloading =
+            coordinator.transferStates.value.values
+                .last() as MmsTransferState.Downloading
+        assertTrue(stagingStore.exists(downloading.slotId))
+        val notifRow = mmsContentProvider.getRawMmsRow(downloading.mmsId)!!
+        assertEquals(MmsMessageType.NOTIFICATION_IND.wireOctet, notifRow.getAsInteger(Telephony.Mms.MESSAGE_TYPE))
+
+        val retrievePdu =
+            RetrieveConfPdu(
+                transactionId = txId,
+                messageId = messageId,
+                dateEpochSeconds = 1_796_800_120L,
+                from = MmsAddress("+919910055443"),
+                to = listOf(MmsAddress("+919899001122")),
+                contentType =
+                    WspContentType(
+                        mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
+                        typeParam = WspContentTypeCodec.MIME_SMIL,
+                        startParam = "<smil>",
+                    ),
+                parts = SmilDocumentBuilder.assembleMultipartRelatedParts(textBody = "Inbound custody payload", attachments = emptyList()),
+            )
+        context.contentResolver.openOutputStream(dlCall.contentUri)!!.use { it.write(MmsPduCodec.encode(retrievePdu)) }
+        dlCall.downloadedIntent!!.send(context, Activity.RESULT_OK, Intent())
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse("Staged file must be deleted after callback", stagingStore.exists(downloading.slotId))
+        assertNull("Notification row must be superseded", mmsContentProvider.getRawMmsRow(downloading.mmsId))
+        val downloaded =
+            coordinator.transferStates.value.values
+                .filterIsInstance<MmsTransferState.Downloaded>()
+                .last()
+        val persistedRow = mmsContentProvider.getRawMmsRow(downloaded.mmsId)!!
+        assertEquals(MmsMessageType.RETRIEVE_CONF.wireOctet, persistedRow.getAsInteger(Telephony.Mms.MESSAGE_TYPE))
+    }
+
+    private fun assertHistoricalReadsAndSendsBlocked(
+        adapter: AndroidMmsProviderPersistenceAdapter,
+        coordinator: DefaultMmsTransportCoordinator,
+        mmsId: Long,
+    ) {
+        assertThrows(IllegalStateException::class.java) { adapter.readPersistedMessage(mmsId) }
+        val sendReq =
+            SendReqPdu(
+                transactionId = "blocked-out-tx",
+                dateEpochSeconds = 1_796_800_123L,
+                from = null,
+                to = listOf(MmsAddress("+919800000001")),
+                parts = SmilDocumentBuilder.assembleMultipartRelatedParts(textBody = "Blocked", attachments = emptyList()),
+            )
+        assertThrows(IllegalStateException::class.java) {
+            adapter.persistOutboundSendReq(sendReq, encodedSizeBytes = 128, subscriptionId = 1, now = EpochMillis(1_796_800_123_456L))
+        }
+        val blockedSend = coordinator.sendMultimediaMessage(OutboundMmsRequest(recipients = listOf("+919800000001"), textBody = "Blocked"))
+        assertEquals(MmsErrorCode.DEFAULT_SMS_ROLE_REQUIRED, (blockedSend as MmsSubmissionResult.Rejected).error.code)
+        val blockedRetry = coordinator.retryDownloadNotification(mmsId, "http://10.0.0.1/dl", "tx-retry", subscriptionId = 1)
+        assertEquals(MmsErrorCode.DEFAULT_SMS_ROLE_REQUIRED, (blockedRetry as MmsSubmissionResult.Rejected).error.code)
+    }
+
+    private fun encodeSampleNotificationInd(txId: String): ByteArray =
+        MmsPduCodec.encode(
+            NotificationIndPdu(
+                transactionId = txId,
+                from = MmsAddress("+919910055443"),
+                subject = MmsEncodedText.utf8("Cold custody test"),
+                messageSizeBytes = 1024L,
+                expirySeconds = 86_400L,
+                contentLocation = "http://10.40.1.9/mms/dl/$txId",
+            ),
+        )
+
+    private fun buildWapPushIntent(
+        pduBytes: ByteArray,
+        subId: Int,
+    ): Intent =
+        Intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION).apply {
+            type = WapPushDeliverReceiver.MMS_WAP_PUSH_MIME_TYPE
+            putExtra(WapPushDeliverReceiver.EXTRA_WAP_PUSH_DATA, pduBytes)
+            putExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, subId)
+        }
+
     private class FakeSmsRoleController(
         var holdsRole: Boolean,
     ) : SmsRoleController {
@@ -606,6 +814,7 @@ class MmsTransportAndProviderRobolectricTest {
             val subscriptionId: Int,
             val locationUrl: String,
             val contentUri: Uri,
+            val downloadedIntent: PendingIntent?,
         )
 
         val carrierConfigs = mutableMapOf<Int, Bundle>()
@@ -634,7 +843,7 @@ class MmsTransportAndProviderRobolectricTest {
             configOverrides: Bundle?,
             downloadedIntent: PendingIntent?,
         ) {
-            downloadCalls += DownloadCall(subscriptionId, locationUrl, contentUri)
+            downloadCalls += DownloadCall(subscriptionId, locationUrl, contentUri, downloadedIntent)
         }
     }
 
@@ -660,6 +869,10 @@ class MmsTransportAndProviderRobolectricTest {
         }
 
         fun getRawMmsRow(mmsId: Long): ContentValues? = mmsRows[mmsId]
+
+        fun rawMmsCount(): Int = mmsRows.size
+
+        fun allRawMmsRows(): List<ContentValues> = mmsRows.values.toList()
 
         override fun onCreate(): Boolean = true
 
