@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import android.widget.ImageView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,7 +92,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -181,7 +181,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice").assertIsDisplayed()
 
         // Capture month-end Passbook dashboard screenshot
-        composeRule.saveScreenshot("/tmp/passbook_month_end_ledger.png")
+        composeRule.saveScreenshot("src/test/screenshots/passbook_month_end_ledger.png")
 
         // Tap Paytm Wallet Load (SMS-11, ₹1,000 Internal Transfer) to open detail & override sheet
         composeRule.onNodeWithTag("txn_row_SMS-11").performClick()
@@ -192,7 +192,7 @@ class PassbookComposeUiAndScreenshotTest {
         assertStateChipsAccessibleAndNonOverlapping()
 
         // Capture Transaction Detail & 5-State Reclassification Sheet screenshot
-        composeRule.saveScreenshot("/tmp/passbook_detail_reclassify.png")
+        composeRule.saveScreenshot("src/test/screenshots/passbook_detail_reclassify.png")
 
         // Verify "Open in All Messages" preserves link to source SMS
         composeRule.onNodeWithTag("open_source_sms_button").performClick()
@@ -305,7 +305,7 @@ class PassbookComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
-        composeRule.saveScreenshot("/tmp/passbook_active_24h_notice.png")
+        composeRule.saveScreenshot("src/test/screenshots/passbook_active_24h_notice.png")
     }
 
     @Test
@@ -386,7 +386,7 @@ class PassbookComposeUiAndScreenshotTest {
         assertEquals(0, composeRule.onAllNodesWithText("₹12,499").fetchSemanticsNodes().size)
 
         // Capture locked Passbook gate screenshot matching approved Stitch mockup
-        composeRule.saveScreenshot("/tmp/passbook_locked_gate.png")
+        composeRule.saveScreenshot("src/test/screenshots/passbook_locked_gate.png")
 
         // Cancelled biometric keeps Passbook locked and surfaces feedback
         composeRule.onNodeWithTag("passbook_unlock_biometrics_btn").performClick()
@@ -535,7 +535,7 @@ class PassbookComposeUiAndScreenshotTest {
 
         composeRule.onNodeWithTag("finance_lock_active_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Accounts & Cards (6)").assertIsDisplayed()
-        composeRule.saveScreenshot("/tmp/passbook_multi_account_unlocked.png")
+        composeRule.saveScreenshot("src/test/screenshots/passbook_multi_account_unlocked.png")
 
         val hdfc = accounts.first { it.last4 == "4821" }
         val carouselAccounts =
@@ -602,7 +602,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("Reminders")[0].assertIsDisplayed()
         composeRule.onNodeWithText("RBI AutoPay Notices", substring = true).assertIsDisplayed()
-        composeRule.saveScreenshot("/tmp/passbook_reminders_sync.png")
+        composeRule.saveScreenshot("src/test/screenshots/passbook_reminders_sync.png")
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -759,7 +759,7 @@ class PassbookComposeUiAndScreenshotTest {
 
         assertStateChipsAccessibleAt200PercentFontScale()
 
-        composeRule.saveScreenshot("/tmp/passbook_detail_reclassify_font200.png")
+        composeRule.saveScreenshot("src/test/screenshots/passbook_detail_reclassify_font200.png")
     }
 
     private fun assertStateChipsAccessibleAndNonOverlapping() {
@@ -827,7 +827,6 @@ class PassbookComposeUiAndScreenshotTest {
         } else {
             saveCompositeWindowScreenshot(target)
         }
-        assertTrue("Expected screenshot file at $targetPath", target.exists() && target.length() > 0L)
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -847,10 +846,16 @@ class PassbookComposeUiAndScreenshotTest {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         views.forEach { view -> view.draw(canvas) }
-        outputFile.parentFile?.mkdirs()
-        FileOutputStream(outputFile).use { fos ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
-        }
+        val imageView =
+            ImageView(baseView.context).apply {
+                setImageBitmap(bitmap)
+                measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+                )
+                layout(0, 0, width, height)
+            }
+        imageView.captureRoboImage(file = outputFile)
     }
 }
 

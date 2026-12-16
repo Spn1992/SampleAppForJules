@@ -15,10 +15,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
-import com.github.takahirom.roborazzi.RoborazziOptions
-import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -53,7 +50,6 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.IOException
 
-@OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -85,11 +81,6 @@ class VaultPinGateAndRecoveryUiTest {
             .outerRule(tempFolder)
             .around(databaseRule)
             .around(composeRule)
-
-    private val recordScreenshotOptions =
-        RoborazziOptions(
-            taskType = RoborazziTaskType.Record,
-        )
 
     @Test
     fun defaultSmsOffboardingSetupPinWhileLocked_gatesCreateSheetBehindBiometricVerification() {
@@ -175,8 +166,7 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.onNodeWithTag("vault_auth_feedback_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Vault PIN storage could not be read", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("private_vault_management_screen").captureRoboImage(
-            file = File("/tmp/private_vault_storage_error_recovery.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/private_vault_storage_error_recovery.png"),
         )
 
         composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
@@ -243,8 +233,7 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.onNodeWithTag("unvault_btn_2").assertIsDisplayed()
 
         composeRule.onNodeWithTag("private_vault_management_screen").captureRoboImage(
-            file = File("/tmp/private_vault_unlocked_dark.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/private_vault_unlocked_dark.png"),
         )
 
         composeRule.onNodeWithTag("unlocked_setup_vault_pin_btn").performClick()

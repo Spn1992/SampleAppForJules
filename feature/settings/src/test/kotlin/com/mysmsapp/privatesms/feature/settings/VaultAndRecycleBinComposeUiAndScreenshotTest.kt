@@ -19,10 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
-import com.github.takahirom.roborazzi.RoborazziOptions
-import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
@@ -72,7 +69,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import javax.crypto.KeyGenerator
 
-@OptIn(ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -105,11 +101,6 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             .outerRule(tempFolder)
             .around(databaseRule)
             .around(composeRule)
-
-    private val recordScreenshotOptions =
-        RoborazziOptions(
-            taskType = RoborazziTaskType.Record,
-        )
 
     @Test
     fun vaultAndRecycleBinScreen_matchesApprovedStitchDesignAndCapturesScreenshot() {
@@ -176,8 +167,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("Restore or backup before switching").assertIsDisplayed()
 
         composeRule.onNodeWithTag("vault_recycle_bin_screen").captureRoboImage(
-            file = File("/tmp/vault_recycle_bin_screen.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/vault_recycle_bin_screen.png"),
         )
     }
 
@@ -271,8 +261,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         )
 
         composeRule.onNodeWithTag("default_sms_offboarding_screen").captureRoboImage(
-            file = File("/tmp/default_sms_offboarding_locked_screen.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/default_sms_offboarding_locked_screen.png"),
         )
 
         // Attempt to unlock with cancelled biometric -> must stay locked and write 0 rows
@@ -290,8 +279,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("Family Deed Scan").assertIsDisplayed()
 
         composeRule.onNodeWithTag("default_sms_offboarding_screen").captureRoboImage(
-            file = File("/tmp/default_sms_offboarding_screen.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/default_sms_offboarding_screen.png"),
         )
 
         // Uncheck the Recycle Bin item so only the 2 Private Vault threads are chosen for restoration
@@ -397,8 +385,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("vault_pin_key_5").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_management_screen").captureRoboImage(
-            file = File("/tmp/private_vault_locked_pin_sheet.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/private_vault_locked_pin_sheet.png"),
         )
 
         // Close PIN sheet, approve biometric authentication, and verify unlock
@@ -411,8 +398,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("+919877766655").assertIsDisplayed()
         composeRule.onNodeWithTag("private_vault_management_screen").captureRoboImage(
-            file = File("/tmp/private_vault_screen.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/private_vault_screen.png"),
         )
 
         // Navigating back to hub releases temporary FLAG_SECURE
@@ -425,8 +411,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Clinic Lab Report (MMS)").assertIsDisplayed()
         composeRule.onNodeWithTag("recycle_bin_review_screen").captureRoboImage(
-            file = File("/tmp/recycle_bin_screen.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/recycle_bin_screen.png"),
         )
     }
 
@@ -487,8 +472,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("vault_pin_no_screen_lock_notice").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_key_biometric").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("private_vault_management_screen").captureRoboImage(
-            file = File("/tmp/vault_pin_create_no_screen_lock.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/vault_pin_create_no_screen_lock.png"),
         )
 
         // Set 4-digit PIN: 2580 -> Continue -> Confirm 2580 -> Save Vault PIN
@@ -717,8 +701,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
 
         // Capture verification screenshot matching Stitch mockup 28a9a9a62b844cd19e8e3637d507f017
         composeRule.onNodeWithTag("recycle_bin_review_screen").captureRoboImage(
-            file = File("/tmp/recycle_bin_locked_vault_screen.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/recycle_bin_locked_vault_screen.png"),
         )
 
         // Navigate back to Hub and tap Empty Bin while locked -> opens confirmation dialog first!
@@ -744,8 +727,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).captureRoboImage(
-            file = File("/tmp/recycle_bin_confirm_dialog.png"),
-            roborazziOptions = recordScreenshotOptions,
+            file = File("src/test/screenshots/recycle_bin_confirm_dialog.png"),
         )
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {

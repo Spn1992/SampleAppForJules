@@ -69,6 +69,14 @@ All changes in this repository must follow these rules:
   ```bash
   ./gradlew detekt
   ```
+- Verify and update committed Roborazzi golden screenshots (`feature/{inbox,finance,settings}/src/test/screenshots/`):
+  ```bash
+  # Verify committed golden baselines (runs in CI)
+  ./gradlew --dependency-verification=strict :feature:inbox:verifyRoborazziDebug :feature:finance:verifyRoborazziDebug :feature:settings:verifyRoborazziStandardDebug --max-workers=2
+
+  # Re-record golden baselines after an intentional Compose UI change
+  ./gradlew --dependency-verification=strict :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
+  ```
 - Verify CI helper scripts (security scanner SHA-256 installer and restricted-settings orchestration):
   ```bash
   ./scripts/ci/install_security_scanners.sh --self-test
