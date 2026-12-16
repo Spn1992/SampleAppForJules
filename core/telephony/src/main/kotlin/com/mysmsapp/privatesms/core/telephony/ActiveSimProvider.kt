@@ -4,9 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -19,6 +22,7 @@ data class ActiveSimSlot(
     val carrierName: String,
     val displayName: String,
     val isDefaultSms: Boolean = false,
+    val phoneNumber: String? = null,
 ) {
     val slotNumber: Int
         get() = (simSlotIndex + 1).coerceAtLeast(1)
@@ -44,6 +48,48 @@ interface ActiveSimProvider {
     fun getActiveSims(): List<ActiveSimSlot>
 
     fun getDefaultSmsSubscriptionId(): Int
+
+    fun getActiveSimPhoneNumbers(): Set<String> =
+        getActiveSims()
+            .mapNotNull { it.phoneNumber?.trim()?.takeIf(String::isNotEmpty) }
+            .toSet()
+
+    companion object {
+        fun normalizePhoneKey(address: String): String {
+            val trimmed = address.trim()
+            if (trimmed.isEmpty()) return ""
+            val digitsOnly = trimmed.filter { it.isDigit() }
+            return if (digitsOnly.length >= 10 && trimmed.none { it.isLetter() }) {
+                digitsOnly.takeLast(10)
+            } else {
+                trimmed.uppercase(Locale.ROOT)
+            }
+        }
+
+        fun filterOutSelfNumbers(
+            recipients: List<String>,
+            selfNumbers: Collection<String>,
+        ): List<String> {
+            if (recipients.isEmpty()) return emptyList()
+            val selfKeys =
+                selfNumbers
+                    .map { normalizePhoneKey(it) }
+                    .filter { it.isNotEmpty() }
+                    .toHashSet()
+            val seenKeys = LinkedHashSet<String>(recipients.size)
+            val filtered = ArrayList<String>(recipients.size)
+            for (raw in recipients) {
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) continue
+                val key = normalizePhoneKey(trimmed)
+                if (key.isEmpty() || key in selfKeys) continue
+                if (seenKeys.add(key)) {
+                    filtered += trimmed
+                }
+            }
+            return filtered
+        }
+    }
 }
 
 object EmptyActiveSimProvider : ActiveSimProvider {
@@ -94,6 +140,7 @@ class AndroidActiveSimProvider
                                     .orEmpty()
                                     .trim(),
                             isDefaultSms = info.subscriptionId == defaultSubId,
+                            phoneNumber = readSimPhoneNumber(subscriptionManager, info),
                         )
                     }
             }.getOrDefault(emptyList())
@@ -103,4 +150,23 @@ class AndroidActiveSimProvider
             runCatching {
                 SubscriptionManager.getDefaultSmsSubscriptionId()
             }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+
+        @SuppressLint("MissingPermission")
+        @Suppress("DEPRECATION")
+        private fun readSimPhoneNumber(
+            subscriptionManager: SubscriptionManager,
+            info: SubscriptionInfo,
+        ): String? {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val modernNumber =
+                    runCatching {
+                        subscriptionManager.getPhoneNumber(info.subscriptionId)
+                    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                if (modernNumber != null) return modernNumber
+            }
+            return runCatching { info.number }
+                .getOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }
     }

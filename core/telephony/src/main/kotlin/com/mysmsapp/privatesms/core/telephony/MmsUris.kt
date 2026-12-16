@@ -80,4 +80,22 @@ object MmsUris {
                 .appendPath(partId.toString())
                 .build()
         }
+
+    /**
+     * Returns `content://mms-sms/conversations?simple=true` for thread `recipient_ids` lookup across API 26+.
+     */
+    fun simpleConversationsUri(): Uri =
+        Telephony.Threads.CONTENT_URI
+            .buildUpon()
+            .appendQueryParameter("simple", "true")
+            .build()
+
+    /**
+     * Returns `content://mms-sms/canonical-addresses` for resolving thread `recipient_ids` across API 26+.
+     */
+    fun canonicalAddressesUri(): Uri =
+        Telephony.MmsSms.CONTENT_URI
+            .buildUpon()
+            .appendPath("canonical-addresses")
+            .build()
 }
