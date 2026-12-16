@@ -1946,21 +1946,25 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory =
 
 @Suppress("CyclomaticComplexMethod")
 @Composable
-private fun HighlightedAllMessagesSection(
+internal fun HighlightedAllMessagesSection(
     highlightedSmsId: String,
     onBackToInbox: () -> Unit,
     onOpenHighlightedMessage: (String, String) -> Unit = { _, _ -> },
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(highlightedSmsId) {
-        passbookViewModel.highlightSourceSms(highlightedSmsId)
+    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(highlightedSmsId, passbookState.isFinanceLocked) {
+        if (passbookState.isFinanceLocked) {
+            passbookViewModel.highlightSourceSms(null)
+        } else {
+            passbookViewModel.highlightSourceSms(highlightedSmsId)
+        }
     }
     DisposableEffect(passbookViewModel) {
         onDispose {
             passbookViewModel.highlightSourceSms(null)
         }
     }
-    val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier =
@@ -1981,13 +1985,45 @@ private fun HighlightedAllMessagesSection(
                 label = { Text("Back to Inbox") },
             )
         }
-        AllMessagesScreen(
-            messages = passbookState.messages,
-            highlightedSmsId = highlightedSmsId,
-            onMessageClick = { record ->
-                onOpenHighlightedMessage(record.senderAddress, record.smsId)
-            },
-        )
+        if (passbookState.isFinanceLocked) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(24.dp)
+                        .testTag("highlighted_all_messages_locked_state"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Finance Passbook is locked",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "Unlock Finance Passbook to inspect source SMS messages.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = onBackToInbox,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = { Text("Return to Inbox") },
+                    )
+                }
+            }
+        } else {
+            AllMessagesScreen(
+                messages = passbookState.messages,
+                highlightedSmsId = highlightedSmsId,
+                onMessageClick = { record ->
+                    onOpenHighlightedMessage(record.senderAddress, record.smsId)
+                },
+            )
+        }
     }
 }
 

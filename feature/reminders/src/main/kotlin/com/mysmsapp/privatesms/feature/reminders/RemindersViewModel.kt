@@ -16,12 +16,14 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartS
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -30,6 +32,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
+@Suppress("LongParameterList")
 class RemindersViewModel
     @Inject
     constructor(
@@ -39,22 +42,52 @@ class RemindersViewModel
         private val coordinator: DirectBootScheduleCoordinator,
         private val radioDispatcher: ScheduledSmsRadioDispatcher,
         private val exactAlarmCapability: ExactAlarmCapability,
+        private val financeAuthSessionManager: FinanceAuthSessionManager,
     ) : ViewModel() {
+        private data class RemindersGateState(
+            val canScheduleExactAlarms: Boolean,
+            val armedDirectBootCount: Int,
+            val isFinanceLocked: Boolean,
+        )
+
+        private val isFinanceLockedFlow: Flow<Boolean> =
+            combine(
+                financeAuthSessionManager.isAuthStateHydrated,
+                financeAuthSessionManager.isFinanceLockEnabled,
+                financeAuthSessionManager.isFinanceUnlocked,
+                financeAuthSessionManager.hasPinStorageReadError,
+            ) { hydrated, lockEnabled, unlocked, hasReadError ->
+                val effectiveLockEnabled = lockEnabled || hasReadError
+                !hydrated || (effectiveLockEnabled && !unlocked)
+            }
+
+        private val gateStateFlow: Flow<RemindersGateState> =
+            combine(
+                coordinator.canScheduleExactAlarms,
+                coordinator.armedDirectBootCount,
+                isFinanceLockedFlow,
+            ) { canExact, armedCount, isFinanceLocked ->
+                RemindersGateState(
+                    canScheduleExactAlarms = canExact,
+                    armedDirectBootCount = armedCount,
+                    isFinanceLocked = isFinanceLocked,
+                )
+            }
+
         val uiState: StateFlow<RemindersUiState> =
             combine(
                 reminderDao.observeAllRemindersWithSchedules(),
                 ledgerDao.observeAllWithParts(),
                 passbookDao.observeReminders(),
-                coordinator.canScheduleExactAlarms,
-                coordinator.armedDirectBootCount,
-            ) { reminders, messages, autoPayEntities, canExact, armedCount ->
+                gateStateFlow,
+            ) { reminders, messages, autoPayEntities, gateState ->
                 buildUiState(
                     reminders = reminders,
                     messages = messages,
-                    autoPayEntities = autoPayEntities,
-                    canScheduleExactAlarms = canExact,
-                    armedDirectBootCount = armedCount,
-                )
+                    autoPayEntities = if (gateState.isFinanceLocked) emptyList() else autoPayEntities,
+                    canScheduleExactAlarms = gateState.canScheduleExactAlarms,
+                    armedDirectBootCount = gateState.armedDirectBootCount,
+                ).copy(isFinanceLocked = gateState.isFinanceLocked)
             }.stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000),
@@ -62,6 +95,7 @@ class RemindersViewModel
                     RemindersUiState(
                         isLoading = true,
                         canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
+                        isFinanceLocked = financeAuthSessionManager.isCurrentlyLocked(),
                     ),
             )
 
@@ -207,6 +241,12 @@ class RemindersViewModel
             const val DEFAULT_SNOOZE_DURATION_MILLIS = 3_600_000L
         }
     }
+
+private fun FinanceAuthSessionManager.isCurrentlyLocked(): Boolean {
+    val hydrated = isAuthStateHydrated.value
+    val effectiveLockEnabled = isFinanceLockEnabled.value || hasPinStorageReadError.value
+    return !hydrated || (effectiveLockEnabled && !isFinanceUnlocked.value)
+}
 
 private fun mapReminderCard(
     bundle: ReminderWithSchedules,
