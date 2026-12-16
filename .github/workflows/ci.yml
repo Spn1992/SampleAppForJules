@@ -134,7 +134,7 @@ jobs:
           )
 
       - name: Upload standard debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk-standard-debug
           path: app/build/outputs/apk/standard/debug/app-standard-debug.apk
@@ -142,7 +142,7 @@ jobs:
           retention-days: 14
 
       - name: Upload offline debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk-offline-debug
           path: app/build/outputs/apk/offline/debug/app-offline-debug.apk
@@ -150,7 +150,7 @@ jobs:
           retention-days: 14
 
       - name: Upload offline debug androidTest APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk-offline-debug-androidTest
           path: app/build/outputs/apk/androidTest/offline/debug/app-offline-debug-androidTest.apk
@@ -158,7 +158,7 @@ jobs:
           retention-days: 14
 
       - name: Upload standard release APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk-standard-ci-ephemeral
           path: app/build/outputs/apk/standard/release/app-standard-release.apk
@@ -166,7 +166,7 @@ jobs:
           retention-days: 14
 
       - name: Upload offline release APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk-offline-ci-ephemeral
           path: app/build/outputs/apk/offline/release/app-offline-release.apk
@@ -174,7 +174,7 @@ jobs:
           retention-days: 14
 
       - name: Upload CI APK SHA-256 checksums
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sha256sums-ci-ephemeral
           path: ${{ runner.temp }}/ci-checksums/SHA256SUMS.txt
@@ -196,7 +196,7 @@ jobs:
 
       - name: Upload Roborazzi visual diff artifacts on failure
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: roborazzi-diffs
           path: |
@@ -207,7 +207,7 @@ jobs:
 
       - name: Upload unit test reports
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unit-test-reports
           path: |
@@ -242,7 +242,7 @@ jobs:
 
       - name: Upload static analysis reports
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: static-analysis-reports
           path: |
@@ -253,7 +253,7 @@ jobs:
 
       - name: Upload Licensee and CycloneDX SBOM reports
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: licensee-and-sbom-reports
           path: |
@@ -368,7 +368,7 @@ jobs:
 
       - name: Upload instrumented test diagnostics on failure
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: instrumented-diagnostics-api-${{ matrix.api-level }}
           path: ${{ runner.temp }}/instrumented-diagnostics/
