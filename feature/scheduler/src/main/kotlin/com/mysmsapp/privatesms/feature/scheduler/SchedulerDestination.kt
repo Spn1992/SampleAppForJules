@@ -61,17 +61,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mysmsapp.privatesms.core.designsystem.component.ExactTimingPausedBanner
-import com.mysmsapp.privatesms.core.designsystem.component.LockedRebootReadyStrip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
-import com.mysmsapp.privatesms.core.designsystem.component.PerSegmentNeedsAttentionCard
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
+import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
-import com.mysmsapp.privatesms.core.designsystem.component.SegmentStatusRowUiModel
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 
 /**
@@ -134,33 +136,7 @@ data class SchedulerUiState(
                 armedDirectBootCount = 1,
                 needsAttentionItems =
                     listOf(
-                        NeedsAttentionMessageCardUiModel(
-                            scheduleUuid = "11111111-2222-4333-8444-555555555555",
-                            recipientTitle = "Maa (+91 98201 44120)",
-                            simBadgeLabel = "Airtel SIM 1",
-                            scheduleSubtitle = "Today, 6:00 AM · Hindi (3 SMS parts)",
-                            segments =
-                                listOf(
-                                    SegmentStatusRowUiModel(
-                                        partNumber = 1,
-                                        totalParts = 3,
-                                        state = ScheduledMessagePartState.SENT,
-                                        statusDetail = "Sent at 6:00 AM",
-                                    ),
-                                    SegmentStatusRowUiModel(
-                                        partNumber = 2,
-                                        totalParts = 3,
-                                        state = ScheduledMessagePartState.SENT,
-                                        statusDetail = "Sent at 6:00 AM",
-                                    ),
-                                    SegmentStatusRowUiModel(
-                                        partNumber = 3,
-                                        totalParts = 3,
-                                        state = ScheduledMessagePartState.FAILED,
-                                        statusDetail = "Failed (No mobile service)",
-                                    ),
-                                ),
-                        ),
+                        SchedulePreviewFixtures.threePartHindiNeedsAttentionMessage(),
                     ),
                 scheduledItems =
                     listOf(
@@ -687,61 +663,36 @@ fun SchedulerScreen(
                         }
                     }
                 }
-                if (!state.canScheduleExactAlarms) {
-                    item(key = "exact_alarm_banner") {
-                        ExactTimingPausedBanner(
-                            onAllowExactTimingClick = onAllowExactTimingClick,
-                        )
-                    }
-                }
+                scheduleStatusBanners(
+                    canScheduleExactAlarms = state.canScheduleExactAlarms,
+                    isDirectBootReady = state.isDirectBootReady,
+                    exactAlarmBannerKey = "exact_alarm_banner",
+                    directBootStripKey = "direct_boot_strip",
+                    onAllowExactTimingClick = onAllowExactTimingClick,
+                )
 
-                if (state.isDirectBootReady) {
-                    item(key = "direct_boot_strip") {
-                        LockedRebootReadyStrip()
-                    }
-                }
-
-                if (state.needsAttentionItems.isNotEmpty()) {
-                    item(key = "needs_attention_header") {
-                        Text(
-                            text = "Needs attention (${state.needsAttentionItems.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .semantics { heading() },
-                        )
-                    }
-                    items(
-                        items = state.needsAttentionItems,
-                        key = { "needs_attention_${it.scheduleUuid}" },
-                    ) { attentionItem ->
-                        PerSegmentNeedsAttentionCard(
-                            item = attentionItem,
-                            onRetryFailedPartsClick = onRetryFailedPartsClick,
-                            onEditOrCancelClick = { uuid ->
-                                onEditOrCancelClick?.invoke(uuid)
-                                if (useInternalActionSheetOnCardTap) {
-                                    activeSheetUuid = uuid
-                                }
-                            },
-                        )
-                    }
-                }
+                scheduleNeedsAttentionSection(
+                    items = state.needsAttentionItems,
+                    headerTitle = "Needs attention (${state.needsAttentionItems.size})",
+                    keys =
+                        ScheduleNeedsAttentionSectionKeys(
+                            headerKey = "needs_attention_header",
+                            itemKeyPrefix = "needs_attention_",
+                        ),
+                    onRetryFailedPartsClick = onRetryFailedPartsClick,
+                    onEditOrCancelClick = { uuid ->
+                        onEditOrCancelClick?.invoke(uuid)
+                        if (useInternalActionSheetOnCardTap) {
+                            activeSheetUuid = uuid
+                        }
+                    },
+                )
 
                 if (state.scheduledItems.isNotEmpty()) {
-                    item(key = "scheduled_header") {
-                        Text(
-                            text = "Scheduled (${state.scheduledItems.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .semantics { heading() },
-                        )
-                    }
+                    scheduleSectionHeaderItem(
+                        key = "scheduled_header",
+                        title = "Scheduled (${state.scheduledItems.size})",
+                    )
                     items(
                         items = state.scheduledItems,
                         key = { "scheduled_${it.scheduleUuid}" },
@@ -775,17 +726,10 @@ fun SchedulerScreen(
                 }
 
                 if (state.sentItems.isNotEmpty()) {
-                    item(key = "sent_header") {
-                        Text(
-                            text = "Sent (${state.sentItems.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .semantics { heading() },
-                        )
-                    }
+                    scheduleSectionHeaderItem(
+                        key = "sent_header",
+                        title = "Sent (${state.sentItems.size})",
+                    )
                     items(
                         items = state.sentItems,
                         key = { "sent_${it.scheduleUuid}" },
@@ -799,39 +743,14 @@ fun SchedulerScreen(
                     state.scheduledItems.isEmpty() &&
                     state.sentItems.isEmpty()
                 ) {
-                    item(key = "empty_scheduler_state") {
-                        Surface(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("scheduler_empty_state_card"),
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border =
-                                BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                ),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "No scheduled messages queued",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text =
-                                        "Messages you schedule are tracked per SMS segment so interrupted sends " +
-                                            "retry only failed parts without duplicates.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
+                    scheduleEmptyStateItem(
+                        key = "empty_scheduler_state",
+                        title = "No scheduled messages queued",
+                        body =
+                            "Messages you schedule are tracked per SMS segment so interrupted sends " +
+                                "retry only failed parts without duplicates.",
+                        cardTestTag = "scheduler_empty_state_card",
+                    )
                 }
             }
         }

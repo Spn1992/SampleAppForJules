@@ -61,21 +61,22 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
-import com.mysmsapp.privatesms.core.designsystem.component.ExactTimingPausedBanner
-import com.mysmsapp.privatesms.core.designsystem.component.LockedRebootReadyStrip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
-import com.mysmsapp.privatesms.core.designsystem.component.PerSegmentNeedsAttentionCard
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
-import com.mysmsapp.privatesms.core.designsystem.component.SegmentStatusRowUiModel
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
+import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
-import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import java.time.Instant
 import java.time.ZoneId
@@ -87,6 +88,11 @@ import java.util.Locale
  */
 object RemindersDestination {
     const val ROUTE = "reminders"
+}
+
+object RemindersTestTags {
+    const val EMPTY_STATE = "reminders_empty_state"
+    const val CAPABILITY_NOTICE = "reminders_capability_notice"
 }
 
 data class ReminderCardUiModel(
@@ -135,33 +141,7 @@ data class RemindersUiState(
                     ),
                 needsAttentionMessages =
                     listOf(
-                        NeedsAttentionMessageCardUiModel(
-                            scheduleUuid = "11111111-2222-4333-8444-555555555555",
-                            recipientTitle = "Maa (+91 98201 44120)",
-                            simBadgeLabel = "Airtel SIM 1",
-                            scheduleSubtitle = "Today, 6:00 AM · Hindi (3 SMS parts)",
-                            segments =
-                                listOf(
-                                    SegmentStatusRowUiModel(
-                                        partNumber = 1,
-                                        totalParts = 3,
-                                        state = ScheduledMessagePartState.SENT,
-                                        statusDetail = "Sent at 6:00 AM",
-                                    ),
-                                    SegmentStatusRowUiModel(
-                                        partNumber = 2,
-                                        totalParts = 3,
-                                        state = ScheduledMessagePartState.SENT,
-                                        statusDetail = "Sent at 6:00 AM",
-                                    ),
-                                    SegmentStatusRowUiModel(
-                                        partNumber = 3,
-                                        totalParts = 3,
-                                        state = ScheduledMessagePartState.FAILED,
-                                        statusDetail = "Failed (No mobile service)",
-                                    ),
-                                ),
-                        ),
+                        SchedulePreviewFixtures.threePartHindiNeedsAttentionMessage(),
                     ),
             )
     }
@@ -325,56 +305,31 @@ fun RemindersScreen(
                 contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 84.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (!state.canScheduleExactAlarms) {
-                    item(key = "reminders_exact_alarm_banner") {
-                        ExactTimingPausedBanner(
-                            onAllowExactTimingClick = onAllowExactTimingClick,
-                        )
-                    }
-                }
+                scheduleStatusBanners(
+                    canScheduleExactAlarms = state.canScheduleExactAlarms,
+                    isDirectBootReady = state.isDirectBootReady,
+                    exactAlarmBannerKey = "reminders_exact_alarm_banner",
+                    directBootStripKey = "reminders_direct_boot_strip",
+                    onAllowExactTimingClick = onAllowExactTimingClick,
+                )
 
-                if (state.isDirectBootReady) {
-                    item(key = "reminders_direct_boot_strip") {
-                        LockedRebootReadyStrip()
-                    }
-                }
-
-                if (state.needsAttentionMessages.isNotEmpty()) {
-                    item(key = "reminders_sms_needs_attention_header") {
-                        Text(
-                            text = "Scheduled SMS needs attention (${state.needsAttentionMessages.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .semantics { heading() },
-                        )
-                    }
-                    items(
-                        items = state.needsAttentionMessages,
-                        key = { "rem_needs_attention_${it.scheduleUuid}" },
-                    ) { item ->
-                        PerSegmentNeedsAttentionCard(
-                            item = item,
-                            onRetryFailedPartsClick = onRetryFailedSmsPartsClick,
-                            onEditOrCancelClick = onEditOrCancelSmsClick,
-                        )
-                    }
-                }
+                scheduleNeedsAttentionSection(
+                    items = state.needsAttentionMessages,
+                    headerTitle = "Scheduled SMS needs attention (${state.needsAttentionMessages.size})",
+                    keys =
+                        ScheduleNeedsAttentionSectionKeys(
+                            headerKey = "reminders_sms_needs_attention_header",
+                            itemKeyPrefix = "rem_needs_attention_",
+                        ),
+                    onRetryFailedPartsClick = onRetryFailedSmsPartsClick,
+                    onEditOrCancelClick = onEditOrCancelSmsClick,
+                )
 
                 if (state.autoPayNotices.isNotEmpty()) {
-                    item(key = "autopay_notices_header") {
-                        Text(
-                            text = "RBI AutoPay Notices (${state.autoPayNotices.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .semantics { heading() },
-                        )
-                    }
+                    scheduleSectionHeaderItem(
+                        key = "autopay_notices_header",
+                        title = "RBI AutoPay Notices (${state.autoPayNotices.size})",
+                    )
                     items(
                         items = state.autoPayNotices,
                         key = { "autopay_${it.reminderId}" },
@@ -424,17 +379,10 @@ fun RemindersScreen(
                 }
 
                 if (state.activeReminders.isNotEmpty()) {
-                    item(key = "active_reminders_header") {
-                        Text(
-                            text = "Upcoming & unlocked cards (${state.activeReminders.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 2.dp)
-                                    .semantics { heading() },
-                        )
-                    }
+                    scheduleSectionHeaderItem(
+                        key = "active_reminders_header",
+                        title = "Upcoming & unlocked cards (${state.activeReminders.size})",
+                    )
                     items(
                         items = state.activeReminders,
                         key = { "reminder_${it.reminderId}" },
@@ -451,39 +399,14 @@ fun RemindersScreen(
                     state.needsAttentionMessages.isEmpty() &&
                     state.autoPayNotices.isEmpty()
                 ) {
-                    item(key = "empty_reminders_card") {
-                        Surface(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag(RemindersTestTags.EMPTY_STATE),
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border =
-                                BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                ),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "No upcoming reminders",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text =
-                                        "No RBI AutoPay notices yet. Tap New Reminder to add a Direct Boot reminder, " +
-                                            "or bank 24-hour AutoPay pre-debit notices will appear here automatically.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
+                    scheduleEmptyStateItem(
+                        key = "empty_reminders_card",
+                        title = "No upcoming reminders",
+                        body =
+                            "No RBI AutoPay notices yet. Tap New Reminder to add a Direct Boot reminder, " +
+                                "or bank 24-hour AutoPay pre-debit notices will appear here automatically.",
+                        cardTestTag = RemindersTestTags.EMPTY_STATE,
+                    )
                 }
             }
         }
