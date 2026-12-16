@@ -516,12 +516,16 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val viewIdx = publishRelease.indexOf("gh release view \"\$RELEASE_TAG\" --json isDraft")
         val createDraftIdx = publishRelease.indexOf("gh release create")
         val clobberUploadIdx = publishRelease.indexOf("gh release upload")
-        val attestIdx = publishRelease.indexOf("actions/attest-build-provenance@v2")
+        val attestIdx =
+            Regex("""uses:\s*actions/attest-build-provenance@[0-9a-f]{40}\s+#\s*v2(?:\.[0-9]+)*\b""")
+                .find(publishRelease)
+                ?.range
+                ?.first ?: -1
         val promoteIdx = publishRelease.indexOf("gh release edit \"\$RELEASE_TAG\" --draft=false")
 
         assertTrue(viewIdx >= 0, "publish-release must inspect existing release via gh release view --json isDraft")
-        assertTrue(attestIdx >= 0, "publish-release must run actions/attest-build-provenance@v2")
-        assertTrue(viewIdx < attestIdx, "gh release view check must run before actions/attest-build-provenance@v2")
+        assertTrue(attestIdx >= 0, "publish-release must run actions/attest-build-provenance pinned to a v2 commit SHA")
+        assertTrue(viewIdx < attestIdx, "gh release view check must run before actions/attest-build-provenance")
         assertTrue(
             publishRelease.substring(viewIdx, attestIdx).contains("--draft"),
             "publish-release must create missing releases as drafts (--draft) before attestation",
@@ -595,9 +599,9 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
         val ci = File(workflowsDir, "ci.yml").readText()
         assertTrue(
-            Regex("""timeout-minutes:\s*30\s*\n\s+uses:\s*reactivecircus/android-emulator-runner@v2""")
+            Regex("""timeout-minutes:\s*30\s*\n\s+uses:\s*reactivecircus/android-emulator-runner@[0-9a-f]{40}\s+#\s*v2(?:\.[0-9]+)*\b""")
                 .containsMatchIn(ci),
-            "ci.yml must set step-level timeout-minutes: 30 on reactivecircus/android-emulator-runner@v2",
+            "ci.yml must set step-level timeout-minutes: 30 on reactivecircus/android-emulator-runner pinned to a v2 commit SHA",
         )
     }
 

@@ -33,7 +33,7 @@ jobs:
       version_name: ${{ steps.validate-version.outputs.version_name }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -131,7 +131,7 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
@@ -144,7 +144,7 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
@@ -168,7 +168,7 @@ jobs:
             --sbom app/build/reports/sbom/offlineRelease.cdx.json
 
       - name: Upload CycloneDX SBOMs for signing and packaging job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-sboms
           path: |
@@ -190,7 +190,7 @@ jobs:
       cert_sha256_hex: ${{ steps.verify-apks.outputs.cert_sha256_hex }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
@@ -296,7 +296,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Download CycloneDX SBOMs from verification job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-sboms
           path: ${{ runner.temp }}/release-sboms
@@ -325,7 +325,7 @@ jobs:
           cat "$STAGING_DIR/SHA256SUMS.txt"
 
       - name: Upload staged release bundle for publish job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-bundle
           path: ${{ runner.temp }}/release-staging/
@@ -345,7 +345,7 @@ jobs:
       attestations: write
     steps:
       - name: Download staged release bundle
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-bundle
           path: release-assets
@@ -481,7 +481,7 @@ jobs:
           fi
 
       - name: Attest build provenance for release APKs and CycloneDX SBOMs
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             release-assets/app-standard-release.apk
