@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.security
 
 import com.google.crypto.tink.InsecureSecretKeyAccess
 import com.google.crypto.tink.KeysetHandle
+import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.StreamingAead
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.streamingaead.PredefinedStreamingAeadParameters
@@ -101,7 +102,7 @@ class TinkStreamingAttachmentCrypto(
                 }
                 generated
             }
-        return handle.getPrimitive(StreamingAead::class.java).also {
+        return handle.getPrimitive(RegistryConfiguration.get(), StreamingAead::class.java).also {
             cachedStreamingAead = it
         }
     }
