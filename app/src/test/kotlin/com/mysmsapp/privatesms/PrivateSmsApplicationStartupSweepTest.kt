@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.content.Intent
 import android.os.Build
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -45,5 +47,35 @@ class PrivateSmsApplicationStartupSweepTest {
         assertFalse("Legacy ciphertext-cache-*.tmp must be deleted", nestedCipherCache.exists())
         assertTrue("Unrelated .psmsbak files must not be deleted", keepUserFile.exists())
         keepUserFile.delete()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.S_V2])
+    fun `onCreate registers user unlocked receiver on pre-API 33 SDK`() {
+        val app = ApplicationProvider.getApplicationContext<PrivateSmsApplication>()
+        Shadows
+            .shadowOf(app)
+            .grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+
+        app.onCreate()
+
+        val hasUserUnlockedReceiver =
+            Shadows
+                .shadowOf(app)
+                .registeredReceivers
+                .any { it.intentFilter.hasAction(Intent.ACTION_USER_UNLOCKED) }
+        assertTrue("ACTION_USER_UNLOCKED receiver must be registered on API 32", hasUserUnlockedReceiver)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+    fun `onCreate registers user unlocked receiver on API 33+ SDK`() {
+        val app = ApplicationProvider.getApplicationContext<PrivateSmsApplication>()
+        val hasUserUnlockedReceiver =
+            Shadows
+                .shadowOf(app)
+                .registeredReceivers
+                .any { it.intentFilter.hasAction(Intent.ACTION_USER_UNLOCKED) }
+        assertTrue("ACTION_USER_UNLOCKED receiver must be registered on API 34", hasUserUnlockedReceiver)
     }
 }

@@ -53,10 +53,8 @@ object KeystoreMasterKeyPolicy {
                 .setEncryptionPaddings(policy.encryptionPadding)
                 .setUserAuthenticationRequired(false)
                 .setRandomizedEncryptionRequired(true)
+                .setInvalidatedByBiometricEnrollment(false)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            builder.setInvalidatedByBiometricEnrollment(false)
-        }
         if (preferStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             builder.setIsStrongBoxBacked(true)
         }

@@ -4,7 +4,9 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.Log
+import androidx.core.content.IntentCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
@@ -45,6 +47,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -104,6 +107,20 @@ class SafAndWorkManagerAcceptanceTest {
             assertTrue(persisted.hasPersistedReadWritePermission)
             assertTrue(SafBackupFolderManager.hasPersistedReadWritePermission(contentResolver, uri))
         }
+    }
+
+    @Test
+    fun safFolderManager_setsInitialUriExtraWhenProvidedAndOmitsWhenNull() {
+        val withoutInitialUri = SafBackupFolderManager.createOpenDocumentTreeIntent(initialUri = null)
+        assertFalse(withoutInitialUri.hasExtra(DocumentsContract.EXTRA_INITIAL_URI))
+
+        val initialUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FSMSBackups")
+        val withInitialUri = SafBackupFolderManager.createOpenDocumentTreeIntent(initialUri = initialUri)
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, withInitialUri.action)
+        assertEquals(
+            initialUri,
+            IntentCompat.getParcelableExtra(withInitialUri, DocumentsContract.EXTRA_INITIAL_URI, Uri::class.java),
+        )
     }
 
     @Test
