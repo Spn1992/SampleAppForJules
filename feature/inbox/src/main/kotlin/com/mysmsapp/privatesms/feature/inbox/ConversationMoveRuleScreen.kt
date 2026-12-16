@@ -200,6 +200,7 @@ data class MmsMessageMeta(
     val messageSizeBytes: Long = 0L,
     val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val errorState: MmsUiErrorState? = null,
+    val simLabel: String? = null,
 )
 
 data class ConversationMoveUiState(

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 
 @Composable
 internal fun IncomingMmsDownloadStatusCard(
@@ -52,7 +53,11 @@ internal fun IncomingMmsDownloadStatusCard(
     val errorState = mmsMeta.errorState
     val canRetry = !isDownloading && (errorState?.canRetry ?: true)
     val sizeText = formatAttachmentSizeText(mmsMeta.messageSizeBytes)
-    val simText = if (mmsMeta.subscriptionId >= 0) "SIM ${mmsMeta.subscriptionId}" else "your SIM"
+    val simText =
+        mmsMeta.simLabel
+            ?.takeIf { it.isNotBlank() }
+            ?: SubscriptionIdExtractor.formatSimBadgeLabel(mmsMeta.subscriptionId)
+            ?: "your SIM"
     val cardTitle =
         when {
             isDownloading -> "Downloading MMS…"

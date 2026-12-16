@@ -5,12 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Telephony
+import android.telephony.SubscriptionManager
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
@@ -286,6 +291,200 @@ class LiveConversationDraftAndStarTest {
             )
         }
 
+    @Test
+    fun `switching conversations isolates SIM selection and persists per-thread manual choice`() =
+        runBlocking {
+            val sim1 = ActiveSimSlot(subscriptionId = 11, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio", isDefaultSms = true)
+            val sim2 =
+                ActiveSimSlot(subscriptionId = 22, simSlotIndex = 1, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = false)
+            val simProvider = MutableActiveSimProvider(hasPermission = true, sims = listOf(sim1, sim2), defaultSubId = 11)
+            val multiThreadRepo =
+                MultiThreadTelephonyRepository(
+                    recordsByThread =
+                        mapOf(
+                            100L to listOf(testSmsRecord(1L, 100L, "+919820144100", subId = 22)),
+                            200L to listOf(testSmsRecord(2L, 200L, "+919820144200", subId = 11)),
+                            300L to
+                                listOf(
+                                    testSmsRecord(
+                                        3L,
+                                        300L,
+                                        "+919820144300",
+                                        subId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                                    ),
+                                ),
+                        ),
+                )
+
+            val vm1 = createSimTestViewModel(multiThreadRepo, simProvider)
+
+            // Thread 100 derives SIM 2 (subId 22) from its latest active message
+            vm1.bindConversation(senderAddress = "+919820144100", threadId = 100L)
+            assertEquals(22, vm1.uiState.value.selectedSubscriptionId)
+
+            // Switching to Thread 200 resets SIM 2 and derives Thread 200's SIM 1 (subId 11)
+            vm1.bindConversation(senderAddress = "+919820144200", threadId = 200L)
+            assertEquals(11, vm1.uiState.value.selectedSubscriptionId)
+
+            // User manually chooses SIM 2 for Thread 200 -> persisted in AppMetadataDao
+            vm1.onSelectSim(22)
+            assertEquals(22, vm1.uiState.value.selectedSubscriptionId)
+            val thread200Key = LiveConversationViewModel.threadSimMetadataKey(200L, "+919820144200")!!
+            assertEquals("22", db.appMetadataDao().getByKey(thread200Key)?.metadataValue)
+
+            // Switching to Thread 300 (no active message subId) does NOT leak Thread 200's manual choice
+            vm1.bindConversation(senderAddress = "+919820144300", threadId = 300L)
+            assertEquals(11, vm1.uiState.value.selectedSubscriptionId)
+
+            // Re-binding Thread 200 on a fresh ViewModel restores persisted SIM 2 over message history SIM 1
+            val vm2 = createSimTestViewModel(multiThreadRepo, simProvider)
+            vm2.bindConversation(senderAddress = "+919820144200", threadId = 200L)
+            assertEquals(22, vm2.uiState.value.selectedSubscriptionId)
+        }
+
+    @Test
+    fun `removed SIM and denied READ_PHONE_STATE fall back safely`() =
+        runBlocking {
+            val sim1 = ActiveSimSlot(subscriptionId = 11, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio", isDefaultSms = true)
+            val sim2 =
+                ActiveSimSlot(subscriptionId = 22, simSlotIndex = 1, carrierName = "Airtel", displayName = "Airtel", isDefaultSms = false)
+            val simProvider = MutableActiveSimProvider(hasPermission = true, sims = listOf(sim1, sim2), defaultSubId = 11)
+
+            // Persist a removed SIM (subId = 99) for thread 400
+            val removedKey = LiveConversationViewModel.threadSimMetadataKey(400L, "+919820144400")!!
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = removedKey,
+                    metadataValue = "99",
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+            val repo =
+                MultiThreadTelephonyRepository(
+                    recordsByThread =
+                        mapOf(400L to listOf(testSmsRecord(4L, 400L, "+919820144400", subId = 99))),
+                )
+
+            val vm = createSimTestViewModel(repo, simProvider)
+
+            // Removed persisted + history subId falls back to default SMS SIM (11)
+            vm.bindConversation(senderAddress = "+919820144400", threadId = 400L)
+            assertEquals(11, vm.uiState.value.selectedSubscriptionId)
+
+            // Manually select SIM 2 (22), then physically remove SIM 2 and refresh -> falls back to SIM 1 (11)
+            vm.onSelectSim(22)
+            assertEquals(22, vm.uiState.value.selectedSubscriptionId)
+            simProvider.sims = listOf(sim1)
+            vm.refreshSimAndRoleState()
+            assertEquals(11, vm.uiState.value.selectedSubscriptionId)
+
+            // Denied READ_PHONE_STATE permission -> INVALID_SUBSCRIPTION_ID
+            simProvider.hasPermission = false
+            vm.refreshSimAndRoleState()
+            assertEquals(SubscriptionManager.INVALID_SUBSCRIPTION_ID, vm.uiState.value.selectedSubscriptionId)
+            assertTrue(
+                vm.uiState.value.availableSims
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `refreshSimAndRoleState after thread load derives thread SIM and updates outbound and MMS slot labels`() =
+        runBlocking {
+            val simProvider = MutableActiveSimProvider(hasPermission = false, sims = emptyList(), defaultSubId = 7)
+            val repo =
+                MultiThreadTelephonyRepository(
+                    recordsByThread =
+                        mapOf(
+                            500L to
+                                listOf(
+                                    testSmsRecord(51L, 500L, "+919820144500", subId = 12, smsType = Telephony.Sms.MESSAGE_TYPE_SENT),
+                                    testMmsRecord(52L, 500L, "+919820144500", subId = 12),
+                                ),
+                        ),
+                )
+
+            val vm = createSimTestViewModel(repo, simProvider)
+
+            // Thread loads while READ_PHONE_STATE is not yet granted -> fallback badge label "SIM 2" for subId 12
+            vm.bindConversation(senderAddress = "+919820144500", threadId = 500L)
+            val beforeSimLoad = vm.uiState.value
+            assertEquals(SubscriptionManager.INVALID_SUBSCRIPTION_ID, beforeSimLoad.selectedSubscriptionId)
+            assertEquals("SIM 2", beforeSimLoad.outboundMetaByMessageId["sms:51"]?.simLabel)
+            assertEquals("SIM 2", beforeSimLoad.mmsMetaByMessageId["mms:52"]?.simLabel)
+
+            // Now active SIMs load where subId 12 is actually slot 1 (simSlotIndex = 0) and subId 7 is default slot 2
+            simProvider.hasPermission = true
+            simProvider.sims =
+                listOf(
+                    ActiveSimSlot(12, 0, "Jio", "Jio", isDefaultSms = false),
+                    ActiveSimSlot(7, 1, "Airtel", "Airtel", isDefaultSms = true),
+                )
+            vm.refreshSimAndRoleState()
+
+            // Derives subId 12 from thread history (not default subId 7) and updates both outbound & MMS labels to "SIM 1"
+            val afterSimLoad = vm.uiState.value
+            assertEquals(12, afterSimLoad.selectedSubscriptionId)
+            assertEquals("SIM 1", afterSimLoad.outboundMetaByMessageId["sms:51"]?.simLabel)
+            assertEquals("SIM 1", afterSimLoad.mmsMetaByMessageId["mms:52"]?.simLabel)
+        }
+
+    private fun testMmsRecord(
+        providerId: Long,
+        threadId: Long,
+        address: String,
+        subId: Int,
+    ): ThreadSmsRecord =
+        ThreadSmsRecord(
+            providerId = providerId,
+            threadId = threadId,
+            address = address,
+            body = "MMS on sub $subId",
+            timestampEpochMs = 1_763_100_050_000L,
+            smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            subId = subId,
+            isRead = true,
+            isMms = true,
+            mmsDownloadState = MmsDownloadState.RETRYABLE_FAILURE,
+            mmsContentLocation = "http://mms.carrier.local/dl/$providerId",
+        )
+
+    private fun createSimTestViewModel(
+        repo: TelephonyThreadRepository,
+        simProvider: ActiveSimProvider,
+    ): LiveConversationViewModel =
+        LiveConversationViewModel(
+            scopedInboxRepository = scopedRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = repo,
+            outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+            activeSimProvider = simProvider,
+            smsRoleController = fakeRoleController(held = true),
+            appMetadataDao = db.appMetadataDao(),
+            starredMessageDao = db.starredMessageDao(),
+            ioDispatcher = Dispatchers.Unconfined,
+            draftSaveDebounceMs = 0L,
+        )
+
+    private fun testSmsRecord(
+        providerId: Long,
+        threadId: Long,
+        address: String,
+        subId: Int,
+        smsType: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
+    ): ThreadSmsRecord =
+        ThreadSmsRecord(
+            providerId = providerId,
+            threadId = threadId,
+            address = address,
+            body = "Test message $providerId",
+            timestampEpochMs = 1_763_100_000_000L + providerId * 1_000L,
+            smsType = smsType,
+            subId = subId,
+            isRead = true,
+        )
+
     private fun fakeRoleController(held: Boolean): SmsRoleController =
         object : SmsRoleController {
             override val packageName: String = "com.mysmsapp.privatesms"
@@ -351,5 +550,36 @@ class LiveConversationDraftAndStarTest {
             threadId: Long,
             fallbackAddress: String?,
         ): Int = if (draftsByThread.remove(threadId) != null) 1 else 0
+    }
+
+    private class MutableActiveSimProvider(
+        var hasPermission: Boolean,
+        var sims: List<ActiveSimSlot>,
+        var defaultSubId: Int,
+    ) : ActiveSimProvider {
+        override fun hasReadPhoneStatePermission(): Boolean = hasPermission
+
+        override fun getActiveSims(): List<ActiveSimSlot> = if (hasPermission) sims else emptyList()
+
+        override fun getDefaultSmsSubscriptionId(): Int = defaultSubId
+    }
+
+    private class MultiThreadTelephonyRepository(
+        private val recordsByThread: Map<Long, List<ThreadSmsRecord>>,
+    ) : TelephonyThreadRepository {
+        override suspend fun loadMessagesForThread(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): List<ThreadSmsRecord> = recordsByThread[threadId].orEmpty()
+
+        override suspend fun resolveThreadId(address: String): Long? =
+            recordsByThread.entries
+                .firstOrNull { (_, records) -> records.any { it.address == address } }
+                ?.key
+
+        override suspend fun markThreadAsRead(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): Int = 0
     }
 }
