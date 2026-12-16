@@ -76,6 +76,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -720,6 +721,7 @@ class TelephonyCustodyReceiversAndServiceTest {
         org.robolectric.util.ReflectionHelpers
             .setField(receiver, "mPendingResult", pendingResult)
         receiver.onReceive(context, intent)
+        runBlocking { receiver.lastAsyncJob?.join() }
     }
 
     @Test
@@ -1129,6 +1131,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                 .use { it.write(MmsPduCodec.encode(retrieve)) }
             dl.third!!.send(fixture.context, Activity.RESULT_OK, Intent())
             shadowOf(Looper.getMainLooper()).idle()
+            runBlocking { MmsTransferResultReceiver.lastDispatchedJob?.join() }
             assertFalse(fixture.stagingStore.exists(state.slotId))
         }
 
