@@ -25,7 +25,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "MySMSApp"
 
-// 27 planned modules from SPEC.md Section 3
+// 26 active modules from SPEC.md Section 3
 include(":app")
 include(
     ":core:model",
@@ -50,7 +50,6 @@ include(
 include(
     ":feature:onboarding",
     ":feature:inbox",
-    ":feature:conversation",
     ":feature:compose",
     ":feature:reminders",
     ":feature:finance",

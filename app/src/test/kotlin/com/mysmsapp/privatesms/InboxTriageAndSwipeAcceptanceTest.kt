@@ -6,9 +6,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -20,6 +26,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -304,6 +313,155 @@ class InboxTriageAndSwipeAcceptanceTest {
         composeRule.waitForIdle()
         assertEquals(1, archivedCount)
     }
+
+    @Test
+    fun `InboxSwipeableThreadRow triggers left and right swipe actions and snaps back to Settled`() {
+        val thread = sampleSwipeThread()
+        val triggeredActions = mutableListOf<Pair<String, InboxSwipeAction>>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                InboxSwipeableThreadRow(
+                    thread = thread,
+                    isSelectionMode = false,
+                    isSmsRoleHeld = true,
+                    leftSwipeAction = InboxSwipeAction.MARK_READ_UNREAD,
+                    rightSwipeAction = InboxSwipeAction.MOVE_TO,
+                    onTriggerSwipeAction = { target, action ->
+                        triggeredActions += target.threadKey to action
+                    },
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(72.dp)
+                                .testTag("swipeable_row_content"),
+                    ) {
+                        Text(thread.displayTitle)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Left swipe triggers leftSwipeAction and snaps back cleanly to Settled
+        composeRule.onNodeWithTag("swipeable_row_content").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals(listOf("thread:301" to InboxSwipeAction.MARK_READ_UNREAD), triggeredActions)
+        composeRule.onNodeWithTag("swipeable_row_content").assertIsDisplayed()
+
+        // Right swipe works after snap-back reset and triggers rightSwipeAction
+        composeRule.onNodeWithTag("swipeable_row_content").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf(
+                "thread:301" to InboxSwipeAction.MARK_READ_UNREAD,
+                "thread:301" to InboxSwipeAction.MOVE_TO,
+            ),
+            triggeredActions,
+        )
+        composeRule.onNodeWithTag("swipeable_row_content").assertIsDisplayed()
+
+        // A second left swipe succeeds, confirming dismissState reset back to Settled
+        composeRule.onNodeWithTag("swipeable_row_content").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals(3, triggeredActions.size)
+        assertEquals("thread:301" to InboxSwipeAction.MARK_READ_UNREAD, triggeredActions.last())
+    }
+
+    @Test
+    fun `InboxSwipeableThreadRow blocks both swipe directions during selection mode`() {
+        val thread = sampleSwipeThread()
+        val triggeredActions = mutableListOf<InboxSwipeAction>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                InboxSwipeableThreadRow(
+                    thread = thread,
+                    isSelectionMode = true,
+                    isSmsRoleHeld = true,
+                    leftSwipeAction = InboxSwipeAction.MARK_READ_UNREAD,
+                    rightSwipeAction = InboxSwipeAction.MOVE_TO,
+                    onTriggerSwipeAction = { _, action -> triggeredActions += action },
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(72.dp)
+                                .testTag("swipeable_row_selection"),
+                    ) {
+                        Text(thread.displayTitle)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("swipeable_row_selection").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("swipeable_row_selection").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+
+        assertTrue("Expected no swipe actions during selection mode, got $triggeredActions", triggeredActions.isEmpty())
+    }
+
+    @Test
+    fun `InboxSwipeableThreadRow gates role-required swipe actions when default SMS role is not held`() {
+        val thread = sampleSwipeThread()
+        val triggeredActions = mutableListOf<InboxSwipeAction>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                InboxSwipeableThreadRow(
+                    thread = thread,
+                    isSelectionMode = false,
+                    isSmsRoleHeld = false,
+                    leftSwipeAction = InboxSwipeAction.MARK_READ_UNREAD,
+                    rightSwipeAction = InboxSwipeAction.MOVE_TO,
+                    onTriggerSwipeAction = { _, action -> triggeredActions += action },
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(72.dp)
+                                .testTag("swipeable_row_role_gated"),
+                    ) {
+                        Text(thread.displayTitle)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // MARK_READ_UNREAD requires ROLE_SMS and must be blocked when isSmsRoleHeld is false
+        composeRule.onNodeWithTag("swipeable_row_role_gated").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertTrue("Expected MARK_READ_UNREAD to be blocked without ROLE_SMS", triggeredActions.isEmpty())
+
+        // MOVE_TO does not require ROLE_SMS and must still trigger and snap back
+        composeRule.onNodeWithTag("swipeable_row_role_gated").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        assertEquals(listOf(InboxSwipeAction.MOVE_TO), triggeredActions)
+        composeRule.onNodeWithTag("swipeable_row_role_gated").assertIsDisplayed()
+    }
+
+    private fun sampleSwipeThread(): InboxThreadSummary =
+        InboxThreadSummary(
+            threadKey = "thread:301",
+            threadId = 301L,
+            senderAddress = "+919820144120",
+            displayTitle = "Maa",
+            avatarInitials = "M",
+            snippet = "Did you reach home safely?",
+            timestampEpochMs = 1_765_500_000_000L,
+            formattedTimestamp = "2m",
+            unreadCount = 1,
+            isMms = false,
+            category = SmsCategory.PERSONAL,
+        )
 
     private fun captureActivityScreenshot(path: String) {
         composeRule.activityRule.scenario.onActivity { activity ->

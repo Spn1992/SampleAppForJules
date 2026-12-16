@@ -42,7 +42,6 @@ dependencies {
 
     implementation(project(":feature:onboarding"))
     implementation(project(":feature:inbox"))
-    implementation(project(":feature:conversation"))
     implementation(project(":feature:compose"))
     implementation(project(":feature:reminders"))
     implementation(project(":feature:finance"))

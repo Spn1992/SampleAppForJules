@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.launch
 
 /**
  * Formats an unread count for the inbox pill badge (`1`..`99`, or `99+`).
@@ -221,7 +223,8 @@ private fun swipeActionColors(action: InboxSwipeAction): Pair<Color, Color> {
  * Material 3 swipe container wrapping each `InboxThreadRow` in `LazyColumn`.
  * - Left swipe (`EndToStart`) invokes [leftSwipeAction] (default: Mark Read/Unread).
  * - Right swipe (`StartToEnd`) invokes [rightSwipeAction] (default: Move To).
- * - Snaps back cleanly after triggering (`confirmValueChange = { false }`) so rows remain stable
+ * - Handles swipe actions in `SwipeToDismissBox`'s `onDismiss` callback and launches
+ *   `dismissState.reset()` so rows snap back cleanly to `SwipeToDismissBoxValue.Settled`
  *   while reactive list updates or bottom sheets take effect.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -238,31 +241,30 @@ internal fun InboxSwipeableThreadRow(
     val canSwipeLeft = !isSelectionMode && (!leftSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
     val canSwipeRight = !isSelectionMode && (!rightSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
 
-    val dismissState =
-        rememberSwipeToDismissBoxState(
-            confirmValueChange = { targetValue ->
-                when (targetValue) {
-                    SwipeToDismissBoxValue.EndToStart -> {
-                        if (canSwipeLeft) {
-                            onTriggerSwipeAction(thread, leftSwipeAction)
-                        }
-                        false
-                    }
-                    SwipeToDismissBoxValue.StartToEnd -> {
-                        if (canSwipeRight) {
-                            onTriggerSwipeAction(thread, rightSwipeAction)
-                        }
-                        false
-                    }
-                    SwipeToDismissBoxValue.Settled -> false
-                }
-            },
-        )
+    val dismissState = rememberSwipeToDismissBoxState()
+    val coroutineScope = rememberCoroutineScope()
 
     SwipeToDismissBox(
         state = dismissState,
         enableDismissFromStartToEnd = canSwipeRight,
         enableDismissFromEndToStart = canSwipeLeft,
+        onDismiss = { dismissValue ->
+            when (dismissValue) {
+                SwipeToDismissBoxValue.EndToStart -> {
+                    if (canSwipeLeft) {
+                        onTriggerSwipeAction(thread, leftSwipeAction)
+                    }
+                    coroutineScope.launch { dismissState.reset() }
+                }
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    if (canSwipeRight) {
+                        onTriggerSwipeAction(thread, rightSwipeAction)
+                    }
+                    coroutineScope.launch { dismissState.reset() }
+                }
+                SwipeToDismissBoxValue.Settled -> Unit
+            }
+        },
         backgroundContent = {
             InboxSwipeActionBackground(
                 direction = dismissState.dismissDirection,
