@@ -4,4 +4,8 @@
     <cache-path
         name="mms_pdu_staging"
         path="mms_pdu_staging/" />
+    <!-- Ephemeral single-file MMS media export for external ACTION_VIEW and ACTION_SEND intents -->
+    <cache-path
+        name="mms_media_export"
+        path="mms_media_export/" />
 </paths>

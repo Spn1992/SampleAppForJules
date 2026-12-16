@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Schedule
@@ -97,6 +99,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -106,6 +109,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -150,6 +154,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
@@ -302,6 +307,8 @@ fun ConversationMoveRuleScreen(
     onAttachDocumentClick: (() -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
     onDismissMmsStatus: () -> Unit = {},
+    onReportMmsStatus: (String) -> Unit = {},
+    onLaunchMmsMedia: ((ThreadMmsPart, MmsMediaAction) -> Unit)? = null,
     onSelectSim: (Int) -> Unit = {},
     onRequestSimPermissionRationale: () -> Unit = {},
     onConfirmSimPermissionRequest: () -> Unit = {},
@@ -326,7 +333,33 @@ fun ConversationMoveRuleScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val selectedItem = state.selectedItem
+    var viewerPhotoPart by remember { mutableStateOf<ThreadMmsPart?>(null) }
+    var localMediaError by remember(state.mmsStatusMessage) { mutableStateOf<String?>(null) }
+    val effectiveMmsStatusMessage = state.mmsStatusMessage ?: localMediaError
+
+    val handleMediaLaunch: (ThreadMmsPart, MmsMediaAction) -> Unit = { part, action ->
+        if (onLaunchMmsMedia != null) {
+            onLaunchMmsMedia(part, action)
+        } else {
+            coroutineScope.launch {
+                val error = launchMmsMediaWithFileProvider(context, part, action)
+                if (error != null) {
+                    localMediaError = error
+                    onReportMmsStatus(error)
+                }
+            }
+        }
+    }
+
+    viewerPhotoPart?.let { activePhoto ->
+        MmsPhotoViewerDialog(
+            part = activePhoto,
+            onDismiss = { viewerPhotoPart = null },
+            onShareClick = { handleMediaLaunch(activePhoto, MmsMediaAction.SHARE) },
+        )
+    }
 
     if (state.showSimPermissionRationale) {
         AlertDialog(
@@ -523,6 +556,8 @@ fun ConversationMoveRuleScreen(
                                 },
                                 onRetryFailedMessage = onRetryFailedMessage,
                                 onRetryMmsDownload = onRetryMmsDownload,
+                                onOpenMmsImage = { part -> viewerPhotoPart = part },
+                                onOpenMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.VIEW) },
                             )
                         }
                     }
@@ -583,7 +618,7 @@ fun ConversationMoveRuleScreen(
                 }
             }
 
-            state.mmsStatusMessage?.let { statusText ->
+            effectiveMmsStatusMessage?.let { statusText ->
                 Surface(
                     color = colors.errorContainer,
                     modifier =
@@ -607,7 +642,10 @@ fun ConversationMoveRuleScreen(
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(
-                            onClick = onDismissMmsStatus,
+                            onClick = {
+                                localMediaError = null
+                                onDismissMmsStatus()
+                            },
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text("Dismiss", color = colors.error)
@@ -1197,6 +1235,8 @@ private fun IncomingSmsBubble(
     onLongClick: () -> Unit = {},
     onCopyOtp: (String) -> Unit = {},
     onRetryMmsDownload: () -> Unit = {},
+    onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
+    onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val shape =
@@ -1268,7 +1308,12 @@ private fun IncomingSmsBubble(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (hasMmsParts) {
-                    MmsPartsBlock(parts = mmsMeta.parts, isOutbound = false)
+                    MmsPartsBlock(
+                        parts = mmsMeta.parts,
+                        isOutbound = false,
+                        onOpenMmsImage = onOpenMmsImage,
+                        onOpenMmsAttachment = onOpenMmsAttachment,
+                    )
                 }
 
                 if (item.sms.body.isNotBlank()) {
@@ -1308,6 +1353,8 @@ private fun OutboundSmsBubble(
     isFirstInGroup: Boolean,
     onLongClick: () -> Unit = {},
     onRetryClick: () -> Unit,
+    onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
+    onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val outboundColors = LocalPrivateSmsExtendedColors.current.prominentContainer
@@ -1347,7 +1394,12 @@ private fun OutboundSmsBubble(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (hasMmsParts) {
-                    MmsPartsBlock(parts = mmsMeta.parts, isOutbound = true)
+                    MmsPartsBlock(
+                        parts = mmsMeta.parts,
+                        isOutbound = true,
+                        onOpenMmsImage = onOpenMmsImage,
+                        onOpenMmsAttachment = onOpenMmsAttachment,
+                    )
                 }
 
                 if (item.sms.body.isNotBlank()) {
@@ -1382,7 +1434,10 @@ private fun OutboundSmsBubble(
 private fun MmsPartsBlock(
     parts: List<ThreadMmsPart>,
     isOutbound: Boolean,
+    onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
+    onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
 ) {
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1390,22 +1445,49 @@ private fun MmsPartsBlock(
         for (part in parts) {
             when {
                 part.isImage ->
-                    SampledLocalImageThumbnail(
-                        uriString = part.partUri.toString(),
-                        contentDescription = part.filename ?: "MMS photo",
-                        maxDimensionPx = 640,
-                        placeholderIconSize = 28.dp,
+                    Box(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .height(172.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .testTag("mms_image_part_${part.partId}"),
-                    )
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "View photo",
+                                    onClick = { onOpenMmsImage(part) },
+                                ).testTag("mms_image_part_${part.partId}"),
+                    ) {
+                        SampledLocalImageThumbnail(
+                            uriString = part.partUri.toString(),
+                            contentDescription = part.filename ?: "MMS photo",
+                            maxDimensionPx = 640,
+                            placeholderIconSize = 28.dp,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Surface(
+                            color = colors.inverseSurface.copy(alpha = 0.78f),
+                            shape = CircleShape,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                                    .size(28.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.OpenInFull,
+                                    contentDescription = "Expand photo",
+                                    tint = colors.inverseOnSurface,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                 part.isVideo ->
                     MmsVideoPosterTile(
                         part = part,
                         isOutbound = isOutbound,
+                        onClick = { onOpenMmsAttachment(part) },
                     )
                 part.isAudio ->
                     MmsAudioPlayerPill(
@@ -1416,11 +1498,13 @@ private fun MmsPartsBlock(
                     MmsVCardAttachmentCard(
                         part = part,
                         isOutbound = isOutbound,
+                        onClick = { onOpenMmsAttachment(part) },
                     )
                 else ->
                     MmsAttachmentFileChip(
                         part = part,
                         isOutbound = isOutbound,
+                        onClick = { onOpenMmsAttachment(part) },
                     )
             }
         }
@@ -1436,6 +1520,7 @@ private data class VideoPosterMeta(
 private fun MmsVideoPosterTile(
     part: ThreadMmsPart,
     isOutbound: Boolean,
+    onClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -1457,6 +1542,10 @@ private fun MmsVideoPosterTile(
                     width = 1.dp,
                     color = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant,
                     shape = RoundedCornerShape(12.dp),
+                ).clickable(
+                    role = Role.Button,
+                    onClickLabel = "Play video",
+                    onClick = onClick,
                 ).testTag("mms_video_part_${part.partId}"),
     ) {
         val poster = videoMeta.thumbnail
@@ -1636,6 +1725,7 @@ private fun MmsAudioPlayerPill(
 private fun MmsVCardAttachmentCard(
     part: ThreadMmsPart,
     isOutbound: Boolean,
+    onClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -1650,12 +1740,14 @@ private fun MmsVCardAttachmentCard(
     val subFg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant
 
     Surface(
+        onClick = onClick,
         color = cardBg,
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
         modifier =
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .testTag("mms_attachment_chip_${part.partId}"),
     ) {
         Row(
@@ -1697,6 +1789,12 @@ private fun MmsVCardAttachmentCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = "Open contact card",
+                tint = subFg,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -1771,54 +1869,61 @@ private fun formatMediaDuration(durationMs: Long): String {
     return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
 
+private fun attachmentFileIconAndLabel(part: ThreadMmsPart): Pair<ImageVector, String> =
+    when {
+        part.isAudio -> Icons.Outlined.AudioFile to "Audio attachment"
+        part.isVideo -> Icons.Outlined.Videocam to "Video attachment"
+        part.isVCard -> Icons.Outlined.ContactPage to "Contact card"
+        part.contentType.equals("application/pdf", ignoreCase = true) -> Icons.Outlined.Description to "PDF document"
+        else -> Icons.Outlined.Description to part.contentType
+    }
+
 @Composable
 private fun MmsAttachmentFileChip(
     part: ThreadMmsPart,
     isOutbound: Boolean,
+    onClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val chipBg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.10f) else colors.surfaceContainerLow
     val chipFg = if (isOutbound) colors.onPrimaryContainer else colors.onSurface
     val subFg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant
-    val icon =
-        when {
-            part.isAudio -> Icons.Outlined.AudioFile
-            part.isVideo -> Icons.Outlined.Videocam
-            part.isVCard -> Icons.Outlined.ContactPage
-            else -> Icons.Outlined.Description
-        }
-    val typeLabel =
-        when {
-            part.isAudio -> "Audio attachment"
-            part.isVideo -> "Video attachment"
-            part.isVCard -> "Contact card"
-            else -> part.contentType
-        }
+    val (icon, typeLabel) = attachmentFileIconAndLabel(part)
 
     Surface(
+        onClick = onClick,
         color = chipBg,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
         modifier =
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .testTag("mms_attachment_chip_${part.partId}"),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = typeLabel,
-                tint = chipFg,
-                modifier = Modifier.size(20.dp),
-            )
+            Surface(
+                color = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.16f) else colors.secondaryContainer,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = typeLabel,
+                        tint = if (isOutbound) colors.onPrimaryContainer else colors.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = part.filename ?: typeLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                     color = chipFg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1831,6 +1936,12 @@ private fun MmsAttachmentFileChip(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = "Open attachment",
+                tint = subFg,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -1852,6 +1963,8 @@ private fun ConversationMessageListItem(
     onCopyOtp: (String) -> Unit,
     onRetryFailedMessage: (String) -> Unit,
     onRetryMmsDownload: (Long) -> Unit,
+    onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
+    onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
 ) {
     val messageId = entry.item.sms.messageId
     val isHighlighted =
@@ -1878,6 +1991,8 @@ private fun ConversationMessageListItem(
                 isFirstInGroup = entry.isFirstInGroup,
                 onLongClick = { onLongPressMessage(messageId) },
                 onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
+                onOpenMmsImage = onOpenMmsImage,
+                onOpenMmsAttachment = onOpenMmsAttachment,
             )
         } else {
             IncomingSmsBubble(
@@ -1892,6 +2007,8 @@ private fun ConversationMessageListItem(
                 onRetryMmsDownload = {
                     if (mmsMeta != null) onRetryMmsDownload(mmsMeta.mmsId)
                 },
+                onOpenMmsImage = onOpenMmsImage,
+                onOpenMmsAttachment = onOpenMmsAttachment,
             )
         }
     }

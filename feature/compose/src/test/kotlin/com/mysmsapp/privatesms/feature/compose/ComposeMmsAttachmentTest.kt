@@ -351,6 +351,11 @@ class ComposeMmsAttachmentTest {
             subscriptionId: Int,
         ): MmsSubmissionResult = error("Not used")
 
+        override fun retryFailedOutboundMms(
+            mmsId: Long,
+            subscriptionIdOverride: Int?,
+        ): MmsSubmissionResult = error("Not used")
+
         override fun onPendingIntentResult(
             transferId: String,
             resultCode: Int,

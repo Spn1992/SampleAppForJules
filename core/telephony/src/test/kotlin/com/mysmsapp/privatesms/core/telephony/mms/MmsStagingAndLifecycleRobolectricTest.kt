@@ -69,6 +69,7 @@ class MmsStagingAndLifecycleRobolectricTest {
     @After
     fun tearDown() {
         stagingStore.stagingDirectory().listFiles()?.forEach { it.delete() }
+        stagingStore.mediaExportDirectory().listFiles()?.forEach { it.delete() }
     }
 
     @Test
@@ -160,4 +161,36 @@ class MmsStagingAndLifecycleRobolectricTest {
             assertEquals(WorkInfo.State.ENQUEUED, workInfos.single().state)
             assertEquals(NetworkType.NOT_REQUIRED, workInfos.single().constraints.requiredNetworkType)
         }
+
+    @Test
+    fun `exportMediaPart streams opaque FileProvider file without PII and pruneOrphanedFiles sweeps expired exports`() {
+        val sourceFile =
+            File(context.cacheDir, "sensitive_phone_+919876543210_lease.pdf").apply {
+                writeBytes("%PDF-1.4\nPrivate lease summary".toByteArray())
+            }
+        val exported =
+            stagingStore.exportMediaPart(
+                sourceUri = android.net.Uri.fromFile(sourceFile),
+                mimeType = "application/pdf",
+            )
+
+        assertEquals("content", exported.contentUri.scheme)
+        assertEquals(MmsPduFileProvider.authorityFor(context), exported.contentUri.authority)
+        assertTrue(exported.contentUri.path!!.startsWith("/mms_media_export/media_"))
+        assertTrue(exported.contentUri.path!!.endsWith(".pdf"))
+        assertFalse("Exported path must never contain original filename or PII", exported.contentUri.path!!.contains("9876543210"))
+        assertFalse("Exported path must never contain original filename", exported.contentUri.path!!.contains("sensitive"))
+
+        val readViaProvider = context.contentResolver.openInputStream(exported.contentUri)!!.use { it.readBytes() }
+        assertArrayEquals(sourceFile.readBytes(), readViaProvider)
+
+        // Backdate exported file and verify pruneOrphanedFiles sweeps it along with PDU staging files
+        val exportedDiskFile = File(stagingStore.mediaExportDirectory(), "media_${exported.slotId}.pdf")
+        assertTrue(exportedDiskFile.exists())
+        assertTrue(exportedDiskFile.setLastModified(fakeClockMs - 60L * 60L * 1000L))
+
+        val pruned = stagingStore.pruneOrphanedFiles(nowEpochMs = fakeClockMs)
+        assertEquals(1, pruned)
+        assertFalse("Expired media export must be swept by pruneOrphanedFiles", exportedDiskFile.exists())
+    }
 }

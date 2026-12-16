@@ -24,6 +24,17 @@ data class StagedPduSlot(
 )
 
 /**
+ * Handle to a temporary single-file MMS media attachment exported to app-private cache
+ * (`cacheDir/mms_media_export`) for `Intent.ACTION_VIEW` or `Intent.ACTION_SEND` handoff.
+ */
+data class ExportedMmsMediaSlot(
+    val slotId: String,
+    val contentUri: Uri,
+    val mimeType: String,
+    val byteLength: Long,
+)
+
+/**
  * Manages ephemeral outbound and inbound MMS PDU files in app-private cache
  * and vends single-file `content://` URIs through [MmsPduFileProvider].
  *
@@ -55,6 +66,70 @@ class MmsPduStagingStore(
             throw IOException("Unable to create MMS PDU staging cache directory")
         }
         return dir
+    }
+
+    fun mediaExportDirectory(): File {
+        val dir = File(context.cacheDir, MEDIA_EXPORT_SUBDIR)
+        if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+            throw IOException("Unable to create MMS media export cache directory")
+        }
+        return dir
+    }
+
+    /**
+     * Streams a `content://mms/part/{id}` (or local attachment) [sourceUri] into an opaque,
+     * canonical-confined file inside `cacheDir/mms_media_export/` and returns a single-file
+     * `FileProvider` [Uri] suitable for `Intent.ACTION_VIEW` or `Intent.ACTION_SEND` with
+     * `FLAG_GRANT_READ_URI_PERMISSION`.
+     *
+     * Security invariants:
+     * - Zero phone numbers, sender names, or original attachment filenames appear in disk paths.
+     * - Enforces [maxBytes] during streaming to prevent unbounded cache growth.
+     */
+    fun exportMediaPart(
+        sourceUri: Uri,
+        mimeType: String,
+        maxBytes: Long = DEFAULT_MAX_MEDIA_EXPORT_BYTES,
+    ): ExportedMmsMediaSlot {
+        require(maxBytes > 0L) { "maxBytes must be positive" }
+        val normalizedMime = mimeType.trim().lowercase(Locale.ROOT).ifBlank { "application/octet-stream" }
+        val slotId = generateSlotId()
+        val extension = safeExtensionForMimeType(normalizedMime)
+        val targetFile = resolveConfinedExportFile(mediaExportDirectory(), slotId, extension)
+        return runCatching {
+            val input =
+                context.contentResolver.openInputStream(sourceUri)
+                    ?: throw IOException("Unable to open MMS media part stream")
+            var totalBytes = 0L
+            input.use { source ->
+                FileOutputStream(targetFile).use { output ->
+                    val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        totalBytes += read.toLong()
+                        if (totalBytes > maxBytes) {
+                            throw IOException("MMS media part exceeds maximum export size")
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (totalBytes <= 0L) {
+                throw IOException("MMS media part stream was empty")
+            }
+            val contentUri = uriResolver(context, targetFile)
+            ExportedMmsMediaSlot(
+                slotId = slotId,
+                contentUri = contentUri,
+                mimeType = normalizedMime,
+                byteLength = totalBytes,
+            )
+        }.getOrElse { error ->
+            targetFile.delete()
+            throw error
+        }
     }
 
     /**
@@ -150,30 +225,18 @@ class MmsPduStagingStore(
     }
 
     /**
-     * Sweeps orphaned `.mms` files in `cacheDir/mms_pdu_staging` older than [maxAgeMillis].
-     * Returns the count of deleted files.
+     * Sweeps orphaned staged `.mms` PDU files in `cacheDir/mms_pdu_staging` and exported
+     * media files in `cacheDir/mms_media_export` older than [maxAgeMillis].
+     * Returns the total count of deleted files.
      */
     fun pruneOrphanedFiles(
         maxAgeMillis: Long = DEFAULT_ORPHAN_MAX_AGE_MS,
         nowEpochMs: Long = clockEpochMs(),
     ): Int {
         require(maxAgeMillis >= 0L) { "maxAgeMillis must be non-negative" }
-        val root = File(context.cacheDir, STAGING_SUBDIR)
-        if (!root.exists() || !root.isDirectory) return 0
-        val canonicalRoot = root.canonicalFile
-        val children = root.listFiles() ?: return 0
-        var deletedCount = 0
-        for (child in children) {
-            val canonicalChild = runCatching { child.canonicalFile }.getOrNull() ?: continue
-            if (canonicalChild.parentFile != canonicalRoot || !canonicalChild.isFile) {
-                continue
-            }
-            val ageMs = nowEpochMs - canonicalChild.lastModified()
-            if (ageMs >= maxAgeMillis && canonicalChild.delete()) {
-                deletedCount++
-            }
-        }
-        return deletedCount
+        val stagingPruned = pruneConfinedDirectory(File(context.cacheDir, STAGING_SUBDIR), maxAgeMillis, nowEpochMs)
+        val exportPruned = pruneConfinedDirectory(File(context.cacheDir, MEDIA_EXPORT_SUBDIR), maxAgeMillis, nowEpochMs)
+        return stagingPruned + exportPruned
     }
 
     internal fun resolveConfinedFile(slotId: String): File {
@@ -186,18 +249,82 @@ class MmsPduStagingStore(
         return candidate
     }
 
-    private fun generateSlotId(): String =
-        UUID
-            .randomUUID()
-            .toString()
-            .replace("-", "")
-            .lowercase(Locale.ROOT)
-
     companion object {
         const val STAGING_SUBDIR: String = "mms_pdu_staging"
+        const val MEDIA_EXPORT_SUBDIR: String = "mms_media_export"
         const val FILE_PREFIX: String = "pdu_"
         const val FILE_SUFFIX: String = ".mms"
+        const val MEDIA_EXPORT_PREFIX: String = "media_"
         const val DEFAULT_ORPHAN_MAX_AGE_MS: Long = 30L * 60L * 1_000L // 30 minutes
-        private val SLOT_ID_REGEX = Regex("^[a-f0-9]{32}$")
+        const val DEFAULT_MAX_MEDIA_EXPORT_BYTES: Long = 50L * 1024L * 1024L // 50 MiB
+        private const val STREAM_BUFFER_BYTES: Int = 8_192
+        internal val SLOT_ID_REGEX = Regex("^[a-f0-9]{32}$")
+        internal val EXTENSION_REGEX = Regex("^\\.[a-z0-9]{2,5}$")
     }
+}
+
+private fun resolveConfinedExportFile(
+    exportDir: File,
+    slotId: String,
+    extension: String,
+): File {
+    require(MmsPduStagingStore.SLOT_ID_REGEX.matches(slotId)) { "Invalid MMS media export slot identifier" }
+    require(MmsPduStagingStore.EXTENSION_REGEX.matches(extension)) { "Invalid MMS media export extension" }
+    val root = exportDir.canonicalFile
+    val candidate = File(root, "${MmsPduStagingStore.MEDIA_EXPORT_PREFIX}$slotId$extension").canonicalFile
+    if (candidate.parentFile != root) {
+        throw SecurityException("Path traversal rejected in MMS media export store")
+    }
+    return candidate
+}
+
+private val MIME_EXTENSION_MAP: Map<String, String> =
+    mapOf(
+        "image/jpeg" to ".jpg",
+        "image/jpg" to ".jpg",
+        "image/png" to ".png",
+        "image/gif" to ".gif",
+        "image/webp" to ".webp",
+        "video/mp4" to ".mp4",
+        "video/3gpp" to ".3gp",
+        "video/webm" to ".webm",
+        "audio/mpeg" to ".mp3",
+        "audio/mp4" to ".m4a",
+        "audio/amr" to ".amr",
+        "audio/ogg" to ".ogg",
+        "text/x-vcard" to ".vcf",
+        "text/vcard" to ".vcf",
+        "application/pdf" to ".pdf",
+        "text/plain" to ".txt",
+    )
+
+private fun safeExtensionForMimeType(normalizedMimeType: String): String = MIME_EXTENSION_MAP[normalizedMimeType] ?: ".bin"
+
+private fun generateSlotId(): String =
+    UUID
+        .randomUUID()
+        .toString()
+        .replace("-", "")
+        .lowercase(Locale.ROOT)
+
+private fun pruneConfinedDirectory(
+    root: File,
+    maxAgeMillis: Long,
+    nowEpochMs: Long,
+): Int {
+    if (!root.exists() || !root.isDirectory) return 0
+    val canonicalRoot = root.canonicalFile
+    val children = root.listFiles() ?: return 0
+    var deletedCount = 0
+    for (child in children) {
+        val canonicalChild = runCatching { child.canonicalFile }.getOrNull() ?: continue
+        if (canonicalChild.parentFile != canonicalRoot || !canonicalChild.isFile) {
+            continue
+        }
+        val ageMs = nowEpochMs - canonicalChild.lastModified()
+        if (ageMs >= maxAgeMillis && canonicalChild.delete()) {
+            deletedCount++
+        }
+    }
+    return deletedCount
 }

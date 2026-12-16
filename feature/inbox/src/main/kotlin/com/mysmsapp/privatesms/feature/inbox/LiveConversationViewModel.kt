@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetEstimator
@@ -489,6 +490,8 @@ class LiveConversationViewModel(
             current.mmsMetaByMessageId.mapValues { (_, meta) ->
                 val failedError = update.failedErrorsByMmsId[meta.mmsId]
                 when {
+                    meta.mmsId in update.sendingIds || meta.mmsId in update.sentIds ->
+                        meta.copy(errorState = null)
                     meta.mmsId in update.downloadingIds ->
                         meta.copy(
                             downloadState = MmsDownloadState.DOWNLOADING,
@@ -1196,6 +1199,12 @@ class LiveConversationViewModel(
         _uiState.update { it.copy(mmsStatusMessage = null) }
     }
 
+    fun onReportMmsStatus(message: String) {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty()) return
+        _uiState.update { it.copy(mmsStatusMessage = trimmed) }
+    }
+
     fun onSelectSim(subscriptionId: Int) {
         _uiState.update { it.copy(selectedSubscriptionId = subscriptionId) }
         recalculateMmsBudget()
@@ -1473,20 +1482,126 @@ class LiveConversationViewModel(
     fun onRetryFailedMessage(providerUriString: String) {
         val uri = runCatching { Uri.parse(providerUriString) }.getOrNull() ?: return
         val selectedSubId = _uiState.value.selectedSubscriptionId
+        val subIdOverride = selectedSubId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
         val recipient = boundSenderAddress?.trim().orEmpty()
+        val mmsId = parseMmsIdFromProviderUri(uri)
 
+        if (mmsId != null && mmsId > 0L) {
+            retryFailedOutboundMmsMessage(
+                mmsId = mmsId,
+                subIdOverride = subIdOverride,
+                recipient = recipient,
+            )
+            return
+        }
+
+        _uiState.update { it.copy(mmsStatusMessage = null) }
         viewModelScope.launch {
-            withContext(ioDispatcher) {
-                outboundSmsCustodyHandler.retryFailedSms(
-                    smsUri = uri,
-                    subIdOverride = selectedSubId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 },
-                )
+            val result =
+                withContext(ioDispatcher) {
+                    outboundSmsCustodyHandler.retryFailedSms(
+                        smsUri = uri,
+                        subIdOverride = subIdOverride,
+                    )
+                }
+            if (result is OutboundSmsResult.Failed) {
+                _uiState.update { it.copy(mmsStatusMessage = result.reason) }
             }
             if (recipient.isNotEmpty()) {
                 refreshThreadFromTelephony(recipient, boundThreadId)
             }
             backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
+    }
+
+    private fun retryFailedOutboundMmsMessage(
+        mmsId: Long,
+        subIdOverride: Int?,
+        recipient: String,
+    ) {
+        val roleHeld = smsRoleController?.isSmsRoleHeld() ?: true
+        if (!roleHeld) {
+            _uiState.update { it.copy(isSmsRoleHeld = false) }
+            applyOutboundMmsRetryFailure(mmsId, MmsErrorMapper.defaultSmsRoleRequired())
+            return
+        }
+        val coordinator = mmsTransportCoordinator
+        if (coordinator == null) {
+            _uiState.update {
+                it.copy(mmsStatusMessage = "MMS retry is not available on this screen.")
+            }
+            return
+        }
+
+        val messageKey = "mms:$mmsId"
+        _uiState.update { current ->
+            val updatedOutbound = current.outboundMetaByMessageId.toMutableMap()
+            updatedOutbound[messageKey]?.let { existing ->
+                updatedOutbound[messageKey] = existing.copy(status = OutboundMessageStatus.SENDING)
+            }
+            val updatedMms = current.mmsMetaByMessageId.toMutableMap()
+            updatedMms[messageKey]?.let { existing ->
+                updatedMms[messageKey] = existing.copy(errorState = null)
+            }
+            current.copy(
+                outboundMetaByMessageId = updatedOutbound,
+                mmsMetaByMessageId = updatedMms,
+                mmsStatusMessage = null,
+            )
+        }
+
+        viewModelScope.launch {
+            val result =
+                withContext(ioDispatcher) {
+                    coordinator.retryFailedOutboundMms(
+                        mmsId = mmsId,
+                        subscriptionIdOverride = subIdOverride,
+                    )
+                }
+            when (result) {
+                is MmsSubmissionResult.InFlight -> {
+                    if (recipient.isNotEmpty()) {
+                        refreshThreadFromTelephony(recipient, boundThreadId)
+                    }
+                    backgroundInboxSorter?.refreshInboxIfAuthorized()
+                }
+                is MmsSubmissionResult.Rejected -> {
+                    applyOutboundMmsRetryFailure(mmsId, result.error)
+                }
+            }
+        }
+    }
+
+    private fun applyOutboundMmsRetryFailure(
+        mmsId: Long,
+        error: MmsUiErrorState,
+    ) {
+        val messageKey = "mms:$mmsId"
+        _uiState.update { current ->
+            val updatedOutbound = current.outboundMetaByMessageId.toMutableMap()
+            updatedOutbound[messageKey]?.let { existing ->
+                updatedOutbound[messageKey] = existing.copy(status = OutboundMessageStatus.FAILED)
+            }
+            val updatedMms = current.mmsMetaByMessageId.toMutableMap()
+            val existingMms = updatedMms[messageKey]
+            updatedMms[messageKey] =
+                existingMms?.copy(errorState = error)
+                    ?: MmsMessageMeta(
+                        mmsId = mmsId,
+                        parts = emptyList(),
+                        errorState = error,
+                    )
+            current.copy(
+                outboundMetaByMessageId = updatedOutbound,
+                mmsMetaByMessageId = updatedMms,
+                mmsStatusMessage = error.userMessage,
+            )
+        }
+    }
+
+    private fun parseMmsIdFromProviderUri(uri: Uri): Long? {
+        if (!"mms".equals(uri.authority, ignoreCase = true)) return null
+        return uri.lastPathSegment?.toLongOrNull()
     }
 
     fun openMessageActionBar(messageId: String) {

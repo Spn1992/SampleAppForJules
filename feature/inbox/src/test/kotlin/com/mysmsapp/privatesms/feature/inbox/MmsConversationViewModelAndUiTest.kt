@@ -794,6 +794,17 @@ class MmsConversationViewModelAndUiTest {
             )
         }
 
+        override fun retryFailedOutboundMms(
+            mmsId: Long,
+            subscriptionIdOverride: Int?,
+        ): MmsSubmissionResult =
+            MmsSubmissionResult.InFlight(
+                transferId = "tx-retry-$mmsId",
+                mmsId = mmsId,
+                stagedContentUri = Uri.parse("content://mms/staged/retry"),
+                slotId = "slot-retry",
+            )
+
         override fun onPendingIntentResult(
             transferId: String,
             resultCode: Int,

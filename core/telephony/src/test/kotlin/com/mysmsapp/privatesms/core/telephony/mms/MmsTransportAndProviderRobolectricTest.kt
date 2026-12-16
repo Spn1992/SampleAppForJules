@@ -647,6 +647,76 @@ class MmsTransportAndProviderRobolectricTest {
         assertEquals(MmsMessageType.RETRIEVE_CONF.wireOctet, persistedRow.getAsInteger(Telephony.Mms.MESSAGE_TYPE))
     }
 
+    @Test
+    fun `retryFailedOutboundMms resets row to OUTBOX, re-encodes persisted parts and addresses, and completes send`() {
+        val sampleImage = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+        val initial =
+            coordinator.sendMultimediaMessage(
+                OutboundMmsRequest(
+                    recipients = listOf("+919876543210"),
+                    textBody = "Signed lease attached",
+                    attachments = listOf(MmsAttachmentInput("image/jpeg", sampleImage, "lease.jpg")),
+                    subscriptionId = 1,
+                ),
+            ) as MmsSubmissionResult.InFlight
+
+        // Simulate carrier failure marking the row FAILED
+        smsGateway.sentCalls
+            .last()
+            .sentIntent!!
+            .send(context, SmsManager.MMS_ERROR_DATA_DISABLED, Intent())
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(
+            Telephony.Mms.MESSAGE_BOX_FAILED,
+            persistenceAdapter.readPersistedMessage(initial.mmsId)!!.messageBox,
+        )
+
+        // Retry on SIM 2 override -> resets row to OUTBOX, re-encodes SendReqPdu, and dispatches via SmsManager
+        val retryResult = coordinator.retryFailedOutboundMms(mmsId = initial.mmsId, subscriptionIdOverride = 2)
+        assertTrue("Expected InFlight retry result: $retryResult", retryResult is MmsSubmissionResult.InFlight)
+        val retryInFlight = retryResult as MmsSubmissionResult.InFlight
+        assertEquals(initial.mmsId, retryInFlight.mmsId)
+
+        val outboxAfterRetry = persistenceAdapter.readPersistedMessage(initial.mmsId)!!
+        assertEquals(Telephony.Mms.MESSAGE_BOX_OUTBOX, outboxAfterRetry.messageBox)
+        assertEquals(2, outboxAfterRetry.subscriptionId)
+        assertNull("Previous failure response status should be cleared", outboxAfterRetry.responseStatus)
+
+        val retryCall = smsGateway.sentCalls.last()
+        assertEquals(2, retryCall.subscriptionId)
+        val reencodedPdu = (MmsPduCodec.decode(retryCall.capturedPduBytes) as MmsDecodeResult.Success).pdu as SendReqPdu
+        assertEquals(listOf("+919876543210"), reencodedPdu.to.map { it.address })
+        assertTrue(reencodedPdu.parts.any { it.contentType == "image/jpeg" && it.payload.contentEquals(sampleImage) })
+        assertTrue(reencodedPdu.parts.any { it.decodeTextPayload() == "Signed lease attached" })
+
+        // Complete retry with RESULT_OK -> transitions row to SENT
+        val okSendConf =
+            MmsPduCodec.encode(
+                SendConfPdu(
+                    transactionId = reencodedPdu.transactionId,
+                    responseStatus = MmsResponseStatus.OK,
+                    messageId = "mmsc-retry-ok-1",
+                ),
+            )
+        val fillIn = Intent().putExtra(SmsManager.EXTRA_MMS_DATA, okSendConf)
+        retryCall.sentIntent!!.send(context, Activity.RESULT_OK, fillIn)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val sentAfterRetry = persistenceAdapter.readPersistedMessage(initial.mmsId)!!
+        assertEquals(Telephony.Mms.MESSAGE_BOX_SENT, sentAfterRetry.messageBox)
+        assertEquals("mmsc-retry-ok-1", sentAfterRetry.messageId)
+
+        // Role revoked rejects retry cleanly
+        roleController.holdsRole = false
+        val blocked = coordinator.retryFailedOutboundMms(initial.mmsId)
+        assertEquals(MmsErrorCode.DEFAULT_SMS_ROLE_REQUIRED, (blocked as MmsSubmissionResult.Rejected).error.code)
+        roleController.holdsRole = true
+
+        // Missing row rejects retry cleanly
+        val missing = coordinator.retryFailedOutboundMms(mmsId = 999_999L)
+        assertEquals(MmsErrorCode.MESSAGE_EXPIRED_OR_NOT_FOUND, (missing as MmsSubmissionResult.Rejected).error.code)
+    }
+
     private fun assertHistoricalReadsAndSendsBlocked(
         adapter: AndroidMmsProviderPersistenceAdapter,
         coordinator: DefaultMmsTransportCoordinator,

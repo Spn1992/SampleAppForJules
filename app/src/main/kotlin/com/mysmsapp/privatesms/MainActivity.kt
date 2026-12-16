@@ -1149,6 +1149,7 @@ class MainActivity : FragmentActivity() {
                                         onRemoveAttachment = conversationViewModel::onRemoveAttachment,
                                         onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
                                         onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
+                                        onReportMmsStatus = conversationViewModel::onReportMmsStatus,
                                         onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
                                         onSelectSim = conversationViewModel::onSelectSim,
                                         onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
