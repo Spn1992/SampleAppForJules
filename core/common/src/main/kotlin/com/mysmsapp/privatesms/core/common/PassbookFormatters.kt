@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.common
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -194,6 +195,28 @@ object SmsDateFormatter {
     fun formatDayMonth(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE).format(SHORT_DAY_MONTH_FMT)
 
     fun formatMonthYear(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE).format(MONTH_YEAR_FMT)
+
+    fun yearMonthOf(epochMillis: Long): YearMonth = YearMonth.from(Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE))
+
+    fun parseMonthYearOrNull(monthLabel: String): YearMonth? =
+        runCatching { YearMonth.parse(monthLabel.trim(), MONTH_YEAR_FMT) }.getOrNull()
+
+    fun monthEpochBounds(yearMonth: YearMonth): Pair<Long, Long> {
+        val startInclusive =
+            yearMonth
+                .atDay(1)
+                .atStartOfDay(INDIA_ZONE)
+                .toInstant()
+                .toEpochMilli()
+        val endExclusive =
+            yearMonth
+                .plusMonths(1)
+                .atDay(1)
+                .atStartOfDay(INDIA_ZONE)
+                .toInstant()
+                .toEpochMilli()
+        return startInclusive to endExclusive
+    }
 
     fun parseIndianDateToEpochMillis(
         dateToken: String,

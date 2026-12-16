@@ -154,6 +154,67 @@ class PassbookViewModelPersistedLedgerTest {
         assertEquals(0, spyEngine.processCorpusCalls.get())
     }
 
+    @Test
+    fun `persisted multi-month ledger sums only displayed month Net Spend and updates when reference month changes`() =
+        runBlocking {
+            val decRefTime = SamplePassbookCorpus.istEpochMillis(2026, 12, 15, 18, 0)
+            val novRefTime = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 18, 0)
+            val multiMonthMessages =
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "VM-NOV-1",
+                        senderAddress = "AD-HDFCBK-T",
+                        body =
+                            "INR 2,200.00 debited from HDFC Bank A/c XX1234 to DMart via UPI. " +
+                                "UPI Ref 631011223344. Avl Bal: INR 48,000.00.",
+                        timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 11, 0),
+                    ),
+                    PassbookSmsRecord(
+                        smsId = "VM-DEC-1",
+                        senderAddress = "AD-HDFCBK-T",
+                        body =
+                            "INR 1,350.00 debited from HDFC Bank A/c XX1234 to Swiggy via UPI. " +
+                                "UPI Ref 634011223344. Avl Bal: INR 46,650.00.",
+                        timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 5, 13, 0),
+                    ),
+                )
+            val baselineEngine = PassbookLedgerEngine()
+            val persistedSummary =
+                baselineEngine.processCorpus(
+                    messages = multiMonthMessages,
+                    referenceTimeEpochMillis = decRefTime,
+                )
+            repository.persistComputedLedger(
+                messages = multiMonthMessages,
+                summary = persistedSummary,
+                nowMillis = decRefTime,
+                clearExistingDerived = true,
+            )
+
+            val viewModel =
+                PassbookViewModel(
+                    engine = baselineEngine,
+                    repository = repository,
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                )
+
+            val decState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.summary.allTransactions.size == 2 && it.summary.monthLabel == "Dec 2026" }
+                }
+            assertEquals(135_000L, decState.summary.netSpendPaise)
+            assertEquals(1, decState.summary.settledExpenseCount)
+
+            viewModel.setReferenceTime(novRefTime)
+            val novState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.summary.monthLabel == "Nov 2026" }
+                }
+            assertEquals(220_000L, novState.summary.netSpendPaise)
+            assertEquals(1, novState.summary.settledExpenseCount)
+        }
+
     private class SpyPassbookLedgerEngine(
         private val recordedThreads: CopyOnWriteArrayList<String>,
     ) : PassbookLedgerEngine() {

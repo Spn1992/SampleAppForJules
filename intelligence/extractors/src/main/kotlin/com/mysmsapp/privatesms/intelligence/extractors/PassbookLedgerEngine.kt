@@ -398,16 +398,29 @@ open class PassbookLedgerEngine(
                     row.pairedSourceSmsId != null
             }
 
-        val settledExpenses = visibleRows.filter { it.countsTowardMonthlySpend }
+        val targetReferenceTime =
+            if (referenceTimeEpochMillis > 0L) {
+                referenceTimeEpochMillis
+            } else {
+                System.currentTimeMillis()
+            }
+        val targetYearMonth =
+            monthLabelOverride?.let(SmsDateFormatter::parseMonthYearOrNull)
+                ?: SmsDateFormatter.yearMonthOf(targetReferenceTime)
+        val (monthStartInclusive, nextMonthStartExclusive) = SmsDateFormatter.monthEpochBounds(targetYearMonth)
+        val monthlyVisibleRows =
+            visibleRows.filter { it.occurredAtEpochMillis in monthStartInclusive until nextMonthStartExclusive }
+
+        val settledExpenses = monthlyVisibleRows.filter { it.countsTowardMonthlySpend }
         val netSpendPaise = settledExpenses.sumOf { it.amountPaise }
 
         val excludedInternalTransfersPaise =
-            visibleRows
+            monthlyVisibleRows
                 .filter { it.state == FinancialTransactionState.INTERNAL_TRANSFER }
                 .sumOf { it.amountPaise }
 
         val excludedMandateCapsPaise =
-            visibleRows
+            monthlyVisibleRows
                 .filter { it.state == FinancialTransactionState.MANDATE_REGISTRATION }
                 .sumOf { it.maxMandateCapPaise ?: it.amountPaise }
 
@@ -416,6 +429,12 @@ open class PassbookLedgerEngine(
                 it.state == FinancialTransactionState.UPCOMING_MANDATE &&
                     it.mandateStatus == MandateLifecycleStatus.EXPIRED
             }
+        val monthlyExpiredOptOutMandatePaise =
+            monthlyVisibleRows
+                .filter {
+                    it.state == FinancialTransactionState.UPCOMING_MANDATE &&
+                        it.mandateStatus == MandateLifecycleStatus.EXPIRED
+                }.sumOf { it.amountPaise }
 
         val openUpcomingMandates =
             visibleRows
@@ -454,12 +473,7 @@ open class PassbookLedgerEngine(
             }
         val chartBuckets = deriveSpendChartBuckets(settledExpenses, netSpendPaise)
 
-        val monthLabel =
-            monthLabelOverride ?: if (referenceTimeEpochMillis > 0L) {
-                SmsDateFormatter.formatMonthYear(referenceTimeEpochMillis)
-            } else {
-                SmsDateFormatter.formatMonthYear(System.currentTimeMillis())
-            }
+        val monthLabel = monthLabelOverride ?: SmsDateFormatter.formatMonthYear(targetReferenceTime)
 
         return MonthlyPassbookSummary(
             monthLabel = monthLabel,
@@ -467,7 +481,7 @@ open class PassbookLedgerEngine(
             settledExpenseCount = settledExpenses.size,
             excludedInternalTransferPaise = excludedInternalTransfersPaise,
             excludedMandateCapPaise = excludedMandateCapsPaise,
-            expiredOptOutMandatePaise = expiredMandates.sumOf { it.amountPaise },
+            expiredOptOutMandatePaise = monthlyExpiredOptOutMandatePaise,
             supersededNoticeCount = supersededCount,
             expiredNoticeCount = expiredMandates.size,
             accounts = accounts,
