@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
+import com.mysmsapp.privatesms.feature.backup.StandardBackupTransportModule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -44,7 +45,7 @@ class PkceBrowserDriveOAuthClient(
     private val clientId: String = BuildConfig.DRIVE_OAUTH_CLIENT_ID,
     private val redirectUri: String = DEFAULT_REDIRECT_URI,
     private val endpoints: DriveOAuthEndpoints = DriveOAuthEndpoints(),
-    private val httpClient: OkHttpClient = OkHttpClient(),
+    private val httpClient: OkHttpClient = StandardBackupTransportModule.provideDriveBackupHttpClient(),
     private val secureRandom: SecureRandom = SecureRandom(),
 ) : DriveOAuthClient {
     private val json = Json { ignoreUnknownKeys = true }
@@ -296,5 +297,6 @@ object DriveOAuthClientFactory {
         PkceBrowserDriveOAuthClient(
             logger = logger,
             redirectUri = redirectUri,
+            httpClient = StandardBackupTransportModule.provideDriveBackupHttpClient(),
         )
 }

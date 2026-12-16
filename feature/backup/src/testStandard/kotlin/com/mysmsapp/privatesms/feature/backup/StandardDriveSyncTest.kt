@@ -10,10 +10,12 @@ import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -141,6 +143,7 @@ class StandardDriveSyncTest {
                 OkHttpGoogleDriveSyncClient(
                     logger = logger,
                     baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
                 )
 
             val outcome =
@@ -205,6 +208,7 @@ class StandardDriveSyncTest {
                 OkHttpGoogleDriveSyncClient(
                     logger = PrivacySafeLogger(),
                     baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
                 )
 
             // Upload blob: 1. root folder found, 2. blobs subfolder not found, 3. create blobs subfolder, 4. upload blob
@@ -285,6 +289,7 @@ class StandardDriveSyncTest {
                 OkHttpGoogleDriveSyncClient(
                     logger = PrivacySafeLogger(),
                     baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
                 )
 
             server.enqueue(
@@ -461,7 +466,12 @@ class StandardDriveSyncTest {
     fun http403ScopeErrors_mapToInsufficientScope_andSurfaceReconnectAlert() =
         runTest {
             val archive = createPsmsbk01ArchiveBytes("pass".toCharArray(), emptyList())
-            val client = OkHttpGoogleDriveSyncClient(PrivacySafeLogger(), server.url("").toString().trimEnd('/'))
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
 
             val payloads =
                 listOf(
@@ -499,8 +509,8 @@ class StandardDriveSyncTest {
         }
 }
 
-private fun createTestPkceOAuthClient(server: MockWebServer): com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient =
-    com.mysmsapp.privatesms.feature.backup.drive.PkceBrowserDriveOAuthClient(
+private fun createTestPkceOAuthClient(server: MockWebServer): PkceBrowserDriveOAuthClient =
+    PkceBrowserDriveOAuthClient(
         logger = PrivacySafeLogger(),
         clientId = "1234567890-testclient.apps.googleusercontent.com",
         redirectUri = "com.mysmsapp.privatesms:/oauth2redirect",
@@ -508,4 +518,5 @@ private fun createTestPkceOAuthClient(server: MockWebServer): com.mysmsapp.priva
             com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthEndpoints(
                 tokenEndpoint = server.url("/token").toString(),
             ),
+        httpClient = OkHttpClient(),
     )
