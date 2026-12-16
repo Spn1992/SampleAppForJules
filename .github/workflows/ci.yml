@@ -7,6 +7,8 @@ on:
       - main
       - master
       - feat/calculator-spa-10429529913694183197
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -280,7 +282,7 @@ jobs:
 
   instrumented-sideload-matrix:
     name: Instrumented Sideload Matrix (API ${{ matrix.api-level }})
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: build-and-verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -304,7 +306,29 @@ jobs:
       - name: Assemble offline debug & androidTest APKs
         run: |
           chmod +x scripts/ci/verify_restricted_onboarding.sh
-          ./gradlew :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest --no-daemon
+          ./gradlew --dependency-verification=strict :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest --no-daemon
+
+      - name: AVD cache
+        uses: actions/cache@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ matrix.api-level }}-google_apis-x86_64
+
+      - name: Create AVD and generate snapshot for caching
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
 
       - name: Run both plain adb install & adb install --package-source 4 on emulator
         timeout-minutes: 30
@@ -313,5 +337,7 @@ jobs:
           api-level: ${{ matrix.api-level }}
           target: google_apis
           arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: ./scripts/ci/verify_restricted_onboarding.sh --mode both
+          script: ./scripts/ci/verify_restricted_onboarding.sh --flavor offline --mode both

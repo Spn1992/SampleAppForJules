@@ -21,8 +21,21 @@
     - Triggers `TelephonyContentObserver` + `TelephonySyncReconciler` and asserts `SuppressionTombstoneEntity` prevents pruning of `VAULT_OWNED` and `TRASH_OWNED` items while pruning externally deleted `PROVIDER_BACKED` rows.
     - Runs `TrashPurgeWorker` at `+30 days` and asserts expired `TRASH_OWNED` rows and `.tink` files are purged without touching `TelephonyProvider`.
     - Verifies clean-room `WAP-209`/`WAP-230` MMS PDU round-trips, UTF-8/UTF-16 Indian scripts, SMIL XML generation, Jio/Airtel/Vi/BSNL gateway fixtures, 1,000+ malformed/length-bomb fuzz vectors, single-file `FileProvider` staging & immediate `PendingIntent` deletion, `WorkManager` orphan pruning, dual-SIM `SmsManager` routing, `Telephony.Mms` (`/addr`, `/part`) persistence, and carrier size-cap enforcement.
-  - **`:feature:onboarding` (`OnboardingViewModelTest`, `OnboardingComposeUiAndScreenshotTest`, `RestrictedSettingsInstrumentationTest` + `verify_restricted_onboarding.sh --self-test`)**:
+  - **`:feature:onboarding` (`OnboardingViewModelTest`, `OnboardingComposeUiAndScreenshotTest`, `RestrictedSettingsInstrumentationTest` + `verify_restricted_onboarding.sh`)**:
     - Verifies restricted-settings unlock state machine, 48dp touch targets, and TalkBack semantics across standard and sideloaded flows.
+    - Runs `RestrictedSettingsInstrumentationTest` automatically in `.github/workflows/ci.yml` (`instrumented-sideload-matrix`, API levels 33, 34, and 35 with AVD snapshot caching and `--dependency-verification=strict`) on tracked-branch pushes, daily nightly `schedule` runs (`17 3 * * *` UTC), and manual `workflow_dispatch` (while keeping `pull_request` runs fast via `build-and-verify`).
+    - Local verification commands:
+      ```bash
+      # Mocked self-test (no emulator required; verifies offlineDebug & standardDebug package resolution)
+      ./scripts/ci/verify_restricted_onboarding.sh --self-test
+
+      # Local emulator/device run (select --flavor offline or --flavor standard)
+      ./gradlew --dependency-verification=strict :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest
+      ./scripts/ci/verify_restricted_onboarding.sh --flavor offline --mode both
+
+      ./gradlew --dependency-verification=strict :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest
+      ./scripts/ci/verify_restricted_onboarding.sh --flavor standard --mode both
+      ```
   - **`:feature:backup` (`StreamingBackupEngineTest`, `SidecarBlobStreamingAcceptanceTest`, `InPlaceIndexedRestoreAcceptanceTest`, `MmsRestoreFingerprintRobolectricTest`, `BackupTransportPolicyTest`)**:
     - Verifies constant-heap streaming encryption (260 MiB under `-Xmx256m`), canonical SMS/MMS restore deduplication, and SAF + HTTPS Google Drive (`appDataFolder`) E2EE backup/restore round-trip of `VAULT_OWNED` and `TRASH_OWNED` SMS + Group MMS attachments without writing cleartext to `TelephonyProvider`.
   - **`:feature:settings` (`VaultAndRecycleBinComposeUiAndScreenshotTest`, `VaultPinGateAndRecoveryUiTest`, `SettingsRecoveryTest`)**:
