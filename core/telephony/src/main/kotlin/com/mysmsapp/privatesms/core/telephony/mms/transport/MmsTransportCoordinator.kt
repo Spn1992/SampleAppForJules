@@ -220,7 +220,7 @@ class DefaultMmsTransportCoordinator(
     override val transferStates: StateFlow<Map<String, MmsTransferState>> = _transferStates.asStateFlow()
 
     override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
-        if (!accessGuard.canAccessTelephonyProvider()) {
+        if (!accessGuard.canReadHistoricalTelephony()) {
             val error = MmsErrorMapper.defaultSmsRoleRequired()
             return MmsSubmissionResult.Rejected(error)
         }
@@ -365,7 +365,7 @@ class DefaultMmsTransportCoordinator(
         subscriptionId: Int,
         autoDownload: Boolean,
     ): InboundWapPushOutcome {
-        if (!accessGuard.canAccessTelephonyProvider()) {
+        if (!accessGuard.canAcceptInboundCustody()) {
             return InboundWapPushOutcome.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
         }
 
@@ -460,7 +460,7 @@ class DefaultMmsTransportCoordinator(
         transactionId: String,
         subscriptionId: Int,
     ): MmsSubmissionResult {
-        if (!accessGuard.canAccessTelephonyProvider()) {
+        if (!accessGuard.canReadHistoricalTelephony()) {
             return MmsSubmissionResult.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
         }
         return startDownloadInternal(
@@ -480,7 +480,7 @@ class DefaultMmsTransportCoordinator(
     ) {
         val transfer = activeTransfers.remove(transferId) ?: return
         try {
-            if (!accessGuard.canAccessTelephonyProvider()) {
+            if (!accessGuard.canAcceptInboundCustody()) {
                 val error = MmsErrorMapper.defaultSmsRoleRequired()
                 recordFailureState(transferId, transfer.mmsId, transfer.subscriptionId, error)
                 return
