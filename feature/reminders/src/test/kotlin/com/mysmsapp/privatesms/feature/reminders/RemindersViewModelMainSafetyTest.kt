@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
@@ -221,6 +222,7 @@ class RemindersViewModelMainSafetyTest {
                 coordinator = coordinator,
                 radioDispatcher = radioDispatcher,
                 exactAlarmCapability = exactAlarmCapability,
+                financeAuthSessionManager = FinanceAuthSessionManager(),
             )
 
         val triggerAt = System.currentTimeMillis() + 3_600_000L

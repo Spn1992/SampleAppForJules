@@ -106,6 +106,7 @@ object RemindersTestTags {
     const val CAPABILITY_NOTICE = "reminders_capability_notice"
     const val FILTER_CHIPS_ROW = "reminders_filter_chips_row"
     const val SUGGESTED_SECTION_HEADER = "reminders_suggested_section_header"
+    const val AUTOPAY_LOCKED_NOTICE = "reminders_autopay_locked_notice"
 }
 
 enum class ReminderFilterCategory(
@@ -148,6 +149,7 @@ data class RemindersUiState(
     val canScheduleExactAlarms: Boolean = true,
     val isDirectBootReady: Boolean = true,
     val armedDirectBootCount: Int = 0,
+    val isFinanceLocked: Boolean = false,
     val autoPayNotices: List<SmartReminderItem> = emptyList(),
     val suggestedReminders: List<ReminderCardUiModel> = emptyList(),
     val activeReminders: List<ReminderCardUiModel> = emptyList(),
@@ -320,7 +322,8 @@ fun RemindersScreen(
         }
     val showAutoPay =
         selectedFilter == ReminderFilterCategory.ALL || selectedFilter == ReminderFilterCategory.AUTOPAY
-    val visibleAutoPay = if (showAutoPay) state.autoPayNotices else emptyList()
+    val showLockedAutoPayNotice = showAutoPay && state.isFinanceLocked
+    val visibleAutoPay = if (showAutoPay && !state.isFinanceLocked) state.autoPayNotices else emptyList()
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
@@ -417,20 +420,15 @@ fun RemindersScreen(
                     }
                 }
 
-                if (visibleAutoPay.isNotEmpty()) {
-                    scheduleSectionHeaderItem(
-                        key = "autopay_notices_header",
-                        title = "RBI AutoPay Notices (${visibleAutoPay.size})",
+                remindersAutoPaySection(
+                    showLockedNotice = showLockedAutoPayNotice,
+                    visibleAutoPay = visibleAutoPay,
+                    onOpenSourceSms = onOpenSourceSms,
+                ) { notice, onOpen ->
+                    AutoPayNoticeCard(
+                        item = notice,
+                        onOpenSourceSms = onOpen,
                     )
-                    items(
-                        items = visibleAutoPay,
-                        key = { "autopay_${it.reminderId}" },
-                    ) { notice ->
-                        AutoPayNoticeCard(
-                            item = notice,
-                            onOpenSourceSms = { onOpenSourceSms(notice.sourceSmsId) },
-                        )
-                    }
                 }
 
                 if (filteredActive.isNotEmpty()) {
@@ -458,7 +456,8 @@ fun RemindersScreen(
                     }
                 }
 
-                if (shouldShowEmptyRemindersState(
+                if (!showLockedAutoPayNotice &&
+                    shouldShowEmptyRemindersState(
                         isLoading = state.isLoading,
                         filteredActive = filteredActive,
                         filteredSuggested = filteredSuggested,

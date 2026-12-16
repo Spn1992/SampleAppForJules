@@ -257,6 +257,62 @@ class RemindersScreenComposeAndScreenshotTest {
         assertEquals("BESCOM Electricity Bill - Home", editedTitle)
     }
 
+    @Test
+    fun remindersScreen_showsLockedNoticeInsteadOfAutoPayCards_whileKeepingNonFinancialReminders() {
+        val billId = "cccccccc-2222-4333-8444-dddddddddddd"
+        val autoPay =
+            SmartReminderItem(
+                reminderId = "autopay_locked_1",
+                sourceSmsId = "sms_9001",
+                linkedTransactionId = "txn_9001",
+                title = "Netflix AutoPay",
+                provider = "HDFC Bank",
+                accountLast4 = "4821",
+                amountPaise = 64_900L,
+                dueAtEpochMillis = 1_765_844_100_000L,
+                state = ReminderLifecycleState.ACTIVE,
+                umnOrMandateRef = "UMN98765",
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            isLoading = false,
+                            isFinanceLocked = true,
+                            autoPayNotices = listOf(autoPay),
+                            activeReminders =
+                                listOf(
+                                    ReminderCardUiModel(
+                                        reminderId = billId,
+                                        reminderType = ReminderType.BILL,
+                                        title = "BESCOM Electricity Bill",
+                                        subtitle = "Due Dec 15 · Auto-extracted locally",
+                                        scheduleSummary = "Dec 15, 9:00 AM · Exact alarm",
+                                        providerName = "BESCOM",
+                                        amountPaise = 184_000L,
+                                        eventEpochMillis = 1_765_942_200_000L,
+                                        sourceMessageId = 503L,
+                                    ),
+                                ),
+                        ),
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.AUTOPAY_LOCKED_NOTICE).assertIsDisplayed()
+        composeRule.onNodeWithText("AutoPay notices hidden").assertIsDisplayed()
+        composeRule.onNodeWithText("BESCOM Electricity Bill").assertIsDisplayed()
+        composeRule.onNodeWithText("Netflix AutoPay").assertDoesNotExist()
+        composeRule.onNodeWithTag(RemindersTestTags.EMPTY_STATE).assertDoesNotExist()
+
+        val screenshotFile = File("/tmp/reminders_screen_finance_locked.png")
+        saveAllRootViewsScreenshot(screenshotFile)
+        assertTrue("Locked Reminders screenshot must be non-empty", screenshotFile.length() > 1024)
+    }
+
     private fun buildSmartAssistTestState(
         suggestedId: String,
         trainId: String,
