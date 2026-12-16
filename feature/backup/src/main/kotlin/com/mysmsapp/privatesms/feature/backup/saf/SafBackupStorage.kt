@@ -44,6 +44,21 @@ class SafArchiveWriteSession(
     fun complete(): SafArchiveEntry = onComplete()
 }
 
+interface SafBlobIndex {
+    fun contains(sha256Hex: String): Boolean
+
+    fun listBlobs(): Set<String>
+
+    fun openInputStream(sha256Hex: String): InputStream
+
+    fun writeBlobStream(
+        sha256Hex: String,
+        writer: (OutputStream) -> Unit,
+    ): Long
+
+    fun deleteBlob(sha256Hex: String): Boolean
+}
+
 interface SafTreeGateway {
     fun hasWritePermission(treeUri: String): Boolean
 
@@ -107,6 +122,12 @@ interface SafTreeGateway {
         treeUri: String,
         sha256Hex: String,
     ): Boolean
+
+    fun openBlobIndex(treeUri: String): SafBlobIndex =
+        FallbackSafBlobIndex(
+            gateway = this,
+            treeUri = treeUri,
+        )
 }
 
 class AndroidDocumentFileTreeGateway(
@@ -282,6 +303,13 @@ class AndroidDocumentFileTreeGateway(
         return blobsDir.findFile(fileName)?.delete() == true
     }
 
+    override fun openBlobIndex(treeUri: String): SafBlobIndex =
+        AndroidSafBlobIndex(
+            context = context,
+            treeUri = Uri.parse(treeUri),
+            checkWritePermission = { hasWritePermission(treeUri) },
+        )
+
     private fun findBlobsDir(
         treeUri: String,
         createIfMissing: Boolean,
@@ -452,6 +480,12 @@ class DirectoryBackedSafTreeGateway(
         return file.exists() && file.delete()
     }
 
+    override fun openBlobIndex(treeUri: String): SafBlobIndex =
+        DirectorySafBlobIndex(
+            blobsDir = blobsDir(treeUri),
+            checkWritePermission = { hasWritePermission(treeUri) },
+        )
+
     fun folderForUri(treeUri: String): File {
         val bucket = Integer.toHexString(treeUri.hashCode())
         return File(baseDir, "saf_tree_$bucket")
@@ -527,6 +561,8 @@ class SafBackupStorage(
 
     fun listBlobs(treeUri: String): Set<String> = gateway.listBlobs(treeUri)
 
+    fun openBlobIndex(treeUri: String): SafBlobIndex = gateway.openBlobIndex(treeUri)
+
     /**
      * Scans retained `PSMSBK01` manifests (newest-first) to recover per-blob encryption keys and
      * `originBackupId`s for sidecar blobs that already exist on disk, allowing incremental backups
@@ -535,40 +571,52 @@ class SafBackupStorage(
     fun loadExistingBlobReferences(
         treeUri: String,
         credential: StreamingUnlockCredential,
+        blobIndex: SafBlobIndex? = null,
     ): Map<String, SidecarBlobReference> {
-        val existingOnDisk = gateway.listBlobs(treeUri)
+        val existingOnDisk = blobIndex?.listBlobs() ?: gateway.listBlobs(treeUri)
         if (existingOnDisk.isEmpty()) return emptyMap()
 
         val knownRefs = LinkedHashMap<String, SidecarBlobReference>()
         for (archive in gateway.listArchives(treeUri)) {
             if (knownRefs.size >= existingOnDisk.size) break
-            try {
-                gateway.openArchiveInputStream(treeUri, archive.uriString).use { raw ->
-                    val pushback = PushbackInputStream(raw, 8)
-                    val prefix = ByteArray(8)
-                    val read = pushback.read(prefix)
-                    if (read > 0) pushback.unread(prefix, 0, read)
-                    if (read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix)) {
-                        val extracted =
-                            streamingEngine.readAuthenticatedStream(
-                                encryptedInputStream = pushback,
-                                credential = credential,
-                            ) { decryptedStream, _ ->
-                                BackupArchiveNdjsonCodec.extractManifestBlobs(decryptedStream)
-                            }
-                        for ((sha, ref) in extracted.blobReferencesBySha) {
-                            if (sha in existingOnDisk && sha !in knownRefs) {
-                                knownRefs[sha] = ref
-                            }
-                        }
-                    }
+            val extractedRefs = extractStreamingManifestBlobRefs(treeUri, archive.uriString, credential) ?: continue
+            for ((sha, ref) in extractedRefs) {
+                if (sha in existingOnDisk && sha !in knownRefs) {
+                    knownRefs[sha] = ref
                 }
-            } catch (_: Exception) {
-                // Skip unreadable/older snapshots while seeding incremental key cache.
             }
         }
         return knownRefs
     }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun extractStreamingManifestBlobRefs(
+        treeUri: String,
+        archiveUri: String,
+        credential: StreamingUnlockCredential,
+    ): Map<String, SidecarBlobReference>? =
+        try {
+            gateway.openArchiveInputStream(treeUri, archiveUri).use { raw ->
+                val pushback = PushbackInputStream(raw, 8)
+                val prefix = ByteArray(8)
+                val read = pushback.read(prefix)
+                if (read > 0) pushback.unread(prefix, 0, read)
+                if (read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix)) {
+                    streamingEngine
+                        .readAuthenticatedStream(
+                            encryptedInputStream = pushback,
+                            credential = credential,
+                        ) { decryptedStream, _ ->
+                            BackupArchiveNdjsonCodec.extractManifestBlobs(decryptedStream)
+                        }.blobReferencesBySha
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            // Skip unreadable/older snapshots while seeding incremental key cache.
+            null
+        }
 
     /**
      * Streams a new `PSMSBK01` encrypted archive to SAF, runs mandatory post-write decrypt +
@@ -578,6 +626,7 @@ class SafBackupStorage(
      * Safe pruning invariant: never deletes a sidecar blob unless ALL retained `.psmsbak` manifests
      * are authenticated and confirm zero remaining references.
      */
+    @Suppress("LongParameterList")
     fun writeStreamVerifyAndRotate(
         treeUri: String,
         passphrase: CharArray,
@@ -586,6 +635,7 @@ class SafBackupStorage(
         backupId: UUID = UUID.randomUUID(),
         keepLastN: Int,
         nowEpochMs: Long,
+        blobIndex: SafBlobIndex? = null,
         writePlaintextNdjson: (OutputStream) -> Unit,
     ): SafWriteAndVerifyResult {
         require(keepLastN >= 1) { "keepLastN must be at least 1" }
@@ -597,31 +647,7 @@ class SafBackupStorage(
         val formattedTime = timestampFormatter.format(Instant.ofEpochMilli(nowEpochMs))
         val fileName = "sms-backup-$formattedTime-$nowEpochMs.psmsbak"
         var writtenEntry: SafArchiveEntry? = null
-
-        val store =
-            SafDocumentBackupStore(
-                outputOpener = {
-                    val session = gateway.openArchiveOutputStream(treeUri, fileName, nowEpochMs)
-                    object : FilterOutputStream(session.outputStream) {
-                        override fun write(
-                            b: ByteArray,
-                            off: Int,
-                            len: Int,
-                        ) {
-                            out.write(b, off, len)
-                        }
-
-                        override fun close() {
-                            super.close()
-                            writtenEntry = session.complete()
-                        }
-                    }
-                },
-                inputOpener = {
-                    val target = writtenEntry?.uriString ?: fileName
-                    gateway.openArchiveInputStream(treeUri, target)
-                },
-            )
+        val store = createArchiveBackupStore(treeUri, fileName, nowEpochMs, { writtenEntry }, { writtenEntry = it })
 
         val summary =
             try {
@@ -645,18 +671,7 @@ class SafBackupStorage(
                 ?: gateway.listArchives(treeUri).firstOrNull { it.name == fileName }
                 ?: throw IOException("Written SAF archive entry could not be resolved: $fileName")
 
-        // Rotate older .psmsbak archives only after the new archive has been verified.
-        val allArchives = gateway.listArchives(treeUri)
-        var rotatedCount = 0
-        if (allArchives.size > keepLastN) {
-            val staleArchives = allArchives.drop(keepLastN)
-            for (stale in staleArchives) {
-                if (gateway.deleteArchive(treeUri, stale.uriString)) {
-                    rotatedCount++
-                }
-            }
-        }
-
+        val rotatedCount = rotateStaleArchives(treeUri, keepLastN)
         val retainedArchives = gateway.listArchives(treeUri)
         val (prunedBlobCount, confirmedReferencedShas) =
             markAndSweepSidecarBlobs(
@@ -664,18 +679,10 @@ class SafBackupStorage(
                 retainedArchives = retainedArchives,
                 passphrase = passphrase,
                 recoveryKey = recoveryKey,
+                blobIndex = blobIndex,
             )
 
-        logger.info(
-            event = "saf_backup_verified_and_rotated",
-            attributes =
-                mapOf(
-                    "sizeBytes" to finalizedEntry.sizeBytes.toString(),
-                    "rotatedCount" to rotatedCount.toString(),
-                    "archiveCount" to retainedArchives.size.toString(),
-                    "prunedBlobCount" to prunedBlobCount.toString(),
-                ),
-        )
+        logBackupVerifiedAndRotated(finalizedEntry.sizeBytes, rotatedCount, retainedArchives.size, prunedBlobCount)
 
         return SafWriteAndVerifyResult(
             writtenEntry = finalizedEntry,
@@ -688,65 +695,92 @@ class SafBackupStorage(
         )
     }
 
+    private fun logBackupVerifiedAndRotated(
+        sizeBytes: Long,
+        rotatedCount: Int,
+        archiveCount: Int,
+        prunedBlobCount: Int,
+    ) {
+        logger.info(
+            event = "saf_backup_verified_and_rotated",
+            attributes =
+                mapOf(
+                    "sizeBytes" to sizeBytes.toString(),
+                    "rotatedCount" to rotatedCount.toString(),
+                    "archiveCount" to archiveCount.toString(),
+                    "prunedBlobCount" to prunedBlobCount.toString(),
+                ),
+        )
+    }
+
+    private fun createArchiveBackupStore(
+        treeUri: String,
+        fileName: String,
+        nowEpochMs: Long,
+        getWrittenEntry: () -> SafArchiveEntry?,
+        setWrittenEntry: (SafArchiveEntry) -> Unit,
+    ): SafDocumentBackupStore =
+        SafDocumentBackupStore(
+            outputOpener = {
+                val session = gateway.openArchiveOutputStream(treeUri, fileName, nowEpochMs)
+                object : FilterOutputStream(session.outputStream) {
+                    override fun write(
+                        b: ByteArray,
+                        off: Int,
+                        len: Int,
+                    ) {
+                        out.write(b, off, len)
+                    }
+
+                    override fun close() {
+                        super.close()
+                        setWrittenEntry(session.complete())
+                    }
+                }
+            },
+            inputOpener = {
+                val target = getWrittenEntry()?.uriString ?: fileName
+                gateway.openArchiveInputStream(treeUri, target)
+            },
+        )
+
+    private fun rotateStaleArchives(
+        treeUri: String,
+        keepLastN: Int,
+    ): Int {
+        val allArchives = gateway.listArchives(treeUri)
+        if (allArchives.size <= keepLastN) return 0
+        var rotatedCount = 0
+        for (stale in allArchives.drop(keepLastN)) {
+            if (gateway.deleteArchive(treeUri, stale.uriString)) {
+                rotatedCount++
+            }
+        }
+        return rotatedCount
+    }
+
     /**
      * Mark-and-sweep garbage collection for `blobs/<sha256>.psmsblob`.
      *
      * Marks every blob SHA-256 referenced by ANY retained `.psmsbak` archive. If ANY retained
      * archive fails authentication or parsing, aborts sweep and deletes zero blobs.
      */
+    @Suppress("TooGenericExceptionCaught")
     private fun markAndSweepSidecarBlobs(
         treeUri: String,
         retainedArchives: List<SafArchiveEntry>,
         passphrase: CharArray,
         recoveryKey: RecoveryKey,
+        blobIndex: SafBlobIndex? = null,
     ): Pair<Int, Set<String>?> {
-        val existingBlobs = gateway.listBlobs(treeUri)
+        val existingBlobs = blobIndex?.listBlobs() ?: gateway.listBlobs(treeUri)
         val referencedBlobs = LinkedHashSet<String>()
 
         for (archive in retainedArchives) {
             try {
-                gateway.openArchiveInputStream(treeUri, archive.uriString).use { raw ->
-                    val pushback = PushbackInputStream(raw, 8)
-                    val prefix = ByteArray(8)
-                    val read = pushback.read(prefix)
-                    if (read > 0) pushback.unread(prefix, 0, read)
-
-                    when {
-                        read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix) -> {
-                            val extracted =
-                                try {
-                                    streamingEngine.readAuthenticatedStream(
-                                        encryptedInputStream = pushback,
-                                        credential = StreamingUnlockCredential.Passphrase(passphrase),
-                                    ) { decrypted, _ ->
-                                        BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
-                                    }
-                                } catch (_: GeneralSecurityException) {
-                                    // Fallback to recovery key slot if passphrase was rotated.
-                                    gateway.openArchiveInputStream(treeUri, archive.uriString).use { retryRaw ->
-                                        streamingEngine.readAuthenticatedStream(
-                                            encryptedInputStream = retryRaw,
-                                            credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
-                                        ) { decrypted, _ ->
-                                            BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
-                                        }
-                                    }
-                                }
-                            referencedBlobs.addAll(extracted.referencedBlobShas)
-                        }
-                        read == 8 && PsmsbakArchiveCodec.hasLegacyMagic(prefix) -> {
-                            // Legacy PSMSBAK1 archives carry no sidecar blobs; verify readability before continuing.
-                            val bytes = pushback.readBytes()
-                            PsmsbakArchiveCodec.decryptAndVerify(
-                                archiveBytes = bytes,
-                                credential = CoreBackupUnlockCredential.Passphrase(passphrase),
-                            )
-                        }
-                        else -> {
-                            throw GeneralSecurityException("Unrecognized retained archive header: ${archive.name}")
-                        }
-                    }
-                }
+                referencedBlobs.addAll(
+                    extractReferencedBlobShasFromArchive(treeUri, archive, passphrase, recoveryKey),
+                )
             } catch (_: Exception) {
                 // Safe pruning guardrail: abort sweep if ANY retained manifest cannot confirm its references.
                 logger.warn("saf_blob_gc_aborted_unverified_retained_archive")
@@ -757,13 +791,70 @@ class SafBackupStorage(
         var prunedCount = 0
         for (blobSha in existingBlobs) {
             if (blobSha !in referencedBlobs) {
-                if (gateway.deleteBlob(treeUri, blobSha)) {
+                val deleted = blobIndex?.deleteBlob(blobSha) ?: gateway.deleteBlob(treeUri, blobSha)
+                if (deleted) {
                     prunedCount++
                 }
             }
         }
         return prunedCount to referencedBlobs
     }
+
+    private fun extractReferencedBlobShasFromArchive(
+        treeUri: String,
+        archive: SafArchiveEntry,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+    ): Set<String> =
+        gateway.openArchiveInputStream(treeUri, archive.uriString).use { raw ->
+            val pushback = PushbackInputStream(raw, 8)
+            val prefix = ByteArray(8)
+            val read = pushback.read(prefix)
+            if (read > 0) pushback.unread(prefix, 0, read)
+
+            when {
+                read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix) ->
+                    extractStreamingReferencedBlobs(treeUri, archive.uriString, pushback, passphrase, recoveryKey)
+                read == 8 && PsmsbakArchiveCodec.hasLegacyMagic(prefix) -> {
+                    // Legacy PSMSBAK1 archives carry no sidecar blobs; verify readability before continuing.
+                    val bytes = pushback.readBytes()
+                    PsmsbakArchiveCodec.decryptAndVerify(
+                        archiveBytes = bytes,
+                        credential = CoreBackupUnlockCredential.Passphrase(passphrase),
+                    )
+                    emptySet()
+                }
+                else -> throw GeneralSecurityException("Unrecognized retained archive header: ${archive.name}")
+            }
+        }
+
+    private fun extractStreamingReferencedBlobs(
+        treeUri: String,
+        archiveUri: String,
+        pushback: PushbackInputStream,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+    ): Set<String> =
+        try {
+            streamingEngine
+                .readAuthenticatedStream(
+                    encryptedInputStream = pushback,
+                    credential = StreamingUnlockCredential.Passphrase(passphrase),
+                ) { decrypted, _ ->
+                    BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
+                }.referencedBlobShas
+        } catch (_: GeneralSecurityException) {
+            // Fallback to recovery key slot if passphrase was rotated.
+            gateway.openArchiveInputStream(treeUri, archiveUri).use { retryRaw ->
+                streamingEngine
+                    .readAuthenticatedStream(
+                        encryptedInputStream = retryRaw,
+                        credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
+                    ) { decrypted, _ ->
+                        BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
+                    }.referencedBlobShas
+            }
+        }
 }
 
 internal fun parseBlobShaFromName(fileName: String?): String? {
@@ -772,7 +863,7 @@ internal fun parseBlobShaFromName(fileName: String?): String? {
     return if (stem.length == 64 && stem.all { it in '0'..'9' || it in 'a'..'f' }) stem else null
 }
 
-private class CountingOutputStream(
+internal class CountingOutputStream(
     out: OutputStream,
 ) : FilterOutputStream(out) {
     var bytesWritten: Long = 0L

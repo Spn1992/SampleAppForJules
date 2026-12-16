@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.SenderAddressNormalizer
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -54,9 +55,11 @@ class SafSidecarBlobSource(
     private val safStorage: SafBackupStorage,
     private val treeUri: String,
 ) : SidecarBlobSource {
-    override fun blobExists(sha256Hex: String): Boolean = safStorage.blobExists(treeUri, sha256Hex)
+    private val blobIndex: SafBlobIndex by lazy { safStorage.openBlobIndex(treeUri) }
 
-    override fun openBlobInputStream(sha256Hex: String): InputStream = safStorage.openBlobStream(treeUri, sha256Hex)
+    override fun blobExists(sha256Hex: String): Boolean = blobIndex.contains(sha256Hex)
+
+    override fun openBlobInputStream(sha256Hex: String): InputStream = blobIndex.openInputStream(sha256Hex)
 }
 
 data class SmsBatchMergeStats(
