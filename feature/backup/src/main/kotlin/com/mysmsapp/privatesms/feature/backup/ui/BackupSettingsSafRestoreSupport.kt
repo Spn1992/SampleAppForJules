@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.mysmsapp.privatesms.core.model.RestoreSummary
+import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import kotlinx.coroutines.CancellationException
@@ -12,10 +13,17 @@ import kotlinx.coroutines.withContext
 internal fun formatRestoreCompletedStatus(summary: RestoreSummary): String {
     val parts = mutableListOf("Restored ${summary.messagesInserted} messages (${summary.duplicatesSkipped} duplicates skipped)")
     if (summary.mmsMessagesInserted > 0) parts.add("${summary.mmsMessagesInserted} MMS")
+    if (summary.attachmentsRestored > 0) {
+        val label = if (summary.attachmentsRestored == 1) "media attachment" else "media attachments"
+        parts.add("${summary.attachmentsRestored} $label")
+    }
     if (summary.vaultItemsRestored > 0) parts.add("${summary.vaultItemsRestored} Vault")
     if (summary.trashItemsRestored > 0) parts.add("${summary.trashItemsRestored} Trash")
     if (summary.missingAttachments > 0) {
         parts.add("Warning: ${summary.missingAttachments} media attachment(s) missing (copy blobs/ folder alongside .psmsbak)")
+    }
+    if (summary.warnings.isNotEmpty()) {
+        parts.add(summary.warnings.joinToString("; "))
     }
     return parts.joinToString(" · ")
 }
@@ -103,6 +111,23 @@ internal fun BackupSettingsUiState.withSelectedArchiveBytes(
                 archiveBytes = archiveBytes,
                 displayName = displayName,
                 archiveSizeBytes = archiveBytes.size.toLong(),
+                errorMessage = null,
+            ),
+        statusMessage = null,
+    )
+
+internal fun BackupSettingsUiState.withSelectedDriveArchive(archive: DriveRemoteArchive): BackupSettingsUiState =
+    copy(
+        showDriveRestorePickerSheet = false,
+        isLoadingDriveArchives = false,
+        driveArchivePickerError = null,
+        pendingRestoreConfirmation = null,
+        pendingRestoreUnlock =
+            PendingRestoreUnlock(
+                driveFileId = archive.fileId,
+                driveScopeMode = archive.scopeMode,
+                displayName = archive.name,
+                archiveSizeBytes = archive.sizeBytes,
                 errorMessage = null,
             ),
         statusMessage = null,

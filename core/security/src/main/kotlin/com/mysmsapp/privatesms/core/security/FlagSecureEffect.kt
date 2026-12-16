@@ -1,8 +1,5 @@
 package com.mysmsapp.privatesms.core.security
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.view.Window
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
@@ -117,7 +114,7 @@ object FlagSecureWindowController {
 fun FlagSecureScreenEffect(enabled: Boolean = true) {
     val context = LocalContext.current
     DisposableEffect(context, enabled) {
-        val window = context.findActivity()?.window
+        val window = context.findHostActivity()?.window
         val token =
             if (enabled && window != null) {
                 FlagSecureWindowController.acquireFlagSecureToken(window)
@@ -131,10 +128,3 @@ fun FlagSecureScreenEffect(enabled: Boolean = true) {
         }
     }
 }
-
-private tailrec fun Context.findActivity(): Activity? =
-    when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
-        else -> null
-    }

@@ -1,0 +1,220 @@
+package com.mysmsapp.privatesms.core.security
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+import kotlin.math.ceil
+
+/**
+ * Unwraps a [Context] chain to locate the hosting [Activity], returning `null` for non-Activity
+ * contexts such as Application or Service contexts.
+ */
+tailrec fun Context.findHostActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findHostActivity()
+        else -> null
+    }
+
+/**
+ * Surface-level policy options for [VaultAuthOrchestrator] biometric dispatch and PIN fallback.
+ */
+data class VaultAuthBiometricPolicy(
+    val openPinSheetOnUnavailable: Boolean = true,
+    val openPinSheetOnCancelled: Boolean = false,
+    val openPinSheetOnFailed: Boolean = false,
+    val clearErrorOnClose: Boolean = false,
+    val negativeButtonTextWhenPinConfigured: String = "Use Vault PIN",
+    val negativeButtonTextWhenNoPin: String = "Use Vault PIN",
+    val allowDeviceCredentialFallback: Boolean = true,
+) {
+    fun resolveNegativeButtonText(isPinConfigured: Boolean): String =
+        if (isPinConfigured) negativeButtonTextWhenPinConfigured else negativeButtonTextWhenNoPin
+}
+
+/**
+ * UI-agnostic Compose state holder that centralizes Vault biometric prompt dispatch,
+ * progressive lockout countdown state, and busy-guarded `Dispatchers.Default` PIN
+ * verification/configuration coroutines with guaranteed [SecretMemory.zeroize] cleanup.
+ */
+@Stable
+@Suppress("LongParameterList")
+class VaultAuthOrchestrator(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val authSessionManager: VaultAuthSessionManager,
+    private val biometricAuthenticator: VaultBiometricAuthenticator,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val mainDispatcher: CoroutineContext = Dispatchers.Main.immediate,
+    private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val explicitActivity: Activity? = null,
+) {
+    var remainingThrottleSeconds by mutableLongStateOf(0L)
+        private set
+
+    var isBusy by mutableStateOf(false)
+        private set
+
+    fun isBiometricAvailable(allowDeviceCredentialFallback: Boolean = true): Boolean =
+        biometricAuthenticator.checkAvailability(
+            context = context,
+            allowDeviceCredentialFallback = allowDeviceCredentialFallback,
+        ) == VaultBiometricAvailability.AVAILABLE
+
+    fun refreshThrottleSeconds(): Long {
+        val remainingMs = authSessionManager.remainingThrottleMillis(clockMillis())
+        remainingThrottleSeconds = computeThrottleSeconds(remainingMs)
+        return remainingMs
+    }
+
+    fun resolveHostActivity(overrideActivity: Activity? = null): Activity? =
+        overrideActivity ?: explicitActivity ?: context.findHostActivity()
+
+    fun authenticateWithBiometrics(
+        request: VaultBiometricPromptRequest,
+        overrideActivity: Activity? = null,
+        onActivityUnavailable: () -> Unit,
+        onResult: (VaultBiometricAuthResult) -> Unit,
+    ) {
+        val activity = resolveHostActivity(overrideActivity)
+        if (activity == null) {
+            onActivityUnavailable()
+            return
+        }
+        biometricAuthenticator.authenticate(
+            activity = activity,
+            request = request,
+            onResult = onResult,
+        )
+    }
+
+    fun submitPin(
+        pin: CharArray,
+        verify: (CharArray) -> Boolean,
+        onSuccess: () -> Unit,
+        onFailure: () -> Unit,
+    ) {
+        if (isBusy) {
+            SecretMemory.zeroize(pin)
+            return
+        }
+        isBusy = true
+        scope.launch(mainDispatcher) {
+            try {
+                val matched =
+                    withContext(computationDispatcher) {
+                        verify(pin)
+                    }
+                if (matched) {
+                    onSuccess()
+                } else {
+                    refreshThrottleSeconds()
+                    onFailure()
+                }
+            } finally {
+                SecretMemory.zeroize(pin)
+                isBusy = false
+            }
+        }
+    }
+
+    fun configurePin(
+        pin: CharArray,
+        hasExistingProtectedVaultItems: Boolean = false,
+        canConfigure: Boolean = true,
+        onSuccess: () -> Unit,
+        onFailure: (Throwable) -> Unit,
+    ) {
+        if (isBusy || !canConfigure) {
+            SecretMemory.zeroize(pin)
+            return
+        }
+        isBusy = true
+        scope.launch(mainDispatcher) {
+            try {
+                val result =
+                    withContext(computationDispatcher) {
+                        runCatching {
+                            authSessionManager.configureVaultPin(
+                                pin = pin,
+                                hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
+                            )
+                        }
+                    }
+                result.fold(
+                    onSuccess = { onSuccess() },
+                    onFailure = { error -> onFailure(error) },
+                )
+            } finally {
+                SecretMemory.zeroize(pin)
+                isBusy = false
+            }
+        }
+    }
+
+    companion object {
+        const val THROTTLE_POLL_INTERVAL_MILLIS: Long = 250L
+
+        internal fun computeThrottleSeconds(remainingMs: Long): Long =
+            if (remainingMs > 0L) {
+                ceil(remainingMs / 1000.0).toLong()
+            } else {
+                0L
+            }
+    }
+}
+
+/**
+ * Remembers a [VaultAuthOrchestrator] bound to [authSessionManager] and [biometricAuthenticator],
+ * running the 250ms throttle countdown loop automatically whenever lockout state changes.
+ */
+@Composable
+fun rememberVaultAuthOrchestrator(
+    authSessionManager: VaultAuthSessionManager,
+    biometricAuthenticator: VaultBiometricAuthenticator,
+    clockMillis: () -> Long = { System.currentTimeMillis() },
+    mainDispatcher: CoroutineContext = Dispatchers.Main.immediate,
+    explicitActivity: Activity? = null,
+): VaultAuthOrchestrator {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val orchestrator =
+        remember(context, scope, authSessionManager, biometricAuthenticator, mainDispatcher, explicitActivity) {
+            VaultAuthOrchestrator(
+                context = context,
+                scope = scope,
+                authSessionManager = authSessionManager,
+                biometricAuthenticator = biometricAuthenticator,
+                clockMillis = clockMillis,
+                mainDispatcher = mainDispatcher,
+                explicitActivity = explicitActivity,
+            )
+        }
+
+    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
+    LaunchedEffect(throttledUntilMillis, orchestrator) {
+        while (orchestrator.refreshThrottleSeconds() > 0L) {
+            delay(VaultAuthOrchestrator.THROTTLE_POLL_INTERVAL_MILLIS)
+        }
+    }
+
+    return orchestrator
+}

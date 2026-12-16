@@ -20,6 +20,26 @@ sealed interface DriveUploadOutcome {
     ) : DriveUploadOutcome
 }
 
+data class DriveRemoteArchive(
+    val fileId: String,
+    val name: String,
+    val sizeBytes: Long? = null,
+    val createdTimeEpochMs: Long? = null,
+    val createdTimeIso: String? = null,
+    val scopeMode: DriveSyncScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+)
+
+sealed interface DriveArchiveListOutcome {
+    data class Success(
+        val archives: List<DriveRemoteArchive>,
+    ) : DriveArchiveListOutcome
+
+    data class Failure(
+        val errorType: DriveOAuthErrorType,
+        val diagnosticCode: String,
+    ) : DriveArchiveListOutcome
+}
+
 interface DriveSyncClient {
     val isSupportedInFlavor: Boolean
 
@@ -58,6 +78,21 @@ interface DriveSyncClient {
             openArchiveStream = { ByteArrayInputStream(encryptedPsmsbakBytes) },
             keepLastN = keepLastN,
         )
+
+    suspend fun listRemoteArchives(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): DriveArchiveListOutcome =
+        DriveArchiveListOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "archive_list_not_supported",
+        )
+
+    suspend fun openRemoteArchiveInputStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileId: String,
+    ): InputStream = throw UnsupportedOperationException("Remote archive download is not supported in this client")
 
     suspend fun listRemoteBlobs(
         accessToken: String,
@@ -98,4 +133,21 @@ interface DriveSyncClient {
         const val VISIBLE_BACKUP_FOLDER_NAME = "PrivateSMS Backups"
         const val BLOBS_SUBFOLDER_NAME = SidecarBlobCipher.BLOBS_SUBFOLDER_NAME
     }
+}
+
+object NoOpDriveSyncClient : DriveSyncClient {
+    override val isSupportedInFlavor: Boolean = false
+
+    override suspend fun uploadEncryptedArchiveStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileName: String,
+        archiveSizeBytes: Long,
+        openArchiveStream: () -> InputStream,
+        keepLastN: Int,
+    ): DriveUploadOutcome =
+        DriveUploadOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "drive_sync_not_configured",
+        )
 }

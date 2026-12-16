@@ -25,6 +25,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.GeneralSecurityException
+import java.time.Instant
 
 @Serializable
 private data class DriveFileListResponse(
@@ -36,6 +37,7 @@ private data class DriveFileItem(
     val id: String,
     val name: String,
     val createdTime: String? = null,
+    val size: String? = null,
 )
 
 @Serializable
@@ -156,6 +158,105 @@ class OkHttpGoogleDriveSyncClient(
                     diagnosticCode = "io_exception",
                 )
             }
+        }
+
+    override suspend fun listRemoteArchives(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): DriveArchiveListOutcome =
+        withContext(Dispatchers.IO) {
+            validateAllowedScope(scopeMode)
+            try {
+                val rootFolderId =
+                    when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
+                        is FolderResolution.Ok -> root.folderId
+                        is FolderResolution.NotFound -> return@withContext DriveArchiveListOutcome.Success(emptyList())
+                        is FolderResolution.Error ->
+                            return@withContext DriveArchiveListOutcome.Failure(
+                                errorType = root.failure.errorType,
+                                diagnosticCode = root.failure.diagnosticCode,
+                            )
+                    }
+
+                val space = driveSpaceFor(scopeMode)
+                val query = "'$rootFolderId' in parents and trashed = false"
+                val listUrl =
+                    "$baseApiUrl/drive/v3/files"
+                        .toHttpUrl()
+                        .newBuilder()
+                        .addQueryParameter("spaces", space)
+                        .addQueryParameter("q", query)
+                        .addQueryParameter("orderBy", "createdTime desc")
+                        .addQueryParameter("fields", "files(id,name,createdTime,size)")
+                        .build()
+
+                val listReq =
+                    Request
+                        .Builder()
+                        .url(listUrl)
+                        .header("Authorization", "Bearer $accessToken")
+                        .get()
+                        .build()
+
+                httpClient.newCall(listReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
+                        logger.warn(
+                            event = "drive_archive_list_failed",
+                            attributes = mapOf("statusCode" to resp.code.toString()),
+                        )
+                        return@withContext DriveArchiveListOutcome.Failure(
+                            errorType = errType,
+                            diagnosticCode = "archive_list_http_${resp.code}",
+                        )
+                    }
+                    DriveArchiveListOutcome.Success(parseAndSortRemoteArchives(body, scopeMode))
+                }
+            } catch (_: IOException) {
+                logger.warn("drive_archive_list_network_unavailable")
+                DriveArchiveListOutcome.Failure(
+                    errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    diagnosticCode = "archive_list_io_exception",
+                )
+            }
+        }
+
+    private fun parseAndSortRemoteArchives(
+        body: String,
+        scopeMode: DriveSyncScopeMode,
+    ): List<DriveRemoteArchive> =
+        json
+            .decodeFromString<DriveFileListResponse>(body)
+            .files
+            .filter { it.name.endsWith(ARCHIVE_EXTENSION) }
+            .map { item ->
+                DriveRemoteArchive(
+                    fileId = item.id,
+                    name = item.name,
+                    sizeBytes = item.size?.toLongOrNull(),
+                    createdTimeEpochMs = parseDriveTimestampEpochMs(item.createdTime),
+                    createdTimeIso = item.createdTime,
+                    scopeMode = scopeMode,
+                )
+            }.sortedWith(
+                compareByDescending<DriveRemoteArchive> { it.createdTimeEpochMs ?: Long.MIN_VALUE }
+                    .thenByDescending { it.name },
+            )
+
+    override suspend fun openRemoteArchiveInputStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileId: String,
+    ): InputStream =
+        withContext(Dispatchers.IO) {
+            validateAllowedScope(scopeMode)
+            require(fileId.isNotBlank()) { "Remote Drive archive fileId must not be blank" }
+            openDriveFileMediaStream(
+                accessToken = accessToken,
+                fileId = fileId,
+                resourceLabel = "archive",
+            )
         }
 
     override suspend fun listRemoteBlobs(
@@ -350,37 +451,54 @@ class OkHttpGoogleDriveSyncClient(
                 findFileInFolder(accessToken, scopeMode, blobsFolderId, fileName)
                     ?: throw IOException("Remote sidecar blob not found: $fileName")
 
-            val downloadReq =
-                Request
-                    .Builder()
-                    .url("$baseApiUrl/drive/v3/files/${fileItem.id}?alt=media")
-                    .header("Authorization", "Bearer $accessToken")
-                    .get()
-                    .build()
+            openDriveFileMediaStream(
+                accessToken = accessToken,
+                fileId = fileItem.id,
+                resourceLabel = "blob $fileName",
+            )
+        }
 
-            val response = httpClient.newCall(downloadReq).execute()
-            if (!response.isSuccessful) {
-                val code = response.code
-                response.close()
-                throw IOException("Failed to download remote blob $fileName (HTTP $code)")
-            }
-            val bodyStream =
-                response.body?.byteStream()
-                    ?: run {
-                        response.close()
-                        throw IOException("Empty response body for remote blob $fileName")
-                    }
+    private fun openDriveFileMediaStream(
+        accessToken: String,
+        fileId: String,
+        resourceLabel: String,
+    ): InputStream {
+        val downloadReq =
+            Request
+                .Builder()
+                .url("$baseApiUrl/drive/v3/files/$fileId?alt=media")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
 
-            object : FilterInputStream(bodyStream) {
-                override fun close() {
-                    try {
-                        super.close()
-                    } finally {
-                        response.close()
-                    }
+        val response = httpClient.newCall(downloadReq).execute()
+        if (!response.isSuccessful) {
+            val code = response.code
+            response.close()
+            throw IOException("Failed to download remote $resourceLabel (HTTP $code)")
+        }
+        val bodyStream =
+            response.body?.byteStream()
+                ?: run {
+                    response.close()
+                    throw IOException("Empty response body for remote $resourceLabel")
+                }
+
+        return object : FilterInputStream(bodyStream) {
+            override fun close() {
+                try {
+                    super.close()
+                } finally {
+                    response.close()
                 }
             }
         }
+    }
+
+    private fun parseDriveTimestampEpochMs(isoTimestamp: String?): Long? {
+        if (isoTimestamp.isNullOrBlank()) return null
+        return runCatching { Instant.parse(isoTimestamp).toEpochMilli() }.getOrNull()
+    }
 
     override suspend fun pruneUnreferencedBlobs(
         accessToken: String,
@@ -747,6 +865,7 @@ class OkHttpGoogleDriveSyncClient(
 
     companion object {
         const val DEFAULT_DRIVE_API_BASE_URL = "https://www.googleapis.com"
+        private const val ARCHIVE_EXTENSION = ".psmsbak"
         private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
         private const val OCTET_STREAM_MIME = "application/octet-stream"
         private const val STREAM_COPY_BUFFER_BYTES = 64 * 1024
