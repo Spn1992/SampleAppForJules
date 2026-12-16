@@ -72,6 +72,7 @@ fun VaultAndRecycleBinStatefulRoute(
     var destination by remember { mutableStateOf(VaultSettingsDestination.HUB) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var showPinSheet by remember { mutableStateOf(false) }
+    var pinSheetGeneration by remember { mutableLongStateOf(0L) }
     var pendingEmptyBinSource by remember { mutableStateOf<VaultSettingsDestination?>(null) }
     var pendingPinSetupAfterAuth by remember { mutableStateOf(false) }
     var authFeedbackMessage by remember { mutableStateOf<String?>(null) }
@@ -172,12 +173,18 @@ fun VaultAndRecycleBinStatefulRoute(
             hasExistingProtectedVaultItems = vaultEntities.isNotEmpty(),
         )
 
+    fun setPinSheetVisible(visible: Boolean) {
+        pinSheetGeneration += 1L
+        showPinSheet = visible
+        isVerifyingPin = false
+    }
+
     // Clear pending PIN creation sheet if session locks (e.g., ON_STOP or inactivity timeout).
     LaunchedEffect(isVaultUnlocked) {
         if (!isVaultUnlocked) {
             pendingPinSetupAfterAuth = false
             if (hasPinStorageReadError || (!isPinConfigured && !canBootstrapInitialPin())) {
-                showPinSheet = false
+                setPinSheetVisible(false)
             }
         }
     }
@@ -185,8 +192,7 @@ fun VaultAndRecycleBinStatefulRoute(
     // Ensure the PIN creation sheet closes immediately once a new PIN finishes configuring.
     LaunchedEffect(isPinConfigured) {
         if (isPinConfigured) {
-            showPinSheet = false
-            isVerifyingPin = false
+            setPinSheetVisible(false)
         }
     }
 
@@ -199,13 +205,13 @@ fun VaultAndRecycleBinStatefulRoute(
             pendingPinSetupAfterAuth = false
             if (!openPinSetupOnSuccess && canOpenEnterPinSheetWhileLocked()) {
                 authFeedbackMessage = biometricUnavailableMsg
-                showPinSheet = true
+                setPinSheetVisible(true)
             } else if (canBootstrapInitialPin()) {
                 authFeedbackMessage = null
-                showPinSheet = true
+                setPinSheetVisible(true)
             } else {
                 authFeedbackMessage = if (hasPinStorageReadError) pinStorageReadErrorMsg else pinSetupRequiresAuthMsg
-                showPinSheet = false
+                setPinSheetVisible(false)
             }
             return
         }
@@ -226,12 +232,12 @@ fun VaultAndRecycleBinStatefulRoute(
                         pendingPinSetupAfterAuth = false
                         authFeedbackMessage = null
                         authSessionManager.unlockVaultWithBiometricSuccess()
-                        showPinSheet = shouldOpenPinSetup
+                        setPinSheetVisible(shouldOpenPinSetup)
                     }
 
                     VaultBiometricAuthResult.Cancelled -> {
                         pendingPinSetupAfterAuth = false
-                        showPinSheet = false
+                        setPinSheetVisible(false)
                         authFeedbackMessage = biometricCancelledMsg
                     }
 
@@ -240,10 +246,10 @@ fun VaultAndRecycleBinStatefulRoute(
                         pendingPinSetupAfterAuth = false
                         if (!requestedPinSetup && canOpenEnterPinSheetWhileLocked()) {
                             authFeedbackMessage = biometricUnavailableMsg
-                            showPinSheet = true
+                            setPinSheetVisible(true)
                         } else if (canBootstrapInitialPin()) {
                             authFeedbackMessage = null
-                            showPinSheet = true
+                            setPinSheetVisible(true)
                         } else {
                             authFeedbackMessage =
                                 if (hasPinStorageReadError) {
@@ -251,13 +257,13 @@ fun VaultAndRecycleBinStatefulRoute(
                                 } else {
                                     pinSetupRequiresAuthMsg
                                 }
-                            showPinSheet = false
+                            setPinSheetVisible(false)
                         }
                     }
 
                     is VaultBiometricAuthResult.Failed -> {
                         pendingPinSetupAfterAuth = false
-                        showPinSheet = false
+                        setPinSheetVisible(false)
                         authFeedbackMessage = biometricFailedMsg
                     }
                 }
@@ -269,21 +275,21 @@ fun VaultAndRecycleBinStatefulRoute(
         when {
             authSessionManager.isUnlocked.value -> {
                 authFeedbackMessage = null
-                showPinSheet = true
+                setPinSheetVisible(true)
             }
 
             canOpenEnterPinSheetWhileLocked() -> {
                 authFeedbackMessage = null
-                showPinSheet = true
+                setPinSheetVisible(true)
             }
 
             !isBiometricAvailable && canBootstrapInitialPin() -> {
                 authFeedbackMessage = null
-                showPinSheet = true
+                setPinSheetVisible(true)
             }
 
             else -> {
-                showPinSheet = false
+                setPinSheetVisible(false)
                 launchBiometricPrompt(
                     allowDeviceCredentialFallback = true,
                     openPinSetupOnSuccess = true,
@@ -297,6 +303,7 @@ fun VaultAndRecycleBinStatefulRoute(
             SecretMemory.zeroize(pin)
             return
         }
+        val requestGeneration = pinSheetGeneration
         isVerifyingPin = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
@@ -304,22 +311,26 @@ fun VaultAndRecycleBinStatefulRoute(
                     withContext(Dispatchers.Default) {
                         authSessionManager.unlockVaultWithPin(pin)
                     }
-                if (matched) {
-                    authFeedbackMessage = null
-                    showPinSheet = false
-                } else {
-                    val remainingMs = authSessionManager.remainingThrottleMillis(clockMillis())
-                    remainingThrottleSeconds =
-                        if (remainingMs > 0L) {
-                            ceil(remainingMs / 1000.0).toLong()
-                        } else {
-                            0L
-                        }
-                    authFeedbackMessage = invalidPinMsg
+                if (pinSheetGeneration == requestGeneration) {
+                    if (matched) {
+                        authFeedbackMessage = null
+                        setPinSheetVisible(false)
+                    } else {
+                        val remainingMs = authSessionManager.remainingThrottleMillis(clockMillis())
+                        remainingThrottleSeconds =
+                            if (remainingMs > 0L) {
+                                ceil(remainingMs / 1000.0).toLong()
+                            } else {
+                                0L
+                            }
+                        authFeedbackMessage = invalidPinMsg
+                    }
                 }
             } finally {
                 SecretMemory.zeroize(pin)
-                isVerifyingPin = false
+                if (pinSheetGeneration == requestGeneration) {
+                    isVerifyingPin = false
+                }
             }
         }
     }
@@ -333,10 +344,11 @@ fun VaultAndRecycleBinStatefulRoute(
             SecretMemory.zeroize(pin)
             if (!canConfigureNow) {
                 authFeedbackMessage = pinSetupRequiresAuthMsg
-                showPinSheet = false
+                setPinSheetVisible(false)
             }
             return
         }
+        val requestGeneration = pinSheetGeneration
         isVerifyingPin = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
@@ -349,16 +361,20 @@ fun VaultAndRecycleBinStatefulRoute(
                             )
                         }
                     }
-                if (configured.isSuccess) {
-                    authFeedbackMessage = null
-                    showPinSheet = false
-                } else {
-                    authFeedbackMessage = pinSetupRequiresAuthMsg
-                    showPinSheet = false
+                if (pinSheetGeneration == requestGeneration) {
+                    if (configured.isSuccess) {
+                        authFeedbackMessage = null
+                        setPinSheetVisible(false)
+                    } else {
+                        authFeedbackMessage = pinSetupRequiresAuthMsg
+                        setPinSheetVisible(false)
+                    }
                 }
             } finally {
                 SecretMemory.zeroize(pin)
-                isVerifyingPin = false
+                if (pinSheetGeneration == requestGeneration) {
+                    isVerifyingPin = false
+                }
             }
         }
     }
@@ -372,7 +388,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 onManageVaultClick = {
                     authSessionManager.onVaultUserInteraction()
                     authFeedbackMessage = null
-                    showPinSheet = false
+                    setPinSheetVisible(false)
                     destination = VaultSettingsDestination.PRIVATE_VAULT
                 },
                 onReviewRecycleBinClick = {
@@ -386,7 +402,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 onRestoreOrBackupBeforeSwitchingClick = {
                     authSessionManager.onVaultUserInteraction()
                     authFeedbackMessage = null
-                    showPinSheet = false
+                    setPinSheetVisible(false)
                     destination = VaultSettingsDestination.DEFAULT_SMS_OFFBOARDING
                 },
                 onCheckDefaultSmsStatusClick = {
@@ -409,7 +425,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 vaultMessages = if (isVaultUnlocked) vaultEntities.map { it.toDomainModel() } else emptyList(),
                 onNavigateBack = {
                     authSessionManager.onVaultUserInteraction()
-                    showPinSheet = false
+                    setPinSheetVisible(false)
                     authFeedbackMessage = null
                     destination = VaultSettingsDestination.HUB
                 },
@@ -444,7 +460,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 isVerifyingPin = isVerifyingPin,
                 onOpenPinSheet = ::handleOpenPinSheet,
                 onClosePinSheet = {
-                    showPinSheet = false
+                    setPinSheetVisible(false)
                 },
                 onRequestDeviceLockRecovery = {
                     launchBiometricPrompt(allowDeviceCredentialFallback = true)
@@ -472,7 +488,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 nowMillis = clockMillis(),
                 onNavigateBack = {
                     authSessionManager.onVaultUserInteraction()
-                    showPinSheet = false
+                    setPinSheetVisible(false)
                     authFeedbackMessage = null
                     destination = VaultSettingsDestination.HUB
                 },
@@ -530,7 +546,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 },
                 onOpenPinSheet = ::handleOpenPinSheet,
                 onClosePinSheet = {
-                    showPinSheet = false
+                    setPinSheetVisible(false)
                 },
                 onSubmitPinForUnlock = ::handleSubmitPinForUnlock,
                 onConfigureNewPin = ::handleConfigureNewPin,
@@ -543,7 +559,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 inventory = inventory,
                 onNavigateBack = {
                     authSessionManager.onVaultUserInteraction()
-                    showPinSheet = false
+                    setPinSheetVisible(false)
                     authFeedbackMessage = null
                     destination = VaultSettingsDestination.HUB
                 },
@@ -589,7 +605,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 },
                 onOpenPinSheet = ::handleOpenPinSheet,
                 onClosePinSheet = {
-                    showPinSheet = false
+                    setPinSheetVisible(false)
                 },
                 onSubmitPinForUnlock = ::handleSubmitPinForUnlock,
                 onConfigureNewPin = ::handleConfigureNewPin,
