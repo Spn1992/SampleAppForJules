@@ -366,6 +366,15 @@ fun BackupSettingsRoute(
             }
         }
 
+    val openRestoreFolderLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocumentTree(),
+        ) { selectedTreeUri: Uri? ->
+            if (selectedTreeUri != null) {
+                viewModel.onRestoreFromSafFolderSelected(selectedTreeUri.toString())
+            }
+        }
+
     val openBackupDocumentLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument(),
@@ -476,6 +485,10 @@ fun BackupSettingsRoute(
                 },
             onClickRestoreFile = {
                 openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+            },
+            onClickRestoreFolder = {
+                val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
+                openRestoreFolderLauncher.launch(initialUri)
             },
             onUnlockAndRestore = viewModel::onUnlockAndRestore,
             onUnlockWithSavedDeviceKey = { launchBackupAuth(PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) },
@@ -639,6 +652,7 @@ fun BackupSettingsScreen(
     recoveryAuthError: String? = null,
     onSetupVaultPinForRecovery: (() -> Unit)? = null,
     onClickRestoreFile: () -> Unit = {},
+    onClickRestoreFolder: () -> Unit = {},
     onUnlockAndRestore: (BackupUnlockCredential) -> Unit = {},
     onUnlockWithSavedDeviceKey: () -> Unit = {},
     onDismissRestoreUnlock: () -> Unit = {},
@@ -690,6 +704,7 @@ fun BackupSettingsScreen(
                     onClickSetPassphrase = onClickSetPassphrase,
                     onClickRecoveryKey = onClickRecoveryKey,
                     onClickRestoreFile = onClickRestoreFile,
+                    onClickRestoreFolder = onClickRestoreFolder,
                 )
 
                 if (!recoveryAuthError.isNullOrBlank()) {
@@ -1336,6 +1351,7 @@ private fun ScheduleAndEncryptionSection(
     onClickSetPassphrase: () -> Unit,
     onClickRecoveryKey: () -> Unit,
     onClickRestoreFile: () -> Unit,
+    onClickRestoreFolder: () -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(
@@ -1406,6 +1422,28 @@ private fun ScheduleAndEncryptionSection(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = if (state.isRestoring) "Restoring archive..." else "Restore from .psmsbak file",
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+
+        OutlinedButton(
+            onClick = onClickRestoreFolder,
+            enabled = !state.isRestoring,
+            shape = RoundedCornerShape(12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("restore_saf_folder_btn"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Folder,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Restore from backup folder (with media)",
                 style = MaterialTheme.typography.labelLarge,
             )
         }

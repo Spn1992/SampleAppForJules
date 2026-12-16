@@ -13,6 +13,10 @@ import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
@@ -73,6 +77,23 @@ data class SmsBatchMergeStats(
     val duplicatesSkipped: Int = 0,
     val conflictsPreserved: Int = 0,
     val conflictsOverwritten: Int = 0,
+)
+
+data class MmsRestoreRecordResult(
+    val inserted: Boolean = false,
+    val duplicateSkipped: Boolean = false,
+    val attachmentsRestored: Int = 0,
+    val missingAttachments: Int = 0,
+    val warnings: List<String> = emptyList(),
+)
+
+data class VaultTrashRestoreItemResult(
+    val inserted: Boolean = false,
+    val isVault: Boolean = false,
+    val isTrash: Boolean = false,
+    val attachmentsRestored: Int = 0,
+    val missingAttachments: Int = 0,
+    val warnings: List<String> = emptyList(),
 )
 
 /**
@@ -272,6 +293,26 @@ interface SmsRestoreStore {
         fileName: String,
         writer: (OutputStream) -> Long,
     ): Long = writer(NullOutputStream)
+
+    fun supportsStreamingMmsPersistence(): Boolean = false
+
+    suspend fun insertRestoredMms(
+        record: MmsMessageRecord,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): MmsRestoreRecordResult = MmsRestoreRecordResult()
+
+    suspend fun restoreVaultTrashSms(record: VaultTrashSmsRecord): VaultTrashRestoreItemResult = VaultTrashRestoreItemResult()
+
+    suspend fun restoreVaultTrashMms(
+        record: VaultTrashMmsRecord,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): VaultTrashRestoreItemResult = VaultTrashRestoreItemResult()
+
+    suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean = false
+
+    suspend fun restoreSuppressionTombstone(record: SuppressionTombstoneRecord): Boolean = false
 }
 
 private object NullOutputStream : OutputStream() {
@@ -297,6 +338,10 @@ class InMemorySmsRestoreStore(
     private val reminders = initialReminders.toMutableList()
     private val finance = initialFinance.toMutableList()
     private val attachments = LinkedHashMap<String, ByteArray>()
+    private val vaultTrashSms = mutableListOf<VaultTrashSmsRecord>()
+    private val vaultTrashMms = mutableListOf<VaultTrashMmsRecord>()
+    private val vaultedThreads = mutableListOf<VaultedThreadRecord>()
+    private val suppressionTombstones = mutableListOf<SuppressionTombstoneRecord>()
 
     override suspend fun currentMessages(): List<SmsMessageRecord> = messages.toList()
 
@@ -348,6 +393,72 @@ class InMemorySmsRestoreStore(
         this.finance.clear()
         this.finance.addAll(transactions)
     }
+
+    override suspend fun restoreVaultTrashSms(record: VaultTrashSmsRecord): VaultTrashRestoreItemResult {
+        vaultTrashSms.add(record)
+        return VaultTrashRestoreItemResult(
+            inserted = true,
+            isVault = record.storageState.equals("VAULT_OWNED", ignoreCase = true),
+            isTrash = record.storageState.equals("TRASH_OWNED", ignoreCase = true),
+        )
+    }
+
+    override suspend fun restoreVaultTrashMms(
+        record: VaultTrashMmsRecord,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): VaultTrashRestoreItemResult {
+        vaultTrashMms.add(record)
+        var restored = 0
+        var missing = 0
+        val warnings = mutableListOf<String>()
+        for (part in record.parts) {
+            val sha =
+                part.blobSha256
+                    ?.trim()
+                    ?.lowercase()
+                    ?.takeIf { it.isNotEmpty() } ?: continue
+            val blobRef = blobTable[sha]
+            if (blobRef != null && blobSource != null && blobSource.blobExists(sha)) {
+                val originUuid = UUID.fromString(blobRef.originBackupId)
+                writeRestoredAttachment(sha, part.contentType, part.fileName.orEmpty()) { out ->
+                    blobSource.openBlobInputStream(sha).use { encIn ->
+                        SidecarBlobCipher.decryptBlob(encIn, out, blobRef.keyBase64, sha, originUuid)
+                    }
+                }
+                restored++
+            } else {
+                missing++
+                warnings.add(formatMissingAttachmentWarning(part.fileName, sha, blobRef == null))
+            }
+        }
+        return VaultTrashRestoreItemResult(
+            inserted = true,
+            isVault = record.storageState.equals("VAULT_OWNED", ignoreCase = true),
+            isTrash = record.storageState.equals("TRASH_OWNED", ignoreCase = true),
+            attachmentsRestored = restored,
+            missingAttachments = missing,
+            warnings = warnings,
+        )
+    }
+
+    override suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean {
+        vaultedThreads.add(record)
+        return true
+    }
+
+    override suspend fun restoreSuppressionTombstone(record: SuppressionTombstoneRecord): Boolean {
+        suppressionTombstones.add(record)
+        return true
+    }
+
+    fun restoredVaultTrashSms(): List<VaultTrashSmsRecord> = vaultTrashSms.toList()
+
+    fun restoredVaultTrashMms(): List<VaultTrashMmsRecord> = vaultTrashMms.toList()
+
+    fun restoredVaultedThreads(): List<VaultedThreadRecord> = vaultedThreads.toList()
+
+    fun restoredSuppressionTombstones(): List<SuppressionTombstoneRecord> = suppressionTombstones.toList()
 }
 
 /**
@@ -762,14 +873,16 @@ class BackupRestoreManager(
         session: SmsRestoreSession,
     ): RestoreOutcome.Completed {
         val scan = preparedRestore.scanResult
+        val streamingMms = store.supportsStreamingMmsPersistence()
         return preparedRestore.executePass2Suspend { verifiedStream, metadata ->
-            val acc = StreamingApplyAccumulator(store.currentMmsMessages(), SMS_MERGE_BATCH_SIZE)
+            val existingMms = if (streamingMms) emptyList() else store.currentMmsMessages()
+            val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE)
             BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
-                processStreamingRecord(record, acc, conflictPolicy, blobSource, session, scan.blobTable)
+                processStreamingRecord(record, acc, conflictPolicy, blobSource, session, scan.blobTable, streamingMms)
             }
             flushStreamingSmsBatch(acc, session, conflictPolicy)
 
-            if (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0) {
+            if (!streamingMms && (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0)) {
                 acc.mergedMms.sortBy { it.timestampEpochMs }
                 store.replaceAllMmsMessages(acc.mergedMms)
             }
@@ -782,6 +895,8 @@ class BackupRestoreManager(
                         "insertedCount" to acc.insertedCount.toString(),
                         "duplicatesSkipped" to acc.duplicatesSkipped.toString(),
                         "mmsInserted" to acc.mmsInserted.toString(),
+                        "vaultItemsRestored" to acc.vaultItemsRestored.toString(),
+                        "trashItemsRestored" to acc.trashItemsRestored.toString(),
                         "attachmentsRestored" to acc.attachmentsRestored.toString(),
                         "missingAttachments" to acc.missingAttachments.toString(),
                         "schemaVersion" to scan.schemaVersion.toString(),
@@ -804,6 +919,10 @@ class BackupRestoreManager(
                     mmsDuplicatesSkipped = acc.mmsDuplicatesSkipped,
                     attachmentsRestored = acc.attachmentsRestored,
                     missingAttachments = acc.missingAttachments,
+                    vaultItemsRestored = acc.vaultItemsRestored,
+                    trashItemsRestored = acc.trashItemsRestored,
+                    vaultedThreadsRestored = acc.vaultedThreadsRestored,
+                    tombstonesRestored = acc.tombstonesRestored,
                     warnings = acc.warnings.toList(),
                 ),
             )
@@ -818,6 +937,7 @@ class BackupRestoreManager(
         blobSource: SidecarBlobSource?,
         session: SmsRestoreSession,
         blobTable: Map<String, SidecarBlobReference>,
+        streamingMms: Boolean,
     ) {
         when (record) {
             is NdjsonArchiveRecord.Sms -> {
@@ -827,12 +947,21 @@ class BackupRestoreManager(
                 }
             }
             is NdjsonArchiveRecord.Mms ->
-                applyIncomingMmsRecord(
-                    incomingMms = record.record,
-                    acc = acc,
-                    blobTable = blobTable,
-                    blobSource = blobSource,
-                )
+                if (streamingMms) {
+                    applyStreamingMmsRecord(store, record.record, acc, blobTable, blobSource)
+                } else {
+                    applyIncomingMmsRecord(
+                        incomingMms = record.record,
+                        acc = acc,
+                        blobTable = blobTable,
+                        blobSource = blobSource,
+                    )
+                }
+            is NdjsonArchiveRecord.VaultTrashSms,
+            is NdjsonArchiveRecord.VaultTrashMms,
+            is NdjsonArchiveRecord.VaultedThread,
+            is NdjsonArchiveRecord.SuppressionTombstone,
+            -> processVaultTrashStreamingRecord(store, record, acc, blobTable, blobSource)
             is NdjsonArchiveRecord.Rule -> acc.incomingRules.add(record.record)
             is NdjsonArchiveRecord.Reminder -> acc.incomingReminders.add(record.record)
             is NdjsonArchiveRecord.Finance -> acc.incomingFinance.add(record.record)
@@ -965,11 +1094,25 @@ private class StreamingApplyAccumulator(
     val restoredAttachmentShas = HashSet<String>()
     var attachmentsRestored = 0
     var missingAttachments = 0
+    var vaultItemsRestored = 0
+    var trashItemsRestored = 0
+    var vaultedThreadsRestored = 0
+    var tombstonesRestored = 0
     val warnings = LinkedHashSet<String>()
 
     val incomingRules = ArrayList<SenderRuleRecord>()
     val incomingReminders = ArrayList<ReminderRecord>()
     val incomingFinance = ArrayList<FinanceTransactionRecord>()
+
+    fun applyVaultTrashResult(result: VaultTrashRestoreItemResult) {
+        if (result.inserted) {
+            if (result.isVault) vaultItemsRestored++
+            if (result.isTrash) trashItemsRestored++
+        }
+        attachmentsRestored += result.attachmentsRestored
+        missingAttachments += result.missingAttachments
+        warnings.addAll(result.warnings)
+    }
 }
 
 private fun createStreamingCredential(credential: CoreBackupUnlockCredential): StreamingUnlockCredential =
@@ -1139,4 +1282,39 @@ private fun restoreAttachmentPart(
     }
     acc.restoredAttachmentShas.add(blobSha)
     acc.attachmentsRestored++
+}
+
+private suspend fun applyStreamingMmsRecord(
+    store: SmsRestoreStore,
+    incomingMms: MmsMessageRecord,
+    acc: StreamingApplyAccumulator,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource?,
+) {
+    acc.mmsInArchive++
+    val res = store.insertRestoredMms(incomingMms, blobTable, blobSource)
+    if (res.inserted) acc.mmsInserted++
+    if (res.duplicateSkipped) acc.mmsDuplicatesSkipped++
+    acc.attachmentsRestored += res.attachmentsRestored
+    acc.missingAttachments += res.missingAttachments
+    acc.warnings.addAll(res.warnings)
+}
+
+private suspend fun processVaultTrashStreamingRecord(
+    store: SmsRestoreStore,
+    record: NdjsonArchiveRecord,
+    acc: StreamingApplyAccumulator,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource?,
+) {
+    when (record) {
+        is NdjsonArchiveRecord.VaultTrashSms -> acc.applyVaultTrashResult(store.restoreVaultTrashSms(record.record))
+        is NdjsonArchiveRecord.VaultTrashMms ->
+            acc.applyVaultTrashResult(store.restoreVaultTrashMms(record.record, blobTable, blobSource))
+        is NdjsonArchiveRecord.VaultedThread ->
+            if (store.restoreVaultedThread(record.record)) acc.vaultedThreadsRestored++
+        is NdjsonArchiveRecord.SuppressionTombstone ->
+            if (store.restoreSuppressionTombstone(record.record)) acc.tombstonesRestored++
+        else -> Unit
+    }
 }

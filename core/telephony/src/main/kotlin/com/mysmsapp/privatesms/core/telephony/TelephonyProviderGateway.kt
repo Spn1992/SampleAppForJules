@@ -77,6 +77,8 @@ interface TelephonyProviderGateway {
 
     fun listAllMmsRecords(): List<ProviderMmsRecord>
 
+    fun streamAllMmsRecords(): Sequence<ProviderMmsRecord> = listAllMmsRecords().asSequence()
+
     fun listSmsMetadata(): List<ProviderMessageMetadata> =
         listAllSmsEnvelopes().map { sms ->
             ProviderMessageMetadata(
@@ -335,6 +337,31 @@ class AndroidTelephonyProviderGateway(
             )
         }
     }
+
+    override fun streamAllMmsRecords(): Sequence<ProviderMmsRecord> =
+        sequence {
+            resolver
+                .query(
+                    Telephony.Mms.CONTENT_URI,
+                    MMS_PDU_PROJECTION,
+                    null,
+                    null,
+                    "${Telephony.Mms.DATE} ASC",
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val header = cursor.toMmsPduHeader()
+                        if (header.originalPduId > 0L) {
+                            yield(
+                                ProviderMmsRecord(
+                                    pdu = header,
+                                    addresses = readMmsAddresses(header.originalPduId),
+                                    parts = readMmsParts(header.originalPduId),
+                                ),
+                            )
+                        }
+                    }
+                }
+        }
 
     override fun openMmsPartInputStream(partId: Long): InputStream {
         val partUri = MmsUris.singlePartUri(partId)

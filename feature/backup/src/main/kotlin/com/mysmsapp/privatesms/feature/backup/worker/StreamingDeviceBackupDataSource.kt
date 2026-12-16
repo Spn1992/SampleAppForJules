@@ -1,0 +1,332 @@
+package com.mysmsapp.privatesms.feature.backup.worker
+
+import android.content.Context
+import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
+import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
+import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
+import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
+import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
+import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MmsAddressRecord
+import com.mysmsapp.privatesms.core.model.ReminderRecord
+import com.mysmsapp.privatesms.core.model.SenderRuleRecord
+import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.EpochMillis
+import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
+import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
+import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
+import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
+import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
+import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
+import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
+import com.mysmsapp.privatesms.feature.backup.toReminderRecord
+import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+
+internal class StreamingDeviceBackupDataSource(
+    private val context: Context,
+    private val database: PrivateSmsDatabase,
+    private val providerGateway: TelephonyProviderGateway?,
+    private val attachmentCrypto: TinkStreamingAttachmentCrypto?,
+    override val createdAtEpochMs: Long,
+) : StreamingBackupDataSource {
+    private val auditByMessageId: Map<String, ClassificationAuditEntity> by lazy {
+        runBlocking {
+            database
+                .classificationAuditDao()
+                .getAllReachableInAllMessages()
+                .associateBy { it.messageId }
+        }
+    }
+
+    override fun smsMessages(): Sequence<SmsMessageRecord> =
+        BackupDeviceDataReader.streamTelephonySmsMessages(context.contentResolver).map { record ->
+            val audit = record.providerMessageId?.let { auditByMessageId[it.toString()] }
+            if (audit != null) {
+                val parsedLabels =
+                    audit.labelsCsv
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                record.copy(category = audit.category, labels = parsedLabels)
+            } else {
+                record
+            }
+        }
+
+    override fun mmsMessages(): Sequence<MmsMessageBackupSource> {
+        val gateway = providerGateway ?: return emptySequence()
+        return gateway.streamAllMmsRecords().map { record ->
+            record.toBackupSource(gateway)
+        }
+    }
+
+    override fun senderRules(): Sequence<SenderRuleRecord> =
+        runBlocking {
+            database.scopedMoveRuleDao().getAllRules().map { it.toSenderRuleRecord() }
+        }.asSequence()
+
+    override fun reminders(): Sequence<ReminderRecord> =
+        runBlocking {
+            database
+                .reminderScheduleDao()
+                .observeAllRemindersWithSchedules()
+                .first()
+                .map { it.toReminderRecord() }
+        }.asSequence()
+
+    override fun financeTransactions(): Sequence<FinanceTransactionRecord> =
+        runBlocking {
+            database.passbookDao().getTransactionsSnapshot().map { it.toFinanceTransactionRecord() }
+        }.asSequence()
+
+    override fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> =
+        sequence {
+            val dao = database.vaultTrashDao()
+            var lastId = 0L
+            while (true) {
+                val page = runBlocking { dao.getHiddenMessageMetasPage(lastId, HIDDEN_PAGE_SIZE) }
+                if (page.isEmpty()) break
+                for (meta in page) {
+                    lastId = meta.messageMetaId
+                    if (meta.protocol != MessageProtocol.SMS) continue
+                    val envelope = runBlocking { dao.getArchivedSms(meta.messageMetaId) } ?: continue
+                    yield(meta.toVaultTrashSmsRecord(envelope))
+                }
+                if (page.size < HIDDEN_PAGE_SIZE) break
+            }
+        }
+
+    override fun vaultTrashMmsMessages(): Sequence<VaultTrashMmsBackupSource> =
+        sequence {
+            val dao = database.vaultTrashDao()
+            var lastId = 0L
+            while (true) {
+                val page = runBlocking { dao.getHiddenMessageMetasPage(lastId, HIDDEN_PAGE_SIZE) }
+                if (page.isEmpty()) break
+                for (meta in page) {
+                    lastId = meta.messageMetaId
+                    if (meta.protocol != MessageProtocol.MMS) continue
+                    val pdu = runBlocking { dao.getArchivedMmsPdu(meta.messageMetaId) } ?: continue
+                    val addrs = runBlocking { dao.getArchivedMmsAddrs(meta.messageMetaId) }
+                    val parts = runBlocking { dao.getArchivedMmsParts(meta.messageMetaId) }
+                    yield(meta.toVaultTrashMmsBackupSource(pdu, addrs, parts, attachmentCrypto))
+                }
+                if (page.size < HIDDEN_PAGE_SIZE) break
+            }
+        }
+
+    override fun vaultedThreads(): Sequence<VaultedThreadRecord> =
+        runBlocking {
+            database.vaultTrashDao().getAllVaultedThreads().map { it.toVaultedThreadRecord() }
+        }.asSequence()
+
+    override fun suppressionTombstones(): Sequence<SuppressionTombstoneRecord> =
+        runBlocking {
+            database.vaultTrashDao().getAllSuppressionTombstones().map { it.toSuppressionTombstoneRecord() }
+        }.asSequence()
+
+    companion object {
+        private const val HIDDEN_PAGE_SIZE = 100
+    }
+}
+
+private fun ProviderMmsRecord.toBackupSource(gateway: TelephonyProviderGateway): MmsMessageBackupSource =
+    MmsMessageBackupSource(
+        timestampEpochMs = EpochMillis.fromMmsProvider(pdu.dateSeconds).value,
+        messageBox = pdu.msgBox,
+        messageId = pdu.messageIdHeader,
+        subject = pdu.subject,
+        addresses = addresses.map { MmsAddressRecord(type = it.addrType, address = it.address) },
+        parts =
+            parts.map { part ->
+                val resolvedFileName = part.fileName ?: part.name ?: part.contentLocation ?: ""
+                MmsPartBackupSource(
+                    seq = part.seq,
+                    contentType = part.contentType,
+                    fileName = resolvedFileName,
+                    inlineText = if (!part.hasBinaryDataStream) part.textContent else null,
+                    openBinaryStream =
+                        if (part.hasBinaryDataStream) {
+                            { gateway.openMmsPartInputStream(part.partId) }
+                        } else {
+                            null
+                        },
+                )
+            },
+        simSlot = if (pdu.subId >= 0) pdu.subId else 1,
+        isStarred = pdu.locked,
+        providerMessageId = pdu.originalPduId,
+    )
+
+private fun MessageMetaEntity.toVaultTrashSmsRecord(envelope: ArchivedSmsEnvelopeEntity): VaultTrashSmsRecord =
+    VaultTrashSmsRecord(
+        originalMessageMetaId = messageMetaId,
+        threadId = threadId,
+        address = address,
+        storageState = storageState.name,
+        originBeforeTrash = originBeforeTrash?.name,
+        timestampMillis = timestampMillis,
+        isRead = isRead,
+        displayTitle = displayTitle,
+        previewSummary = previewSummary,
+        trashedAtMillis = trashedAtMillis,
+        purgeEligibleAtMillis = purgeEligibleAtMillis,
+        createdAtMillis = createdAtMillis,
+        updatedAtMillis = updatedAtMillis,
+        subscriptionId = subscriptionId,
+        simSlot = simSlot,
+        originalProviderId = envelope.originalProviderId,
+        originalThreadId = envelope.originalThreadId,
+        body = envelope.body,
+        dateMillis = envelope.dateMillis,
+        dateSentMillis = envelope.dateSentMillis,
+        smsType = envelope.smsType,
+        seen = envelope.seen,
+        status = envelope.status,
+        subject = envelope.subject,
+        serviceCenter = envelope.serviceCenter,
+        protocolId = envelope.protocolId,
+        replyPathPresent = envelope.replyPathPresent,
+        locked = envelope.locked,
+        subId = envelope.subId,
+        errorCode = envelope.errorCode,
+        creator = envelope.creator,
+        person = envelope.person,
+    )
+
+private fun MessageMetaEntity.toVaultTrashMmsBackupSource(
+    pdu: ArchivedMmsPduEntity,
+    addrs: List<ArchivedMmsAddrEntity>,
+    parts: List<ArchivedMmsPartEntity>,
+    attachmentCrypto: TinkStreamingAttachmentCrypto?,
+): VaultTrashMmsBackupSource =
+    VaultTrashMmsBackupSource(
+        originalMessageMetaId = messageMetaId,
+        threadId = threadId,
+        address = address,
+        storageState = storageState.name,
+        originBeforeTrash = originBeforeTrash?.name,
+        timestampMillis = timestampMillis,
+        isRead = isRead,
+        displayTitle = displayTitle,
+        previewSummary = previewSummary,
+        attachmentCount = attachmentCount,
+        mmsPhotoCount = mmsPhotoCount,
+        trashedAtMillis = trashedAtMillis,
+        purgeEligibleAtMillis = purgeEligibleAtMillis,
+        createdAtMillis = createdAtMillis,
+        updatedAtMillis = updatedAtMillis,
+        subscriptionId = subscriptionId,
+        simSlot = simSlot,
+        pdu = pdu.toArchivedMmsPduRecord(),
+        addresses =
+            addrs.map { addr ->
+                ArchivedMmsAddrRecord(
+                    seqOrder = addr.seqOrder,
+                    address = addr.address,
+                    addrType = addr.addrType,
+                    charset = addr.charset,
+                )
+            },
+        parts = parts.map { part -> part.toBackupSource(attachmentCrypto) },
+    )
+
+private fun ArchivedMmsPartEntity.toBackupSource(attachmentCrypto: TinkStreamingAttachmentCrypto?): VaultTrashMmsPartBackupSource {
+    val encryptedMetadata = toDomainPart().encryptedAttachment
+    val streamOpener =
+        if (encryptedMetadata != null && attachmentCrypto != null) {
+            { attachmentCrypto.openDecryptingInputStream(encryptedMetadata) }
+        } else {
+            null
+        }
+    return VaultTrashMmsPartBackupSource(
+        seqOrder = seqOrder,
+        seq = seq,
+        contentType = contentType,
+        name = name,
+        charset = charset,
+        contentDisposition = contentDisposition,
+        fileName = fileName,
+        contentId = contentId,
+        contentLocation = contentLocation,
+        contentTransferEncoding = contentTransferEncoding,
+        textContent = textContent,
+        originalPartId = originalPartId,
+        expectedPlaintextSha256 = encryptedMetadata?.plaintextSha256,
+        expectedPlaintextByteSize = encryptedMetadata?.plaintextByteSize,
+        associatedData = encryptedMetadata?.associatedData,
+        openBinaryStream = streamOpener,
+    )
+}
+
+private fun ArchivedMmsPduEntity.toArchivedMmsPduRecord(): ArchivedMmsPduRecord =
+    ArchivedMmsPduRecord(
+        originalPduId = originalPduId,
+        originalThreadId = originalThreadId,
+        msgBox = msgBox,
+        dateSeconds = dateSeconds,
+        dateSentSeconds = dateSentSeconds,
+        read = read,
+        seen = seen,
+        messageIdHeader = messageIdHeader,
+        subject = subject,
+        subjectCharset = subjectCharset,
+        contentType = contentType,
+        contentLocation = contentLocation,
+        expiry = expiry,
+        messageClass = messageClass,
+        pduMessageType = pduMessageType,
+        mmsVersion = mmsVersion,
+        messageSize = messageSize,
+        priority = priority,
+        readReport = readReport,
+        reportAllowed = reportAllowed,
+        responseStatus = responseStatus,
+        status = status,
+        transactionId = transactionId,
+        retrieveStatus = retrieveStatus,
+        retrieveText = retrieveText,
+        retrieveTextCharset = retrieveTextCharset,
+        readStatus = readStatus,
+        contentClass = contentClass,
+        responseText = responseText,
+        deliveryTime = deliveryTime,
+        deliveryReport = deliveryReport,
+        locked = locked,
+        subId = subId,
+        textOnly = textOnly,
+        creator = creator,
+    )
+
+private fun VaultedThreadEntity.toVaultedThreadRecord(): VaultedThreadRecord =
+    VaultedThreadRecord(
+        threadId = threadId,
+        normalizedAddressKey = normalizedAddressKey,
+        lockedAtMillis = lockedAtMillis,
+    )
+
+private fun SuppressionTombstoneEntity.toSuppressionTombstoneRecord(): SuppressionTombstoneRecord =
+    SuppressionTombstoneRecord(
+        originalMessageMetaId = messageMetaId,
+        protocol = protocol.name,
+        suppressedProviderId = suppressedProviderId,
+        suppressedProviderUri = suppressedProviderUri,
+        envelopeFingerprint = envelopeFingerprint,
+        ownershipState = ownershipState.name,
+        createdAtMillis = createdAtMillis,
+    )

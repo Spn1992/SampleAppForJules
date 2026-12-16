@@ -24,16 +24,24 @@ import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
+import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
@@ -63,8 +71,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val logger: PrivacySafeLogger
     private val scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>?
     private val dispatcherProvider: DispatcherProvider
+    private val mmsAndVaultHelper: PersistentMmsAndVaultRestoreHelper
 
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         @ApplicationContext context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
@@ -72,6 +82,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         logger: PrivacySafeLogger,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
         dispatcherProvider: DispatcherProvider,
+        providerGateway: TelephonyProviderGateway,
+        attachmentCrypto: TinkStreamingAttachmentCrypto,
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -79,29 +91,50 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.logger = logger
         this.scheduleCoordinatorProvider = scheduleCoordinatorProvider
         this.dispatcherProvider = dispatcherProvider
+        this.mmsAndVaultHelper =
+            PersistentMmsAndVaultRestoreHelper(
+                databaseProvider = databaseProvider,
+                providerGateway = providerGateway,
+                attachmentCrypto = attachmentCrypto,
+                smsRoleController = smsRoleController,
+                logger = logger,
+            )
     }
 
+    @Suppress("LongParameterList")
     constructor(
         context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
         smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
-    ) : this(
-        context = context,
-        databaseProvider = databaseProvider,
-        smsRoleController = smsRoleController,
-        logger = logger,
-        scheduleCoordinatorProvider = scheduleCoordinatorProvider,
-        dispatcherProvider = DefaultDispatcherProvider(),
-    )
+        dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+    ) {
+        this.context = context
+        this.databaseProvider = databaseProvider
+        this.smsRoleController = smsRoleController
+        this.logger = logger
+        this.scheduleCoordinatorProvider = scheduleCoordinatorProvider
+        this.dispatcherProvider = dispatcherProvider
+        this.mmsAndVaultHelper =
+            PersistentMmsAndVaultRestoreHelper(
+                databaseProvider = databaseProvider,
+                providerGateway = null,
+                attachmentCrypto = null,
+                smsRoleController = smsRoleController,
+                logger = logger,
+            )
+    }
 
+    @Suppress("LongParameterList")
     constructor(
         context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
         smsRoleController: SmsRoleController,
         logger: PrivacySafeLogger,
         dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+        providerGateway: TelephonyProviderGateway? = null,
+        attachmentCrypto: TinkStreamingAttachmentCrypto? = null,
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -109,6 +142,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.logger = logger
         this.scheduleCoordinatorProvider = null
         this.dispatcherProvider = dispatcherProvider
+        this.mmsAndVaultHelper =
+            PersistentMmsAndVaultRestoreHelper(
+                databaseProvider = databaseProvider,
+                providerGateway = providerGateway,
+                attachmentCrypto = attachmentCrypto,
+                smsRoleController = smsRoleController,
+                logger = logger,
+            )
     }
 
     private class SmsRestoreSessionIndex(
@@ -162,6 +203,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         override fun close() {
             index?.clear()
             index = null
+            mmsAndVaultHelper.endSession()
         }
     }
 
@@ -202,13 +244,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
         }
 
-    override fun openSmsRestoreSession(): SmsRestoreSession = PersistentSmsRestoreSession()
+    override fun openSmsRestoreSession(): SmsRestoreSession {
+        mmsAndVaultHelper.beginSession()
+        return PersistentSmsRestoreSession()
+    }
 
     override fun beginRestoreSession() {
         synchronized(sessionLock) {
             sessionActive = true
             sessionIndex = null
         }
+        mmsAndVaultHelper.beginSession()
     }
 
     override fun endRestoreSession() {
@@ -217,7 +263,43 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             sessionIndex?.clear()
             sessionIndex = null
         }
+        mmsAndVaultHelper.endSession()
     }
+
+    override fun supportsStreamingMmsPersistence(): Boolean = mmsAndVaultHelper.supportsStreamingMms()
+
+    override suspend fun insertRestoredMms(
+        record: MmsMessageRecord,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): MmsRestoreRecordResult =
+        withContext(dispatcherProvider.io) {
+            mmsAndVaultHelper.insertRestoredMms(record, blobTable, blobSource)
+        }
+
+    override suspend fun restoreVaultTrashSms(record: VaultTrashSmsRecord): VaultTrashRestoreItemResult =
+        withContext(dispatcherProvider.io) {
+            mmsAndVaultHelper.restoreVaultTrashSms(record)
+        }
+
+    override suspend fun restoreVaultTrashMms(
+        record: VaultTrashMmsRecord,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): VaultTrashRestoreItemResult =
+        withContext(dispatcherProvider.io) {
+            mmsAndVaultHelper.restoreVaultTrashMms(record, blobTable, blobSource)
+        }
+
+    override suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean =
+        withContext(dispatcherProvider.io) {
+            mmsAndVaultHelper.restoreVaultedThread(record)
+        }
+
+    override suspend fun restoreSuppressionTombstone(record: SuppressionTombstoneRecord): Boolean =
+        withContext(dispatcherProvider.io) {
+            mmsAndVaultHelper.restoreSuppressionTombstone(record)
+        }
 
     override suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean =
         withContext(dispatcherProvider.io) {

@@ -31,6 +31,7 @@ data class PendingRestoreUnlock(
     val displayName: String = "archive.psmsbak",
     val archiveSizeBytes: Long? = null,
     val errorMessage: String? = null,
+    val blobTreeUri: String? = null,
 )
 
 data class PendingRestoreConfirmation(
@@ -40,6 +41,7 @@ data class PendingRestoreConfirmation(
     val totalArchiveMessages: Int,
     val credential: BackupUnlockCredential,
     val restoreSession: PendingStreamingRestoreSession? = null,
+    val blobTreeUri: String? = null,
 ) {
     val archiveUriString: String?
         get() = (archiveSource as? RestoreArchiveSource.DocumentUri)?.uriString

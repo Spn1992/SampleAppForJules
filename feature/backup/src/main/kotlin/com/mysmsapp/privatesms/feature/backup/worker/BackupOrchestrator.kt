@@ -14,7 +14,6 @@ import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SecretMemory
-import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
@@ -158,147 +157,135 @@ class BackupOrchestrator
                             requireConfirmedReferencedBlobs = driveNeedsConfirmedRefs,
                         )
                     val existingBlobRefs = preScannedArchiveBlobs.existingBlobRefs
-                    val dataSource = configRepository.openStreamingBackupSource(nowEpochMs)
-
                     val safResult =
-                        safStorage.writeStreamVerifyAndRotate(
-                            treeUri = safConfig.treeUri,
-                            passphrase = passphrase,
-                            recoveryKey = recoveryKey,
-                            argon2Config = argon2Config,
-                            backupId = backupId,
-                            keepLastN = schedule.keepLastN,
-                            nowEpochMs = nowEpochMs,
-                            blobIndex = blobIndex,
-                            preScannedArchiveBlobs = preScannedArchiveBlobs,
-                            newArchiveReferencedBlobShasProvider = { referencedBlobTable.keys.toSet() },
-                            requireConfirmedReferencedBlobs = driveNeedsConfirmedRefs,
-                        ) { plaintextOut ->
-                            val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
-                            ndjsonWriter.writeRecord(
-                                NdjsonArchiveRecord.Header(
-                                    schemaVersion = dataSource.schemaVersion,
-                                    backupId = backupId.toString(),
-                                    createdAtEpochMs = dataSource.createdAtEpochMs,
-                                    appVersion = dataSource.appVersion,
-                                    settings = dataSource.settings,
-                                ),
-                            )
-
-                            for (sms in dataSource.smsMessages()) {
-                                ndjsonWriter.writeRecord(NdjsonArchiveRecord.Sms(sms))
-                                smsCount++
-                            }
-
-                            for (mmsSource in dataSource.mmsMessages()) {
-                                val resolvedParts = ArrayList<MmsPartRecord>(mmsSource.parts.size)
-                                for (part in mmsSource.parts) {
-                                    val streamOpener = part.openBinaryStream
-                                    if (streamOpener != null) {
-                                        val digest =
-                                            streamOpener().use { input ->
-                                                PartPayloadHasher.hashStream(input)
-                                            }
-                                        val sha256Hex = digest.sha256Hex
-                                        val existingInThisBackup = referencedBlobTable[sha256Hex]
-                                        if (existingInThisBackup == null) {
-                                            val reusableRef = existingBlobRefs[sha256Hex]
-                                            if (reusableRef != null && blobIndex.contains(sha256Hex)) {
-                                                referencedBlobTable[sha256Hex] = reusableRef
-                                                existingBlobsSkipped++
-                                            } else {
-                                                var encryptedResult: com.mysmsapp.privatesms.core.security.EncryptedBlobResult? = null
-                                                blobIndex.writeBlobStream(sha256Hex) { blobOut ->
-                                                    streamOpener().use { plaintextStream ->
-                                                        encryptedResult =
-                                                            SidecarBlobCipher.encryptBlob(
-                                                                plaintextInput = plaintextStream,
-                                                                ciphertextOutput = blobOut,
-                                                                expectedSha256Hex = sha256Hex,
-                                                                backupId = backupId,
-                                                            )
-                                                    }
-                                                }
-                                                val result =
-                                                    checkNotNull(encryptedResult) {
-                                                        "Sidecar blob encryption produced no result"
-                                                    }
-                                                referencedBlobTable[sha256Hex] =
-                                                    SidecarBlobReference(
-                                                        sha256Hex = result.sha256Hex,
-                                                        keyBase64 = result.keyBase64,
-                                                        originBackupId = result.originBackupId.toString(),
-                                                        plaintextSizeBytes = result.plaintextSizeBytes,
-                                                        encryptedSizeBytes = result.encryptedSizeBytes,
-                                                        contentType = part.contentType,
-                                                    )
-                                                newBlobsEncrypted++
-                                            }
-                                        }
-                                        resolvedParts.add(
-                                            MmsPartRecord(
-                                                seq = part.seq,
-                                                contentType = part.contentType,
-                                                fileName = part.fileName,
-                                                inlineText = part.inlineText,
-                                                blobSha256 = sha256Hex,
-                                                byteSize = digest.byteSize,
-                                            ),
-                                        )
-                                    } else {
-                                        val textBytes =
-                                            part.inlineText
-                                                ?.toByteArray(StandardCharsets.UTF_8)
-                                                ?.size
-                                                ?.toLong() ?: 0L
-                                        resolvedParts.add(
-                                            MmsPartRecord(
-                                                seq = part.seq,
-                                                contentType = part.contentType,
-                                                fileName = part.fileName,
-                                                inlineText = part.inlineText,
-                                                blobSha256 = null,
-                                                byteSize = textBytes,
-                                            ),
-                                        )
-                                    }
-                                }
-
+                        configRepository.openStreamingBackupSource(nowEpochMs).use { dataSource ->
+                            safStorage.writeStreamVerifyAndRotate(
+                                treeUri = safConfig.treeUri,
+                                passphrase = passphrase,
+                                recoveryKey = recoveryKey,
+                                argon2Config = argon2Config,
+                                backupId = backupId,
+                                keepLastN = schedule.keepLastN,
+                                nowEpochMs = nowEpochMs,
+                                blobIndex = blobIndex,
+                                preScannedArchiveBlobs = preScannedArchiveBlobs,
+                                newArchiveReferencedBlobShasProvider = { referencedBlobTable.keys.toSet() },
+                                requireConfirmedReferencedBlobs = driveNeedsConfirmedRefs,
+                            ) { plaintextOut ->
+                                val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
                                 ndjsonWriter.writeRecord(
-                                    NdjsonArchiveRecord.Mms(
-                                        MmsMessageRecord(
-                                            timestampEpochMs = mmsSource.timestampEpochMs,
-                                            messageBox = mmsSource.messageBox,
-                                            messageId = mmsSource.messageId,
-                                            subject = mmsSource.subject,
-                                            addresses = mmsSource.addresses,
-                                            parts = resolvedParts,
-                                            simSlot = mmsSource.simSlot,
-                                            isStarred = mmsSource.isStarred,
-                                            category = mmsSource.category,
-                                            labels = mmsSource.labels,
-                                            providerMessageId = mmsSource.providerMessageId,
-                                        ),
+                                    NdjsonArchiveRecord.Header(
+                                        schemaVersion = dataSource.schemaVersion,
+                                        backupId = backupId.toString(),
+                                        createdAtEpochMs = dataSource.createdAtEpochMs,
+                                        appVersion = dataSource.appVersion,
+                                        settings = dataSource.settings,
                                     ),
                                 )
-                                mmsCount++
-                            }
 
-                            for (rule in dataSource.senderRules()) {
-                                ndjsonWriter.writeRecord(NdjsonArchiveRecord.Rule(rule))
-                                senderRuleCount++
+                                for (sms in dataSource.smsMessages()) {
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.Sms(sms))
+                                    smsCount++
+                                }
+
+                                for (mmsSource in dataSource.mmsMessages()) {
+                                    val resolvedParts = ArrayList<MmsPartRecord>(mmsSource.parts.size)
+                                    for (part in mmsSource.parts) {
+                                        val streamOpener = part.openBinaryStream
+                                        if (streamOpener != null) {
+                                            val digest =
+                                                streamOpener().use { input ->
+                                                    PartPayloadHasher.hashStream(input)
+                                                }
+                                            val sha256Hex = digest.sha256Hex
+                                            val blobDelta =
+                                                ensureSidecarBlobEncrypted(
+                                                    sha256Hex = sha256Hex,
+                                                    contentType = part.contentType,
+                                                    openPlaintextStream = streamOpener,
+                                                    blobIndex = blobIndex,
+                                                    existingBlobRefs = existingBlobRefs,
+                                                    referencedBlobTable = referencedBlobTable,
+                                                    backupId = backupId,
+                                                )
+                                            newBlobsEncrypted += blobDelta.newlyEncrypted
+                                            existingBlobsSkipped += blobDelta.existingSkipped
+                                            resolvedParts.add(
+                                                MmsPartRecord(
+                                                    seq = part.seq,
+                                                    contentType = part.contentType,
+                                                    fileName = part.fileName,
+                                                    inlineText = part.inlineText,
+                                                    blobSha256 = sha256Hex,
+                                                    byteSize = digest.byteSize,
+                                                ),
+                                            )
+                                        } else {
+                                            val textBytes =
+                                                part.inlineText
+                                                    ?.toByteArray(StandardCharsets.UTF_8)
+                                                    ?.size
+                                                    ?.toLong() ?: 0L
+                                            resolvedParts.add(
+                                                MmsPartRecord(
+                                                    seq = part.seq,
+                                                    contentType = part.contentType,
+                                                    fileName = part.fileName,
+                                                    inlineText = part.inlineText,
+                                                    blobSha256 = null,
+                                                    byteSize = textBytes,
+                                                ),
+                                            )
+                                        }
+                                    }
+
+                                    ndjsonWriter.writeRecord(
+                                        NdjsonArchiveRecord.Mms(
+                                            MmsMessageRecord(
+                                                timestampEpochMs = mmsSource.timestampEpochMs,
+                                                messageBox = mmsSource.messageBox,
+                                                messageId = mmsSource.messageId,
+                                                subject = mmsSource.subject,
+                                                addresses = mmsSource.addresses,
+                                                parts = resolvedParts,
+                                                simSlot = mmsSource.simSlot,
+                                                isStarred = mmsSource.isStarred,
+                                                category = mmsSource.category,
+                                                labels = mmsSource.labels,
+                                                providerMessageId = mmsSource.providerMessageId,
+                                            ),
+                                        ),
+                                    )
+                                    mmsCount++
+                                }
+
+                                for (rule in dataSource.senderRules()) {
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.Rule(rule))
+                                    senderRuleCount++
+                                }
+                                for (reminder in dataSource.reminders()) {
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.Reminder(reminder))
+                                }
+                                for (finance in dataSource.financeTransactions()) {
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
+                                    financeRecordCount++
+                                }
+                                val vaultBlobDelta =
+                                    writeVaultAndTrashRecords(
+                                        dataSource = dataSource,
+                                        ndjsonWriter = ndjsonWriter,
+                                        blobIndex = blobIndex,
+                                        existingBlobRefs = existingBlobRefs,
+                                        referencedBlobTable = referencedBlobTable,
+                                        backupId = backupId,
+                                    )
+                                newBlobsEncrypted += vaultBlobDelta.newlyEncrypted
+                                existingBlobsSkipped += vaultBlobDelta.existingSkipped
+                                for (blobRef in referencedBlobTable.values) {
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.BlobRef(blobRef))
+                                }
+                                ndjsonWriter.flush()
                             }
-                            for (reminder in dataSource.reminders()) {
-                                ndjsonWriter.writeRecord(NdjsonArchiveRecord.Reminder(reminder))
-                            }
-                            for (finance in dataSource.financeTransactions()) {
-                                ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
-                                financeRecordCount++
-                            }
-                            for (blobRef in referencedBlobTable.values) {
-                                ndjsonWriter.writeRecord(NdjsonArchiveRecord.BlobRef(blobRef))
-                            }
-                            ndjsonWriter.flush()
                         }
 
                     val messageCount = smsCount + mmsCount

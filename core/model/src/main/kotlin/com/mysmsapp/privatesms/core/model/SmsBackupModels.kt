@@ -115,6 +115,154 @@ data class SidecarBlobReference(
 )
 
 @Serializable
+data class VaultTrashSmsRecord(
+    val recordVersion: Int = 1,
+    val originalMessageMetaId: Long,
+    val threadId: Long,
+    val address: String,
+    val storageState: String,
+    val originBeforeTrash: String? = null,
+    val timestampMillis: Long,
+    val isRead: Boolean = true,
+    val displayTitle: String = "",
+    val previewSummary: String = "",
+    val trashedAtMillis: Long? = null,
+    val purgeEligibleAtMillis: Long? = null,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+    val subscriptionId: Int? = null,
+    val simSlot: Int? = null,
+    val originalProviderId: Long = 0L,
+    val originalThreadId: Long = 0L,
+    val body: String = "",
+    val dateMillis: Long = timestampMillis,
+    val dateSentMillis: Long = timestampMillis,
+    val smsType: Int = 1,
+    val seen: Boolean = true,
+    val status: Int = -1,
+    val subject: String? = null,
+    val serviceCenter: String? = null,
+    val protocolId: Int? = null,
+    val replyPathPresent: Boolean = false,
+    val locked: Boolean = false,
+    val subId: Int = -1,
+    val errorCode: Int = 0,
+    val creator: String? = null,
+    val person: Int? = null,
+)
+
+@Serializable
+data class ArchivedMmsPduRecord(
+    val originalPduId: Long = 0L,
+    val originalThreadId: Long = 0L,
+    val msgBox: Int = 1,
+    val dateSeconds: Long = 0L,
+    val dateSentSeconds: Long = 0L,
+    val read: Boolean = true,
+    val seen: Boolean = true,
+    val messageIdHeader: String? = null,
+    val subject: String? = null,
+    val subjectCharset: Int? = 106,
+    val contentType: String = "application/vnd.wap.multipart.related",
+    val contentLocation: String? = null,
+    val expiry: Long? = null,
+    val messageClass: String? = "personal",
+    val pduMessageType: Int = 132,
+    val mmsVersion: Int = 18,
+    val messageSize: Long? = null,
+    val priority: Int = 129,
+    val readReport: Int? = null,
+    val reportAllowed: Int? = null,
+    val responseStatus: Int? = null,
+    val status: Int? = null,
+    val transactionId: String? = null,
+    val retrieveStatus: Int? = null,
+    val retrieveText: String? = null,
+    val retrieveTextCharset: Int? = null,
+    val readStatus: Int? = null,
+    val contentClass: Int? = null,
+    val responseText: String? = null,
+    val deliveryTime: Long? = null,
+    val deliveryReport: Int? = null,
+    val locked: Boolean = false,
+    val subId: Int = -1,
+    val textOnly: Boolean = false,
+    val creator: String? = null,
+)
+
+@Serializable
+data class ArchivedMmsAddrRecord(
+    val seqOrder: Int,
+    val address: String,
+    val addrType: Int,
+    val charset: Int = 106,
+)
+
+@Serializable
+data class ArchivedMmsPartRecord(
+    val seqOrder: Int,
+    val seq: Int = 0,
+    val contentType: String,
+    val name: String? = null,
+    val charset: Int? = null,
+    val contentDisposition: String? = null,
+    val fileName: String? = null,
+    val contentId: String? = null,
+    val contentLocation: String? = null,
+    val contentTransferEncoding: String? = null,
+    val textContent: String? = null,
+    val originalPartId: Long? = null,
+    val blobSha256: String? = null,
+    val plaintextByteSize: Long? = null,
+    val associatedData: String? = null,
+)
+
+@Serializable
+data class VaultTrashMmsRecord(
+    val recordVersion: Int = 1,
+    val originalMessageMetaId: Long,
+    val threadId: Long,
+    val address: String,
+    val storageState: String,
+    val originBeforeTrash: String? = null,
+    val timestampMillis: Long,
+    val isRead: Boolean = true,
+    val displayTitle: String = "",
+    val previewSummary: String = "",
+    val attachmentCount: Int = 0,
+    val mmsPhotoCount: Int = 0,
+    val trashedAtMillis: Long? = null,
+    val purgeEligibleAtMillis: Long? = null,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+    val subscriptionId: Int? = null,
+    val simSlot: Int? = null,
+    val pdu: ArchivedMmsPduRecord,
+    val addresses: List<ArchivedMmsAddrRecord> = emptyList(),
+    val parts: List<ArchivedMmsPartRecord> = emptyList(),
+)
+
+@Serializable
+data class VaultedThreadRecord(
+    val recordVersion: Int = 1,
+    val threadId: Long,
+    val normalizedAddressKey: String,
+    val lockedAtMillis: Long,
+)
+
+@Serializable
+data class SuppressionTombstoneRecord(
+    val recordVersion: Int = 1,
+    val originalMessageMetaId: Long,
+    val protocol: String,
+    val suppressedProviderId: Long,
+    val suppressedProviderUri: String,
+    val envelopeFingerprint: String,
+    val ownershipState: String,
+    val createdAtMillis: Long,
+)
+
+@Serializable
 data class BackupPayload(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val createdAtEpochMs: Long,
@@ -124,6 +272,10 @@ data class BackupPayload(
     val senderRules: List<SenderRuleRecord> = emptyList(),
     val reminders: List<ReminderRecord> = emptyList(),
     val financeTransactions: List<FinanceTransactionRecord> = emptyList(),
+    val vaultTrashSmsMessages: List<VaultTrashSmsRecord> = emptyList(),
+    val vaultTrashMmsMessages: List<VaultTrashMmsRecord> = emptyList(),
+    val vaultedThreads: List<VaultedThreadRecord> = emptyList(),
+    val suppressionTombstones: List<SuppressionTombstoneRecord> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
 ) {
     companion object {
@@ -267,5 +419,9 @@ data class RestoreSummary(
     val mmsDuplicatesSkipped: Int = 0,
     val attachmentsRestored: Int = 0,
     val missingAttachments: Int = 0,
+    val vaultItemsRestored: Int = 0,
+    val trashItemsRestored: Int = 0,
+    val vaultedThreadsRestored: Int = 0,
+    val tombstonesRestored: Int = 0,
     val warnings: List<String> = emptyList(),
 )

@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.security.BackupCredentialsSnapshot
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.PendingDriveOAuthRequestSnapshot
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import kotlinx.serialization.encodeToString
@@ -27,6 +28,7 @@ class SharedPrefsBackupConfigRepository(
         BackupPayloadProvider { now ->
             BackupPayload(createdAtEpochMs = now, messages = emptyList())
         },
+    private val streamingSourceProvider: StreamingBackupSourceProvider? = payloadProvider as? StreamingBackupSourceProvider,
 ) : BackupConfigRepository {
     private val json =
         Json {
@@ -215,6 +217,10 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload = payloadProvider.collectPayload(nowEpochMs)
+
+    override suspend fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource =
+        streamingSourceProvider?.openStreamingSource(nowEpochMs)
+            ?: StreamingBackupDataSource.fromPayload(collectCurrentPayload(nowEpochMs))
 
     companion object {
         const val PREFS_NAME = "privatesms_backup_prefs"
