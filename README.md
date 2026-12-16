@@ -16,7 +16,7 @@ Privacy-first, offline-first Smart SMS/MMS Android application designed as a lon
   - Material 3 `Vault & Recycle Bin` hub, biometric-gated `Private Vault`, `Recycle Bin`, `LostDefaultSmsBanner`, `DefaultSmsRoleBanner`, guided *"Restore hidden messages before switching default SMS app"* offboarding flow, and Argon2id + Tink `StreamingAead` E2E backups including `VAULT_OWNED` and `TRASH_OWNED` envelopes.
 
 ## Legacy `.NET 8` Baseline Archive
-Following repository owner sign-off recorded per [`SPEC.md`](SPEC.md) Section 12, the original `.NET 8` Minimal API calculator (`CalculatorApp.slnx`, `Calculator.Api`, `Calculator.Tests` — all 12 files with passing `dotnet test` history at commit `0f87f2869deb1eb6961e539f46e6e9107a020acd`) is preserved on branch `legacy/dotnet-calculator` (tag `legacy/dotnet-calculator-v1`). See [`scripts/archive-legacy-dotnet.sh`](scripts/archive-legacy-dotnet.sh) to publish or verify the remote archive ref.
+Following repository owner sign-off recorded per [`SPEC.md`](SPEC.md) Section 12, the original `.NET 8` Minimal API calculator (`CalculatorApp.slnx`, `Calculator.Api`, `Calculator.Tests` — all 12 files with passing `dotnet test` history at commit `0f87f2869deb1eb6961e539f46e6e9107a020acd`) is preserved on branch `legacy/dotnet-calculator` (tag `legacy/dotnet-calculator-v1`).
 
 ## Single-Source Branding & Identity Coordinates
 All branding and SDK coordinates are centralized in [`gradle.properties`](gradle.properties) and [`gradle/libs.versions.toml`](gradle/libs.versions.toml) and propagated via `build-logic/` convention plugins:
