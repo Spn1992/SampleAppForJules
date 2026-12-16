@@ -70,8 +70,11 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 
 object SettingsTestTags {
     const val LOST_ROLE_BANNER = "lost_default_sms_banner"
@@ -85,12 +88,39 @@ object SettingsTestTags {
     const val SETTINGS_APPEARANCE_CARD = "settings_appearance_card"
     const val SETTINGS_DYNAMIC_COLOR_SWITCH = "settings_dynamic_color_switch"
     const val SETTINGS_NETWORK_ACCESS_SUMMARY = "settings_network_access_summary"
+    const val SETTINGS_DEFAULT_TAB_CARD = "settings_default_tab_card"
+    const val SETTINGS_NOTIFICATIONS_CARD = "settings_notifications_card"
+    const val SETTINGS_NOTIFICATIONS_SYSTEM_BUTTON = "settings_notifications_system_button"
+    const val SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON = "settings_notifications_all_channels_button"
+    const val SETTINGS_AUTO_DELETE_CARD = "settings_auto_delete_card"
+    const val SETTINGS_AUTO_DELETE_RUN_NOW_BUTTON = "settings_auto_delete_run_now_button"
+    const val SETTINGS_SMART_SORTING_CARD = "settings_smart_sorting_card"
+    const val SETTINGS_SMART_SORTING_MANAGE_BUTTON = "settings_smart_sorting_manage_button"
+    const val SETTINGS_SMART_SORTING_RESORT_BUTTON = "settings_smart_sorting_resort_button"
+    const val SETTINGS_STATUS_ANNOUNCEMENT = "settings_status_announcement"
 
     fun leftSwipeOption(action: InboxSwipeAction): String = "settings_left_swipe_${action.name.lowercase()}"
 
     fun rightSwipeOption(action: InboxSwipeAction): String = "settings_right_swipe_${action.name.lowercase()}"
 
     fun themeOption(preference: ThemePreference): String = "settings_theme_option_${preference.name.lowercase()}"
+
+    fun defaultInboxTabOption(tab: InboxFilterTab): String = "settings_default_tab_${tab.name.lowercase()}"
+
+    fun notificationChannelRow(channelId: String): String = "settings_notification_channel_$channelId"
+
+    fun otpRetentionOption(window: OtpRetentionWindow): String = "settings_otp_retention_${window.name.lowercase()}"
+
+    fun folderRetentionOption(
+        bucket: String,
+        window: FolderRetentionWindow,
+    ): String = "settings_${bucket}_retention_${window.name.lowercase()}"
+
+    fun deleteMoveRuleButton(ruleId: String): String = "settings_delete_move_rule_$ruleId"
+
+    fun renameFolderButton(folderId: String): String = "settings_rename_folder_$folderId"
+
+    fun deleteFolderButton(folderId: String): String = "settings_delete_folder_$folderId"
 }
 
 /**
@@ -185,6 +215,7 @@ fun SettingsRoute(
 
     LifecycleResumeEffect(viewModel) {
         viewModel.onForegroundResume()
+        viewModel.onRefreshNotificationChannels(NotificationChannelStatusReader.readChannels(context))
         onPauseOrDispose { }
     }
 
@@ -202,6 +233,27 @@ fun SettingsRoute(
                 SettingsEffect.OpenAppInfoSettings -> {
                     runCatching {
                         context.startActivity(viewModel.buildAppInfoSettingsIntent())
+                    }
+                }
+
+                SettingsEffect.OpenAppNotificationSettings -> {
+                    runCatching {
+                        context.startActivity(
+                            SettingsNotificationIntentFactory.buildAppNotificationSettingsIntent(
+                                packageName = uiState.packageName,
+                            ),
+                        )
+                    }
+                }
+
+                is SettingsEffect.OpenChannelNotificationSettings -> {
+                    runCatching {
+                        context.startActivity(
+                            SettingsNotificationIntentFactory.buildChannelNotificationSettingsIntent(
+                                packageName = uiState.packageName,
+                                channelId = effect.channelId,
+                            ),
+                        )
                     }
                 }
             }
@@ -223,12 +275,24 @@ fun SettingsRoute(
         onOpenAppLockClick = onOpenAppLockClick,
         onSelectLeftSwipeAction = viewModel::onSelectLeftSwipeAction,
         onSelectRightSwipeAction = viewModel::onSelectRightSwipeAction,
+        onSelectDefaultInboxTab = viewModel::onSelectDefaultInboxTab,
+        onOpenAppNotificationSettings = viewModel::onOpenAppNotificationSettingsClicked,
+        onOpenChannelSettings = viewModel::onOpenChannelNotificationSettingsClicked,
+        onSelectOtpRetention = viewModel::onSelectOtpRetention,
+        onSelectPromotionsRetention = viewModel::onSelectPromotionsRetention,
+        onSelectBlockedRetention = viewModel::onSelectBlockedRetention,
+        onSelectSpamRetention = viewModel::onSelectSpamRetention,
+        onRunRetentionCleanupNow = viewModel::onRunRetentionCleanupNow,
+        onDeleteMoveRule = viewModel::onDeleteMoveRule,
+        onDeleteCustomFolder = viewModel::onDeleteCustomFolder,
+        onRenameCustomFolder = viewModel::onRenameCustomFolder,
+        onResortAllMessages = viewModel::onResortAllMessages,
         modifier = modifier,
     )
 }
 
 @Composable
-@Suppress("CyclomaticComplexMethod")
+@Suppress("CyclomaticComplexMethod", "LongParameterList")
 fun SettingsScreen(
     uiState: SettingsUiState,
     onBackClick: (() -> Unit)?,
@@ -245,6 +309,18 @@ fun SettingsScreen(
     onOpenAppLockClick: (() -> Unit)? = null,
     onSelectLeftSwipeAction: (InboxSwipeAction) -> Unit = {},
     onSelectRightSwipeAction: (InboxSwipeAction) -> Unit = {},
+    onSelectDefaultInboxTab: (InboxFilterTab) -> Unit = {},
+    onOpenAppNotificationSettings: () -> Unit = {},
+    onOpenChannelSettings: (String) -> Unit = {},
+    onSelectOtpRetention: (OtpRetentionWindow) -> Unit = {},
+    onSelectPromotionsRetention: (FolderRetentionWindow) -> Unit = {},
+    onSelectBlockedRetention: (FolderRetentionWindow) -> Unit = {},
+    onSelectSpamRetention: (FolderRetentionWindow) -> Unit = {},
+    onRunRetentionCleanupNow: () -> Unit = {},
+    onDeleteMoveRule: (String) -> Unit = {},
+    onDeleteCustomFolder: (folderId: String, folderName: String) -> Unit = { _, _ -> },
+    onRenameCustomFolder: (oldName: String, newName: String) -> Unit = { _, _ -> },
+    onResortAllMessages: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -414,6 +490,53 @@ fun SettingsScreen(
                         tagForAction = SettingsTestTags::rightSwipeOption,
                     )
                 }
+            }
+
+            // Default Inbox Tab Card
+            SettingsDefaultInboxTabCard(
+                selectedTab = uiState.defaultInboxTab,
+                onSelectDefaultTab = onSelectDefaultInboxTab,
+            )
+
+            // Notifications Card
+            SettingsNotificationsCard(
+                isNotificationsGranted = uiState.isNotificationsGranted,
+                channels = uiState.notificationChannels,
+                onOpenAppNotificationSettings = onOpenAppNotificationSettings,
+                onOpenChannelSettings = onOpenChannelSettings,
+            )
+
+            // Auto-Delete & Cleanup Card
+            SettingsAutoDeleteCard(
+                preferences = uiState.retentionPreferences,
+                onSelectOtpRetention = onSelectOtpRetention,
+                onSelectPromotionsRetention = onSelectPromotionsRetention,
+                onSelectBlockedRetention = onSelectBlockedRetention,
+                onSelectSpamRetention = onSelectSpamRetention,
+                onRunCleanupNow = onRunRetentionCleanupNow,
+            )
+
+            // Smart Sorting & Rules Card
+            SettingsSmartSortingCard(
+                savedMoveRules = uiState.savedMoveRules,
+                customFolders = uiState.customFolders,
+                onDeleteMoveRule = onDeleteMoveRule,
+                onDeleteCustomFolder = onDeleteCustomFolder,
+                onRenameCustomFolder = onRenameCustomFolder,
+                onResortAllMessages = onResortAllMessages,
+            )
+
+            if (!uiState.statusAnnouncement.isNullOrBlank()) {
+                Text(
+                    text = uiState.statusAnnouncement,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(SettingsTestTags.SETTINGS_STATUS_ANNOUNCEMENT)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             if (onOpenAppLockClick != null) {

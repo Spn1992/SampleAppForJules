@@ -23,6 +23,7 @@ import javax.inject.Singleton
         Index(value = ["is_pinned"]),
         Index(value = ["is_starred"]),
         Index(value = ["is_archived"]),
+        Index(value = ["is_muted"]),
         Index(value = ["updated_at_millis"]),
     ],
 )
@@ -38,6 +39,8 @@ data class ThreadTriageStateEntity(
     val isStarred: Boolean = false,
     @ColumnInfo(name = "is_archived")
     val isArchived: Boolean = false,
+    @ColumnInfo(name = "is_muted", defaultValue = "0")
+    val isMuted: Boolean = false,
     @ColumnInfo(name = "updated_at_millis")
     val updatedAtMillis: Long = 0L,
 )

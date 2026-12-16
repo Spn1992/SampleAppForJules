@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.search
 
+import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -59,13 +61,15 @@ data class SearchQueryResults(
 /**
  * Offline FTS4 search repository (`SPEC.md` Section 4.10 & 5.3).
  *
- * Strictly returns `PROVIDER_BACKED` inbox results and never surfaces `VAULT_OWNED` or
+ * Strictly returns `PROVIDER_BACKED` inbox results via bounded keyset-paged SQLite queries
+ * (`LIMIT` + `(timestamp_millis, message_meta_id)` cursor) and never surfaces `VAULT_OWNED` or
  * `TRASH_OWNED` items. Search terms are never logged.
  */
 @Singleton
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 class MessageSearchRepository private constructor(
     private val dao: VaultTrashDao,
+    private val boundedQueryDao: BoundedMessageQueryDao?,
     private val recentSearchQueryDao: RecentSearchQueryDao?,
     private val classificationAuditDao: ClassificationAuditDao?,
     private val activeSimProvider: ActiveSimProvider,
@@ -74,11 +78,27 @@ class MessageSearchRepository private constructor(
     @Inject
     constructor(
         dao: VaultTrashDao,
+        boundedQueryDao: BoundedMessageQueryDao,
         recentSearchQueryDao: RecentSearchQueryDao,
         classificationAuditDao: ClassificationAuditDao,
         activeSimProvider: ActiveSimProvider,
     ) : this(
         dao = dao,
+        boundedQueryDao = boundedQueryDao,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = classificationAuditDao,
+        activeSimProvider = activeSimProvider,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        recentSearchQueryDao: RecentSearchQueryDao,
+        classificationAuditDao: ClassificationAuditDao,
+        activeSimProvider: ActiveSimProvider,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = null,
         recentSearchQueryDao = recentSearchQueryDao,
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = activeSimProvider,
@@ -87,6 +107,7 @@ class MessageSearchRepository private constructor(
 
     constructor(dao: VaultTrashDao) : this(
         dao = dao,
+        boundedQueryDao = null,
         recentSearchQueryDao = null,
         classificationAuditDao = null,
         activeSimProvider = EmptyActiveSimProvider,
@@ -98,6 +119,7 @@ class MessageSearchRepository private constructor(
         recentSearchQueryDao: RecentSearchQueryDao,
     ) : this(
         dao = dao,
+        boundedQueryDao = null,
         recentSearchQueryDao = recentSearchQueryDao,
         classificationAuditDao = null,
         activeSimProvider = EmptyActiveSimProvider,
@@ -110,24 +132,29 @@ class MessageSearchRepository private constructor(
         classificationAuditDao: ClassificationAuditDao,
     ) : this(
         dao = dao,
+        boundedQueryDao = null,
         recentSearchQueryDao = recentSearchQueryDao,
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = EmptyActiveSimProvider,
         internalMarker = 0,
     )
 
-    suspend fun searchInboxMessages(rawQuery: String): List<MessageMetaRecord> {
-        val tokens =
-            rawQuery
-                .trim()
-                .split(Regex("\\s+"))
-                .map { it.replace(Regex("[^\\p{L}\\p{N}_+-]"), "") }
-                .filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return emptyList()
-
-        val ftsMatchExpression = tokens.joinToString(" ") { "$it*" }
-        return dao
-            .searchProviderBackedMessages(ftsMatchExpression)
+    suspend fun searchInboxMessages(
+        rawQuery: String,
+        limit: Int = DEFAULT_SEARCH_PAGE_LIMIT,
+    ): List<MessageMetaRecord> {
+        val ftsMatchExpression = buildFtsMatchExpression(rawQuery) ?: return emptyList()
+        val boundedDao = boundedQueryDao
+        val rows =
+            if (boundedDao != null) {
+                boundedDao.searchProviderBackedFtsPage(
+                    ftsQuery = ftsMatchExpression,
+                    limit = limit.coerceAtLeast(1),
+                )
+            } else {
+                dao.searchProviderBackedMessages(ftsMatchExpression).take(limit.coerceAtLeast(1))
+            }
+        return rows
             .asSequence()
             .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
             .map { it.toDomainModel() }
@@ -138,26 +165,61 @@ class MessageSearchRepository private constructor(
         rawQuery: String,
         filters: SearchFilterCriteria = SearchFilterCriteria(),
         nowMillis: Long = System.currentTimeMillis(),
+        pageSize: Int = DEFAULT_SEARCH_PAGE_LIMIT,
     ): List<MessageMetaRecord> =
         searchFilteredInboxMessagesWithMetadata(
             rawQuery = rawQuery,
             filters = filters,
             nowMillis = nowMillis,
+            pageSize = pageSize,
         ).records
 
+    @Suppress("LongMethod")
     suspend fun searchFilteredInboxMessagesWithMetadata(
         rawQuery: String,
         filters: SearchFilterCriteria = SearchFilterCriteria(),
         nowMillis: Long = System.currentTimeMillis(),
+        pageSize: Int = DEFAULT_SEARCH_PAGE_LIMIT,
     ): SearchQueryResults {
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty() && !filters.hasActiveFilters) {
             return SearchQueryResults(emptyList())
         }
 
+        val effectivePageSize = pageSize.coerceAtLeast(1)
+        val slotBySubId =
+            activeSimProvider
+                .getActiveSims()
+                .associate { it.subscriptionId to it.slotNumber }
+        val cutoffMillis =
+            filters.dateRange.windowDays?.let { days ->
+                nowMillis - days * MILLIS_PER_DAY
+            }
+        val ftsMatchExpression = if (trimmed.isNotEmpty()) buildFtsMatchExpression(trimmed) else null
+        if (trimmed.isNotEmpty() && ftsMatchExpression == null) {
+            return SearchQueryResults(emptyList())
+        }
+
+        val boundedDao = boundedQueryDao
+        if (boundedDao != null) {
+            return executeBoundedSearch(
+                boundedDao = boundedDao,
+                ftsMatchExpression = ftsMatchExpression,
+                filters = filters,
+                cutoffMillis = cutoffMillis,
+                slotBySubId = slotBySubId,
+                pageSize = effectivePageSize,
+            )
+        }
+
         val baseResults =
-            if (trimmed.isNotEmpty()) {
-                searchInboxMessages(trimmed)
+            if (ftsMatchExpression != null) {
+                dao
+                    .searchProviderBackedMessages(ftsMatchExpression)
+                    .asSequence()
+                    .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+                    .map { it.toDomainModel() }
+                    .toList()
             } else {
                 dao
                     .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
@@ -170,16 +232,7 @@ class MessageSearchRepository private constructor(
             return SearchQueryResults(emptyList())
         }
 
-        val slotBySubId =
-            activeSimProvider
-                .getActiveSims()
-                .associate { it.subscriptionId to it.slotNumber }
         val categoriesByMetaId = loadCategoriesByMetaId(baseResults)
-        val cutoffMillis =
-            filters.dateRange.windowDays?.let { days ->
-                nowMillis - days * MILLIS_PER_DAY
-            }
-
         val matchedRecords =
             baseResults
                 .asSequence()
@@ -191,14 +244,9 @@ class MessageSearchRepository private constructor(
                         categoriesByMetaId = categoriesByMetaId,
                         slotBySubId = slotBySubId,
                     )
-                }.map { record ->
-                    val resolvedSlot = resolveSimSlot(record, slotBySubId)
-                    if (record.simSlot == null && resolvedSlot != null) {
-                        record.copy(simSlot = resolvedSlot)
-                    } else {
-                        record
-                    }
-                }.toList()
+                }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
+                .take(effectivePageSize)
+                .toList()
 
         val matchedIds = matchedRecords.mapTo(HashSet(matchedRecords.size)) { it.messageMetaId }
         val matchedCategories = categoriesByMetaId.filterKeys { it in matchedIds }
@@ -206,6 +254,107 @@ class MessageSearchRepository private constructor(
             records = matchedRecords,
             categoriesByMetaId = matchedCategories,
         )
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    private suspend fun executeBoundedSearch(
+        boundedDao: BoundedMessageQueryDao,
+        ftsMatchExpression: String?,
+        filters: SearchFilterCriteria,
+        cutoffMillis: Long?,
+        slotBySubId: Map<Int, Int>,
+        pageSize: Int,
+    ): SearchQueryResults {
+        // Push SIM slot into SQL when no dynamic subscription-to-slot fallback is needed.
+        val sqlSimSlot =
+            if (slotBySubId.isEmpty()) {
+                when (filters.simFilter) {
+                    SearchSimFilter.ANY -> null
+                    SearchSimFilter.SIM_1 -> 1
+                    SearchSimFilter.SIM_2 -> 2
+                }
+            } else {
+                null
+            }
+        val sqlCategory = filters.category?.name
+
+        val collected = ArrayList<MessageMetaRecord>(pageSize)
+        var cursorTimestamp: Long? = null
+        var cursorMetaId = Long.MAX_VALUE
+        var pagesScanned = 0
+
+        while (collected.size < pageSize && pagesScanned < MAX_KEYSET_PAGES_PER_QUERY) {
+            val rawPage: List<MessageMetaEntity> =
+                if (ftsMatchExpression != null) {
+                    boundedDao.searchProviderBackedFtsPage(
+                        ftsQuery = ftsMatchExpression,
+                        minTimestampMillis = cutoffMillis,
+                        simSlot = sqlSimSlot,
+                        attachmentsOnly = filters.attachmentsOnly,
+                        category = sqlCategory,
+                        cursorTimestampMillis = cursorTimestamp,
+                        cursorMessageMetaId = cursorMetaId,
+                        limit = pageSize,
+                    )
+                } else {
+                    boundedDao.queryProviderBackedFilteredPage(
+                        minTimestampMillis = cutoffMillis,
+                        simSlot = sqlSimSlot,
+                        attachmentsOnly = filters.attachmentsOnly,
+                        category = sqlCategory,
+                        cursorTimestampMillis = cursorTimestamp,
+                        cursorMessageMetaId = cursorMetaId,
+                        limit = pageSize,
+                    )
+                }
+            if (rawPage.isEmpty()) break
+            pagesScanned++
+
+            for (entity in rawPage) {
+                if (entity.storageState != MessageStorageState.PROVIDER_BACKED) continue
+                val record = entity.toDomainModel()
+                if (filters.amountOnly && !containsAmount(record.previewSummary)) continue
+                if (filters.simFilter != SearchSimFilter.ANY && !matchesSim(record, filters.simFilter, slotBySubId)) {
+                    continue
+                }
+                collected += enrichResolvedSimSlot(record, slotBySubId)
+                if (collected.size >= pageSize) break
+            }
+
+            if (rawPage.size < pageSize) break
+            val last = rawPage.last()
+            cursorTimestamp = last.timestampMillis
+            cursorMetaId = last.messageMetaId
+        }
+
+        val categoriesByMetaId = loadCategoriesByMetaId(collected)
+        return SearchQueryResults(
+            records = collected,
+            categoriesByMetaId = categoriesByMetaId,
+        )
+    }
+
+    private fun buildFtsMatchExpression(rawQuery: String): String? {
+        val tokens =
+            rawQuery
+                .trim()
+                .split(Regex("\\s+"))
+                .map { it.replace(Regex("[^\\p{L}\\p{N}_+-]"), "") }
+                .filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return null
+        return tokens.joinToString(" ") { "$it*" }
+    }
+
+    private fun enrichResolvedSimSlot(
+        record: MessageMetaRecord,
+        slotBySubId: Map<Int, Int>,
+    ): MessageMetaRecord {
+        val resolvedSlot = resolveSimSlot(record, slotBySubId)
+        return if (record.simSlot == null && resolvedSlot != null) {
+            record.copy(simSlot = resolvedSlot)
+        } else {
+            record
+        }
     }
 
     fun observeRecentQueries(limit: Int = 8): Flow<List<String>> {
@@ -333,6 +482,8 @@ class MessageSearchRepository private constructor(
     private companion object {
         const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
         const val AUDIT_QUERY_CHUNK_SIZE = 500
+        const val DEFAULT_SEARCH_PAGE_LIMIT = 200
+        const val MAX_KEYSET_PAGES_PER_QUERY = 25
         val AMOUNT_REGEX =
             Regex(
                 pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",

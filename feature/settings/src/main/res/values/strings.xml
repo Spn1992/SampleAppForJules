@@ -112,4 +112,40 @@
     <string name="settings_dynamic_color_switch_cd">Dynamic colour</string>
     <string name="settings_summary_network_access_offline">Network access: Disabled (offline-only build)</string>
     <string name="settings_summary_network_access_standard">Network access: Backup only (optional encrypted Google Drive sync)</string>
+
+    <string name="settings_default_tab_title">Default Inbox Tab</string>
+    <string name="settings_default_tab_subtitle">Choose which tab opens first when you launch the app.</string>
+    <string name="settings_default_tab_group_cd">Default inbox tab selection</string>
+
+    <string name="settings_notifications_title">Notifications</string>
+    <string name="settings_notifications_subtitle">Manage notification permission and sound or priority per message category.</string>
+    <string name="settings_notifications_permission_label">Notifications permission</string>
+    <string name="settings_notifications_permission_granted">Granted</string>
+    <string name="settings_notifications_permission_not_granted">Not granted</string>
+    <string name="settings_notifications_system_settings_cta">System settings</string>
+    <string name="settings_notifications_all_channels_cta">All Notification Channels</string>
+    <string name="settings_notifications_channel_open_cd">Open system notification settings for %1$s</string>
+
+    <string name="settings_auto_delete_title">Auto-Delete &amp; Cleanup</string>
+    <string name="settings_auto_delete_subtitle">Automatically move older messages to the 30-day Recycle Bin. Starred and Private Vault messages are never auto-deleted.</string>
+    <string name="settings_auto_delete_otp_label">One-Time Passwords (OTP)</string>
+    <string name="settings_auto_delete_promotions_label">Promotions</string>
+    <string name="settings_auto_delete_blocked_label">Blocked</string>
+    <string name="settings_auto_delete_spam_label">Spam</string>
+    <string name="settings_auto_delete_run_now_cta">Run cleanup now</string>
+
+    <string name="settings_smart_sorting_title">Smart Sorting &amp; Rules</string>
+    <string name="settings_smart_sorting_subtitle">Manage saved move rules and custom folders, or re-sort your inbox offline.</string>
+    <string name="settings_smart_sorting_counts_format">%1$d saved rules · %2$d custom folders</string>
+    <string name="settings_smart_sorting_manage_cta">Manage rules &amp; folders</string>
+    <string name="settings_smart_sorting_hide_cta">Hide rules &amp; folders</string>
+    <string name="settings_smart_sorting_resort_cta">Re-sort all messages</string>
+    <string name="settings_smart_sorting_no_rules">No saved move rules yet.</string>
+    <string name="settings_smart_sorting_no_folders">No custom folders yet.</string>
+    <string name="settings_smart_sorting_delete_rule_cd">Delete move rule for %1$s</string>
+    <string name="settings_smart_sorting_rename_folder_cd">Rename custom folder %1$s</string>
+    <string name="settings_smart_sorting_delete_folder_cd">Delete custom folder %1$s</string>
+    <string name="settings_smart_sorting_rename_dialog_title">Rename custom folder</string>
+    <string name="settings_smart_sorting_rename_confirm">Save</string>
+    <string name="settings_smart_sorting_rename_cancel">Cancel</string>
 </resources>

@@ -33,7 +33,7 @@ data class EvaluatedSmsMessage(
  * Coordinates deterministic SMS scoring, scoped user Move rules, Passbook ledger gating,
  * and privacy-safe persistence in Room/SQLCipher.
  */
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 class ScopedInboxRepository(
     private val database: PrivateSmsDatabase,
     val diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
@@ -42,6 +42,7 @@ class ScopedInboxRepository(
     private val passbookRepository: OfflinePassbookRepository = OfflinePassbookRepository(database.passbookDao()),
     private val couponExtractor: CouponExtractorBoundary = DeterministicCouponExtractor(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val blockRuleMatcher: BlockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
 ) {
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
@@ -240,6 +241,71 @@ class ScopedInboxRepository(
     suspend fun deleteScopedRule(ruleId: String) =
         withContext(ioDispatcher) {
             database.scopedMoveRuleDao().deleteRuleById(ruleId)
+        }
+
+    /**
+     * Deletes a custom folder and cleans up all dependent `ScopedMoveRule` and
+     * `SingleMessageOverride` rows targeting that folder name so no orphaned rules remain.
+     */
+    suspend fun deleteCustomFolderAndRules(
+        folderId: String,
+        folderDisplayName: String,
+    ) = withContext(ioDispatcher) {
+        val trimmedName = folderDisplayName.trim()
+        if (trimmedName.isNotEmpty()) {
+            database.scopedMoveRuleDao().deleteRulesByCustomFolderName(trimmedName)
+            database.singleMessageOverrideDao().deleteByCustomFolderName(trimmedName)
+        }
+        database.customFolderDao().deleteFolderById(folderId)
+    }
+
+    /**
+     * Renames a custom folder and updates all dependent `ScopedMoveRule` and
+     * `SingleMessageOverride` rows in place.
+     */
+    suspend fun renameCustomFolderAndRules(
+        folder: CustomFolderEntity,
+        newDisplayName: String,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): CustomFolderEntity =
+        withContext(ioDispatcher) {
+            val cleaned = newDisplayName.trim()
+            require(cleaned.isNotEmpty()) { "Folder name cannot be blank" }
+            val updated =
+                folder.copy(
+                    displayName = cleaned,
+                    normalizedName = cleaned.lowercase(java.util.Locale.US),
+                    updatedAtEpochMillis = nowEpochMs,
+                )
+            database.customFolderDao().upsertFolder(updated)
+            if (!folder.displayName.equals(cleaned, ignoreCase = false)) {
+                database.scopedMoveRuleDao().renameCustomFolderInRules(
+                    oldFolderName = folder.displayName,
+                    newFolderName = cleaned,
+                    updatedAtEpochMs = nowEpochMs,
+                )
+                database.singleMessageOverrideDao().renameCustomFolderInOverrides(
+                    oldFolderName = folder.displayName,
+                    newFolderName = cleaned,
+                    updatedAtEpochMs = nowEpochMs,
+                )
+            }
+            updated
+        }
+
+    /**
+     * Evaluates whether a message matches any persisted `SENDER`, `HEADER`, `PREFIX`, or `KEYWORD`
+     * block rule in `block_rules` without mutating or deleting `TelephonyProvider` rows.
+     */
+    suspend fun isMessageBlocked(
+        senderAddress: String?,
+        messageBody: String? = null,
+    ): Boolean =
+        withContext(ioDispatcher) {
+            blockRuleMatcher.isBlocked(
+                senderAddress = senderAddress,
+                messageBody = messageBody,
+            )
         }
 
     suspend fun evaluateBatchWithPersistedRules(messages: List<IncomingSms>): Map<String, ClassificationDecision> =

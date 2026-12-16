@@ -6,18 +6,24 @@ import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicSmartCardExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.ExtractionConfidence
+import com.mysmsapp.privatesms.intelligence.extractors.OtpExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
+import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationInput
+import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -36,6 +42,7 @@ import javax.inject.Singleton
  *    `alreadyGated = true` and persisting only derived ledger tables.
  */
 @Singleton
+@Suppress("LongParameterList")
 class SqlCipherTelephonySmsBatchIngestor(
     private val scopedInboxRepository: ScopedInboxRepository,
     private val offlinePassbookRepository: OfflinePassbookRepository,
@@ -43,6 +50,8 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val smartCardExtractor: SmartCardExtractorBoundary = DeterministicSmartCardExtractor(),
     private val scheduleCoordinator: DirectBootScheduleCoordinator? = null,
     private val capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
+    private val scamDetector: ScamSignalBoundary = DeterministicScamDetector(),
+    private val otpExtractor: OtpExtractorBoundary = DeterministicOtpExtractor(),
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
@@ -56,6 +65,8 @@ class SqlCipherTelephonySmsBatchIngestor(
         smartCardExtractor = DeterministicSmartCardExtractor(),
         scheduleCoordinator = scheduleCoordinator,
         capabilities = IntelligenceCapabilityFlags.ReleaseDefault,
+        scamDetector = DeterministicScamDetector(),
+        otpExtractor = DeterministicOtpExtractor(),
     )
 
     private val passbookDirty = AtomicBoolean(false)
@@ -87,12 +98,60 @@ class SqlCipherTelephonySmsBatchIngestor(
                 messages = incoming,
                 nowEpochMs = nowMs,
             )
-        val decisionById = evaluated.associate { it.sms.messageId to it.decision }
-        if (evaluated.any { isFinancialDecision(it.decision) }) {
+        val enrichedEvaluated =
+            evaluated.map { record ->
+                val enrichedDecision = enrichDecisionWithLocalEngines(record.sms, record.decision)
+                if (enrichedDecision === record.decision) {
+                    record
+                } else {
+                    record.copy(decision = enrichedDecision)
+                }
+            }
+        val decisionById = enrichedEvaluated.associate { it.sms.messageId to it.decision }
+        if (enrichedEvaluated.any { isFinancialDecision(it.decision) }) {
             passbookDirty.set(true)
         }
-        extractSmartCards(evaluated, nowMs)
+        extractSmartCards(enrichedEvaluated, nowMs)
         return decisionById
+    }
+
+    private fun enrichDecisionWithLocalEngines(
+        sms: IncomingSms,
+        decision: ClassificationDecision,
+    ): ClassificationDecision {
+        var updated = decision
+        if (updated.phishingBanner == null) {
+            val scamResult =
+                scamDetector.evaluate(
+                    ScamEvaluationInput(
+                        sender = sms.sender,
+                        body = sms.body,
+                    ),
+                )
+            if (scamResult.isSuspicious) {
+                updated =
+                    updated.copy(
+                        phishingBanner =
+                            PhishingBanner(
+                                ruleId =
+                                    scamResult.signals
+                                        .firstOrNull()
+                                        ?.type
+                                        ?.name
+                                        ?: "SCAM_HEURISTIC_V1",
+                                title = "Potential scam or phishing SMS",
+                                description =
+                                    scamResult.summaryReason
+                                        ?: "Suspicious message detected. Verify sender before clicking links.",
+                            ),
+                        passbookEligible = false,
+                    )
+            }
+        }
+        if (MessageLabel.OTP !in updated.labels && otpExtractor.extract(sms.body) != null) {
+            updated = updated.copy(labels = updated.labels + MessageLabel.OTP)
+        }
+        return updated
     }
 
     private suspend fun extractSmartCards(

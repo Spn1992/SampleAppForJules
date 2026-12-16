@@ -2,6 +2,11 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.database.DefaultInboxTabPreferencesStore
+import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
 import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceStore
@@ -9,10 +14,16 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
+import com.mysmsapp.privatesms.core.model.RetentionPreferences
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -45,25 +56,69 @@ data class SettingsUiState(
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val dynamicColor: Boolean = false,
     val distributionFlavor: DistributionFlavor = DistributionFlavor.OFFLINE,
+    val defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
+    val notificationChannels: List<NotificationChannelStatus> = NotificationChannelStatusReader.defaultChannels(),
+    val retentionPreferences: RetentionPreferences = RetentionPreferences(),
+    val savedMoveRules: List<SavedMoveRuleSummary> = emptyList(),
+    val customFolders: List<CustomFolderSummary> = emptyList(),
 )
 
 sealed interface SettingsEffect {
     data object LaunchSmsRoleRequest : SettingsEffect
 
     data object OpenAppInfoSettings : SettingsEffect
+
+    data object OpenAppNotificationSettings : SettingsEffect
+
+    data class OpenChannelNotificationSettings(
+        val channelId: String,
+    ) : SettingsEffect
 }
 
 @HiltViewModel
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 class SettingsViewModel private constructor(
     private val installSourceDetector: InstallSourceDetector,
     private val smsRoleController: SmsRoleController,
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val themePreferenceStore: ThemePreferenceStore,
     private val swipeGesturePreferencesStore: SwipeGesturePreferencesStore?,
+    private val defaultInboxTabPreferencesStore: DefaultInboxTabPreferencesStore?,
+    private val retentionPreferencesStore: RetentionPreferencesStore?,
+    private val scopedMoveRuleDao: ScopedMoveRuleDao?,
+    private val customFolderDao: CustomFolderDao?,
+    private val scopedInboxRepository: ScopedInboxRepository?,
+    private val retentionCleanupTrigger: RetentionCleanupTrigger?,
     private val distributionFlavor: DistributionFlavor,
 ) : ViewModel() {
     @Inject
+    constructor(
+        installSourceDetector: InstallSourceDetector,
+        smsRoleController: SmsRoleController,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        themePreferenceStore: ThemePreferenceStore,
+        swipeGesturePreferencesStore: SwipeGesturePreferencesStore,
+        defaultInboxTabPreferencesStore: DefaultInboxTabPreferencesStore,
+        retentionPreferencesStore: RetentionPreferencesStore,
+        scopedMoveRuleDao: ScopedMoveRuleDao,
+        customFolderDao: CustomFolderDao,
+        scopedInboxRepository: ScopedInboxRepository,
+        retentionCleanupTrigger: RetentionCleanupTrigger,
+    ) : this(
+        installSourceDetector = installSourceDetector,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        themePreferenceStore = themePreferenceStore,
+        swipeGesturePreferencesStore = swipeGesturePreferencesStore,
+        defaultInboxTabPreferencesStore = defaultInboxTabPreferencesStore,
+        retentionPreferencesStore = retentionPreferencesStore,
+        scopedMoveRuleDao = scopedMoveRuleDao,
+        customFolderDao = customFolderDao,
+        scopedInboxRepository = scopedInboxRepository,
+        retentionCleanupTrigger = retentionCleanupTrigger,
+        distributionFlavor = defaultDistributionFlavor(),
+    )
+
     constructor(
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
@@ -76,6 +131,12 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = themePreferenceStore,
         swipeGesturePreferencesStore = swipeGesturePreferencesStore,
+        defaultInboxTabPreferencesStore = null,
+        retentionPreferencesStore = null,
+        scopedMoveRuleDao = null,
+        customFolderDao = null,
+        scopedInboxRepository = null,
+        retentionCleanupTrigger = null,
         distributionFlavor = defaultDistributionFlavor(),
     )
 
@@ -90,6 +151,12 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = themePreferenceStore,
         swipeGesturePreferencesStore = null,
+        defaultInboxTabPreferencesStore = null,
+        retentionPreferencesStore = null,
+        scopedMoveRuleDao = null,
+        customFolderDao = null,
+        scopedInboxRepository = null,
+        retentionCleanupTrigger = null,
         distributionFlavor = defaultDistributionFlavor(),
     )
 
@@ -104,6 +171,12 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = InMemoryThemePreferenceStore(),
         swipeGesturePreferencesStore = swipeGesturePreferencesStore,
+        defaultInboxTabPreferencesStore = null,
+        retentionPreferencesStore = null,
+        scopedMoveRuleDao = null,
+        customFolderDao = null,
+        scopedInboxRepository = null,
+        retentionCleanupTrigger = null,
         distributionFlavor = defaultDistributionFlavor(),
     )
 
@@ -118,7 +191,38 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = InMemoryThemePreferenceStore(),
         swipeGesturePreferencesStore = null,
+        defaultInboxTabPreferencesStore = null,
+        retentionPreferencesStore = null,
+        scopedMoveRuleDao = null,
+        customFolderDao = null,
+        scopedInboxRepository = null,
+        retentionCleanupTrigger = null,
         distributionFlavor = distributionFlavor,
+    )
+
+    internal constructor(
+        installSourceDetector: InstallSourceDetector,
+        smsRoleController: SmsRoleController,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        defaultInboxTabPreferencesStore: DefaultInboxTabPreferencesStore? = null,
+        retentionPreferencesStore: RetentionPreferencesStore? = null,
+        scopedMoveRuleDao: ScopedMoveRuleDao? = null,
+        customFolderDao: CustomFolderDao? = null,
+        scopedInboxRepository: ScopedInboxRepository? = null,
+        retentionCleanupTrigger: RetentionCleanupTrigger? = null,
+    ) : this(
+        installSourceDetector = installSourceDetector,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        themePreferenceStore = InMemoryThemePreferenceStore(),
+        swipeGesturePreferencesStore = null,
+        defaultInboxTabPreferencesStore = defaultInboxTabPreferencesStore,
+        retentionPreferencesStore = retentionPreferencesStore,
+        scopedMoveRuleDao = scopedMoveRuleDao,
+        customFolderDao = customFolderDao,
+        scopedInboxRepository = scopedInboxRepository,
+        retentionCleanupTrigger = retentionCleanupTrigger,
+        distributionFlavor = defaultDistributionFlavor(),
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -173,6 +277,53 @@ class SettingsViewModel private constructor(
                         themePreference = themeState.themePreference,
                         dynamicColor = themeState.dynamicColor,
                     )
+                }
+            }
+        }
+        if (defaultInboxTabPreferencesStore != null) {
+            viewModelScope.launch {
+                defaultInboxTabPreferencesStore.observeDefaultTab().collect { tab ->
+                    _uiState.update { it.copy(defaultInboxTab = tab) }
+                }
+            }
+        }
+        if (retentionPreferencesStore != null) {
+            viewModelScope.launch {
+                retentionPreferencesStore.observePreferences().collect { prefs ->
+                    _uiState.update { it.copy(retentionPreferences = prefs) }
+                }
+            }
+        }
+        if (scopedMoveRuleDao != null) {
+            viewModelScope.launch {
+                scopedMoveRuleDao.observeAllRules().collect { entities ->
+                    val summaries =
+                        entities.map { entity ->
+                            SavedMoveRuleSummary(
+                                ruleId = entity.ruleId,
+                                sender = entity.normalizedSender,
+                                scope = runCatching { RuleScope.valueOf(entity.scope) }.getOrDefault(RuleScope.SIMILAR_MESSAGES),
+                                destinationCategory =
+                                    runCatching { SmsCategory.valueOf(entity.targetCategory) }
+                                        .getOrDefault(SmsCategory.PERSONAL),
+                                customFolderName = entity.customFolderName,
+                            )
+                        }
+                    _uiState.update { it.copy(savedMoveRules = summaries) }
+                }
+            }
+        }
+        if (customFolderDao != null) {
+            viewModelScope.launch {
+                customFolderDao.observeAllFolders().collect { folders ->
+                    val summaries =
+                        folders.map { folder ->
+                            CustomFolderSummary(
+                                folderId = folder.folderId,
+                                displayName = folder.displayName,
+                            )
+                        }
+                    _uiState.update { it.copy(customFolders = summaries) }
                 }
             }
         }
@@ -343,6 +494,155 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             swipeGesturePreferencesStore?.setRightSwipeAction(action)
+        }
+    }
+
+    fun onRefreshNotificationChannels(channels: List<NotificationChannelStatus>) {
+        _uiState.update { it.copy(notificationChannels = channels) }
+    }
+
+    fun onSelectDefaultInboxTab(tab: InboxFilterTab) {
+        _uiState.update {
+            it.copy(
+                defaultInboxTab = tab,
+                statusAnnouncement = "Default inbox tab set to ${tab.label}.",
+            )
+        }
+        viewModelScope.launch {
+            defaultInboxTabPreferencesStore?.setDefaultTab(tab)
+        }
+    }
+
+    fun onOpenAppNotificationSettingsClicked() {
+        _effects.trySend(SettingsEffect.OpenAppNotificationSettings)
+    }
+
+    fun onOpenChannelNotificationSettingsClicked(channelId: String) {
+        _effects.trySend(SettingsEffect.OpenChannelNotificationSettings(channelId))
+    }
+
+    fun onSelectOtpRetention(window: OtpRetentionWindow) {
+        _uiState.update {
+            it.copy(
+                retentionPreferences = it.retentionPreferences.copy(otp = window),
+                statusAnnouncement = "OTP auto-delete set to ${window.label}.",
+            )
+        }
+        viewModelScope.launch {
+            retentionPreferencesStore?.setOtpRetention(window)
+        }
+    }
+
+    fun onSelectPromotionsRetention(window: FolderRetentionWindow) {
+        _uiState.update {
+            it.copy(
+                retentionPreferences = it.retentionPreferences.copy(promotions = window),
+                statusAnnouncement = "Promotions auto-delete set to ${window.label}.",
+            )
+        }
+        viewModelScope.launch {
+            retentionPreferencesStore?.setPromotionsRetention(window)
+        }
+    }
+
+    fun onSelectBlockedRetention(window: FolderRetentionWindow) {
+        _uiState.update {
+            it.copy(
+                retentionPreferences = it.retentionPreferences.copy(blocked = window),
+                statusAnnouncement = "Blocked messages auto-delete set to ${window.label}.",
+            )
+        }
+        viewModelScope.launch {
+            retentionPreferencesStore?.setBlockedRetention(window)
+        }
+    }
+
+    fun onSelectSpamRetention(window: FolderRetentionWindow) {
+        _uiState.update {
+            it.copy(
+                retentionPreferences = it.retentionPreferences.copy(spam = window),
+                statusAnnouncement = "Spam auto-delete set to ${window.label}.",
+            )
+        }
+        viewModelScope.launch {
+            retentionPreferencesStore?.setSpamRetention(window)
+        }
+    }
+
+    fun onRunRetentionCleanupNow() {
+        retentionCleanupTrigger?.enqueueImmediateCleanup()
+        _uiState.update {
+            it.copy(
+                statusAnnouncement = "Retention cleanup scheduled. Expired messages will move to the 30-day Recycle Bin.",
+            )
+        }
+    }
+
+    fun onDeleteMoveRule(ruleId: String) {
+        viewModelScope.launch {
+            scopedMoveRuleDao?.deleteRuleById(ruleId)
+            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+            _uiState.update {
+                it.copy(statusAnnouncement = "Saved move rule deleted.")
+            }
+        }
+    }
+
+    fun onDeleteCustomFolder(
+        folderId: String,
+        folderName: String,
+    ) {
+        viewModelScope.launch {
+            if (scopedInboxRepository != null) {
+                scopedInboxRepository.deleteCustomFolderAndRules(
+                    folderId = folderId,
+                    folderDisplayName = folderName,
+                )
+            } else {
+                customFolderDao?.deleteFolderById(folderId)
+            }
+            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+            _uiState.update {
+                it.copy(statusAnnouncement = "Custom folder deleted and associated rules cleaned up.")
+            }
+        }
+    }
+
+    fun onRenameCustomFolder(
+        oldName: String,
+        newName: String,
+    ) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val normalizedOld = oldName.trim().lowercase()
+            val existing = customFolderDao?.getByNormalizedName(normalizedOld)
+            if (existing != null) {
+                if (scopedInboxRepository != null) {
+                    scopedInboxRepository.renameCustomFolderAndRules(
+                        folder = existing,
+                        newDisplayName = trimmed,
+                    )
+                } else {
+                    customFolderDao.upsertFolder(
+                        existing.copy(
+                            displayName = trimmed,
+                            normalizedName = trimmed.lowercase(),
+                        ),
+                    )
+                }
+            }
+            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+            _uiState.update {
+                it.copy(statusAnnouncement = "Custom folder renamed to $trimmed.")
+            }
+        }
+    }
+
+    fun onResortAllMessages() {
+        backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+        _uiState.update {
+            it.copy(statusAnnouncement = "Re-sorting inbox messages offline.")
         }
     }
 

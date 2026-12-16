@@ -1,0 +1,750 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
+import com.mysmsapp.privatesms.core.model.RetentionPreferences
+
+private val DEFAULT_TAB_OPTIONS =
+    listOf(
+        InboxFilterTab.ALL_MESSAGES,
+        InboxFilterTab.PERSONAL,
+        InboxFilterTab.TRANSACTIONS,
+        InboxFilterTab.PROMOTIONS,
+        InboxFilterTab.STARRED,
+    )
+
+@Composable
+internal fun SettingsDefaultInboxTabCard(
+    selectedTab: InboxFilterTab,
+    onSelectDefaultTab: (InboxFilterTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val groupCd = stringResource(R.string.settings_default_tab_group_cd)
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_DEFAULT_TAB_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_default_tab_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_default_tab_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .selectableGroup()
+                        .semantics { contentDescription = groupCd },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DEFAULT_TAB_OPTIONS.forEach { tab ->
+                    val isSelected = tab == selectedTab
+                    SelectablePillOption(
+                        label = tab.label,
+                        isSelected = isSelected,
+                        onClick = { onSelectDefaultTab(tab) },
+                        testTag = SettingsTestTags.defaultInboxTabOption(tab),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsNotificationsCard(
+    isNotificationsGranted: Boolean,
+    channels: List<NotificationChannelStatus>,
+    onOpenAppNotificationSettings: () -> Unit,
+    onOpenChannelSettings: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_notifications_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_notifications_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_notifications_permission_label),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            if (isNotificationsGranted) {
+                                stringResource(R.string.settings_notifications_permission_granted)
+                            } else {
+                                stringResource(R.string.settings_notifications_permission_not_granted)
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenAppNotificationSettings,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_SYSTEM_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_notifications_system_settings_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                channels.forEach { channel ->
+                    val openCd = stringResource(R.string.settings_notifications_channel_open_cd, channel.title)
+                    val channelIcon =
+                        when (channel.channelId) {
+                            NotificationChannelStatusReader.CHANNEL_PERSONAL -> Icons.Filled.Person
+                            NotificationChannelStatusReader.CHANNEL_TRANSACTIONS -> Icons.Filled.AccountBalance
+                            NotificationChannelStatusReader.CHANNEL_OTP -> Icons.Filled.Lock
+                            else -> Icons.Filled.LocalOffer
+                        }
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = { onOpenChannelSettings(channel.channelId) })
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag(SettingsTestTags.notificationChannelRow(channel.channelId))
+                                .semantics { contentDescription = "$openCd. Status: ${channel.statusLabel}" },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = channelIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = channel.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = channel.statusLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = onOpenAppNotificationSettings,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON),
+                shape = CircleShape,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_notifications_all_channels_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsAutoDeleteCard(
+    preferences: RetentionPreferences,
+    onSelectOtpRetention: (OtpRetentionWindow) -> Unit,
+    onSelectPromotionsRetention: (FolderRetentionWindow) -> Unit,
+    onSelectBlockedRetention: (FolderRetentionWindow) -> Unit,
+    onSelectSpamRetention: (FolderRetentionWindow) -> Unit,
+    onRunCleanupNow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_AUTO_DELETE_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_auto_delete_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_auto_delete_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            RetentionSelectorRow(
+                title = stringResource(R.string.settings_auto_delete_otp_label),
+                selectedLabel = preferences.otp.label,
+                options = OtpRetentionWindow.entries,
+                selectedOption = preferences.otp,
+                labelFor = { it.label },
+                tagFor = SettingsTestTags::otpRetentionOption,
+                onSelect = onSelectOtpRetention,
+            )
+
+            RetentionSelectorRow(
+                title = stringResource(R.string.settings_auto_delete_promotions_label),
+                selectedLabel = preferences.promotions.label,
+                options = FolderRetentionWindow.entries,
+                selectedOption = preferences.promotions,
+                labelFor = { it.label },
+                tagFor = { SettingsTestTags.folderRetentionOption("promotions", it) },
+                onSelect = onSelectPromotionsRetention,
+            )
+
+            RetentionSelectorRow(
+                title = stringResource(R.string.settings_auto_delete_blocked_label),
+                selectedLabel = preferences.blocked.label,
+                options = FolderRetentionWindow.entries,
+                selectedOption = preferences.blocked,
+                labelFor = { it.label },
+                tagFor = { SettingsTestTags.folderRetentionOption("blocked", it) },
+                onSelect = onSelectBlockedRetention,
+            )
+
+            RetentionSelectorRow(
+                title = stringResource(R.string.settings_auto_delete_spam_label),
+                selectedLabel = preferences.spam.label,
+                options = FolderRetentionWindow.entries,
+                selectedOption = preferences.spam,
+                labelFor = { it.label },
+                tagFor = { SettingsTestTags.folderRetentionOption("spam", it) },
+                onSelect = onSelectSpamRetention,
+            )
+
+            OutlinedButton(
+                onClick = onRunCleanupNow,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_AUTO_DELETE_RUN_NOW_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_auto_delete_run_now_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsSmartSortingCard(
+    savedMoveRules: List<SavedMoveRuleSummary>,
+    customFolders: List<CustomFolderSummary>,
+    onDeleteMoveRule: (String) -> Unit,
+    onDeleteCustomFolder: (folderId: String, folderName: String) -> Unit,
+    onRenameCustomFolder: (oldName: String, newName: String) -> Unit,
+    onResortAllMessages: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isManagerExpanded by remember { mutableStateOf(false) }
+    var renamingFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
+    var renameInput by remember { mutableStateOf("") }
+
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_smart_sorting_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_smart_sorting_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Text(
+                text =
+                    stringResource(
+                        R.string.settings_smart_sorting_counts_format,
+                        savedMoveRules.size,
+                        customFolders.size,
+                    ),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            OutlinedButton(
+                onClick = { isManagerExpanded = !isManagerExpanded },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_MANAGE_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text =
+                        if (isManagerExpanded) {
+                            stringResource(R.string.settings_smart_sorting_hide_cta)
+                        } else {
+                            stringResource(R.string.settings_smart_sorting_manage_cta)
+                        },
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            if (isManagerExpanded) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                if (savedMoveRules.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_no_rules),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    savedMoveRules.forEach { rule ->
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${rule.sender} -> ${rule.destinationLabel}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text =
+                                        rule.scope.name
+                                            .lowercase()
+                                            .replace('_', ' '),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteMoveRule(rule.ruleId) },
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag(SettingsTestTags.deleteMoveRuleButton(rule.ruleId)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription =
+                                        stringResource(
+                                            R.string.settings_smart_sorting_delete_rule_cd,
+                                            rule.sender,
+                                        ),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                if (customFolders.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_no_folders),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    customFolders.forEach { folder ->
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = folder.displayName,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        renamingFolder = folder
+                                        renameInput = folder.displayName
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsTestTags.renameFolderButton(folder.folderId)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_smart_sorting_rename_folder_cd,
+                                                folder.displayName,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteCustomFolder(folder.folderId, folder.displayName) },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsTestTags.deleteFolderButton(folder.folderId)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_smart_sorting_delete_folder_cd,
+                                                folder.displayName,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onResortAllMessages,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_RESORT_BUTTON),
+                shape = CircleShape,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_smart_sorting_resort_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+
+    val folderToRename = renamingFolder
+    if (folderToRename != null) {
+        AlertDialog(
+            onDismissRequest = { renamingFolder = null },
+            title = { Text(text = stringResource(R.string.settings_smart_sorting_rename_dialog_title)) },
+            text = {
+                OutlinedTextField(
+                    value = renameInput,
+                    onValueChange = { renameInput = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = renameInput.trim()
+                        if (trimmed.isNotEmpty() && !trimmed.equals(folderToRename.displayName, ignoreCase = true)) {
+                            onRenameCustomFolder(folderToRename.displayName, trimmed)
+                        }
+                        renamingFolder = null
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(text = stringResource(R.string.settings_smart_sorting_rename_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { renamingFolder = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun <T> RetentionSelectorRow(
+    title: String,
+    selectedLabel: String,
+    options: List<T>,
+    selectedOption: T,
+    labelFor: (T) -> String,
+    tagFor: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "$title · $selectedLabel",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selectedOption
+                SelectablePillOption(
+                    label = labelFor(option),
+                    isSelected = isSelected,
+                    onClick = { onSelect(option) },
+                    testTag = tagFor(option),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectablePillOption(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Surface(
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .clip(CircleShape)
+                .selectable(
+                    selected = isSelected,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).testTag(testTag)
+                .semantics {
+                    role = Role.RadioButton
+                    selected = isSelected
+                },
+        shape = CircleShape,
+        color =
+            if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        border =
+            if (isSelected) {
+                null
+            } else {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            },
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text = label,
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                    color =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}

@@ -19,6 +19,7 @@ import androidx.room.Upsert
         Index(value = ["thread_id"]),
         Index(value = ["timestamp_epoch_ms"]),
         Index(value = ["category"]),
+        Index(value = ["custom_folder_name"]),
     ],
 )
 data class InboxThreadSummaryEntity(
@@ -53,6 +54,8 @@ data class InboxThreadSummaryEntity(
     val category: String,
     @ColumnInfo(name = "updated_at_epoch_ms")
     val updatedAtEpochMs: Long,
+    @ColumnInfo(name = "custom_folder_name")
+    val customFolderName: String? = null,
 )
 
 @Dao

@@ -47,12 +47,16 @@ class PrivateSmsApplication :
     @Inject
     lateinit var trashPurgeWorkerFactory: Lazy<TrashPurgeWorkerFactory>
 
+    @Inject
+    lateinit var retentionCleanupWorkerFactory: Lazy<RetentionCleanupWorkerFactory>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
                 DelegatingWorkerFactory().apply {
                     addFactory(backupWorkerFactory.get())
                     addFactory(trashPurgeWorkerFactory.get())
+                    addFactory(retentionCleanupWorkerFactory.get())
                 }
             return Configuration
                 .Builder()
@@ -112,6 +116,7 @@ class PrivateSmsApplication :
                 }
             }
             runCatching { TrashPurgeWorker.scheduleDailyPurge(this) }
+            runCatching { RetentionCleanupWorker.scheduleDailyCleanup(this) }
         }
         registerUserUnlockedHydrationReceiver()
         if (::scheduleCoordinator.isInitialized) {

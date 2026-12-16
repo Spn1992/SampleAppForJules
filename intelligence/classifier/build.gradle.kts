@@ -11,4 +11,7 @@ dependencies {
     implementation(project(":domain"))
     implementation(project(":core:model"))
     implementation(project(":core:common"))
+    implementation(project(":core:logging"))
+    implementation(project(":intelligence:rules"))
+    implementation(project(":intelligence:scam"))
 }

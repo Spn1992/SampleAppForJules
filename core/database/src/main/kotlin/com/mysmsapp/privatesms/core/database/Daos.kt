@@ -33,6 +33,22 @@ interface ScopedMoveRuleDao {
 
     @Query("DELETE FROM scoped_move_rules WHERE ruleId = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
+
+    @Query("DELETE FROM scoped_move_rules WHERE customFolderName = :folderName COLLATE NOCASE")
+    suspend fun deleteRulesByCustomFolderName(folderName: String): Int
+
+    @Query(
+        """
+        UPDATE scoped_move_rules
+        SET customFolderName = :newFolderName, updatedAtEpochMs = :updatedAtEpochMs
+        WHERE customFolderName = :oldFolderName COLLATE NOCASE
+        """,
+    )
+    suspend fun renameCustomFolderInRules(
+        oldFolderName: String,
+        newFolderName: String,
+        updatedAtEpochMs: Long,
+    ): Int
 }
 
 @Dao
@@ -54,6 +70,22 @@ interface SingleMessageOverrideDao {
 
     @Query("DELETE FROM single_message_overrides WHERE messageId = :messageId")
     suspend fun deleteByMessageId(messageId: String)
+
+    @Query("DELETE FROM single_message_overrides WHERE customFolderName = :folderName COLLATE NOCASE")
+    suspend fun deleteByCustomFolderName(folderName: String): Int
+
+    @Query(
+        """
+        UPDATE single_message_overrides
+        SET customFolderName = :newFolderName, updatedAtEpochMs = :updatedAtEpochMs
+        WHERE customFolderName = :oldFolderName COLLATE NOCASE
+        """,
+    )
+    suspend fun renameCustomFolderInOverrides(
+        oldFolderName: String,
+        newFolderName: String,
+        updatedAtEpochMs: Long,
+    ): Int
 }
 
 @Dao
