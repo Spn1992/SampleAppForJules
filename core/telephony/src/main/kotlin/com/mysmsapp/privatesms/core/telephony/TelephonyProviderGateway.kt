@@ -292,11 +292,13 @@ class AndroidTelephonyProviderGateway(
         }
         if (headers.isEmpty()) return emptyList()
 
-        val partsByPduId = readMmsPartsBatch(headers.map { it.originalPduId })
+        val pduIds = headers.map { it.originalPduId }
+        val addrsByPduId = readMmsAddressesBatch(pduIds)
+        val partsByPduId = readMmsPartsBatch(pduIds)
         return headers.map { header ->
             ProviderMmsRecord(
                 pdu = header,
-                addresses = readMmsAddresses(header.originalPduId),
+                addresses = addrsByPduId[header.originalPduId].orEmpty(),
                 parts = partsByPduId[header.originalPduId].orEmpty(),
             )
         }
@@ -346,11 +348,13 @@ class AndroidTelephonyProviderGateway(
             }
         if (headers.isEmpty()) return emptyList()
 
-        val partsByPduId = readMmsPartsBatch(headers.map { it.originalPduId })
+        val pduIds = headers.map { it.originalPduId }
+        val addrsByPduId = readMmsAddressesBatch(pduIds)
+        val partsByPduId = readMmsPartsBatch(pduIds)
         return headers.map { header ->
             ProviderMmsRecord(
                 pdu = header,
-                addresses = readMmsAddresses(header.originalPduId),
+                addresses = addrsByPduId[header.originalPduId].orEmpty(),
                 parts = partsByPduId[header.originalPduId].orEmpty(),
             )
         }
@@ -365,10 +369,13 @@ class AndroidTelephonyProviderGateway(
                 null,
                 "${Telephony.Mms.DATE} ASC",
             )
+        val addrCollectionSupported = AtomicBoolean(true)
+        val partCollectionSupported = AtomicBoolean(true)
         return CursorBackedMmsRecordStream(
             cursor = cursor,
-            readAddresses = ::readMmsAddresses,
-            readParts = ::readMmsParts,
+            readAddressesBatch = { pduIds -> readMmsAddressesBatch(pduIds, addrCollectionSupported) },
+            readPartsBatch = { pduIds -> readMmsPartsBatch(pduIds, partCollectionSupported) },
+            batchSize = MMS_STREAM_PREFETCH_BATCH_SIZE,
         )
     }
 
@@ -601,18 +608,87 @@ class AndroidTelephonyProviderGateway(
         return results
     }
 
-    private fun readMmsPartsBatch(pduIds: List<Long>): Map<Long, List<ProviderMmsPartDescriptor>> {
+    private fun readMmsAddressesBatch(
+        pduIds: List<Long>,
+        allowCollectionQuery: AtomicBoolean = AtomicBoolean(true),
+    ): Map<Long, List<MmsAddressEntry>> {
+        val distinctIds = pduIds.distinct()
+        if (distinctIds.isEmpty()) return emptyMap()
+
+        val addrsByPduId = HashMap<Long, MutableList<MmsAddressEntry>>(distinctIds.size)
+        for (chunk in distinctIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
+            if (allowCollectionQuery.get() && tryReadMmsAddressesBatchChunk(chunk, addrsByPduId)) {
+                continue
+            }
+            allowCollectionQuery.set(false)
+            for (pduId in chunk) {
+                addrsByPduId[pduId] = readMmsAddresses(pduId).toMutableList()
+            }
+        }
+        return addrsByPduId
+    }
+
+    private fun tryReadMmsAddressesBatchChunk(
+        chunk: List<Long>,
+        addrsByPduId: MutableMap<Long, MutableList<MmsAddressEntry>>,
+    ): Boolean {
+        val chunkSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "${Telephony.Mms.Addr.MSG_ID} IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+
+        return try {
+            resolver
+                .query(
+                    MmsUris.allAddrUri(),
+                    MMS_ADDR_BATCH_PROJECTION,
+                    selection,
+                    selectionArgs,
+                    "${Telephony.Mms.Addr._ID} ASC",
+                )?.use { cursor ->
+                    readBatchAddressesCursor(cursor, chunkSet, addrsByPduId)
+                } ?: false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    private fun readBatchAddressesCursor(
+        cursor: Cursor,
+        chunkSet: Set<Long>,
+        addrsByPduId: MutableMap<Long, MutableList<MmsAddressEntry>>,
+    ): Boolean {
+        if (cursor.getColumnIndex(Telephony.Mms.Addr.MSG_ID) < 0) {
+            return false
+        }
+        while (cursor.moveToNext()) {
+            val mid = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
+            if (mid !in chunkSet) continue
+            val list = addrsByPduId.getOrPut(mid) { mutableListOf() }
+            list +=
+                MmsAddressEntry(
+                    seqOrder = list.size,
+                    address = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS),
+                    addrType = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, MmsAddressEntry.PDU_HEADER_FROM),
+                    charset = cursor.getIntOrDefault(Telephony.Mms.Addr.CHARSET, 106),
+                )
+        }
+        return true
+    }
+
+    private fun readMmsPartsBatch(
+        pduIds: List<Long>,
+        allowCollectionQuery: AtomicBoolean = AtomicBoolean(true),
+    ): Map<Long, List<ProviderMmsPartDescriptor>> {
         val distinctIds = pduIds.distinct()
         if (distinctIds.isEmpty()) return emptyMap()
 
         val partsByPduId = HashMap<Long, MutableList<ProviderMmsPartDescriptor>>(distinctIds.size)
-        var collectionQuerySupported = true
-
         for (chunk in distinctIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
-            if (collectionQuerySupported && tryReadMmsPartsBatchChunk(chunk, partsByPduId)) {
+            if (allowCollectionQuery.get() && tryReadMmsPartsBatchChunk(chunk, partsByPduId)) {
                 continue
             }
-            collectionQuerySupported = false
+            allowCollectionQuery.set(false)
             for (pduId in chunk) {
                 partsByPduId[pduId] = readMmsParts(pduId).toMutableList()
             }
@@ -665,6 +741,7 @@ class AndroidTelephonyProviderGateway(
 
     companion object {
         const val MAX_IN_CLAUSE_CHUNK_SIZE = 500
+        const val MMS_STREAM_PREFETCH_BATCH_SIZE = 100
 
         private val SMS_METADATA_PROJECTION =
             arrayOf(
@@ -754,6 +831,15 @@ class AndroidTelephonyProviderGateway(
                 Telephony.Mms.Addr.CHARSET,
             )
 
+        private val MMS_ADDR_BATCH_PROJECTION =
+            arrayOf(
+                Telephony.Mms.Addr.MSG_ID,
+                Telephony.Mms.Addr._ID,
+                Telephony.Mms.Addr.ADDRESS,
+                Telephony.Mms.Addr.TYPE,
+                Telephony.Mms.Addr.CHARSET,
+            )
+
         private val MMS_PART_PROJECTION =
             arrayOf(
                 Telephony.Mms.Part._ID,
@@ -791,8 +877,9 @@ class AndroidTelephonyProviderGateway(
 
 private class CursorBackedMmsRecordStream(
     private val cursor: Cursor?,
-    private val readAddresses: (Long) -> List<MmsAddressEntry>,
-    private val readParts: (Long) -> List<ProviderMmsPartDescriptor>,
+    private val readAddressesBatch: (List<Long>) -> Map<Long, List<MmsAddressEntry>>,
+    private val readPartsBatch: (List<Long>) -> Map<Long, List<ProviderMmsPartDescriptor>>,
+    private val batchSize: Int = AndroidTelephonyProviderGateway.MMS_STREAM_PREFETCH_BATCH_SIZE,
 ) : CloseableSequence<ProviderMmsRecord> {
     private val closed = AtomicBoolean(false)
 
@@ -810,49 +897,65 @@ private class CursorBackedMmsRecordStream(
     }
 
     private inner class MmsCursorIterator : Iterator<ProviderMmsRecord> {
-        private var nextItem: ProviderMmsRecord? = null
-        private var computed = false
+        private val buffer = ArrayDeque<ProviderMmsRecord>()
+        private var exhausted = false
 
-        private fun advance() {
-            computed = true
-            nextItem = null
-            val c = cursor ?: return
-            if (closed.get() || c.isClosed) return
+        private fun ensureBufferFilled() {
+            if (buffer.isNotEmpty() || exhausted) return
+            val c = cursor
+            if (c == null || closed.get() || c.isClosed) {
+                exhausted = true
+                return
+            }
             var stepSucceeded = false
             try {
-                while (c.moveToNext()) {
+                val headers = ArrayList<MmsPduHeader>(batchSize)
+                while (headers.size < batchSize && c.moveToNext()) {
                     val header = c.toMmsPduHeader()
                     if (header.originalPduId > 0L) {
-                        nextItem =
-                            ProviderMmsRecord(
-                                pdu = header,
-                                addresses = readAddresses(header.originalPduId),
-                                parts = readParts(header.originalPduId),
-                            )
-                        stepSucceeded = true
-                        return
+                        headers += header
                     }
                 }
-                close()
+                if (headers.isEmpty()) {
+                    exhausted = true
+                    close()
+                    stepSucceeded = true
+                    return
+                }
+                val pduIds = headers.map { it.originalPduId }
+                val addrsByPduId = readAddressesBatch(pduIds)
+                val partsByPduId = readPartsBatch(pduIds)
+                for (header in headers) {
+                    buffer.addLast(
+                        ProviderMmsRecord(
+                            pdu = header,
+                            addresses = addrsByPduId[header.originalPduId].orEmpty(),
+                            parts = partsByPduId[header.originalPduId].orEmpty(),
+                        ),
+                    )
+                }
+                if (headers.size < batchSize) {
+                    exhausted = true
+                    close()
+                }
                 stepSucceeded = true
             } finally {
                 if (!stepSucceeded) {
+                    exhausted = true
                     close()
                 }
             }
         }
 
         override fun hasNext(): Boolean {
-            if (!computed) advance()
-            return nextItem != null
+            ensureBufferFilled()
+            return buffer.isNotEmpty()
         }
 
         override fun next(): ProviderMmsRecord {
-            if (!computed) advance()
-            val item = nextItem ?: throw NoSuchElementException()
-            nextItem = null
-            computed = false
-            return item
+            ensureBufferFilled()
+            if (buffer.isEmpty()) throw NoSuchElementException()
+            return buffer.removeFirst()
         }
     }
 }

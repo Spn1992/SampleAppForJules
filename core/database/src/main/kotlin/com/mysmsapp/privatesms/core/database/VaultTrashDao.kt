@@ -92,6 +92,12 @@ interface VaultTrashDao {
     @Query("SELECT * FROM archived_sms_envelope WHERE message_meta_id = :messageMetaId LIMIT 1")
     suspend fun getArchivedSms(messageMetaId: Long): ArchivedSmsEnvelopeEntity?
 
+    @Query("SELECT * FROM archived_sms_envelope WHERE message_meta_id IN (:messageMetaIds)")
+    suspend fun getArchivedSmsByIdsChunk(messageMetaIds: List<Long>): List<ArchivedSmsEnvelopeEntity>
+
+    suspend fun getArchivedSmsByIds(messageMetaIds: List<Long>): List<ArchivedSmsEnvelopeEntity> =
+        chunkedIdQuery(messageMetaIds) { getArchivedSmsByIdsChunk(it) }
+
     @Query("DELETE FROM archived_sms_envelope WHERE message_meta_id = :messageMetaId")
     suspend fun deleteArchivedSms(messageMetaId: Long)
 
@@ -108,6 +114,12 @@ interface VaultTrashDao {
     @Query("SELECT * FROM archived_mms_pdu WHERE message_meta_id = :messageMetaId LIMIT 1")
     suspend fun getArchivedMmsPdu(messageMetaId: Long): ArchivedMmsPduEntity?
 
+    @Query("SELECT * FROM archived_mms_pdu WHERE message_meta_id IN (:messageMetaIds)")
+    suspend fun getArchivedMmsPdusByIdsChunk(messageMetaIds: List<Long>): List<ArchivedMmsPduEntity>
+
+    suspend fun getArchivedMmsPdusByIds(messageMetaIds: List<Long>): List<ArchivedMmsPduEntity> =
+        chunkedIdQuery(messageMetaIds) { getArchivedMmsPdusByIdsChunk(it) }
+
     @Query(
         """
         SELECT * FROM archived_mms_addr
@@ -119,12 +131,36 @@ interface VaultTrashDao {
 
     @Query(
         """
+        SELECT * FROM archived_mms_addr
+        WHERE message_meta_id IN (:messageMetaIds)
+        ORDER BY message_meta_id ASC, seq_order ASC
+        """,
+    )
+    suspend fun getArchivedMmsAddrsByIdsChunk(messageMetaIds: List<Long>): List<ArchivedMmsAddrEntity>
+
+    suspend fun getArchivedMmsAddrsByIds(messageMetaIds: List<Long>): List<ArchivedMmsAddrEntity> =
+        chunkedIdQuery(messageMetaIds) { getArchivedMmsAddrsByIdsChunk(it) }
+
+    @Query(
+        """
         SELECT * FROM archived_mms_part
         WHERE message_meta_id = :messageMetaId
         ORDER BY seq_order ASC
         """,
     )
     suspend fun getArchivedMmsParts(messageMetaId: Long): List<ArchivedMmsPartEntity>
+
+    @Query(
+        """
+        SELECT * FROM archived_mms_part
+        WHERE message_meta_id IN (:messageMetaIds)
+        ORDER BY message_meta_id ASC, seq_order ASC
+        """,
+    )
+    suspend fun getArchivedMmsPartsByIdsChunk(messageMetaIds: List<Long>): List<ArchivedMmsPartEntity>
+
+    suspend fun getArchivedMmsPartsByIds(messageMetaIds: List<Long>): List<ArchivedMmsPartEntity> =
+        chunkedIdQuery(messageMetaIds) { getArchivedMmsPartsByIdsChunk(it) }
 
     @Query(
         """
@@ -361,6 +397,20 @@ interface VaultTrashDao {
         deleteFtsEntry(insertedMetaId)
         return insertedMetaId
     }
+}
+
+private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500
+
+private suspend inline fun <T> chunkedIdQuery(
+    ids: List<Long>,
+    queryChunk: suspend (List<Long>) -> List<T>,
+): List<T> {
+    if (ids.isEmpty()) return emptyList()
+    val distinctIds = ids.distinct()
+    if (distinctIds.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+        return queryChunk(distinctIds)
+    }
+    return distinctIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).flatMap { chunk -> queryChunk(chunk) }
 }
 
 fun MessageMetaEntity.isProtectedVaultItem(): Boolean =

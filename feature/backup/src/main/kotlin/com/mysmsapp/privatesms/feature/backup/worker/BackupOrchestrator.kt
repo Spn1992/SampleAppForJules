@@ -371,10 +371,16 @@ class BackupOrchestrator
                     // Mirror only missing encrypted sidecar blobs to Drive blobs/ subfolder before uploading archive.
                     var driveBlobsUploaded = 0
                     var driveBlobsSkipped = 0
+                    var knownRemoteBlobs: MutableSet<String>? = null
                     if (referencedBlobTable.isNotEmpty()) {
-                        val remoteBlobs = driveSyncClient.listRemoteBlobs(token, activeDriveStatus.scopeMode)
+                        val remoteBlobs =
+                            driveSyncClient
+                                .listRemoteBlobs(token, activeDriveStatus.scopeMode)
+                                .mapTo(HashSet()) { it.lowercase() }
+                        knownRemoteBlobs = remoteBlobs
                         for ((sha256, ref) in referencedBlobTable) {
-                            if (sha256 in remoteBlobs) {
+                            val normalizedSha = sha256.lowercase()
+                            if (normalizedSha in remoteBlobs) {
                                 driveBlobsSkipped++
                                 continue
                             }
@@ -387,7 +393,10 @@ class BackupOrchestrator
                                     openBlobStream = { blobIndex.openInputStream(sha256) },
                                 )
                             when (blobUpload) {
-                                is DriveUploadOutcome.Success -> driveBlobsUploaded++
+                                is DriveUploadOutcome.Success -> {
+                                    driveBlobsUploaded++
+                                    remoteBlobs.add(normalizedSha)
+                                }
                                 is DriveUploadOutcome.Failure -> {
                                     configRepository.updateDriveSyncStatus(
                                         activeDriveStatus.copy(lastErrorType = blobUpload.errorType),
@@ -423,12 +432,21 @@ class BackupOrchestrator
                             )
                     ) {
                         is DriveUploadOutcome.Success -> {
+                            val confirmedRefs = safResult.confirmedReferencedBlobShas
+                            val needsRemotePrune =
+                                confirmedRefs != null &&
+                                    (
+                                        knownRemoteBlobs == null ||
+                                            confirmedRefs
+                                                .mapTo(HashSet()) { it.lowercase() }
+                                                .let { normalizedConfirmed -> knownRemoteBlobs.any { it !in normalizedConfirmed } }
+                                    )
                             val drivePruned =
-                                if (safResult.confirmedReferencedBlobShas != null) {
+                                if (needsRemotePrune) {
                                     driveSyncClient.pruneUnreferencedBlobs(
                                         accessToken = token,
                                         scopeMode = activeDriveStatus.scopeMode,
-                                        referencedBlobShas = safResult.confirmedReferencedBlobShas,
+                                        referencedBlobShas = requireNotNull(confirmedRefs),
                                     )
                                 } else {
                                     0

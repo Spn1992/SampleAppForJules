@@ -313,7 +313,7 @@ class BackupSettingsViewModel
         private suspend fun processDriveOAuthRedirectUri(
             redirectUriString: String,
             preloadedPending: PendingDriveOAuthRequest? = null,
-        ) {
+        ): Boolean {
             val statusMessage =
                 processPendingDriveOAuthRedirect(
                     context =
@@ -326,8 +326,9 @@ class BackupSettingsViewModel
                         ),
                     redirectUriString = redirectUriString,
                     preloadedPending = preloadedPending,
-                ) ?: return
+                ) ?: return false
             finishDriveOAuthFlow(statusMessage)
+            return true
         }
 
         private fun finishDriveOAuthFlow(statusMessage: String) {

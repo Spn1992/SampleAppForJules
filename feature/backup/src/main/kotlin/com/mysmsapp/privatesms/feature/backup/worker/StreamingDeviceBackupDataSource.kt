@@ -45,6 +45,9 @@ internal class StreamingDeviceBackupDataSource(
     override val createdAtEpochMs: Long,
 ) : StreamingBackupDataSource {
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
+    private val hiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> by lazy {
+        loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE)
+    }
 
     override fun close() {
         while (true) {
@@ -91,36 +94,39 @@ internal class StreamingDeviceBackupDataSource(
     override fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> =
         sequence {
             val dao = database.vaultTrashDao()
-            var lastId = 0L
-            while (true) {
-                val page = runBlocking { dao.getHiddenMessageMetasPage(lastId, HIDDEN_PAGE_SIZE) }
-                if (page.isEmpty()) break
-                for (meta in page) {
-                    lastId = meta.messageMetaId
-                    if (meta.protocol != MessageProtocol.SMS) continue
-                    val envelope = runBlocking { dao.getArchivedSms(meta.messageMetaId) } ?: continue
+            val (smsMetas, _) = hiddenMetasByProtocol
+            for (chunk in smsMetas.chunked(HIDDEN_PAGE_SIZE)) {
+                val ids = chunk.map { it.messageMetaId }
+                val envelopesById =
+                    runBlocking { dao.getArchivedSmsByIds(ids) }
+                        .associateBy { it.messageMetaId }
+                for (meta in chunk) {
+                    val envelope = envelopesById[meta.messageMetaId] ?: continue
                     yield(meta.toVaultTrashSmsRecord(envelope))
                 }
-                if (page.size < HIDDEN_PAGE_SIZE) break
             }
         }
 
     override fun vaultTrashMmsMessages(): Sequence<VaultTrashMmsBackupSource> =
         sequence {
             val dao = database.vaultTrashDao()
-            var lastId = 0L
-            while (true) {
-                val page = runBlocking { dao.getHiddenMessageMetasPage(lastId, HIDDEN_PAGE_SIZE) }
-                if (page.isEmpty()) break
-                for (meta in page) {
-                    lastId = meta.messageMetaId
-                    if (meta.protocol != MessageProtocol.MMS) continue
-                    val pdu = runBlocking { dao.getArchivedMmsPdu(meta.messageMetaId) } ?: continue
-                    val addrs = runBlocking { dao.getArchivedMmsAddrs(meta.messageMetaId) }
-                    val parts = runBlocking { dao.getArchivedMmsParts(meta.messageMetaId) }
+            val (_, mmsMetas) = hiddenMetasByProtocol
+            for (chunk in mmsMetas.chunked(HIDDEN_PAGE_SIZE)) {
+                val ids = chunk.map { it.messageMetaId }
+                val (pdusById, addrsById, partsById) =
+                    runBlocking {
+                        Triple(
+                            dao.getArchivedMmsPdusByIds(ids).associateBy { it.messageMetaId },
+                            dao.getArchivedMmsAddrsByIds(ids).groupBy { it.messageMetaId },
+                            dao.getArchivedMmsPartsByIds(ids).groupBy { it.messageMetaId },
+                        )
+                    }
+                for (meta in chunk) {
+                    val pdu = pdusById[meta.messageMetaId] ?: continue
+                    val addrs = addrsById[meta.messageMetaId].orEmpty()
+                    val parts = partsById[meta.messageMetaId].orEmpty()
                     yield(meta.toVaultTrashMmsBackupSource(pdu, addrs, parts, attachmentCrypto))
                 }
-                if (page.size < HIDDEN_PAGE_SIZE) break
             }
         }
 
@@ -138,6 +144,29 @@ internal class StreamingDeviceBackupDataSource(
         private const val HIDDEN_PAGE_SIZE = 100
         private const val SMS_AUDIT_BATCH_SIZE = 250
     }
+}
+
+private fun loadHiddenMetasPartitioned(
+    database: PrivateSmsDatabase,
+    pageSize: Int,
+): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> {
+    val dao = database.vaultTrashDao()
+    val smsMetas = ArrayList<MessageMetaEntity>()
+    val mmsMetas = ArrayList<MessageMetaEntity>()
+    var lastId = 0L
+    while (true) {
+        val page = runBlocking { dao.getHiddenMessageMetasPage(lastId, pageSize) }
+        if (page.isEmpty()) break
+        for (meta in page) {
+            lastId = meta.messageMetaId
+            when (meta.protocol) {
+                MessageProtocol.SMS -> smsMetas.add(meta)
+                MessageProtocol.MMS -> mmsMetas.add(meta)
+            }
+        }
+        if (page.size < pageSize) break
+    }
+    return smsMetas to mmsMetas
 }
 
 private fun enrichSmsBatchWithAudits(
