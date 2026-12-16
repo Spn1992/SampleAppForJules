@@ -53,6 +53,10 @@ data class ColorPair(
 data class PrivateSmsExtendedColors(
     val primaryFixed: Color,
     val onPrimaryFixed: Color,
+    /**
+     * Filled container background paired with [onPrimaryContainerSolid] for solid action
+     * buttons and banners. Must not be used to color foreground text on dark surfaces.
+     */
     val primaryContainerSolid: Color,
     val onPrimaryContainerSolid: Color,
     val secondaryFixed: Color,

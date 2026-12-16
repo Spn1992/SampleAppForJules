@@ -317,7 +317,6 @@ fun PrivateVaultManagementScreen(
                             Text(
                                 text = stringResource(R.string.vault_detail_setup_pin_cta),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = extended.accentForeground,
                             )
                         }
                     }

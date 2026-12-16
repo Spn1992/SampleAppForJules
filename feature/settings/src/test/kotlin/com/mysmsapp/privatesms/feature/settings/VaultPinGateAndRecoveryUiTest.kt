@@ -22,7 +22,10 @@ import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -197,6 +200,81 @@ class VaultPinGateAndRecoveryUiTest {
         authSession.lockSession()
         assertTrue(authSession.unlockVaultWithPin("7890".toCharArray()))
     }
+
+    @Test
+    fun unlockedPrivateVaultWithoutPin_darkThemeRendersSetupPinButtonAndCapturesScreenshot() {
+        var pinSheetOpened = false
+        val sampleVaultMessages =
+            listOf(
+                sampleVaultRecord(
+                    id = 1L,
+                    sender = "Bank Alert",
+                    preview = "Your security alert was moved to Private Vault",
+                    timestampMillis = 1_730_000_000_000L,
+                ),
+                sampleVaultRecord(
+                    id = 2L,
+                    sender = "Alex Rivera",
+                    preview = "Let's meet at 6 PM near the station",
+                    timestampMillis = 1_729_900_000_000L,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.DARK) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    PrivateVaultManagementScreen(
+                        isUnlocked = true,
+                        isPinConfigured = false,
+                        vaultMessages = sampleVaultMessages,
+                        onNavigateBack = {},
+                        onRequestBiometricUnlock = {},
+                        onOpenPinSheet = { pinSheetOpened = true },
+                        onUnvaultMessageToInbox = {},
+                        onMoveVaultMessageToTrash = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("unlocked_setup_vault_pin_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("unvault_btn_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("unvault_btn_2").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("private_vault_management_screen").captureRoboImage(
+            file = File("/tmp/private_vault_unlocked_dark.png"),
+            roborazziOptions = recordScreenshotOptions,
+        )
+
+        composeRule.onNodeWithTag("unlocked_setup_vault_pin_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(pinSheetOpened)
+    }
+
+    private fun sampleVaultRecord(
+        id: Long,
+        sender: String,
+        preview: String,
+        timestampMillis: Long,
+    ): MessageMetaRecord =
+        MessageMetaRecord(
+            messageMetaId = id,
+            threadId = 100L + id,
+            address = sender,
+            protocol = MessageProtocol.SMS,
+            providerMessageId = null,
+            storageState = MessageStorageState.VAULT_OWNED,
+            originBeforeTrash = null,
+            timestampMillis = timestampMillis,
+            isRead = true,
+            displayTitle = sender,
+            previewSummary = preview,
+            attachmentCount = 0,
+            mmsPhotoCount = 0,
+            trashedAtMillis = null,
+            purgeEligibleAtMillis = null,
+        )
 
     private fun setUpLockedVaultRoute(
         folderName: String,

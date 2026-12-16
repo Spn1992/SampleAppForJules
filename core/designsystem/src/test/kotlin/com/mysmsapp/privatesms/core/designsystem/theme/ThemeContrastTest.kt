@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -136,6 +137,144 @@ class ThemeContrastTest {
             legacyBrokenRatio < WCAG_AA_NON_TEXT,
             "Expected legacy DarkColors.primaryContainer/onPrimary ($legacyBrokenRatio) to fail WCAG 2.2 AA",
         )
+    }
+
+    @Test
+    fun `scheme primary meets WCAG 2_2 AA on surface and extended surfaceLowest across all themes`() {
+        val themeChecks =
+            listOf(
+                Triple("Light", LightColors, LightExtendedColors),
+                Triple("Dark", DarkColors, DarkExtendedColors),
+                Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+            )
+        themeChecks.forEach { (name, scheme, extended) ->
+            assertContrastAtLeast(
+                label = "$name: scheme.primary on scheme.surface",
+                foreground = scheme.primary,
+                background = scheme.surface,
+                minimumRatio = WCAG_AA_NORMAL_TEXT,
+            )
+            assertContrastAtLeast(
+                label = "$name: scheme.primary on extended.surfaceLowest",
+                foreground = scheme.primary,
+                background = extended.surfaceLowest,
+                minimumRatio = WCAG_AA_NORMAL_TEXT,
+            )
+        }
+        assertTrue(
+            contrastRatio(DarkExtendedColors.primaryContainerSolid, DarkColors.surface) < WCAG_AA_NORMAL_TEXT,
+            "Expected primaryContainerSolid on DarkColors.surface to fail WCAG 2.2 AA normal text contrast",
+        )
+        assertTrue(
+            contrastRatio(AmoledExtendedColors.primaryContainerSolid, AmoledColors.surface) < WCAG_AA_NORMAL_TEXT,
+            "Expected primaryContainerSolid on AmoledColors.surface to fail WCAG 2.2 AA normal text contrast",
+        )
+    }
+
+    @Test
+    fun `primaryContainerSolid foreground detector catches violations and allows containerColor`() {
+        assertTrue(
+            findPrimaryContainerSolidForegroundUsages(
+                """
+                Text(
+                    text = stringResource(R.string.vault_detail_setup_pin_cta),
+                    color = extended.primaryContainerSolid,
+                )
+                """.trimIndent(),
+            ).isNotEmpty(),
+            "Expected guardrail detector to catch Text(..., color = ...primaryContainerSolid)",
+        )
+        assertTrue(
+            findPrimaryContainerSolidForegroundUsages(
+                "ButtonDefaults.outlinedButtonColors(contentColor = extended.primaryContainerSolid)",
+            ).isNotEmpty(),
+            "Expected guardrail detector to catch contentColor = ...primaryContainerSolid",
+        )
+        assertTrue(
+            findPrimaryContainerSolidForegroundUsages(
+                """
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = extended.primaryContainerSolid,
+                        contentColor = extended.onPrimaryContainerSolid,
+                    ),
+                ) {
+                    Text(text = "Continue")
+                }
+                """.trimIndent(),
+            ).isEmpty(),
+            "Expected guardrail detector to allow primaryContainerSolid as containerColor",
+        )
+    }
+
+    @Test
+    fun `ui sources do not pass primaryContainerSolid as Text color or contentColor`() {
+        val root = repoRoot()
+        val uiSourceRoots =
+            listOf(
+                File(root, "app/src/main"),
+                File(root, "core"),
+                File(root, "feature"),
+            )
+        val violations = mutableListOf<String>()
+        uiSourceRoots
+            .filter(File::exists)
+            .forEach { baseDir ->
+                baseDir
+                    .walkTopDown()
+                    .filter { file ->
+                        file.isFile &&
+                            file.extension == "kt" &&
+                            file.path.contains("${File.separator}src${File.separator}main${File.separator}")
+                    }.forEach { file ->
+                        val source = file.readText()
+                        findPrimaryContainerSolidForegroundUsages(source).forEach { match ->
+                            val relativePath = file.relativeTo(root).path
+                            violations += "$relativePath: $match"
+                        }
+                    }
+            }
+        assertTrue(
+            violations.isEmpty(),
+            "primaryContainerSolid must only be used as a filled container background, not foreground text or contentColor:\n" +
+                violations.joinToString("\n"),
+        )
+    }
+
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null && !File(dir, "settings.gradle.kts").exists()) {
+            dir = dir.parentFile
+        }
+        return requireNotNull(dir) { "Could not locate repository root" }
+    }
+
+    private fun findPrimaryContainerSolidForegroundUsages(source: String): List<String> {
+        val findings = mutableListOf<String>()
+        val contentColorRegex = Regex("""\bcontentColor\s*=\s*[^,\n)]*\bprimaryContainerSolid\b""")
+        contentColorRegex.findAll(source).forEach { match ->
+            findings += match.value.trim()
+        }
+
+        val textCallRegex = Regex("""\bText\s*\(""")
+        val textColorRegex = Regex("""\bcolor\s*=\s*[^,\n)]*\bprimaryContainerSolid\b""")
+        textCallRegex.findAll(source).forEach { match ->
+            val openParenIndex = match.range.last
+            var depth = 1
+            var index = openParenIndex + 1
+            while (index < source.length && depth > 0) {
+                when (source[index]) {
+                    '(' -> depth++
+                    ')' -> depth--
+                }
+                index++
+            }
+            val args = source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
+            textColorRegex.find(args)?.let { colorMatch ->
+                findings += "Text(..., ${colorMatch.value.trim()})"
+            }
+        }
+        return findings
     }
 
     private fun assertColorSchemeContrast(
