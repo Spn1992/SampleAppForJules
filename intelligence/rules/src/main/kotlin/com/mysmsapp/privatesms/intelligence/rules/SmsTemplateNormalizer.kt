@@ -55,6 +55,8 @@ object SmsTemplateNormalizer {
 
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val PUNCT_CLEANUP_REGEX = Regex("[^a-zA-Z0-9<>\\s&*-]")
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+    private val SHA256_DIGEST = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
     fun normalizeStructure(rawBody: String): String {
         var step = rawBody.lowercase(Locale.ROOT).trim()
@@ -91,14 +93,15 @@ object SmsTemplateNormalizer {
     }
 
     private fun sha256Hex(input: String): String {
-        val digest =
-            MessageDigest
-                .getInstance("SHA-256")
-                .digest(input.toByteArray(StandardCharsets.UTF_8))
-        val sb = StringBuilder(digest.size * 2)
-        for (b in digest) {
-            sb.append(String.format(Locale.ROOT, "%02x", b))
+        val digest = SHA256_DIGEST.get() ?: MessageDigest.getInstance("SHA-256")
+        digest.reset()
+        val bytes = digest.digest(input.toByteArray(StandardCharsets.UTF_8))
+        val chars = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val unsigned = bytes[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[unsigned ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[unsigned and 0x0F]
         }
-        return sb.toString()
+        return String(chars)
     }
 }

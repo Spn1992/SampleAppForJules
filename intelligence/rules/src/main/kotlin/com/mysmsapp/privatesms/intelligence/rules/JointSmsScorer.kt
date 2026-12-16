@@ -10,9 +10,11 @@ import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SenderKind
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.model.VerifiedAnchorType
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -24,6 +26,79 @@ class JointSmsScorer(
     private val rulePack: CompiledRulePack = RulePackLoader.loadDefault(),
     private val diagnosticLogger: DiagnosticLogger? = null,
 ) {
+    private data class AnchorEvaluation(
+        val verifiedAnchor: VerifiedAnchorType? = null,
+        val anchorLocked: Boolean = false,
+        val txScoreDelta: Double = 0.0,
+        val winningRuleId: String? = null,
+        val winningSummary: String? = null,
+    )
+
+    private data class ContentEvaluation(
+        val txScoreDelta: Double = 0.0,
+        val promoScoreDelta: Double = 0.0,
+        val winningRuleId: String? = null,
+        val winningSummary: String? = null,
+    )
+
+    private data class UserOverrideEvaluation(
+        val category: SmsCategory,
+        val customFolderName: String? = null,
+        val winningRuleId: String,
+        val winningSummary: String,
+        val appliedScopedRule: ScopedMoveRule? = null,
+        val safetyGuardTriggered: Boolean = false,
+        val hasUserRule: Boolean = false,
+    )
+
+    @Suppress("LongParameterList")
+    private class ScoringState(
+        val sms: IncomingSms,
+        val header: TraiHeaderInfo,
+        val priorRule: SuffixPriorRule,
+        val isPromotionalCapped: Boolean,
+        val phishingBanner: PhishingBanner?,
+        val anchorEval: AnchorEvaluation,
+        val clampedTxScore: Double,
+        val clampedPromoScore: Double,
+        val winningContentRuleId: String,
+        val winningContentSummary: String,
+        val baselineCategory: SmsCategory,
+        val contentIntentLabels: Set<MessageLabel>,
+    ) {
+        fun buildWhyInfo(
+            overrideEval: UserOverrideEvaluation,
+            passbookEligible: Boolean,
+            compactSummary: String,
+        ): WhyIsThisHereInfo {
+            val passbookNote =
+                when {
+                    phishingBanner != null -> "Blocked from Passbook (-P phishing guard)"
+                    passbookEligible -> "Eligible for Passbook (verified ${anchorEval.verifiedAnchor?.displayName} anchor)"
+                    overrideEval.category != SmsCategory.TRANSACTIONS -> "not added to Passbook"
+                    else -> "Not added to Passbook (no debit/credit/refund anchor)"
+                }
+            val winningSignalSummary =
+                if (overrideEval.safetyGuardTriggered) {
+                    "${overrideEval.winningSummary} — protected from sender rule"
+                } else {
+                    overrideEval.winningSummary
+                }
+            return WhyIsThisHereInfo(
+                traiSuffix = header.suffix,
+                traiSignalSummary = priorRule.signalDescription,
+                traiPriorWeight = priorRule.transactionPrior,
+                winningRuleId = overrideEval.winningRuleId,
+                winningSignalSummary = winningSignalSummary,
+                compactCardSummary = compactSummary,
+                passbookNote = passbookNote,
+                appliedScopedRule = overrideEval.appliedScopedRule,
+                safetyGuardTriggered = overrideEval.safetyGuardTriggered,
+                canEditRule = true,
+            )
+        }
+    }
+
     init {
         TraiHeaderParser.parse("AX-WARMUP-S")
         SmsTemplateNormalizer.computeTemplateHash("warmup 1234 Rs. 10.00")
@@ -38,300 +113,342 @@ class JointSmsScorer(
         sms: IncomingSms,
         scopedRules: List<ScopedMoveRule> = emptyList(),
         singleMessageOverrides: Map<String, SingleMessageOverride> = emptyMap(),
+        includeTemplateHash: Boolean = true,
+    ): ClassificationDecision {
+        val scopedRulesBySender =
+            if (scopedRules.isEmpty()) {
+                emptyMap()
+            } else {
+                scopedRules.groupBy { it.normalizedSender.uppercase(Locale.ROOT) }
+            }
+        return classifyInternal(
+            sms = sms,
+            scopedRulesBySender = scopedRulesBySender,
+            singleMessageOverrides = singleMessageOverrides,
+            includeTemplateHash = includeTemplateHash,
+        )
+    }
+
+    fun classifyBatch(
+        messages: List<IncomingSms>,
+        scopedRules: List<ScopedMoveRule> = emptyList(),
+        singleMessageOverrides: Map<String, SingleMessageOverride> = emptyMap(),
+        includeTemplateHash: Boolean = true,
+    ): List<ClassificationDecision> {
+        if (messages.isEmpty()) return emptyList()
+        val scopedRulesBySender =
+            if (scopedRules.isEmpty()) {
+                emptyMap()
+            } else {
+                scopedRules.groupBy { it.normalizedSender.uppercase(Locale.ROOT) }
+            }
+        return messages.map { sms ->
+            classifyInternal(
+                sms = sms,
+                scopedRulesBySender = scopedRulesBySender,
+                singleMessageOverrides = singleMessageOverrides,
+                includeTemplateHash = includeTemplateHash,
+            )
+        }
+    }
+
+    private fun classifyInternal(
+        sms: IncomingSms,
+        scopedRulesBySender: Map<String, List<ScopedMoveRule>>,
+        singleMessageOverrides: Map<String, SingleMessageOverride>,
+        includeTemplateHash: Boolean,
     ): ClassificationDecision {
         val startNanos = System.nanoTime()
-
         val header = TraiHeaderParser.parse(sms.sender)
-        val templateHash = SmsTemplateNormalizer.computeTemplateHash(sms.body)
-        val priorRule =
-            rulePack.config.suffixPriors[header.suffix]
-                ?: SuffixPriorRule(
-                    transactionPrior = 0.05,
-                    promotionPrior = 0.05,
-                    signalDescription = "No TRAI suffix (+0.05)",
-                )
+        val priorRule = rulePack.config.suffixPriors[header.suffix] ?: DEFAULT_PRIOR_RULE
+        var cachedTemplateHash: String? = null
+        val getTemplateHash: () -> String = {
+            cachedTemplateHash ?: SmsTemplateNormalizer.computeTemplateHash(sms.body).also { cachedTemplateHash = it }
+        }
 
-        val detectedLabels = LinkedHashSet<MessageLabel>()
-        detectedLabels.addAll(priorRule.autoLabels)
-
-        var txScore = priorRule.transactionPrior
-        var promoScore = priorRule.promotionPrior
-
-        // 1. Check -P header hard cap & phishing mismatch FIRST (Requirement 2)
+        val detectedLabels = LinkedHashSet<MessageLabel>(priorRule.autoLabels)
         val isPromotionalCapped = priorRule.hardCapCategory == SmsCategory.PROMOTIONS
-        var phishingBanner: PhishingBanner? = null
-        if (isPromotionalCapped) {
-            val matchedPhishing =
-                rulePack.compiledPhishingRules.firstOrNull {
-                    it.regex.containsMatchIn(sms.body)
-                }
-            if (matchedPhishing != null) {
-                phishingBanner =
-                    PhishingBanner(
-                        ruleId = matchedPhishing.rule.id,
-                        title = matchedPhishing.rule.bannerTitle,
-                        description = matchedPhishing.rule.bannerDescription,
-                    )
-            }
-        }
+        val phishingBanner =
+            rulePack.compiledPhishingRules
+                .takeIf { isPromotionalCapped }
+                ?.firstOrNull { it.regex.containsMatchIn(sms.body) }
+                ?.let { PhishingBanner(it.rule.id, it.rule.bannerTitle, it.rule.bannerDescription) }
 
-        // 2. Evaluate positive transactional anchors BEFORE promotional tokens (Requirement 4 & 5)
-        var verifiedAnchor: VerifiedAnchorType? = null
-        var anchorLocked = false
-        var winningContentRuleId = "prior.trai.${header.suffix.name.lowercase()}"
-        var winningContentSummary = priorRule.signalDescription
+        val anchorEval = evaluatePositiveAnchor(sms.body, isPromotionalCapped, detectedLabels)
+        val contentEval = evaluateNonAnchoredContent(sms.body, anchorEval.anchorLocked, isPromotionalCapped, detectedLabels)
 
-        if (!isPromotionalCapped) {
-            val isConditionalOffer = rulePack.conditionalOfferExclusionRegex.containsMatchIn(sms.body)
-            val matchedAnchor =
-                rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
-                    val skipFinancialFalsePositive =
-                        isConditionalOffer &&
-                            (
-                                candidate.rule.anchorType == VerifiedAnchorType.DEBIT ||
-                                    candidate.rule.anchorType == VerifiedAnchorType.CREDIT
-                            )
-                    !skipFinancialFalsePositive && candidate.regex.containsMatchIn(sms.body)
-                }
-
-            if (matchedAnchor != null) {
-                val isFailedTxn =
-                    rulePack.failedTxnRegex.containsMatchIn(sms.body) &&
-                        matchedAnchor.rule.anchorType.isPassbookLedgerAnchor
-                if (isFailedTxn) {
-                    verifiedAnchor = VerifiedAnchorType.SECURITY_ALERT
-                    detectedLabels.add(MessageLabel.BANKING)
-                    detectedLabels.add(MessageLabel.SECURITY_ALERT)
-                    txScore += matchedAnchor.rule.transactionWeight
-                    anchorLocked = true
-                    winningContentRuleId = "${matchedAnchor.rule.id}.failed_alert"
-                    winningContentSummary = "Declined/Failed transaction alert (locked)"
-                } else {
-                    verifiedAnchor = matchedAnchor.rule.anchorType
-                    detectedLabels.addAll(matchedAnchor.rule.labels)
-                    txScore += matchedAnchor.rule.transactionWeight
-                    anchorLocked = true
-                    winningContentRuleId = matchedAnchor.rule.id
-                    winningContentSummary = "${matchedAnchor.rule.summary} (locked)"
-                }
-            }
-        }
-
-        // 3. If NOT anchor-locked, evaluate service notices, BFSI solicitations, and promo rules (Requirement 5 & 6)
-        if (!anchorLocked) {
-            val matchedBfsi = rulePack.compiledBfsiRules.filter { it.regex.containsMatchIn(sms.body) }
-            val matchedGeneralPromo =
-                rulePack.compiledGeneralPromoRules.filter {
-                    it.regex.containsMatchIn(sms.body)
-                }
-
-            if (matchedBfsi.isNotEmpty()) {
-                for (m in matchedBfsi) {
-                    promoScore += m.rule.promotionWeight
-                    txScore += m.rule.transactionPenalty
-                    detectedLabels.addAll(m.rule.labels)
-                }
-                val primary = matchedBfsi.first().rule
-                winningContentRuleId = primary.id
-                winningContentSummary = primary.summary
-            } else if (matchedGeneralPromo.isNotEmpty()) {
-                for (m in matchedGeneralPromo) {
-                    promoScore += m.rule.promotionWeight
-                    txScore += m.rule.transactionPenalty
-                    detectedLabels.addAll(m.rule.labels)
-                }
-                val primary = matchedGeneralPromo.first().rule
-                winningContentRuleId = primary.id
-                winningContentSummary = primary.summary
-            } else if (!isPromotionalCapped) {
-                val matchedService =
-                    rulePack.compiledServiceRules.firstOrNull {
-                        it.regex.containsMatchIn(sms.body)
-                    }
-                if (matchedService != null) {
-                    txScore += matchedService.rule.transactionWeight
-                    detectedLabels.addAll(matchedService.rule.labels)
-                    winningContentRuleId = matchedService.rule.id
-                    winningContentSummary = matchedService.rule.summary
-                }
-            }
-        }
-
-        // 4. Determine baseline category from joint scores before user overrides
-        val clampedTxScore = txScore.coerceIn(0.0, 1.0)
-        val clampedPromoScore = promoScore.coerceIn(0.0, 1.0)
-
-        var category: SmsCategory =
+        val clampedTxScore = (priorRule.transactionPrior + anchorEval.txScoreDelta + contentEval.txScoreDelta).coerceIn(0.0, 1.0)
+        val clampedPromoScore = (priorRule.promotionPrior + contentEval.promoScoreDelta).coerceIn(0.0, 1.0)
+        val winningContentRuleId = contentEval.winningRuleId ?: anchorEval.winningRuleId ?: "prior.trai.${header.suffix.name.lowercase()}"
+        val winningContentSummary = contentEval.winningSummary ?: anchorEval.winningSummary ?: priorRule.signalDescription
+        val baselineCategory =
             when {
                 isPromotionalCapped -> SmsCategory.PROMOTIONS
-                anchorLocked -> SmsCategory.TRANSACTIONS
-                header.suffix == TraiSuffix.G && clampedTxScore >= rulePack.config.transactionThreshold ->
-                    SmsCategory.TRANSACTIONS
-                (sms.isSavedContact || header.senderKind == SenderKind.PERSONAL_NUMBER) &&
-                    clampedPromoScore < rulePack.config.promotionThreshold &&
-                    clampedTxScore < rulePack.config.transactionThreshold ->
-                    SmsCategory.PERSONAL
-                clampedPromoScore >= rulePack.config.promotionThreshold && clampedPromoScore > clampedTxScore ->
-                    SmsCategory.PROMOTIONS
-                clampedTxScore >= rulePack.config.transactionThreshold ->
-                    SmsCategory.TRANSACTIONS
-                header.suffix == TraiSuffix.T ->
-                    SmsCategory.TRANSACTIONS
-                header.suffix == TraiSuffix.S && clampedPromoScore < 0.30 ->
-                    SmsCategory.TRANSACTIONS
-                else -> SmsCategory.GENERAL
+                anchorEval.anchorLocked -> SmsCategory.TRANSACTIONS
+                else -> resolveBaselineCategory(sms, header, clampedTxScore, clampedPromoScore)
             }
-
-        var customFolderName: String? = null
-        var winningRuleId = winningContentRuleId
-        var appliedScopedRule: ScopedMoveRule? = null
-        var safetyGuardTriggered = false
-
-        // Intent labels derived strictly from content/header before user rule application (Requirement 9)
-        val contentIntentLabels = detectedLabels.toSet()
-
-        // 5. Evaluate single-message override ("Just this message") and scoped Move rules (Requirement 8, 9, 10)
-        val singleOverride = singleMessageOverrides[sms.messageId]
-        if (singleOverride != null && !isPromotionalCapped) {
-            category = singleOverride.targetCategory
-            customFolderName = singleOverride.customFolderName
-            winningRuleId = "user.single_message_override"
-            winningContentSummary = "Moved individually (Just this message)"
-        } else if (!isPromotionalCapped) {
-            val senderRules =
-                scopedRules.filter {
-                    it.normalizedSender.equals(header.normalizedSender, ignoreCase = true)
-                }
-
-            // Evaluate specific SIMILAR_MESSAGES rules before broader ALL_NON_OTP rules
-            val matchingSimilarRule =
-                senderRules
-                    .filter { it.scope == RuleScope.SIMILAR_MESSAGES }
-                    .firstOrNull { rule ->
-                        matchesSimilarRule(rule, templateHash, contentIntentLabels)
-                    }
-
-            val candidateRule =
-                matchingSimilarRule
-                    ?: senderRules.firstOrNull { it.scope == RuleScope.ALL_NON_OTP }
-
-            if (candidateRule != null) {
-                val wouldDemoteProtectedAnchor =
-                    candidateRule.targetCategory != SmsCategory.TRANSACTIONS &&
-                        verifiedAnchor?.isProtectedFromScopedDemotion == true
-
-                if (wouldDemoteProtectedAnchor) {
-                    // Requirement 10: Non-overridable safety guard keeps critical alerts in Transactions
-                    safetyGuardTriggered = true
-                    category = SmsCategory.TRANSACTIONS
-                    winningRuleId = "$winningContentRuleId.safety_guard"
-                } else {
-                    category = candidateRule.targetCategory
-                    customFolderName = candidateRule.customFolderName
-                    appliedScopedRule = candidateRule
-                    winningRuleId = candidateRule.ruleId
-                    winningContentSummary =
-                        when (candidateRule.scope) {
-                            RuleScope.SIMILAR_MESSAGES ->
-                                "Scoped rule: Only similar messages from ${candidateRule.displaySender}"
-                            RuleScope.ALL_NON_OTP ->
-                                "Scoped rule: All non-OTP messages from ${candidateRule.displaySender}"
-                            RuleScope.JUST_THIS_MESSAGE ->
-                                "Just this message"
-                        }
-                }
-            }
-        }
-
-        // 6. Passbook eligibility requires BOTH Transactions placement AND verified debit/credit/refund anchor (Requirement 7)
-        val passbookEligible =
-            !isPromotionalCapped &&
-                phishingBanner == null &&
-                category == SmsCategory.TRANSACTIONS &&
-                verifiedAnchor?.isPassbookLedgerAnchor == true
-
-        val passbookNote =
-            when {
-                phishingBanner != null -> "Blocked from Passbook (-P phishing guard)"
-                passbookEligible -> "Eligible for Passbook (verified ${verifiedAnchor?.displayName} anchor)"
-                category != SmsCategory.TRANSACTIONS -> "not added to Passbook"
-                else -> "Not added to Passbook (no debit/credit/refund anchor)"
-            }
-
-        val compactSummary =
-            buildCompactWhySummary(
-                headerSuffix = header.suffix,
-                category = category,
-                verifiedAnchor = verifiedAnchor,
-                anchorLocked = anchorLocked,
-                phishingBanner = phishingBanner,
-                appliedScopedRule = appliedScopedRule,
-                safetyGuardTriggered = safetyGuardTriggered,
-                winningContentSummary = winningContentSummary,
-                passbookEligible = passbookEligible,
-                body = sms.body,
+        val state =
+            ScoringState(
+                sms,
+                header,
+                priorRule,
+                isPromotionalCapped,
+                phishingBanner,
+                anchorEval,
+                clampedTxScore,
+                clampedPromoScore,
+                winningContentRuleId,
+                winningContentSummary,
+                baselineCategory,
+                detectedLabels.toSet(),
             )
-
-        val confidence =
-            computeConfidence(
-                category = category,
-                txScore = clampedTxScore,
-                promoScore = clampedPromoScore,
-                anchorLocked = anchorLocked,
-                isPromotionalCapped = isPromotionalCapped,
-                hasUserRule = appliedScopedRule != null || singleOverride != null,
-            )
-
-        val decision =
-            ClassificationDecision(
-                messageId = sms.messageId,
-                category = category,
-                customFolderName = customFolderName,
-                labels = detectedLabels.toSet(),
-                transactionScore = clampedTxScore,
-                promotionScore = clampedPromoScore,
-                confidence = confidence,
-                traiHeader = header,
-                verifiedAnchor = verifiedAnchor,
-                anchorLocked = anchorLocked,
-                phishingBanner = phishingBanner,
-                passbookEligible = passbookEligible,
-                normalizedTemplateHash = templateHash,
-                winningRuleId = winningRuleId,
-                rulePackVersion = rulePack.config.version,
-                whyIsThisHere =
-                    WhyIsThisHereInfo(
-                        traiSuffix = header.suffix,
-                        traiSignalSummary = priorRule.signalDescription,
-                        traiPriorWeight = priorRule.transactionPrior,
-                        winningRuleId = winningRuleId,
-                        winningSignalSummary =
-                            if (safetyGuardTriggered) {
-                                "$winningContentSummary — protected from sender rule"
-                            } else {
-                                winningContentSummary
-                            },
-                        compactCardSummary = compactSummary,
-                        passbookNote = passbookNote,
-                        appliedScopedRule = appliedScopedRule,
-                        safetyGuardTriggered = safetyGuardTriggered,
-                        canEditRule = true,
-                    ),
-                visibleInAllMessages = true,
-            )
-
-        val elapsedMicros = (System.nanoTime() - startNanos) / 1_000L
-        diagnosticLogger?.recordClassification(decision, elapsedMicros)
+        val overrideEval = applyUserOverrides(state, scopedRulesBySender, singleMessageOverrides, getTemplateHash)
+        val finalTemplateHash =
+            if (includeTemplateHash || diagnosticLogger != null) getTemplateHash() else cachedTemplateHash.orEmpty()
+        val decision = buildDecision(state, overrideEval, finalTemplateHash)
+        diagnosticLogger?.recordClassification(decision, (System.nanoTime() - startNanos) / 1_000L)
         return decision
     }
 
-    private fun matchesSimilarRule(
-        rule: ScopedMoveRule,
-        incomingTemplateHash: String,
-        incomingLabels: Set<MessageLabel>,
-    ): Boolean =
-        rule.normalizedTemplateHash == incomingTemplateHash &&
-            rule.intentLabels == incomingLabels
+    private fun buildDecision(
+        state: ScoringState,
+        overrideEval: UserOverrideEvaluation,
+        finalTemplateHash: String,
+    ): ClassificationDecision {
+        val anchorEval = state.anchorEval
+        val passbookEligible =
+            !state.isPromotionalCapped &&
+                state.phishingBanner == null &&
+                overrideEval.category == SmsCategory.TRANSACTIONS &&
+                anchorEval.verifiedAnchor?.isPassbookLedgerAnchor == true
+        val compactSummary =
+            buildCompactWhySummary(
+                state.header.suffix,
+                overrideEval.category,
+                anchorEval.verifiedAnchor,
+                anchorEval.anchorLocked,
+                state.phishingBanner,
+                overrideEval.appliedScopedRule,
+                overrideEval.safetyGuardTriggered,
+                overrideEval.winningSummary,
+                passbookEligible,
+                state.sms.body,
+            )
+        val confidence =
+            computeConfidence(
+                overrideEval.category,
+                state.clampedTxScore,
+                state.clampedPromoScore,
+                anchorEval.anchorLocked,
+                state.isPromotionalCapped,
+                overrideEval.hasUserRule,
+            )
+        val why = state.buildWhyInfo(overrideEval, passbookEligible, compactSummary)
+        return ClassificationDecision(
+            messageId = state.sms.messageId,
+            category = overrideEval.category,
+            customFolderName = overrideEval.customFolderName,
+            labels = state.contentIntentLabels,
+            transactionScore = state.clampedTxScore,
+            promotionScore = state.clampedPromoScore,
+            confidence = confidence,
+            traiHeader = state.header,
+            verifiedAnchor = anchorEval.verifiedAnchor,
+            anchorLocked = anchorEval.anchorLocked,
+            phishingBanner = state.phishingBanner,
+            passbookEligible = passbookEligible,
+            normalizedTemplateHash = finalTemplateHash,
+            winningRuleId = overrideEval.winningRuleId,
+            rulePackVersion = rulePack.config.version,
+            whyIsThisHere = why,
+            visibleInAllMessages = true,
+        )
+    }
+
+    private fun evaluatePositiveAnchor(
+        body: String,
+        isPromotionalCapped: Boolean,
+        detectedLabels: MutableSet<MessageLabel>,
+    ): AnchorEvaluation {
+        if (isPromotionalCapped) return AnchorEvaluation()
+        val isConditionalOffer = rulePack.conditionalOfferExclusionRegex.containsMatchIn(body)
+        val matchedAnchor =
+            rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
+                val isFinancial =
+                    candidate.rule.anchorType == VerifiedAnchorType.DEBIT ||
+                        candidate.rule.anchorType == VerifiedAnchorType.CREDIT
+                val skipFinancialFalsePositive = isConditionalOffer && isFinancial
+                !skipFinancialFalsePositive && candidate.regex.containsMatchIn(body)
+            } ?: return AnchorEvaluation()
+
+        val isFailedTxn =
+            rulePack.failedTxnRegex.containsMatchIn(body) &&
+                matchedAnchor.rule.anchorType.isPassbookLedgerAnchor
+        return if (isFailedTxn) {
+            detectedLabels.add(MessageLabel.BANKING)
+            detectedLabels.add(MessageLabel.SECURITY_ALERT)
+            AnchorEvaluation(
+                verifiedAnchor = VerifiedAnchorType.SECURITY_ALERT,
+                anchorLocked = true,
+                txScoreDelta = matchedAnchor.rule.transactionWeight,
+                winningRuleId = "${matchedAnchor.rule.id}.failed_alert",
+                winningSummary = "Declined/Failed transaction alert (locked)",
+            )
+        } else {
+            detectedLabels.addAll(matchedAnchor.rule.labels)
+            AnchorEvaluation(
+                verifiedAnchor = matchedAnchor.rule.anchorType,
+                anchorLocked = true,
+                txScoreDelta = matchedAnchor.rule.transactionWeight,
+                winningRuleId = matchedAnchor.rule.id,
+                winningSummary = "${matchedAnchor.rule.summary} (locked)",
+            )
+        }
+    }
+
+    private fun evaluateNonAnchoredContent(
+        body: String,
+        anchorLocked: Boolean,
+        isPromotionalCapped: Boolean,
+        detectedLabels: MutableSet<MessageLabel>,
+    ): ContentEvaluation {
+        if (anchorLocked) return ContentEvaluation()
+
+        fun accumulatePromo(matches: List<CompiledRulePack.CompiledPromoRule>): ContentEvaluation {
+            var txDelta = 0.0
+            var promoDelta = 0.0
+            for (m in matches) {
+                promoDelta += m.rule.promotionWeight
+                txDelta += m.rule.transactionPenalty
+                detectedLabels.addAll(m.rule.labels)
+            }
+            val primary = matches.first().rule
+            return ContentEvaluation(
+                txScoreDelta = txDelta,
+                promoScoreDelta = promoDelta,
+                winningRuleId = primary.id,
+                winningSummary = primary.summary,
+            )
+        }
+
+        val matchedBfsi = rulePack.compiledBfsiRules.filter { it.regex.containsMatchIn(body) }
+        if (matchedBfsi.isNotEmpty()) {
+            return accumulatePromo(matchedBfsi)
+        }
+
+        val matchedGeneralPromo = rulePack.compiledGeneralPromoRules.filter { it.regex.containsMatchIn(body) }
+        if (matchedGeneralPromo.isNotEmpty()) {
+            return accumulatePromo(matchedGeneralPromo)
+        }
+
+        if (!isPromotionalCapped) {
+            val matchedService =
+                rulePack.compiledServiceRules.firstOrNull {
+                    it.regex.containsMatchIn(body)
+                }
+            if (matchedService != null) {
+                detectedLabels.addAll(matchedService.rule.labels)
+                return ContentEvaluation(
+                    txScoreDelta = matchedService.rule.transactionWeight,
+                    winningRuleId = matchedService.rule.id,
+                    winningSummary = matchedService.rule.summary,
+                )
+            }
+        }
+        return ContentEvaluation()
+    }
+
+    private fun resolveBaselineCategory(
+        sms: IncomingSms,
+        header: TraiHeaderInfo,
+        clampedTxScore: Double,
+        clampedPromoScore: Double,
+    ): SmsCategory {
+        val txThreshold = rulePack.config.transactionThreshold
+        val promoThreshold = rulePack.config.promotionThreshold
+        val isPersonalCandidate = sms.isSavedContact || header.senderKind == SenderKind.PERSONAL_NUMBER
+        val belowThresholds = clampedPromoScore < promoThreshold && clampedTxScore < txThreshold
+        return when {
+            header.suffix == TraiSuffix.G && clampedTxScore >= txThreshold -> SmsCategory.TRANSACTIONS
+            isPersonalCandidate && belowThresholds -> SmsCategory.PERSONAL
+            clampedPromoScore >= promoThreshold && clampedPromoScore > clampedTxScore -> SmsCategory.PROMOTIONS
+            clampedTxScore >= txThreshold -> SmsCategory.TRANSACTIONS
+            header.suffix == TraiSuffix.T || (header.suffix == TraiSuffix.S && clampedPromoScore < 0.30) -> SmsCategory.TRANSACTIONS
+            else -> SmsCategory.GENERAL
+        }
+    }
+
+    private fun applyUserOverrides(
+        state: ScoringState,
+        scopedRulesBySender: Map<String, List<ScopedMoveRule>>,
+        singleMessageOverrides: Map<String, SingleMessageOverride>,
+        getTemplateHash: () -> String,
+    ): UserOverrideEvaluation {
+        val defaultEval =
+            UserOverrideEvaluation(
+                category = state.baselineCategory,
+                winningRuleId = state.winningContentRuleId,
+                winningSummary = state.winningContentSummary,
+            )
+        if (state.isPromotionalCapped) return defaultEval
+
+        val singleOverride = singleMessageOverrides[state.sms.messageId]
+        if (singleOverride != null) {
+            return UserOverrideEvaluation(
+                category = singleOverride.targetCategory,
+                customFolderName = singleOverride.customFolderName,
+                winningRuleId = "user.single_message_override",
+                winningSummary = "Moved individually (Just this message)",
+                hasUserRule = true,
+            )
+        }
+
+        val senderRules = scopedRulesBySender[state.header.normalizedSender.uppercase(Locale.ROOT)].orEmpty()
+        if (senderRules.isEmpty()) return defaultEval
+
+        // Evaluate specific SIMILAR_MESSAGES rules before broader ALL_NON_OTP rules
+        val matchingSimilarRule =
+            senderRules.firstOrNull { rule ->
+                rule.scope == RuleScope.SIMILAR_MESSAGES &&
+                    rule.intentLabels == state.contentIntentLabels &&
+                    rule.normalizedTemplateHash == getTemplateHash()
+            }
+        val candidateRule =
+            matchingSimilarRule
+                ?: senderRules.firstOrNull { it.scope == RuleScope.ALL_NON_OTP }
+                ?: return defaultEval
+
+        val wouldDemoteProtectedAnchor =
+            candidateRule.targetCategory != SmsCategory.TRANSACTIONS &&
+                state.anchorEval.verifiedAnchor?.isProtectedFromScopedDemotion == true
+        if (wouldDemoteProtectedAnchor) {
+            // Requirement 10: Non-overridable safety guard keeps critical alerts in Transactions
+            return UserOverrideEvaluation(
+                category = SmsCategory.TRANSACTIONS,
+                winningRuleId = "${state.winningContentRuleId}.safety_guard",
+                winningSummary = state.winningContentSummary,
+                safetyGuardTriggered = true,
+            )
+        }
+
+        val ruleSummary =
+            when (candidateRule.scope) {
+                RuleScope.SIMILAR_MESSAGES ->
+                    "Scoped rule: Only similar messages from ${candidateRule.displaySender}"
+                RuleScope.ALL_NON_OTP ->
+                    "Scoped rule: All non-OTP messages from ${candidateRule.displaySender}"
+                RuleScope.JUST_THIS_MESSAGE ->
+                    "Just this message"
+            }
+        return UserOverrideEvaluation(
+            category = candidateRule.targetCategory,
+            customFolderName = candidateRule.customFolderName,
+            winningRuleId = candidateRule.ruleId,
+            winningSummary = ruleSummary,
+            appliedScopedRule = candidateRule,
+            hasUserRule = true,
+        )
+    }
 
     private fun computeConfidence(
         category: SmsCategory,
@@ -415,5 +532,14 @@ class JointSmsScorer(
                 ""
             }
         return "$headerPhrase, $winningContentSummary$passbookSuffix"
+    }
+
+    companion object {
+        private val DEFAULT_PRIOR_RULE =
+            SuffixPriorRule(
+                transactionPrior = 0.05,
+                promotionPrior = 0.05,
+                signalDescription = "No TRAI suffix (+0.05)",
+            )
     }
 }
