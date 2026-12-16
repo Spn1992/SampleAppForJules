@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -62,10 +63,14 @@ class PassbookTypeConverters {
  */
 @Entity(
     tableName = "sms_message_meta",
-    indices = [Index(value = ["timestampEpochMillis"])],
+    indices = [
+        Index(value = ["timestampEpochMillis"]),
+        Index(value = ["senderAddress", "timestampEpochMillis"]),
+    ],
 )
 data class SmsMessageMetaEntity(
     @PrimaryKey val smsId: String,
+    @ColumnInfo(collate = ColumnInfo.NOCASE)
     val senderAddress: String,
     val previewBody: String,
     val timestampEpochMillis: Long,
