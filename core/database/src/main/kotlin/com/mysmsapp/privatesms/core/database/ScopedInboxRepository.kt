@@ -5,11 +5,15 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.intelligence.extractors.CouponExtractionInput
+import com.mysmsapp.privatesms.intelligence.extractors.CouponExtractorBoundary
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicCouponExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
@@ -29,12 +33,14 @@ data class EvaluatedSmsMessage(
  * Coordinates deterministic SMS scoring, scoped user Move rules, Passbook ledger gating,
  * and privacy-safe persistence in Room/SQLCipher.
  */
+@Suppress("LongParameterList")
 class ScopedInboxRepository(
     private val database: PrivateSmsDatabase,
     val diagnosticLogger: DiagnosticLogger = PrivacySafeLogger(),
     private val scorer: JointSmsScorer = JointSmsScorer(diagnosticLogger = diagnosticLogger),
     private val passbookLedgerEngine: PassbookLedgerEngine = PassbookLedgerEngine(scorer = scorer),
     private val passbookRepository: OfflinePassbookRepository = OfflinePassbookRepository(database.passbookDao()),
+    private val couponExtractor: CouponExtractorBoundary = DeterministicCouponExtractor(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     suspend fun evaluateAndPersistBatch(
@@ -69,6 +75,7 @@ class ScopedInboxRepository(
             database.classificationAuditDao().upsertAll(auditRecords)
 
             val validTxnByMsgId = persistLedgerAndPruneNonTransactions(decisions, nowEpochMs)
+            extractAndPersistOffers(decisions, nowEpochMs)
 
             decisions.map { (sms, decision) ->
                 EvaluatedSmsMessage(
@@ -123,6 +130,54 @@ class ScopedInboxRepository(
             passbookRepository.deleteTransactionsByPrimarySourceSmsIds(nonTransactionIds)
         }
         return validTxnByMsgId
+    }
+
+    private suspend fun extractAndPersistOffers(
+        decisions: List<Pair<IncomingSms, ClassificationDecision>>,
+        nowEpochMs: Long,
+    ) {
+        val suppressedIds = passbookRepository.getSuppressedPassbookSmsIds()
+        val offerEntities = mutableListOf<ExtractedOfferEntity>()
+        val ineligibleIds = mutableListOf<String>()
+
+        for ((sms, decision) in decisions) {
+            val isOfferEligible =
+                sms.messageId !in suppressedIds &&
+                    decision.phishingBanner == null &&
+                    (decision.category == SmsCategory.PROMOTIONS || MessageLabel.OFFER in decision.labels)
+            if (!isOfferEligible) {
+                ineligibleIds += sms.messageId
+                continue
+            }
+            val extracted =
+                couponExtractor.extract(
+                    CouponExtractionInput(
+                        smsId = sms.messageId,
+                        sender = sms.sender,
+                        body = sms.body,
+                        timestampEpochMillis = sms.timestampEpochMs,
+                        phishingFlagged = false,
+                    ),
+                )
+            if (extracted != null) {
+                offerEntities +=
+                    ExtractedOfferEntity.fromExtracted(
+                        coupon = extracted,
+                        sourceBodyPreview = sms.body,
+                        receivedAtEpochMillis = sms.timestampEpochMs,
+                        nowEpochMillis = nowEpochMs,
+                    )
+            } else {
+                ineligibleIds += sms.messageId
+            }
+        }
+
+        if (ineligibleIds.isNotEmpty()) {
+            database.extractedOfferDao().deleteBySourceSmsIds(ineligibleIds)
+        }
+        if (offerEntities.isNotEmpty()) {
+            database.extractedOfferDao().insertAllIgnore(offerEntities)
+        }
     }
 
     /**

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Sms
@@ -104,6 +105,7 @@ fun PassbookScreen(
     onApplyOverride: (String, FinancialTransactionState, String?) -> Unit,
     onOpenSourceSms: (String) -> Unit,
     onToggleAccountFilter: (String) -> Unit = {},
+    onOpenOffersClick: () -> Unit = {},
     authFeedbackMessage: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -131,6 +133,7 @@ fun PassbookScreen(
                     isLockEnabled = state.isFinanceLockEnabled,
                     onToggleHideBalances = onToggleHideBalances,
                     onHeaderLockClick = onHeaderLockClick,
+                    onOpenOffersClick = onOpenOffersClick,
                 )
 
                 Box(
@@ -162,6 +165,7 @@ fun PassbookScreen(
                     isLockEnabled = state.isFinanceLockEnabled,
                     onToggleHideBalances = onToggleHideBalances,
                     onHeaderLockClick = onHeaderLockClick,
+                    onOpenOffersClick = onOpenOffersClick,
                 )
 
                 if (state.isFinanceLockEnabled) {
@@ -265,6 +269,7 @@ private fun PassbookHeader(
     isLockEnabled: Boolean,
     onToggleHideBalances: () -> Unit,
     onHeaderLockClick: () -> Unit,
+    onOpenOffersClick: () -> Unit = {},
 ) {
     ScreenTopBar(
         title = "Passbook",
@@ -275,6 +280,29 @@ private fun PassbookHeader(
         subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant,
         trailingActionsSpacing = 6.dp,
         trailingActions = {
+            IconButton(
+                onClick = onOpenOffersClick,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("open_offers_from_finance"),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.LocalOffer,
+                            contentDescription = "Open Offers",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
             val isLockActive = isLocked || isLockEnabled
             val lockContentDescription =
                 when {

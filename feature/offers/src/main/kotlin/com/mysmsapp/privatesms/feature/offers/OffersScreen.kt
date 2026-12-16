@@ -1,0 +1,843 @@
+package com.mysmsapp.privatesms.feature.offers
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import kotlinx.coroutines.launch
+
+object OffersTestTags {
+    const val SCREEN = "offers_screen"
+    const val BACK_BUTTON = "offers_back_button"
+    const val SEARCH_INPUT = "offers_search_input"
+    const val FILTER_ALL_ACTIVE = "offers_filter_all_active"
+    const val FILTER_EXPIRING_SOON = "offers_filter_expiring_soon"
+    const val FILTER_USED = "offers_filter_used"
+    const val EXPIRING_BANNER = "offers_expiring_tonight_banner"
+    const val COUPONS_GRID = "offers_coupons_grid"
+    const val EMPTY_STATE = "offers_empty_state"
+    const val DETAIL_SHEET = "offers_detail_sheet"
+
+    fun couponCard(offerId: String): String = "offer_card_$offerId"
+
+    fun copyPill(offerId: String): String = "offer_copy_pill_$offerId"
+
+    fun markUsedButton(offerId: String): String = "offer_mark_used_$offerId"
+
+    fun viewSmsButton(offerId: String): String = "offer_view_sms_$offerId"
+}
+
+@Composable
+fun OffersRoute(
+    onBackClick: () -> Unit,
+    onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
+    viewModel: OffersViewModel = hiltViewModel(),
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    OffersScreen(
+        state = state,
+        onBackClick = onBackClick,
+        onQueryChange = viewModel::onQueryChange,
+        onSelectFilter = viewModel::onSelectFilter,
+        onSelectOffer = viewModel::onSelectOffer,
+        onCopyCode = { code -> copyCouponCodeToClipboard(context, code) },
+        onMarkAsUsed = viewModel::markAsUsed,
+        onMarkAsActive = viewModel::markAsActive,
+        onDismissOffer = viewModel::dismissOffer,
+        onOpenSourceSms = onOpenSourceSms,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun OffersScreen(
+    state: OffersUiState,
+    onBackClick: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSelectFilter: (OfferFilterTab) -> Unit,
+    onSelectOffer: (String?) -> Unit,
+    onCopyCode: (String) -> Unit,
+    onMarkAsUsed: (String) -> Unit,
+    onMarkAsActive: (String) -> Unit,
+    onDismissOffer: (String) -> Unit,
+    onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    val triggerCopyWithConfirmation: (String) -> Unit = { code ->
+        onCopyCode(code)
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message = "Copied $code")
+        }
+    }
+
+    Scaffold(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .testTag(OffersTestTags.SCREEN),
+        containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            OffersTopBar(onBackClick = onBackClick)
+        },
+    ) { innerPadding ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+        ) {
+            OffersSearchBar(
+                query = state.query,
+                onQueryChange = onQueryChange,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+
+            OffersFilterRow(
+                selectedFilter = state.selectedFilter,
+                onSelectFilter = onSelectFilter,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+
+            if (!state.errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = state.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            when {
+                state.isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                state.expiringTonightFeatured == null && state.visibleOffers.isEmpty() -> {
+                    OffersEmptyState(
+                        selectedFilter = state.selectedFilter,
+                        hasSearchQuery = state.query.isNotBlank(),
+                        onClearSearch = { onQueryChange("") },
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                    )
+                }
+
+                else -> {
+                    OffersContentGrid(
+                        state = state,
+                        onSelectOffer = onSelectOffer,
+                        onCopyCode = triggerCopyWithConfirmation,
+                        onMarkAsUsed = onMarkAsUsed,
+                        onMarkAsActive = onMarkAsActive,
+                        onOpenSourceSms = onOpenSourceSms,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+
+    val selectedOffer = state.selectedOffer
+    if (selectedOffer != null) {
+        OfferDetailSheet(
+            offer = selectedOffer,
+            onDismissSheet = { onSelectOffer(null) },
+            onCopyCode = { code -> triggerCopyWithConfirmation(code) },
+            onOpenSourceSms = {
+                onSelectOffer(null)
+                onOpenSourceSms(selectedOffer.sourceSmsId, selectedOffer.senderAddress)
+            },
+            onToggleUsed = {
+                if (selectedOffer.isUsed) {
+                    onMarkAsActive(selectedOffer.offerId)
+                } else {
+                    onMarkAsUsed(selectedOffer.offerId)
+                }
+                onSelectOffer(null)
+            },
+            onDismissOffer = {
+                onDismissOffer(selectedOffer.offerId)
+            },
+        )
+    }
+}
+
+@Composable
+private fun OffersTopBar(onBackClick: () -> Unit) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(
+            onClick = onBackClick,
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag(OffersTestTags.BACK_BUTTON),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Offers",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = "Offline · Mined from Promotions SMS",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OffersSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        shape = CircleShape,
+        placeholder = {
+            Text(
+                text = "Search brand or coupon code",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Clear search",
+                    )
+                }
+            }
+        },
+        colors =
+            OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+            ),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag(OffersTestTags.SEARCH_INPUT),
+    )
+}
+
+@Composable
+private fun OffersFilterRow(
+    selectedFilter: OfferFilterTab,
+    onSelectFilter: (OfferFilterTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OfferFilterTab.entries.forEach { tab ->
+            val isSelected = selectedFilter == tab
+            val tag =
+                when (tab) {
+                    OfferFilterTab.ALL_ACTIVE -> OffersTestTags.FILTER_ALL_ACTIVE
+                    OfferFilterTab.EXPIRING_SOON -> OffersTestTags.FILTER_EXPIRING_SOON
+                    OfferFilterTab.USED -> OffersTestTags.FILTER_USED
+                }
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectFilter(tab) },
+                shape = CircleShape,
+                leadingIcon =
+                    if (tab == OfferFilterTab.EXPIRING_SOON) {
+                        {
+                            Icon(
+                                imageVector = Icons.Outlined.Schedule,
+                                contentDescription = null,
+                                tint =
+                                    if (isSelected) {
+                                        extendedColors.primaryAction.content
+                                    } else {
+                                        extendedColors.onAutoPayBadgeContainer
+                                    },
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                label = {
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = extendedColors.primaryAction.container,
+                        selectedLabelColor = extendedColors.primaryAction.content,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        labelColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = MaterialTheme.colorScheme.outlineVariant,
+                        selectedBorderColor = extendedColors.primaryAction.container,
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            selected = isSelected
+                            contentDescription = "Filter offers by ${tab.label}"
+                        }.testTag(tag),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OffersContentGrid(
+    state: OffersUiState,
+    onSelectOffer: (String?) -> Unit,
+    onCopyCode: (String) -> Unit,
+    onMarkAsUsed: (String) -> Unit,
+    onMarkAsActive: (String) -> Unit,
+    onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val totalCountForHeader =
+        state.visibleOffers.size + if (state.expiringTonightFeatured != null) 1 else 0
+    val sectionTitle =
+        when (state.selectedFilter) {
+            OfferFilterTab.ALL_ACTIVE -> "Active Coupons ($totalCountForHeader)"
+            OfferFilterTab.EXPIRING_SOON -> "Expiring Soon ($totalCountForHeader)"
+            OfferFilterTab.USED -> "Used Coupons ($totalCountForHeader)"
+        }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(OffersTestTags.COUPONS_GRID),
+    ) {
+        val featured = state.expiringTonightFeatured
+        if (featured != null) {
+            item(
+                key = "featured_${featured.offerId}",
+                span = { GridItemSpan(maxLineSpan) },
+            ) {
+                ExpiringTonightBanner(
+                    offer = featured,
+                    onCardClick = { onSelectOffer(featured.offerId) },
+                    onCopyCode = onCopyCode,
+                )
+            }
+        }
+
+        item(
+            key = "section_header",
+            span = { GridItemSpan(maxLineSpan) },
+        ) {
+            Text(
+                text = sectionTitle,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier =
+                    Modifier
+                        .padding(top = 4.dp, bottom = 2.dp)
+                        .semantics { heading() },
+            )
+        }
+
+        itemsIndexed(
+            items = state.visibleOffers,
+            key = { _, offer -> offer.offerId },
+        ) { index, offer ->
+            CouponGridCard(
+                offer = offer,
+                paletteIndex = index,
+                onCardClick = { onSelectOffer(offer.offerId) },
+                onCopyCode = onCopyCode,
+                onToggleUsed = {
+                    if (offer.isUsed) {
+                        onMarkAsActive(offer.offerId)
+                    } else {
+                        onMarkAsUsed(offer.offerId)
+                    }
+                },
+                onOpenSourceSms = { onOpenSourceSms(offer.sourceSmsId, offer.senderAddress) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpiringTonightBanner(
+    offer: OfferCardItem,
+    onCardClick: () -> Unit,
+    onCopyCode: (String) -> Unit,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFFFFF3EC),
+        border = BorderStroke(1.dp, Color(0xFFF3C6A5)),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Inspect ${offer.merchantDisplayName} offer",
+                    onClick = onCardClick,
+                ).testTag(OffersTestTags.EXPIRING_BANNER),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = offer.merchantDisplayName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color(0xFF1A1C1A),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFFFDBCA),
+                    ) {
+                        Text(
+                            text = offer.expiryLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFF9B4500),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = offer.discountSummary,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Color(0xFF1A1C1A),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val code = offer.couponCode
+            if (code != null) {
+                Spacer(modifier = Modifier.width(12.dp))
+                Button(
+                    onClick = { onCopyCode(code) },
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = extendedColors.primaryAction.container,
+                            contentColor = extendedColors.primaryAction.content,
+                        ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = "Copy coupon code $code for ${offer.merchantDisplayName}"
+                            }.testTag(OffersTestTags.copyPill(offer.offerId)),
+                ) {
+                    Text(
+                        text = code,
+                        style =
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CouponGridCard(
+    offer: OfferCardItem,
+    paletteIndex: Int,
+    onCardClick: () -> Unit,
+    onCopyCode: (String) -> Unit,
+    onToggleUsed: () -> Unit,
+    onOpenSourceSms: () -> Unit,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val (avatarBg, avatarFg) =
+        when (paletteIndex % 3) {
+            0 -> extendedColors.avatarTealContainer to extendedColors.onAvatarTealContainer
+            1 -> extendedColors.avatarCoralContainer to extendedColors.onAvatarCoralContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurface
+        }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, extendedColors.cardBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "View ${offer.merchantDisplayName} coupon details",
+                    onClick = onCardClick,
+                ).testTag(OffersTestTags.couponCard(offer.offerId)),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(avatarBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = offer.merchantInitial,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = avatarFg,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = offer.merchantDisplayName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = offer.expiryLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color =
+                            if (offer.isExpiringTonight) {
+                                extendedColors.onAutoPayBadgeContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Text(
+                text = offer.discountSummary,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            val code = offer.couponCode
+            if (code != null) {
+                DashedCouponCodePill(
+                    code = code,
+                    merchantName = offer.merchantDisplayName,
+                    onClick = { onCopyCode(code) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(OffersTestTags.copyPill(offer.offerId)),
+                )
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onToggleUsed,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(OffersTestTags.markUsedButton(offer.offerId)),
+                ) {
+                    Text(
+                        text = if (offer.isUsed) "Restore" else "Mark Used",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(
+                    onClick = onOpenSourceSms,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(OffersTestTags.viewSmsButton(offer.offerId)),
+                ) {
+                    Text(
+                        text = "View SMS",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DashedCouponCodePill(
+    code: String,
+    merchantName: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+    val borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+    val contentColor = MaterialTheme.colorScheme.primary
+
+    Box(
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(pillBg)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Copy coupon code $code",
+                    onClick = onClick,
+                ).semantics {
+                    contentDescription = "Copy coupon code $code for $merchantName"
+                },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawRoundRect(
+                color = borderColor,
+                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                style =
+                    Stroke(
+                        width = 1.2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                    ),
+            )
+        }
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = code,
+                style =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Outlined.ContentCopy,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+private fun copyCouponCodeToClipboard(
+    context: Context,
+    code: String,
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("Coupon code", code))
+}

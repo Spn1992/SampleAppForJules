@@ -904,6 +904,112 @@ class PrivateSmsDatabaseMigrationTest {
 
     @Test
     @Suppress("LongMethod")
+    fun `MIGRATION_10_11 creates extracted_offers table, preserves v10 data, and cascades deletes from sms_message_meta`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val dbName = "migration_10_11_test.db"
+            context.deleteDatabase(dbName)
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(dbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(10) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                    DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                    DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                    DatabaseMigrations.MIGRATION_9_10.migrate(db)
+                                    seedPreV10Rows(db)
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, dbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                // Verify pre-v11 data survived intact
+                assertEquals(2, migratedDb.passbookDao().countMessages())
+                assertEquals(1, migratedDb.passbookDao().countTransactions())
+
+                // Verify extracted_offers indexes exist
+                val indexNames = queryAllIndexNames(migratedDb.openHelper.readableDatabase)
+                assertTrue("index_extracted_offers_source_sms_id" in indexNames)
+                assertTrue("index_extracted_offers_status_expiry_epoch_millis" in indexNames)
+                assertTrue("index_extracted_offers_expiry_epoch_millis" in indexNames)
+                assertTrue("index_extracted_offers_merchant_normalized" in indexNames)
+
+                // Insert a promotional SMS and linked offer, then delete SMS to verify CASCADE delete
+                migratedDb.passbookDao().upsertSmsMessages(
+                    listOf(
+                        SmsMessageMetaEntity(
+                            smsId = "sms-promo-v11",
+                            senderAddress = "VM-SWIGGY-P",
+                            previewBody = "Flat Rs.150 off. Use code SWIGGY150.",
+                            timestampEpochMillis = 5_000L,
+                            simSlot = 0,
+                            category = "PROMOTIONS",
+                            createdAt = 5_000L,
+                            updatedAt = 5_000L,
+                        ),
+                    ),
+                )
+                migratedDb.extractedOfferDao().insertAllIgnore(
+                    listOf(
+                        ExtractedOfferEntity(
+                            offerId = "offer-v11-1",
+                            sourceSmsId = "sms-promo-v11",
+                            senderAddress = "VM-SWIGGY-P",
+                            merchantNormalized = "swiggy",
+                            merchantDisplayName = "Swiggy",
+                            couponCode = "SWIGGY150",
+                            discountSummary = "Flat ₹150 off",
+                            expiryEpochMillis = 9_000_000L,
+                            confidence = 0.95f,
+                            status = ExtractedOfferStatus.ACTIVE,
+                            sourceBodyPreview = "Flat Rs.150 off. Use code SWIGGY150.",
+                            receivedAtEpochMillis = 5_000L,
+                            createdAtEpochMillis = 5_000L,
+                            updatedAtEpochMillis = 5_000L,
+                        ),
+                    ),
+                )
+                assertEquals(1, migratedDb.extractedOfferDao().countAll())
+
+                // Deleting parent sms_message_meta row must cascade-delete extracted_offers row
+                migratedDb.passbookDao().deleteSmsMessagesByIds(listOf("sms-promo-v11"))
+                assertEquals(0, migratedDb.extractedOfferDao().countAll())
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(dbName)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
     fun `EXPLAIN QUERY PLAN on migrated v10 database uses targeted composite indexes with zero full table scans`() =
         runTest {
             val context = ApplicationProvider.getApplicationContext<Context>()

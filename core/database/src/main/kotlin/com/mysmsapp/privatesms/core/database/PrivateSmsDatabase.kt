@@ -946,6 +946,54 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v10 -> v11 migration adding the encrypted `extracted_offers` table
+     * with cascading deletion from `sms_message_meta` and indexes on expiry and status.
+     */
+    val MIGRATION_10_11: Migration =
+        object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `extracted_offers` (
+                        `offer_id` TEXT NOT NULL,
+                        `source_sms_id` TEXT NOT NULL,
+                        `sender_address` TEXT NOT NULL,
+                        `merchant_normalized` TEXT NOT NULL,
+                        `merchant_display_name` TEXT NOT NULL,
+                        `coupon_code` TEXT,
+                        `discount_summary` TEXT NOT NULL,
+                        `expiry_epoch_millis` INTEGER,
+                        `confidence` REAL NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `source_body_preview` TEXT NOT NULL,
+                        `received_at_epoch_millis` INTEGER NOT NULL,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`offer_id`),
+                        FOREIGN KEY(`source_sms_id`) REFERENCES `sms_message_meta`(`smsId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_source_sms_id` " +
+                        "ON `extracted_offers` (`source_sms_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_status_expiry_epoch_millis` " +
+                        "ON `extracted_offers` (`status`, `expiry_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_expiry_epoch_millis` " +
+                        "ON `extracted_offers` (`expiry_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_merchant_normalized` " +
+                        "ON `extracted_offers` (`merchant_normalized`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -957,6 +1005,7 @@ object DatabaseMigrations {
             MIGRATION_7_8,
             MIGRATION_8_9,
             MIGRATION_9_10,
+            MIGRATION_10_11,
         )
 }
 
@@ -989,8 +1038,9 @@ object DatabaseMigrations {
         StarredMessageEntity::class,
         ThreadTriageStateEntity::class,
         InboxThreadSummaryEntity::class,
+        ExtractedOfferEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -1025,6 +1075,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun threadTriageStateDao(): ThreadTriageStateDao
 
     abstract fun inboxThreadSummaryDao(): InboxThreadSummaryDao
+
+    abstract fun extractedOfferDao(): ExtractedOfferDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -1124,6 +1176,9 @@ object DatabaseModule {
 
     @Provides
     fun provideInboxThreadSummaryDao(database: PrivateSmsDatabase): InboxThreadSummaryDao = database.inboxThreadSummaryDao()
+
+    @Provides
+    fun provideExtractedOfferDao(database: PrivateSmsDatabase): ExtractedOfferDao = database.extractedOfferDao()
 
     @Provides
     @Singleton
