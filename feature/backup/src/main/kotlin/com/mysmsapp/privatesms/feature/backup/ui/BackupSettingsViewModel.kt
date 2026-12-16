@@ -473,9 +473,11 @@ class BackupSettingsViewModel
             displayName: String? = null,
             sizeBytes: Long? = null,
         ) {
+            clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
             val resolvedName = resolveArchiveDisplayName(uriString, displayName)
             _uiState.update {
                 it.copy(
+                    pendingRestoreConfirmation = null,
                     pendingRestoreUnlock =
                         PendingRestoreUnlock(
                             archiveUriString = uriString,
@@ -493,8 +495,10 @@ class BackupSettingsViewModel
             archiveBytes: ByteArray,
             displayName: String = "archive.psmsbak",
         ) {
+            clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
             _uiState.update {
                 it.copy(
+                    pendingRestoreConfirmation = null,
                     pendingRestoreUnlock =
                         PendingRestoreUnlock(
                             archiveUriString = null,
@@ -622,20 +626,33 @@ class BackupSettingsViewModel
             }
 
             viewModelScope.launch {
-                runStreamingRestore(
-                    request =
-                        StreamingRestoreRequest(
-                            archiveSource = pending.archiveSource,
-                            credential = pending.credential,
+                val activeSession = pending.restoreSession
+                if (activeSession != null) {
+                    val result =
+                        executePendingStreamingRestore(
+                            pending = pending,
+                            activeSession = activeSession,
                             policy = policy,
-                            expectedPlaintextSha256Hex = pending.verifiedPayloadSha256,
-                            clearUnlockPrompt = false,
-                        ),
-                    onFailure = { error ->
-                        val message = error.message ?: "Restore failed"
-                        _uiState.update { it.copy(isRestoring = false, statusMessage = message) }
-                    },
-                )
+                            restoreManager = restoreManager,
+                            ioDispatcher = effectiveIoDispatcher,
+                        )
+                    _uiState.update { current -> result.applyTo(current) }
+                } else {
+                    runStreamingRestore(
+                        request =
+                            StreamingRestoreRequest(
+                                archiveSource = pending.archiveSource,
+                                credential = pending.credential,
+                                policy = policy,
+                                expectedPlaintextSha256Hex = pending.verifiedPayloadSha256,
+                                clearUnlockPrompt = false,
+                            ),
+                        onFailure = { error ->
+                            val message = error.message ?: "Restore failed"
+                            _uiState.update { it.copy(isRestoring = false, statusMessage = message) }
+                        },
+                    )
+                }
             }
         }
 
@@ -643,51 +660,39 @@ class BackupSettingsViewModel
             request: StreamingRestoreRequest,
             onFailure: (Exception) -> Unit,
         ) {
-            var keepCredentialForConflict = false
-            try {
-                val resolvedSource = request.archiveSource ?: throw IOException("No archive source available")
-                val openStream = buildArchiveStreamOpener(resolvedSource, archiveStreamOpener)
-                val outcome =
-                    withContext(effectiveIoDispatcher) {
-                        restoreManager.restoreFromArchiveStream(
-                            openArchiveStream = openStream,
-                            credential = request.credential,
-                            conflictPolicy = request.policy,
-                            stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
-                            expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
-                        )
+            executeStreamingRestore(
+                request = request,
+                archiveStreamOpener = archiveStreamOpener,
+                restoreManager = restoreManager,
+                restoreStagingDirectoryProvider = restoreStagingDirectoryProvider,
+                ioDispatcher = effectiveIoDispatcher,
+                onApplyOutcome = { resolvedSource, outcome ->
+                    var keep = false
+                    _uiState.update { current ->
+                        val (updated, shouldKeep) =
+                            applyRestoreOutcomeState(
+                                current = current,
+                                archiveSource = resolvedSource,
+                                credential = request.credential,
+                                outcome = outcome,
+                                clearUnlockPrompt = request.clearUnlockPrompt,
+                            )
+                        keep = shouldKeep
+                        updated
                     }
-                _uiState.update { current ->
-                    val (updated, keep) =
-                        applyRestoreOutcomeState(
-                            current = current,
-                            archiveSource = resolvedSource,
-                            credential = request.credential,
-                            outcome = outcome,
-                            clearUnlockPrompt = request.clearUnlockPrompt,
-                        )
-                    keepCredentialForConflict = keep
-                    updated
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                onFailure(e)
-            } finally {
-                if (!keepCredentialForConflict) {
-                    zeroizeBackupCredential(request.credential)
-                }
-            }
+                    keep
+                },
+                onFailure = onFailure,
+            )
         }
 
         fun onCancelPendingRestore() {
-            val pending = _uiState.value.pendingRestoreConfirmation
-            zeroizeBackupCredential(pending?.credential)
+            clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
             _uiState.update { it.copy(pendingRestoreConfirmation = null) }
         }
 
         override fun onCleared() {
-            zeroizeBackupCredential(_uiState.value.pendingRestoreConfirmation?.credential)
+            clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
             super.onCleared()
         }
 

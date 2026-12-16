@@ -350,6 +350,77 @@ class DualSlotEnvelopeAndKdfTest {
         assertFalse(check.any { it.toInt() != 0 })
     }
 
+    @Test
+    fun `CreatedBackupEnvelopeSession reuses Slot 1 KEK for verification and rejects tampered headers`() {
+        var argon2Calls = 0
+        val countingEngine =
+            Argon2idEngine { passwordUtf8, salt, config, outputLength ->
+                argon2Calls++
+                BouncyCastleArgon2Engine.derive(passwordUtf8, salt, config, outputLength)
+            }
+        val manager =
+            DualSlotEnvelopeManager(
+                keyDerivation = BackupKeyDerivation(nativeArgon2Engine = countingEngine, jvmArgon2Engine = countingEngine),
+            )
+        val passphrase = "session-reuse-passphrase-2026!".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+        val payload = "Session verification payload".toByteArray(StandardCharsets.UTF_8)
+
+        manager.createEnvelopeSession(passphrase, recoveryKey, fastTestArgon2Config, UUID.randomUUID()).use { session ->
+            assertEquals(1, argon2Calls, "createEnvelopeSession must derive Slot 1 KEK exactly once")
+            val backupBytes =
+                ByteArrayOutputStream()
+                    .apply {
+                        write(session.envelope.header.rawHeaderBytes)
+                        session.envelope.streamingAead
+                            .newEncryptingStream(this, session.envelope.associatedData)
+                            .use { it.write(payload) }
+                    }.toByteArray()
+
+            val readBackHeader = BackupEnvelopeHeader.readFrom(ByteArrayInputStream(backupBytes))
+            val verified = session.unwrapForVerification(readBackHeader)
+            assertEquals(1, argon2Calls, "unwrapForVerification must reuse session KEK without re-running Argon2id")
+            assertEquals(UnlockSlot.PASSPHRASE_SLOT_1, verified.unlockedSlot)
+
+            val cipherOffset = readBackHeader.rawHeaderBytes.size
+            val decrypted =
+                verified.streamingAead
+                    .newDecryptingStream(
+                        ByteArrayInputStream(backupBytes, cipherOffset, backupBytes.size - cipherOffset),
+                        verified.associatedData,
+                    ).use { it.readBytes() }
+            assertArrayEquals(payload, decrypted)
+
+            val originalHeaderBytes = session.envelope.header.rawHeaderBytes
+            val slot2Offset = findSubArrayOffset(originalHeaderBytes, session.envelope.header.slot2WrappedKeyset)
+            assertTrue(slot2Offset > 0)
+            val tamperedHeaderBytes = originalHeaderBytes.copyOf()
+            tamperedHeaderBytes[slot2Offset + 10] = (tamperedHeaderBytes[slot2Offset + 10].toInt() xor 0x01).toByte()
+            assertThrows(GeneralSecurityException::class.java) {
+                session.unwrapForVerification(BackupEnvelopeHeader.parseRawHeader(tamperedHeaderBytes))
+            }
+        }
+        SecretMemory.zeroize(passphrase)
+    }
+
+    @Test
+    fun `CreatedBackupEnvelopeSession rejects mismatched salt and prevents use after close`() {
+        val manager = DualSlotEnvelopeManager()
+        val passphrase = "session-close-passphrase-2026!".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+        val session = manager.createEnvelopeSession(passphrase, recoveryKey, fastTestArgon2Config, UUID.randomUUID())
+        val otherEnvelope = manager.createEnvelope(passphrase, recoveryKey, fastTestArgon2Config, UUID.randomUUID())
+
+        assertThrows(GeneralSecurityException::class.java) {
+            session.unwrapForVerification(otherEnvelope.header)
+        }
+        session.close()
+        assertThrows(IllegalStateException::class.java) {
+            session.unwrapForVerification(session.envelope.header)
+        }
+        SecretMemory.zeroize(passphrase)
+    }
+
     private fun findSubArrayOffset(
         haystack: ByteArray,
         needle: ByteArray,
