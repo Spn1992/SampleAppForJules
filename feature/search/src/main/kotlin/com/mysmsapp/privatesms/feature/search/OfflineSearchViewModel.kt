@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -20,8 +22,10 @@ import javax.inject.Inject
 data class OfflineSearchUiState(
     val query: String = "",
     val results: List<MessageMetaRecord> = emptyList(),
+    val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
     val filters: SearchFilterCriteria = SearchFilterCriteria(),
     val recentQueries: List<String> = emptyList(),
+    val isDualSimAvailable: Boolean = true,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
 )
@@ -30,22 +34,31 @@ data class OfflineSearchUiState(
 @Suppress("TooManyFunctions")
 class OfflineSearchViewModel(
     private val repository: MessageSearchRepository,
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
 ) : ViewModel() {
     @Inject
     constructor(
         repository: MessageSearchRepository,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         repository = repository,
+        activeSimProvider = activeSimProvider,
         ioDispatcher = Dispatchers.IO,
         debounceMillis = DEFAULT_DEBOUNCE_MILLIS,
     )
 
-    private val _uiState = MutableStateFlow(OfflineSearchUiState())
+    private val _uiState =
+        MutableStateFlow(
+            OfflineSearchUiState(
+                isDualSimAvailable = computeDualSimAvailability(),
+            ),
+        )
     val uiState: StateFlow<OfflineSearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var pendingRetryAction: (() -> Unit)? = null
 
     init {
         viewModelScope.launch {
@@ -55,24 +68,39 @@ class OfflineSearchViewModel(
         }
     }
 
+    private fun computeDualSimAvailability(): Boolean {
+        if (!activeSimProvider.hasReadPhoneStatePermission()) return true
+        return activeSimProvider.getActiveSims().size > 1
+    }
+
     fun onQueryChange(newQuery: String) {
+        pendingRetryAction = null
         _uiState.update { it.copy(query = newQuery, errorMessage = null) }
         scheduleSearch(debounce = true, recordRecent = true)
     }
 
     fun clearQuery() {
         searchJob?.cancel()
-        _uiState.update {
-            it.copy(
-                query = "",
-                results = emptyList(),
-                isLoading = false,
-                errorMessage = null,
-            )
+        pendingRetryAction = null
+        val hasFilters = _uiState.value.filters.hasActiveFilters
+        if (hasFilters) {
+            _uiState.update { it.copy(query = "", errorMessage = null) }
+            scheduleSearch(debounce = false, recordRecent = false)
+        } else {
+            _uiState.update {
+                it.copy(
+                    query = "",
+                    results = emptyList(),
+                    categoriesByMetaId = emptyMap(),
+                    isLoading = false,
+                    errorMessage = null,
+                )
+            }
         }
     }
 
     fun selectRecentQuery(recentQuery: String) {
+        pendingRetryAction = null
         _uiState.update { it.copy(query = recentQuery, errorMessage = null) }
         scheduleSearch(debounce = false, recordRecent = true)
     }
@@ -82,6 +110,14 @@ class OfflineSearchViewModel(
             runCatching {
                 withContext(ioDispatcher) {
                     repository.deleteRecentQuery(recentQuery)
+                }
+            }.onSuccess {
+                pendingRetryAction = null
+                _uiState.update { it.copy(errorMessage = null) }
+            }.onFailure {
+                pendingRetryAction = { deleteRecentQuery(recentQuery) }
+                _uiState.update {
+                    it.copy(errorMessage = DELETE_RECENT_ERROR_MESSAGE)
                 }
             }
         }
@@ -93,11 +129,20 @@ class OfflineSearchViewModel(
                 withContext(ioDispatcher) {
                     repository.clearRecentQueries()
                 }
+            }.onSuccess {
+                pendingRetryAction = null
+                _uiState.update { it.copy(errorMessage = null) }
+            }.onFailure {
+                pendingRetryAction = { clearAllRecentQueries() }
+                _uiState.update {
+                    it.copy(errorMessage = CLEAR_RECENTS_ERROR_MESSAGE)
+                }
             }
         }
     }
 
     fun toggleCategoryFilter(category: SmsCategory) {
+        pendingRetryAction = null
         _uiState.update { current ->
             val next = if (current.filters.category == category) null else category
             current.copy(filters = current.filters.copy(category = next))
@@ -106,6 +151,7 @@ class OfflineSearchViewModel(
     }
 
     fun cycleDateRange() {
+        pendingRetryAction = null
         val entries = SearchDateRange.entries
         _uiState.update { current ->
             val nextIdx = (entries.indexOf(current.filters.dateRange) + 1) % entries.size
@@ -115,6 +161,8 @@ class OfflineSearchViewModel(
     }
 
     fun cycleSimFilter() {
+        if (!_uiState.value.isDualSimAvailable) return
+        pendingRetryAction = null
         val entries = SearchSimFilter.entries
         _uiState.update { current ->
             val nextIdx = (entries.indexOf(current.filters.simFilter) + 1) % entries.size
@@ -124,6 +172,7 @@ class OfflineSearchViewModel(
     }
 
     fun toggleAttachmentsOnly() {
+        pendingRetryAction = null
         _uiState.update { current ->
             current.copy(filters = current.filters.copy(attachmentsOnly = !current.filters.attachmentsOnly))
         }
@@ -131,6 +180,7 @@ class OfflineSearchViewModel(
     }
 
     fun toggleAmountOnly() {
+        pendingRetryAction = null
         _uiState.update { current ->
             current.copy(filters = current.filters.copy(amountOnly = !current.filters.amountOnly))
         }
@@ -138,12 +188,19 @@ class OfflineSearchViewModel(
     }
 
     fun clearFilters() {
+        pendingRetryAction = null
         _uiState.update { it.copy(filters = SearchFilterCriteria()) }
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
     fun retrySearch() {
-        scheduleSearch(debounce = false, recordRecent = false)
+        val action = pendingRetryAction
+        if (action != null) {
+            pendingRetryAction = null
+            action()
+        } else {
+            scheduleSearch(debounce = false, recordRecent = false)
+        }
     }
 
     private fun scheduleSearch(
@@ -153,8 +210,15 @@ class OfflineSearchViewModel(
         searchJob?.cancel()
         val snapshot = _uiState.value
         val trimmed = snapshot.query.trim()
-        if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(results = emptyList(), isLoading = false, errorMessage = null) }
+        if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) {
+            _uiState.update {
+                it.copy(
+                    results = emptyList(),
+                    categoriesByMetaId = emptyMap(),
+                    isLoading = false,
+                    errorMessage = null,
+                )
+            }
             return
         }
 
@@ -169,11 +233,11 @@ class OfflineSearchViewModel(
                     runCatching {
                         withContext(ioDispatcher) {
                             val found =
-                                repository.searchFilteredInboxMessages(
+                                repository.searchFilteredInboxMessagesWithMetadata(
                                     rawQuery = trimmed,
                                     filters = activeFilters,
                                 )
-                            if (recordRecent) {
+                            if (recordRecent && trimmed.isNotEmpty()) {
                                 repository.recordRecentQuery(trimmed)
                             }
                             found
@@ -181,18 +245,21 @@ class OfflineSearchViewModel(
                     }
                 outcome
                     .onSuccess { found ->
+                        pendingRetryAction = null
                         _uiState.update {
                             it.copy(
-                                results = found,
+                                results = found.records,
+                                categoriesByMetaId = found.categoriesByMetaId,
                                 isLoading = false,
                                 errorMessage = null,
                             )
                         }
                     }.onFailure {
+                        pendingRetryAction = null
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
-                                errorMessage = "Could not complete offline search. Tap Retry to try again.",
+                                errorMessage = SEARCH_ERROR_MESSAGE,
                             )
                         }
                     }
@@ -201,5 +268,8 @@ class OfflineSearchViewModel(
 
     companion object {
         const val DEFAULT_DEBOUNCE_MILLIS = 250L
+        const val SEARCH_ERROR_MESSAGE = "Could not complete offline search. Tap Retry to try again."
+        const val DELETE_RECENT_ERROR_MESSAGE = "Could not delete recent search. Tap Retry to try again."
+        const val CLEAR_RECENTS_ERROR_MESSAGE = "Could not clear recent searches. Tap Retry to try again."
     }
 }

@@ -8,6 +8,7 @@ android {
 
 dependencies {
     implementation(project(":core:database"))
+    implementation(project(":core:telephony"))
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 

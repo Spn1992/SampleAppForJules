@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.search
 
+import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -7,6 +8,8 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -48,6 +51,11 @@ data class SearchFilterCriteria(
                 amountOnly
 }
 
+data class SearchQueryResults(
+    val records: List<MessageMetaRecord>,
+    val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
+)
+
 /**
  * Offline FTS4 search repository (`SPEC.md` Section 4.10 & 5.3).
  *
@@ -55,24 +63,56 @@ data class SearchFilterCriteria(
  * `TRASH_OWNED` items. Search terms are never logged.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class MessageSearchRepository private constructor(
     private val dao: VaultTrashDao,
     private val recentSearchQueryDao: RecentSearchQueryDao?,
+    private val classificationAuditDao: ClassificationAuditDao?,
+    private val activeSimProvider: ActiveSimProvider,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
     constructor(
         dao: VaultTrashDao,
         recentSearchQueryDao: RecentSearchQueryDao,
+        classificationAuditDao: ClassificationAuditDao,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         dao = dao,
         recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = classificationAuditDao,
+        activeSimProvider = activeSimProvider,
         internalMarker = 0,
     )
 
     constructor(dao: VaultTrashDao) : this(
         dao = dao,
         recentSearchQueryDao = null,
+        classificationAuditDao = null,
+        activeSimProvider = EmptyActiveSimProvider,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        recentSearchQueryDao: RecentSearchQueryDao,
+    ) : this(
+        dao = dao,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = null,
+        activeSimProvider = EmptyActiveSimProvider,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        recentSearchQueryDao: RecentSearchQueryDao,
+        classificationAuditDao: ClassificationAuditDao,
+    ) : this(
+        dao = dao,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = classificationAuditDao,
+        activeSimProvider = EmptyActiveSimProvider,
         internalMarker = 0,
     )
 
@@ -98,26 +138,74 @@ class MessageSearchRepository private constructor(
         rawQuery: String,
         filters: SearchFilterCriteria = SearchFilterCriteria(),
         nowMillis: Long = System.currentTimeMillis(),
-    ): List<MessageMetaRecord> {
-        val baseResults = searchInboxMessages(rawQuery)
-        if (!filters.hasActiveFilters) return baseResults
+    ): List<MessageMetaRecord> =
+        searchFilteredInboxMessagesWithMetadata(
+            rawQuery = rawQuery,
+            filters = filters,
+            nowMillis = nowMillis,
+        ).records
 
+    suspend fun searchFilteredInboxMessagesWithMetadata(
+        rawQuery: String,
+        filters: SearchFilterCriteria = SearchFilterCriteria(),
+        nowMillis: Long = System.currentTimeMillis(),
+    ): SearchQueryResults {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty() && !filters.hasActiveFilters) {
+            return SearchQueryResults(emptyList())
+        }
+
+        val baseResults =
+            if (trimmed.isNotEmpty()) {
+                searchInboxMessages(trimmed)
+            } else {
+                dao
+                    .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                    .asSequence()
+                    .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+                    .map { it.toDomainModel() }
+                    .toList()
+            }
+        if (baseResults.isEmpty()) {
+            return SearchQueryResults(emptyList())
+        }
+
+        val slotBySubId =
+            activeSimProvider
+                .getActiveSims()
+                .associate { it.subscriptionId to it.slotNumber }
+        val categoriesByMetaId = loadCategoriesByMetaId(baseResults)
         val cutoffMillis =
             filters.dateRange.windowDays?.let { days ->
                 nowMillis - days * MILLIS_PER_DAY
             }
 
-        return baseResults.filter { record ->
-            if (record.storageState != MessageStorageState.PROVIDER_BACKED) return@filter false
-            if (cutoffMillis != null && record.timestampMillis < cutoffMillis) return@filter false
-            if (filters.attachmentsOnly && !hasAttachment(record)) return@filter false
-            if (filters.amountOnly && !containsAmount(record.previewSummary)) return@filter false
-            if (filters.category != null && !matchesCategory(record, filters.category)) return@filter false
-            if (filters.simFilter != SearchSimFilter.ANY && !matchesSim(record, filters.simFilter)) {
-                return@filter false
-            }
-            true
-        }
+        val matchedRecords =
+            baseResults
+                .asSequence()
+                .filter { record ->
+                    matchesAllFilters(
+                        record = record,
+                        filters = filters,
+                        cutoffMillis = cutoffMillis,
+                        categoriesByMetaId = categoriesByMetaId,
+                        slotBySubId = slotBySubId,
+                    )
+                }.map { record ->
+                    val resolvedSlot = resolveSimSlot(record, slotBySubId)
+                    if (record.simSlot == null && resolvedSlot != null) {
+                        record.copy(simSlot = resolvedSlot)
+                    } else {
+                        record
+                    }
+                }.toList()
+
+        val matchedIds = matchedRecords.mapTo(HashSet(matchedRecords.size)) { it.messageMetaId }
+        val matchedCategories = categoriesByMetaId.filterKeys { it in matchedIds }
+        return SearchQueryResults(
+            records = matchedRecords,
+            categoriesByMetaId = matchedCategories,
+        )
     }
 
     fun observeRecentQueries(limit: Int = 8): Flow<List<String>> {
@@ -155,6 +243,53 @@ class MessageSearchRepository private constructor(
         recentSearchQueryDao?.clearAll()
     }
 
+    private suspend fun loadCategoriesByMetaId(records: List<MessageMetaRecord>): Map<Long, SmsCategory> {
+        val auditDao = classificationAuditDao ?: return emptyMap()
+        val canonicalIdByMetaId = LinkedHashMap<Long, String>(records.size)
+        for (record in records) {
+            val canonicalId = record.canonicalMessageId() ?: continue
+            canonicalIdByMetaId[record.messageMetaId] = canonicalId
+        }
+        if (canonicalIdByMetaId.isEmpty()) return emptyMap()
+
+        val categoryByCanonicalId = HashMap<String, SmsCategory>(canonicalIdByMetaId.size)
+        val distinctIds = canonicalIdByMetaId.values.distinct()
+        for (chunk in distinctIds.chunked(AUDIT_QUERY_CHUNK_SIZE)) {
+            val audits = auditDao.getByMessageIds(chunk)
+            for (audit in audits) {
+                val parsed = runCatching { SmsCategory.valueOf(audit.category) }.getOrNull() ?: continue
+                categoryByCanonicalId[audit.messageId] = parsed
+            }
+        }
+
+        val resolved = HashMap<Long, SmsCategory>(canonicalIdByMetaId.size)
+        for ((metaId, canonicalId) in canonicalIdByMetaId) {
+            val category = categoryByCanonicalId[canonicalId] ?: continue
+            resolved[metaId] = category
+        }
+        return resolved
+    }
+
+    private fun matchesAllFilters(
+        record: MessageMetaRecord,
+        filters: SearchFilterCriteria,
+        cutoffMillis: Long?,
+        categoriesByMetaId: Map<Long, SmsCategory>,
+        slotBySubId: Map<Int, Int>,
+    ): Boolean {
+        if (record.storageState != MessageStorageState.PROVIDER_BACKED) return false
+        if (cutoffMillis != null && record.timestampMillis < cutoffMillis) return false
+        if (filters.attachmentsOnly && !hasAttachment(record)) return false
+        if (filters.amountOnly && !containsAmount(record.previewSummary)) return false
+        if (filters.category != null && !matchesCategory(record, filters.category, categoriesByMetaId)) {
+            return false
+        }
+        if (filters.simFilter != SearchSimFilter.ANY && !matchesSim(record, filters.simFilter, slotBySubId)) {
+            return false
+        }
+        return true
+    }
+
     private fun hasAttachment(record: MessageMetaRecord): Boolean =
         record.protocol == MessageProtocol.MMS ||
             record.attachmentCount > 0 ||
@@ -165,52 +300,39 @@ class MessageSearchRepository private constructor(
     private fun matchesCategory(
         record: MessageMetaRecord,
         category: SmsCategory,
+        categoriesByMetaId: Map<Long, SmsCategory>,
     ): Boolean {
-        val combined =
-            "${record.address} ${record.displayTitle} ${record.previewSummary}"
-                .lowercase(Locale.US)
-        return when (category) {
-            SmsCategory.TRANSACTIONS -> {
-                record.address.endsWith("-T", ignoreCase = true) ||
-                    record.address.endsWith("-S", ignoreCase = true) ||
-                    containsAmount(record.previewSummary) ||
-                    TRANSACTION_KEYWORDS.any { combined.contains(it) }
-            }
+        val persistedCategory = categoriesByMetaId[record.messageMetaId] ?: return false
+        return persistedCategory == category
+    }
 
-            SmsCategory.PROMOTIONS -> {
-                record.address.endsWith("-P", ignoreCase = true) ||
-                    PROMOTION_KEYWORDS.any { combined.contains(it) }
-            }
-
-            SmsCategory.PERSONAL -> {
-                !record.address.contains("-") &&
-                    !containsAmount(record.previewSummary) &&
-                    !combined.contains("otp")
-            }
-
-            SmsCategory.SPAM -> SPAM_KEYWORDS.any { combined.contains(it) }
-
-            SmsCategory.GENERAL, SmsCategory.CUSTOM_FOLDER -> true
-        }
+    private fun resolveSimSlot(
+        record: MessageMetaRecord,
+        slotBySubId: Map<Int, Int>,
+    ): Int? {
+        val storedSlot = record.simSlot?.takeIf { it > 0 }
+        if (storedSlot != null) return storedSlot
+        val subId = record.subscriptionId?.takeIf { it >= 0 } ?: return null
+        return slotBySubId[subId]
     }
 
     private fun matchesSim(
         record: MessageMetaRecord,
         simFilter: SearchSimFilter,
+        slotBySubId: Map<Int, Int>,
     ): Boolean {
-        val text = "${record.displayTitle} ${record.previewSummary}".lowercase(Locale.US)
+        if (simFilter == SearchSimFilter.ANY) return true
+        val resolvedSlot = resolveSimSlot(record, slotBySubId) ?: return false
         return when (simFilter) {
             SearchSimFilter.ANY -> true
-            SearchSimFilter.SIM_1 -> text.contains("sim 1") || text.contains("sim1") || record.messageMetaId % 2L == 1L
-            SearchSimFilter.SIM_2 -> text.contains("sim 2") || text.contains("sim2") || record.messageMetaId % 2L == 0L
+            SearchSimFilter.SIM_1 -> resolvedSlot == 1
+            SearchSimFilter.SIM_2 -> resolvedSlot == 2
         }
     }
 
     private companion object {
         const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
-        val TRANSACTION_KEYWORDS = listOf("otp", "debited", "credited", "upi", "invoice")
-        val PROMOTION_KEYWORDS = listOf("offer", "sale", "discount", "cashback")
-        val SPAM_KEYWORDS = listOf("spam", "lottery", "winner", "instant loan")
+        const val AUDIT_QUERY_CHUNK_SIZE = 500
         val AMOUNT_REGEX =
             Regex(
                 pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",

@@ -46,6 +46,7 @@ class DatabaseTypeConverters {
         Index(value = ["thread_id", "storage_state"]),
         Index(value = ["protocol", "provider_message_id"]),
         Index(value = ["purge_eligible_at_millis"]),
+        Index(value = ["storage_state", "sim_slot"]),
     ],
 )
 data class MessageMetaEntity(
@@ -84,6 +85,10 @@ data class MessageMetaEntity(
     val createdAtMillis: Long,
     @ColumnInfo(name = "updated_at_millis")
     val updatedAtMillis: Long,
+    @ColumnInfo(name = "subscription_id")
+    val subscriptionId: Int? = null,
+    @ColumnInfo(name = "sim_slot")
+    val simSlot: Int? = null,
 ) {
     fun toDomainModel(): MessageMetaRecord =
         MessageMetaRecord(
@@ -102,6 +107,8 @@ data class MessageMetaEntity(
             mmsPhotoCount = mmsPhotoCount,
             trashedAtMillis = trashedAtMillis,
             purgeEligibleAtMillis = purgeEligibleAtMillis,
+            subscriptionId = subscriptionId,
+            simSlot = simSlot,
         )
 }
 

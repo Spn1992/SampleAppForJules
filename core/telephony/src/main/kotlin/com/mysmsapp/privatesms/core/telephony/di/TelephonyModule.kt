@@ -161,12 +161,14 @@ abstract class TelephonyModule {
             dao: VaultTrashDao,
             providerGateway: TelephonyProviderGateway,
             stateMachine: VaultTrashStateMachine,
+            activeSimProvider: ActiveSimProvider,
         ): TelephonySyncReconciler =
             TelephonySyncReconciler(
                 dao = dao,
                 providerGateway = providerGateway,
                 stateMachine = stateMachine,
                 ioDispatcher = Dispatchers.IO,
+                activeSimProvider = activeSimProvider,
             )
 
         @Provides
