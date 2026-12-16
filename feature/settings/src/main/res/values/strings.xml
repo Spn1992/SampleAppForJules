@@ -72,6 +72,7 @@
     <string name="vault_biometric_prompt_negative">Use Vault PIN</string>
     <string name="vault_biometric_cancelled">Biometric verification cancelled. Try again or use your Vault PIN.</string>
     <string name="vault_biometric_unavailable">Biometrics unavailable on this device. Use your Vault PIN.</string>
+    <string name="vault_biometric_unavailable_no_pin">Biometrics or device screen lock are unavailable. Enable a device screen lock in Android Settings to unlock Private Vault.</string>
     <string name="vault_biometric_failed">Biometric verification failed. Try again or use your Vault PIN.</string>
 
     <string name="offboarding_locked_vault_thread_title">Locked Private Vault conversation</string>
