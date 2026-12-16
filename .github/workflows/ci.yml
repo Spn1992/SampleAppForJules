@@ -41,8 +41,6 @@ jobs:
 
   build-and-sign-apks:
     runs-on: ubuntu-latest
-    outputs:
-      signing_mode: ${{ steps.signing.outputs.signing_mode }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -50,39 +48,24 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Provision release signing keystore
-        id: signing
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          SECRET_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          SECRET_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          SECRET_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      - name: Provision ephemeral signing keystore
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/privatesms-ci-release.jks"
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
-            chmod 600 "$KEYSTORE_PATH"
-            STORE_PASS="$SECRET_STORE_PASSWORD"
-            KEY_ALIAS="$SECRET_KEY_ALIAS"
-            KEY_PASS="$SECRET_KEY_PASSWORD"
-            SIGNING_MODE="production"
-          else
-            STORE_PASS="ci-ephemeral-store-pass-2026"
-            KEY_ALIAS="privatesms_ci_upload"
-            KEY_PASS="$STORE_PASS"
-            SIGNING_MODE="ephemeral"
-            keytool -genkeypair \
-              -keystore "$KEYSTORE_PATH" \
-              -storetype PKCS12 \
-              -storepass "$STORE_PASS" \
-              -keypass "$KEY_PASS" \
-              -alias "$KEY_ALIAS" \
-              -keyalg RSA \
-              -keysize 4096 \
-              -validity 3650 \
-              -dname "CN=MySMSApp CI Verification, O=MySMSApp, C=IN"
-          fi
-          echo "signing_mode=$SIGNING_MODE" >> "$GITHUB_OUTPUT"
+          STORE_PASS="ci-ephemeral-store-pass-2026"
+          KEY_ALIAS="privatesms_ci_upload"
+          KEY_PASS="$STORE_PASS"
+          rm -f "$KEYSTORE_PATH"
+          keytool -genkeypair \
+            -keystore "$KEYSTORE_PATH" \
+            -storetype PKCS12 \
+            -storepass "$STORE_PASS" \
+            -keypass "$KEY_PASS" \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA \
+            -keysize 4096 \
+            -validity 3650 \
+            -dname "CN=MySMSApp CI Verification, O=MySMSApp, C=IN"
+          chmod 600 "$KEYSTORE_PATH"
           {
             echo "ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=$KEYSTORE_PATH"
             echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=$STORE_PASS"
@@ -159,7 +142,7 @@ jobs:
       - name: Upload standard release APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.signing.outputs.signing_mode == 'production' && 'apk-standard-release' || 'apk-standard-ci-ephemeral' }}
+          name: apk-standard-ci-ephemeral
           path: app/build/outputs/apk/standard/release/app-standard-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -167,7 +150,7 @@ jobs:
       - name: Upload offline release APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.signing.outputs.signing_mode == 'production' && 'apk-offline-release' || 'apk-offline-ci-ephemeral' }}
+          name: apk-offline-ci-ephemeral
           path: app/build/outputs/apk/offline/release/app-offline-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -175,7 +158,7 @@ jobs:
       - name: Upload CI APK SHA-256 checksums
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.signing.outputs.signing_mode == 'production' && 'sha256sums-release' || 'sha256sums-ci-ephemeral' }}
+          name: sha256sums-ci-ephemeral
           path: ${{ runner.temp }}/ci-checksums/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -223,8 +206,6 @@ jobs:
       - unit-tests
       - static-analysis-and-sbom
     runs-on: ubuntu-latest
-    outputs:
-      signing_mode: ${{ needs.build-and-sign-apks.outputs.signing_mode }}
     steps:
       - name: Verify all parallel CI jobs succeeded
         env:
