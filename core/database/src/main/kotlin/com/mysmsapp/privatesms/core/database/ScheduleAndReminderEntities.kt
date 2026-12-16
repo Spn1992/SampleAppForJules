@@ -97,6 +97,13 @@ data class ReminderWithSchedules(
     val schedules: List<ReminderScheduleEntity>,
 )
 
+data class PendingActiveReminderSchedule(
+    @Embedded
+    val schedule: ReminderScheduleEntity,
+    @ColumnInfo(name = "reminder_type")
+    val reminderType: String,
+)
+
 @Entity(
     tableName = "scheduled_messages",
     indices = [
@@ -210,6 +217,7 @@ data class ScheduledMessageWithParts(
 }
 
 @Dao
+@Suppress("TooManyFunctions")
 interface ReminderScheduleDao {
     @Upsert
     suspend fun upsertReminder(reminder: ReminderEntity)
@@ -249,10 +257,22 @@ interface ReminderScheduleDao {
 
     @Query(
         """
+        SELECT rs.*, r.reminder_type AS reminder_type
+        FROM reminder_schedules rs
+        INNER JOIN reminders r ON r.reminder_id = rs.reminder_id
+        WHERE r.status = 'ACTIVE' AND rs.fired_at_epoch_millis IS NULL
+        ORDER BY COALESCE(rs.snoozed_until_millis, rs.trigger_epoch_millis) ASC
+        """,
+    )
+    suspend fun getPendingActiveSchedulesWithReminderType(): List<PendingActiveReminderSchedule>
+
+    @Query(
+        """
         UPDATE reminder_schedules
         SET exact_alarm_granted = :exactAlarmGranted,
             updated_at_epoch_millis = :updatedAtEpochMillis
         WHERE fired_at_epoch_millis IS NULL
+          AND exact_alarm_granted != :exactAlarmGranted
         """,
     )
     suspend fun updatePendingExactAlarmFlag(
@@ -336,6 +356,10 @@ interface ScheduledMessageLedgerDao {
     suspend fun getAllWithParts(): List<ScheduledMessageWithParts>
 
     @Transaction
+    @Query("SELECT * FROM scheduled_messages WHERE state = 'SENDING' ORDER BY scheduled_for_epoch_millis ASC")
+    suspend fun getInFlightSendingMessagesWithParts(): List<ScheduledMessageWithParts>
+
+    @Transaction
     @Query("SELECT * FROM scheduled_messages WHERE schedule_uuid = :scheduleUuid LIMIT 1")
     suspend fun getWithParts(scheduleUuid: String): ScheduledMessageWithParts?
 
@@ -350,6 +374,7 @@ interface ScheduledMessageLedgerDao {
         SET exact_alarm_granted = :exactAlarmGranted,
             updated_at_epoch_millis = :updatedAtEpochMillis
         WHERE state = 'SCHEDULED'
+          AND exact_alarm_granted != :exactAlarmGranted
         """,
     )
     suspend fun updatePendingExactAlarmFlag(

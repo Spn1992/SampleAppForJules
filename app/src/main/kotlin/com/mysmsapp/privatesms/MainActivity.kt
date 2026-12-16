@@ -541,6 +541,17 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
+                    LifecycleResumeEffect(directBootScheduleCoordinator) {
+                        preLockScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                directBootScheduleCoordinator.reconcileAll(
+                                    ReconcileReason.FOREGROUND_RESUME,
+                                )
+                            }
+                        }
+                        onPauseOrDispose { }
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         Box(
                             modifier =
@@ -611,13 +622,8 @@ class MainActivity : FragmentActivity() {
                                     LifecycleResumeEffect(onboardingState) {
                                         isRoleHeld = smsRoleController.isSmsRoleHeld()
                                         backgroundInboxSorter.syncAuthorizationState()
-                                        resumeScope.launch(Dispatchers.IO) {
-                                            runCatching {
-                                                directBootScheduleCoordinator.reconcileAll(
-                                                    ReconcileReason.FOREGROUND_RESUME,
-                                                )
-                                            }
-                                            if (onboardingState == OnboardingCompletionState.Completed && isRoleHeld) {
+                                        if (onboardingState == OnboardingCompletionState.Completed && isRoleHeld) {
+                                            resumeScope.launch(Dispatchers.IO) {
                                                 runCatching {
                                                     telephonySyncReconciler.get().reconcileWithProvider()
                                                 }

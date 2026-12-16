@@ -267,7 +267,7 @@ fun VaultAndRecycleBinStatefulRoute(
             return
         }
         isVerifyingPin = true
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             try {
                 val matched =
                     withContext(Dispatchers.Default) {
@@ -303,7 +303,7 @@ fun VaultAndRecycleBinStatefulRoute(
             return
         }
         isVerifyingPin = true
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             try {
                 val configured =
                     withContext(Dispatchers.Default) {

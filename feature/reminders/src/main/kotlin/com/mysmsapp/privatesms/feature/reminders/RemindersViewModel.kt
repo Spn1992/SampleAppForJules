@@ -69,7 +69,7 @@ class RemindersViewModel
                 initialValue =
                     RemindersUiState(
                         isLoading = true,
-                        canScheduleExactAlarms = exactAlarmCapability.canScheduleExactAlarms(),
+                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
                     ),
             )
 
@@ -100,12 +100,7 @@ class RemindersViewModel
 
         fun onMarkReminderCompleted(reminderId: String) {
             viewModelScope.launch {
-                reminderDao.updateReminderStatus(
-                    reminderId = reminderId,
-                    status = ReminderStatus.COMPLETED.name,
-                    updatedAtEpochMillis = System.currentTimeMillis(),
-                )
-                coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
+                coordinator.markReminderCompleted(reminderId)
             }
         }
 
