@@ -27,6 +27,7 @@ concurrency:
 jobs:
   verify-quick-and-version:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       release_tag: ${{ steps.validate-version.outputs.release_tag }}
       version_name: ${{ steps.validate-version.outputs.version_name }}
@@ -93,6 +94,7 @@ jobs:
 
   verify-unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -109,6 +111,7 @@ jobs:
 
   verify-static-and-sbom:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -176,6 +179,7 @@ jobs:
       - verify-unit-tests
       - verify-static-and-sbom
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     outputs:
       cert_sha256_colon: ${{ steps.verify-apks.outputs.cert_sha256_colon }}
       cert_sha256_hex: ${{ steps.verify-apks.outputs.cert_sha256_hex }}
@@ -342,6 +346,7 @@ jobs:
       - verify-quick-and-version
       - sign-and-package
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write

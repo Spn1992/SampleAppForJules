@@ -19,6 +19,34 @@ MODE="both"
 APP_APK="app/build/outputs/apk/offline/debug/app-offline-debug.apk"
 TEST_APK="app/build/outputs/apk/androidTest/offline/debug/app-offline-debug-androidTest.apk"
 SELF_TEST=false
+ADB_WAIT_TIMEOUT_SECONDS="${ADB_WAIT_TIMEOUT_SECONDS:-180}"
+INSTRUMENT_TIMEOUT_SECONDS="${INSTRUMENT_TIMEOUT_SECONDS:-300}"
+
+run_with_timeout() {
+  local timeout_seconds="$1"
+  local description="$2"
+  shift 2
+
+  local timeout_bin=""
+  if command -v timeout >/dev/null 2>&1; then
+    timeout_bin="timeout"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    timeout_bin="gtimeout"
+  fi
+
+  local status=0
+  if [[ -n "$timeout_bin" ]]; then
+    "$timeout_bin" "$timeout_seconds" "$@" || status=$?
+  else
+    echo "Warning: neither 'timeout' nor 'gtimeout' found on PATH; running ${description} without timeout." >&2
+    "$@" || status=$?
+  fi
+
+  if [[ "$status" -eq 124 ]]; then
+    echo "ERROR: Timed out after ${timeout_seconds}s while running ${description} ($*)." >&2
+  fi
+  return "$status"
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -96,7 +124,49 @@ EOF
   PATH="${tmp_dir}/bin:${PATH}" "$0" --mode sideload --app-apk "$fake_app" --test-apk "$fake_test"
   grep -Fq "appops set ${PACKAGE_ID} ACCESS_RESTRICTED_SETTINGS deny" "$fallback_log"
   grep -Fq "packageSourceFlagSupported false" "$fallback_log"
-  echo "Self-test passed: verified plain 'adb install', API 35+ 'adb install --package-source 4', and API 33-34 appops fallback."
+
+  # Verify timeout guardrails fail fast with exit 124 when adb hangs
+  if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
+    local wait_err="${tmp_dir}/adb_wait_timeout.err"
+    cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == "wait-for-device" ]]; then
+  sleep 5
+fi
+exit 0
+EOF
+    chmod +x "${tmp_dir}/bin/adb"
+
+    local wait_status=0
+    ADB_WAIT_TIMEOUT_SECONDS=1 PATH="${tmp_dir}/bin:${PATH}" "$0" --mode default --app-apk "$fake_app" --test-apk "$fake_test" >/dev/null 2>"$wait_err" || wait_status=$?
+    if [[ "$wait_status" -ne 124 ]]; then
+      echo "Expected exit code 124 for hung adb wait-for-device, got ${wait_status}" >&2
+      return 1
+    fi
+    grep -Fq "Timed out after 1s while running adb wait-for-device" "$wait_err"
+
+    local instrument_err="${tmp_dir}/adb_instrument_timeout.err"
+    cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "35"
+elif [[ "\$*" == *"am instrument"* ]]; then
+  sleep 5
+fi
+exit 0
+EOF
+    chmod +x "${tmp_dir}/bin/adb"
+
+    local instrument_status=0
+    INSTRUMENT_TIMEOUT_SECONDS=1 PATH="${tmp_dir}/bin:${PATH}" "$0" --mode default --app-apk "$fake_app" --test-apk "$fake_test" >/dev/null 2>"$instrument_err" || instrument_status=$?
+    if [[ "$instrument_status" -ne 124 ]]; then
+      echo "Expected exit code 124 for hung adb shell am instrument, got ${instrument_status}" >&2
+      return 1
+    fi
+    grep -Fq "Timed out after 1s while running adb shell am instrument (default_adb)" "$instrument_err"
+  fi
+
+  echo "Self-test passed: verified plain 'adb install', API 35+ 'adb install --package-source 4', API 33-34 appops fallback, and adb timeout guardrails."
 }
 
 if [[ "$SELF_TEST" == "true" ]]; then
@@ -122,7 +192,7 @@ if [[ ! -f "$TEST_APK" ]]; then
   exit 1
 fi
 
-adb wait-for-device
+run_with_timeout "$ADB_WAIT_TIMEOUT_SECONDS" "adb wait-for-device" adb wait-for-device
 DEVICE_SDK="$(adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
 echo "Connected Android device SDK: ${DEVICE_SDK}"
 
@@ -135,7 +205,8 @@ run_default_adb_flow() {
   adb install -r "$TEST_APK"
 
   local output
-  output="$(adb shell am instrument -w \
+  output="$(run_with_timeout "$INSTRUMENT_TIMEOUT_SECONDS" "adb shell am instrument (default_adb)" \
+    adb shell am instrument -w \
     -e class "$TEST_CLASS" \
     -e installMode default_adb \
     "$TEST_RUNNER")"
@@ -170,7 +241,8 @@ run_sideload_restricted_flow() {
   adb install -r "$TEST_APK"
 
   local output
-  output="$(adb shell am instrument -w \
+  output="$(run_with_timeout "$INSTRUMENT_TIMEOUT_SECONDS" "adb shell am instrument (sideload_restricted)" \
+    adb shell am instrument -w \
     -e class "$TEST_CLASS" \
     -e installMode sideload_restricted \
     -e packageSourceFlagSupported "$package_source_flag_supported" \
