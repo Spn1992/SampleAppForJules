@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
+import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
 
 enum class RestoreUnlockMode {
@@ -23,11 +24,20 @@ sealed interface RestoreArchiveSource {
     data class InMemoryBytes(
         val bytes: ByteArray,
     ) : RestoreArchiveSource
+
+    data class DriveFile(
+        val fileId: String,
+        val scopeMode: DriveSyncScopeMode,
+        val displayName: String,
+        val sizeBytes: Long? = null,
+    ) : RestoreArchiveSource
 }
 
 data class PendingRestoreUnlock(
     val archiveUriString: String? = null,
     val archiveBytes: ByteArray? = null,
+    val driveFileId: String? = null,
+    val driveScopeMode: DriveSyncScopeMode? = null,
     val displayName: String = "archive.psmsbak",
     val archiveSizeBytes: Long? = null,
     val errorMessage: String? = null,
@@ -62,6 +72,10 @@ data class BackupSettingsUiState(
     val pendingDriveOAuthUrl: String? = null,
     val credentialRecoveryNotice: String? = null,
     val showAppDataKeystoreWarningDialog: Boolean = false,
+    val showDriveRestorePickerSheet: Boolean = false,
+    val isLoadingDriveArchives: Boolean = false,
+    val driveRemoteArchives: List<DriveRemoteArchive> = emptyList(),
+    val driveArchivePickerError: String? = null,
     val showScheduleDialog: Boolean = false,
     val showRetentionDialog: Boolean = false,
     val showRecoveryKeyDialog: Boolean = false,

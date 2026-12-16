@@ -1,9 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -40,6 +38,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inventory2
@@ -70,10 +69,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,20 +115,16 @@ import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
-import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
-import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.findHostActivity
+import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
+import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.ceil
 
 private enum class PendingBackupAuthAction(
     val promptTitle: String,
@@ -167,25 +160,22 @@ fun BackupSettingsRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
+    val authOrchestrator =
+        rememberVaultAuthOrchestrator(
+            authSessionManager = authSessionManager,
+            biometricAuthenticator = biometricAuthenticator,
+        )
 
     var pendingAuthAction by remember { mutableStateOf<PendingBackupAuthAction?>(null) }
     var showRecoveryPinSheet by remember { mutableStateOf(false) }
     var isCreatingPinForRecovery by remember { mutableStateOf(false) }
     var offerPinSetupInBanner by remember { mutableStateOf(false) }
     var recoveryAuthError by remember { mutableStateOf<String?>(null) }
-    var isVerifyingPin by remember { mutableStateOf(false) }
     val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
-    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
-    var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
-    val isBiometricAvailable =
-        biometricAuthenticator.checkAvailability(
-            context = context,
-            allowDeviceCredentialFallback = true,
-        ) == VaultBiometricAvailability.AVAILABLE
+    val isBiometricAvailable = authOrchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
     val canBootstrapInitialPin =
         isAuthStateHydrated &&
             !isAppLockEnabled &&
@@ -220,20 +210,6 @@ fun BackupSettingsRoute(
         }
     }
 
-    LaunchedEffect(throttledUntilMillis, authSessionManager) {
-        while (true) {
-            val remainingMs = authSessionManager.remainingThrottleMillis()
-            remainingThrottleSeconds =
-                if (remainingMs > 0L) {
-                    ceil(remainingMs / 1000.0).toLong()
-                } else {
-                    0L
-                }
-            if (remainingMs <= 0L) break
-            delay(250L)
-        }
-    }
-
     fun completeAuthenticatedAction(action: PendingBackupAuthAction) {
         pendingAuthAction = null
         showRecoveryPinSheet = false
@@ -263,26 +239,7 @@ fun BackupSettingsRoute(
 
     fun launchBackupAuth(action: PendingBackupAuthAction) {
         pendingAuthAction = action
-        val activity = context.findHostActivity()
-        if (activity == null) {
-            if (isPinConfigured) {
-                isCreatingPinForRecovery = false
-                offerPinSetupInBanner = false
-                recoveryAuthError = "Biometrics unavailable on this device. Use your Vault PIN."
-                showRecoveryPinSheet = true
-            } else {
-                val message =
-                    if (canBootstrapInitialPin) {
-                        "Biometric or device screen lock is unavailable. Set up a Vault PIN to ${action.actionDescription}."
-                    } else {
-                        "Biometric or device credential verification is required to ${action.actionDescription}."
-                    }
-                reportAuthUnavailableWithoutPin(action, message)
-            }
-            return
-        }
-        biometricAuthenticator.authenticate(
-            activity = activity,
+        authOrchestrator.authenticateWithBiometrics(
             request =
                 VaultBiometricPromptRequest(
                     title = action.promptTitle,
@@ -290,8 +247,24 @@ fun BackupSettingsRoute(
                     negativeButtonText = "Use Vault PIN",
                     allowDeviceCredentialFallback = true,
                 ),
+            onActivityUnavailable = {
+                if (isPinConfigured) {
+                    isCreatingPinForRecovery = false
+                    offerPinSetupInBanner = false
+                    recoveryAuthError = "Biometrics unavailable on this device. Use your Vault PIN."
+                    showRecoveryPinSheet = true
+                } else {
+                    val message =
+                        if (canBootstrapInitialPin) {
+                            "Biometric or device screen lock is unavailable. Set up a Vault PIN to ${action.actionDescription}."
+                        } else {
+                            "Biometric or device credential verification is required to ${action.actionDescription}."
+                        }
+                    reportAuthUnavailableWithoutPin(action, message)
+                }
+            },
             onResult = { result ->
-                if (pendingAuthAction != action) return@authenticate
+                if (pendingAuthAction != action) return@authenticateWithBiometrics
                 when (result) {
                     VaultBiometricAuthResult.Succeeded -> {
                         authSessionManager.recordBiometricVerificationForAction()
@@ -463,6 +436,7 @@ fun BackupSettingsRoute(
             onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
             onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
             onUpdateSchedule = viewModel::onUpdateSchedule,
+            onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
             onClickRetention = { viewModel.onOpenRetentionDialog(true) },
             onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
             onUpdateRetention = viewModel::onUpdateRetention,
@@ -490,6 +464,10 @@ fun BackupSettingsRoute(
                 val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
                 openRestoreFolderLauncher.launch(initialUri)
             },
+            onClickRestoreDrive = viewModel::onOpenDriveRestorePicker,
+            onDismissDriveRestorePicker = viewModel::onDismissDriveRestorePicker,
+            onSelectDriveArchive = viewModel::onDriveArchiveSelected,
+            onRetryDriveRestorePicker = viewModel::onOpenDriveRestorePicker,
             onUnlockAndRestore = viewModel::onUnlockAndRestore,
             onUnlockWithSavedDeviceKey = { launchBackupAuth(PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) },
             onDismissRestoreUnlock = {
@@ -521,9 +499,9 @@ fun BackupSettingsRoute(
             ) {
                 SharedVaultPinSheet(
                     isPinConfigured = !isCreatingPinForRecovery,
-                    remainingThrottleSeconds = if (isCreatingPinForRecovery) 0L else remainingThrottleSeconds,
+                    remainingThrottleSeconds = if (isCreatingPinForRecovery) 0L else authOrchestrator.remainingThrottleSeconds,
                     errorMessage = recoveryAuthError,
-                    isBusy = isVerifyingPin,
+                    isBusy = authOrchestrator.isBusy,
                     isBiometricAvailable = isBiometricAvailable,
                     onClose = {
                         pendingAuthAction = null
@@ -538,78 +516,45 @@ fun BackupSettingsRoute(
                         pendingAuthAction?.let(::launchBackupAuth)
                     },
                     onSubmitPinForUnlock = { pin ->
-                        if (isVerifyingPin) {
-                            SecretMemory.zeroize(pin)
-                        } else {
-                            val targetAction = pendingAuthAction
-                            isVerifyingPin = true
-                            scope.launch(Dispatchers.Main.immediate) {
-                                try {
-                                    val matched =
-                                        withContext(Dispatchers.Default) {
-                                            authSessionManager.verifyPinForAction(pin)
-                                        }
-                                    if (matched) {
-                                        if (targetAction != null && pendingAuthAction == targetAction) {
-                                            completeAuthenticatedAction(targetAction)
-                                        } else {
-                                            showRecoveryPinSheet = false
-                                            recoveryAuthError = null
-                                        }
-                                    } else {
-                                        val remMs = authSessionManager.remainingThrottleMillis()
-                                        remainingThrottleSeconds =
-                                            if (remMs > 0L) {
-                                                ceil(remMs / 1000.0).toLong()
-                                            } else {
-                                                0L
-                                            }
-                                        recoveryAuthError = "Incorrect Vault PIN. Try again."
-                                    }
-                                } finally {
-                                    SecretMemory.zeroize(pin)
-                                    isVerifyingPin = false
+                        val targetAction = pendingAuthAction
+                        authOrchestrator.submitPin(
+                            pin = pin,
+                            verify = authSessionManager::verifyPinForAction,
+                            onSuccess = {
+                                if (targetAction != null && pendingAuthAction == targetAction) {
+                                    completeAuthenticatedAction(targetAction)
+                                } else {
+                                    showRecoveryPinSheet = false
+                                    recoveryAuthError = null
                                 }
-                            }
-                        }
+                            },
+                            onFailure = {
+                                recoveryAuthError = "Incorrect Vault PIN. Try again."
+                            },
+                        )
                     },
                     onConfigureNewPin = { pin ->
-                        if (isVerifyingPin || !isCreatingPinForRecovery) {
-                            SecretMemory.zeroize(pin)
-                        } else {
-                            val targetAction = pendingAuthAction
-                            isVerifyingPin = true
-                            scope.launch(Dispatchers.Main.immediate) {
-                                try {
-                                    val configured =
-                                        withContext(Dispatchers.Default) {
-                                            runCatching {
-                                                authSessionManager.configureVaultPin(
-                                                    pin = pin,
-                                                    hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
-                                                )
-                                            }
-                                        }
-                                    if (configured.isSuccess) {
-                                        authSessionManager.lockVaultSession()
-                                        if (targetAction != null && pendingAuthAction == targetAction) {
-                                            completeAuthenticatedAction(targetAction)
-                                        } else {
-                                            showRecoveryPinSheet = false
-                                            isCreatingPinForRecovery = false
-                                            offerPinSetupInBanner = false
-                                            recoveryAuthError = null
-                                        }
-                                    } else {
-                                        recoveryAuthError =
-                                            "Verify with biometrics or device lock before setting a Vault PIN."
-                                    }
-                                } finally {
-                                    SecretMemory.zeroize(pin)
-                                    isVerifyingPin = false
+                        val targetAction = pendingAuthAction
+                        authOrchestrator.configurePin(
+                            pin = pin,
+                            hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
+                            canConfigure = isCreatingPinForRecovery,
+                            onSuccess = {
+                                authSessionManager.lockVaultSession()
+                                if (targetAction != null && pendingAuthAction == targetAction) {
+                                    completeAuthenticatedAction(targetAction)
+                                } else {
+                                    showRecoveryPinSheet = false
+                                    isCreatingPinForRecovery = false
+                                    offerPinSetupInBanner = false
+                                    recoveryAuthError = null
                                 }
-                            }
-                        }
+                            },
+                            onFailure = {
+                                recoveryAuthError =
+                                    "Verify with biometrics or device lock before setting a Vault PIN."
+                            },
+                        )
                     },
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
@@ -617,13 +562,6 @@ fun BackupSettingsRoute(
         }
     }
 }
-
-private tailrec fun Context.findHostActivity(): Activity? =
-    when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findHostActivity()
-        else -> null
-    }
 
 @Suppress("CyclomaticComplexMethod")
 @Composable
@@ -641,6 +579,7 @@ fun BackupSettingsScreen(
     onClickSchedule: () -> Unit = {},
     onDismissScheduleDialog: () -> Unit = {},
     onUpdateSchedule: (ScheduleFrequency, Boolean) -> Unit = { _, _ -> },
+    onToggleWifiOnlyForDriveMirror: (Boolean) -> Unit = {},
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
     onUpdateRetention: (Int) -> Unit = {},
@@ -653,6 +592,10 @@ fun BackupSettingsScreen(
     onSetupVaultPinForRecovery: (() -> Unit)? = null,
     onClickRestoreFile: () -> Unit = {},
     onClickRestoreFolder: () -> Unit = {},
+    onClickRestoreDrive: () -> Unit = {},
+    onDismissDriveRestorePicker: () -> Unit = {},
+    onSelectDriveArchive: (DriveRemoteArchive) -> Unit = {},
+    onRetryDriveRestorePicker: () -> Unit = {},
     onUnlockAndRestore: (BackupUnlockCredential) -> Unit = {},
     onUnlockWithSavedDeviceKey: () -> Unit = {},
     onDismissRestoreUnlock: () -> Unit = {},
@@ -705,7 +648,13 @@ fun BackupSettingsScreen(
                     onClickRecoveryKey = onClickRecoveryKey,
                     onClickRestoreFile = onClickRestoreFile,
                     onClickRestoreFolder = onClickRestoreFolder,
+                    onClickRestoreDrive = onClickRestoreDrive,
                 )
+
+                val restoreSummary = state.lastRestoreSummary
+                if (restoreSummary != null) {
+                    RestoreSummaryCard(summary = restoreSummary)
+                }
 
                 if (!recoveryAuthError.isNullOrBlank()) {
                     Surface(
@@ -769,6 +718,21 @@ fun BackupSettingsScreen(
                     )
                 }
             }
+        }
+
+        if (state.showDriveRestorePickerSheet && state.isDriveSupportedInFlavor) {
+            DriveRestorePickerBottomSheet(
+                archives = state.driveRemoteArchives,
+                isLoading = state.isLoadingDriveArchives,
+                errorMessage = state.driveArchivePickerError,
+                onDismiss = onDismissDriveRestorePicker,
+                onContinueWithArchive = onSelectDriveArchive,
+                onRetry = onRetryDriveRestorePicker,
+                onRestoreLocalInstead = {
+                    onDismissDriveRestorePicker()
+                    onClickRestoreFile()
+                },
+            )
         }
 
         val pendingUnlock = state.pendingRestoreUnlock
@@ -875,16 +839,68 @@ fun BackupSettingsScreen(
             onDismissRequest = onDismissScheduleDialog,
             title = { Text("Backup schedule") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ScheduleFrequency.entries.forEach { freq ->
-                        TextButton(
-                            onClick = {
-                                onUpdateSchedule(freq, state.scheduleConfig.wifiOnlyForDriveMirror)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(freq.label)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        ScheduleFrequency.entries.forEach { freq ->
+                            val isSelected = state.scheduleConfig.frequency == freq
+                            TextButton(
+                                onClick = {
+                                    onUpdateSchedule(freq, state.scheduleConfig.wifiOnlyForDriveMirror)
+                                },
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .testTag("schedule_freq_${freq.name.lowercase(Locale.US)}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = freq.label,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Wi-Fi only for Drive mirror",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Defer cloud mirroring on metered mobile data",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        PrivateSmsSwitch(
+                            checked = state.scheduleConfig.wifiOnlyForDriveMirror,
+                            onCheckedChange = onToggleWifiOnlyForDriveMirror,
+                            modifier = Modifier.testTag("schedule_wifi_only_switch"),
+                        )
                     }
                 }
             },
@@ -1352,6 +1368,7 @@ private fun ScheduleAndEncryptionSection(
     onClickRecoveryKey: () -> Unit,
     onClickRestoreFile: () -> Unit,
     onClickRestoreFolder: () -> Unit = {},
+    onClickRestoreDrive: () -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(
@@ -1446,6 +1463,30 @@ private fun ScheduleAndEncryptionSection(
                 text = "Restore from backup folder (with media)",
                 style = MaterialTheme.typography.labelLarge,
             )
+        }
+
+        if (state.isDriveSupportedInFlavor) {
+            OutlinedButton(
+                onClick = onClickRestoreDrive,
+                enabled = !state.isRestoring,
+                shape = RoundedCornerShape(12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("restore_drive_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CloudDownload,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Restore from Google Drive",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
 
         if (state.isRestoring) {

@@ -1,0 +1,230 @@
+package com.mysmsapp.privatesms.feature.backup.ui
+
+import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
+import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.core.model.DriveSyncStatus
+import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
+import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+internal const val DRIVE_TOKEN_REFRESH_SKEW_MS: Long = 60_000L
+
+internal sealed interface DriveTokenResolution {
+    data class Valid(
+        val accessToken: String,
+        val updatedStatus: DriveSyncStatus,
+    ) : DriveTokenResolution
+
+    data class Failure(
+        val errorType: DriveOAuthErrorType,
+    ) : DriveTokenResolution
+}
+
+internal sealed interface DriveArchivePickerLoadResult {
+    data class Loaded(
+        val archives: List<DriveRemoteArchive>,
+    ) : DriveArchivePickerLoadResult
+
+    data class Failed(
+        val errorMessage: String,
+    ) : DriveArchivePickerLoadResult
+}
+
+internal suspend fun resolveValidDriveAccessToken(
+    configRepository: BackupConfigRepository,
+    driveOAuthClient: DriveOAuthClient,
+    driveStatus: DriveSyncStatus,
+    nowEpochMs: Long,
+): DriveTokenResolution {
+    val grantedScopeMode = driveStatus.grantedScopeMode
+    if (grantedScopeMode != null && grantedScopeMode != driveStatus.scopeMode) {
+        return DriveTokenResolution.Failure(DriveOAuthErrorType.INSUFFICIENT_SCOPE)
+    }
+
+    val currentToken = configRepository.getDriveAccessToken()
+    val expiresAt = configRepository.getDriveAccessTokenExpiresAtEpochMs()
+    val isExpired = expiresAt != null && nowEpochMs >= (expiresAt - DRIVE_TOKEN_REFRESH_SKEW_MS)
+
+    if (!currentToken.isNullOrBlank() && !isExpired) {
+        return DriveTokenResolution.Valid(currentToken, driveStatus)
+    }
+
+    val refreshToken = configRepository.getDriveRefreshToken()
+    if (!refreshToken.isNullOrBlank() && driveOAuthClient.isSupportedInFlavor) {
+        return when (val refreshed = driveOAuthClient.refreshAccessToken(refreshToken, nowEpochMs)) {
+            is DriveOAuthResult.Authorized -> {
+                val token = refreshed.token
+                configRepository.updateDriveOAuthTokens(
+                    accessToken = token.accessToken,
+                    refreshToken = token.refreshToken ?: refreshToken,
+                    expiresAtEpochMs = token.expiresAtEpochMs,
+                )
+                val updatedStatus =
+                    driveStatus.copy(
+                        grantedScopeMode = driveStatus.grantedScopeMode ?: driveStatus.scopeMode,
+                        tokenIssuedAtEpochMs = nowEpochMs,
+                        lastErrorType = DriveOAuthErrorType.NONE,
+                    )
+                configRepository.updateDriveSyncStatus(updatedStatus)
+                DriveTokenResolution.Valid(token.accessToken, updatedStatus)
+            }
+            is DriveOAuthResult.Failed -> DriveTokenResolution.Failure(refreshed.errorType)
+            is DriveOAuthResult.Cancelled -> DriveTokenResolution.Failure(DriveOAuthErrorType.INVALID_GRANT)
+        }
+    }
+
+    val missingTokenError =
+        if (driveStatus.lastErrorType == DriveOAuthErrorType.INSUFFICIENT_SCOPE) {
+            DriveOAuthErrorType.INSUFFICIENT_SCOPE
+        } else {
+            DriveOAuthErrorType.INVALID_GRANT
+        }
+    return DriveTokenResolution.Failure(missingTokenError)
+}
+
+internal fun formatDriveAuthErrorMessage(errorType: DriveOAuthErrorType): String =
+    when (errorType) {
+        DriveOAuthErrorType.INVALID_GRANT ->
+            "Google Drive authorization expired or was revoked. Reconnect Google Drive to continue."
+        DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
+            "Google Drive OAuth client mismatch. Reconnect Google Drive to continue."
+        DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
+            "Google Drive permissions are missing for the selected folder mode. Reconnect Google Drive to continue."
+        DriveOAuthErrorType.NETWORK_UNAVAILABLE ->
+            "Network unavailable. Connect to the internet and try again."
+        DriveOAuthErrorType.NONE ->
+            "Google Drive is not connected. Enable Google Drive sync to restore cloud backups."
+    }
+
+internal suspend fun resolveDriveAccessTokenForRestore(
+    configRepository: BackupConfigRepository?,
+    driveOAuthClient: DriveOAuthClient,
+    scopeMode: DriveSyncScopeMode,
+    clockEpochMs: () -> Long,
+    ioDispatcher: CoroutineDispatcher,
+): String {
+    val repo =
+        configRepository
+            ?: throw IOException("Google Drive configuration is unavailable for restore")
+    return withContext(ioDispatcher) {
+        val currentStatus = repo.getDriveSyncStatus().copy(scopeMode = scopeMode)
+        when (
+            val tokenResult =
+                resolveValidDriveAccessToken(
+                    configRepository = repo,
+                    driveOAuthClient = driveOAuthClient,
+                    driveStatus = currentStatus,
+                    nowEpochMs = clockEpochMs(),
+                )
+        ) {
+            is DriveTokenResolution.Valid -> tokenResult.accessToken
+            is DriveTokenResolution.Failure -> {
+                recordDriveOAuthErrorIfEnabled(repo, tokenResult.errorType)
+                throw IOException(formatDriveAuthErrorMessage(tokenResult.errorType))
+            }
+        }
+    }
+}
+
+internal suspend fun loadRemoteDriveArchivesForPicker(
+    configRepository: BackupConfigRepository,
+    driveOAuthClient: DriveOAuthClient,
+    driveSyncClient: DriveSyncClient,
+    nowEpochMs: Long,
+    ioDispatcher: CoroutineDispatcher,
+): DriveArchivePickerLoadResult {
+    val currentStatus = configRepository.getDriveSyncStatus()
+    val tokenResult =
+        withContext(ioDispatcher) {
+            resolveValidDriveAccessToken(
+                configRepository = configRepository,
+                driveOAuthClient = driveOAuthClient,
+                driveStatus = currentStatus,
+                nowEpochMs = nowEpochMs,
+            )
+        }
+    val accessToken =
+        when (tokenResult) {
+            is DriveTokenResolution.Valid -> tokenResult.accessToken
+            is DriveTokenResolution.Failure -> {
+                recordDriveOAuthErrorIfEnabled(configRepository, tokenResult.errorType)
+                return DriveArchivePickerLoadResult.Failed(formatDriveAuthErrorMessage(tokenResult.errorType))
+            }
+        }
+    return when (
+        val listOutcome =
+            withContext(ioDispatcher) {
+                driveSyncClient.listRemoteArchives(
+                    accessToken = accessToken,
+                    scopeMode = currentStatus.scopeMode,
+                )
+            }
+    ) {
+        is DriveArchiveListOutcome.Success -> DriveArchivePickerLoadResult.Loaded(listOutcome.archives)
+        is DriveArchiveListOutcome.Failure -> {
+            recordDriveOAuthErrorIfEnabled(configRepository, listOutcome.errorType)
+            DriveArchivePickerLoadResult.Failed(formatDriveAuthErrorMessage(listOutcome.errorType))
+        }
+    }
+}
+
+internal fun BackupSettingsUiState.applyDrivePickerLoadResult(result: DriveArchivePickerLoadResult): BackupSettingsUiState =
+    when (result) {
+        is DriveArchivePickerLoadResult.Loaded ->
+            copy(isLoadingDriveArchives = false, driveRemoteArchives = result.archives, driveArchivePickerError = null)
+        is DriveArchivePickerLoadResult.Failed ->
+            copy(isLoadingDriveArchives = false, driveRemoteArchives = emptyList(), driveArchivePickerError = result.errorMessage)
+    }
+
+internal suspend fun loadInitialCredentialRecoveryNotice(
+    configRepository: BackupConfigRepository,
+    ioDispatcher: CoroutineDispatcher,
+): Boolean =
+    withContext(ioDispatcher) {
+        configRepository.getPrintableRecoveryKey()
+        configRepository.consumeCredentialRecoveryNotice()
+    }
+
+internal suspend fun persistPendingDriveOAuthRequest(
+    configRepository: BackupConfigRepository,
+    pendingRequest: com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest,
+    ioDispatcher: CoroutineDispatcher,
+) {
+    withContext(ioDispatcher) {
+        configRepository.consumePendingDriveOAuthRedirectUri()
+        configRepository.setPendingDriveOAuthRequest(pendingRequest)
+    }
+}
+
+internal suspend fun canReuseExistingDriveAuthorization(
+    configRepository: BackupConfigRepository,
+    currentStatus: DriveSyncStatus,
+    nowEpochMs: Long,
+    expirySkewMs: Long,
+    ioDispatcher: CoroutineDispatcher,
+): Boolean {
+    val hasUsableToken = withContext(ioDispatcher) { hasUsableDriveToken(configRepository, nowEpochMs, expirySkewMs) }
+    val hasScopeMismatch = currentStatus.grantedScopeMode != null && currentStatus.grantedScopeMode != currentStatus.scopeMode
+    return hasUsableToken && !hasBlockingDriveAuthError(currentStatus.lastErrorType) && !hasScopeMismatch
+}
+
+@Suppress("TooGenericExceptionCaught")
+internal suspend fun runBackupNowAndFormatStatus(
+    orchestrator: com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator,
+    nowEpochMs: Long,
+): String =
+    try {
+        formatBackupExecutionStatus(orchestrator.runBackupNow(nowEpochMs))
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: SecurityException) {
+        e.message ?: "SMS read permission (READ_SMS) is required to back up messages"
+    } catch (e: Exception) {
+        e.message ?: "Primary SAF backup failed"
+    }

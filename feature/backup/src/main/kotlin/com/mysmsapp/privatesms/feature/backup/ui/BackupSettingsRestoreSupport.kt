@@ -3,16 +3,23 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSidecarBlobSource
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.SafSidecarBlobSource
+import com.mysmsapp.privatesms.feature.backup.restore.SidecarBlobSource
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InputStream
 
 internal data class StreamingRestoreRequest(
@@ -46,6 +53,13 @@ internal fun isBackupCredentialEmpty(credential: BackupUnlockCredential): Boolea
 
 internal fun PendingRestoreUnlock.toArchiveSource(): RestoreArchiveSource? =
     when {
+        driveFileId != null && driveScopeMode != null ->
+            RestoreArchiveSource.DriveFile(
+                fileId = driveFileId,
+                scopeMode = driveScopeMode,
+                displayName = displayName,
+                sizeBytes = archiveSizeBytes,
+            )
         archiveUriString != null -> RestoreArchiveSource.DocumentUri(archiveUriString)
         archiveBytes != null -> RestoreArchiveSource.InMemoryBytes(archiveBytes)
         else -> null
@@ -64,11 +78,14 @@ internal suspend fun loadSavedDeviceUnlockCredential(
         }
     }
 
+@Suppress("LongParameterList")
 internal fun buildArchiveStreamOpener(
     archiveSource: RestoreArchiveSource,
     streamOpener: BackupArchiveStreamOpener,
     safStorage: SafBackupStorage? = null,
     blobTreeUri: String? = null,
+    driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
+    driveAccessToken: String? = null,
 ): () -> InputStream =
     when (archiveSource) {
         is RestoreArchiveSource.InMemoryBytes -> {
@@ -80,6 +97,21 @@ internal fun buildArchiveStreamOpener(
             } else {
                 { streamOpener.openInputStream(archiveSource.uriString) }
             }
+        }
+        is RestoreArchiveSource.DriveFile -> {
+            val token =
+                driveAccessToken?.takeIf { it.isNotBlank() }
+                    ?: throw IOException("Google Drive authorization is required to restore this backup")
+            val opener: () -> InputStream = {
+                kotlinx.coroutines.runBlocking {
+                    driveSyncClient.openRemoteArchiveInputStream(
+                        accessToken = token,
+                        scopeMode = archiveSource.scopeMode,
+                        fileId = archiveSource.fileId,
+                    )
+                }
+            }
+            opener
         }
     }
 
@@ -149,30 +181,36 @@ internal suspend fun executeStreamingRestore(
     onFailure: (Exception) -> Unit,
     safStorage: SafBackupStorage? = null,
     configuredSafTreeUri: String? = null,
+    driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
+    driveOAuthClient: DriveOAuthClient = NoOpDriveOAuthClient,
+    configRepository: BackupConfigRepository? = null,
+    clockEpochMs: () -> Long = { System.currentTimeMillis() },
 ) {
     var keepCredentialForConflict = false
     try {
-        val resolvedSource = request.archiveSource ?: throw java.io.IOException("No archive source available")
+        val resolvedSource = request.archiveSource ?: throw IOException("No archive source available")
+        val driveAccessToken =
+            (resolvedSource as? RestoreArchiveSource.DriveFile)?.let {
+                resolveDriveAccessTokenForRestore(configRepository, driveOAuthClient, it.scopeMode, clockEpochMs, ioDispatcher)
+            }
         val resolvedBlobTreeUri =
-            resolveEffectiveBlobTreeUri(
-                explicitTreeUri = request.blobTreeUri,
-                archiveSource = resolvedSource,
-                safStorage = safStorage,
-                configuredSafTreeUri = configuredSafTreeUri,
-                ioDispatcher = ioDispatcher,
-            )
+            resolveEffectiveBlobTreeUri(request.blobTreeUri, resolvedSource, safStorage, configuredSafTreeUri, ioDispatcher)
         val openStream =
             buildArchiveStreamOpener(
-                archiveSource = resolvedSource,
-                streamOpener = archiveStreamOpener,
-                safStorage = safStorage,
-                blobTreeUri = resolvedBlobTreeUri,
+                resolvedSource,
+                archiveStreamOpener,
+                safStorage,
+                resolvedBlobTreeUri,
+                driveSyncClient,
+                driveAccessToken,
             )
-        val blobSource =
-            if (safStorage != null && !resolvedBlobTreeUri.isNullOrBlank()) {
-                SafSidecarBlobSource(safStorage = safStorage, treeUri = resolvedBlobTreeUri)
-            } else {
-                null
+        val blobSource: SidecarBlobSource? =
+            when {
+                resolvedSource is RestoreArchiveSource.DriveFile && !driveAccessToken.isNullOrBlank() ->
+                    DriveSidecarBlobSource(driveSyncClient, driveAccessToken, resolvedSource.scopeMode)
+                safStorage != null && !resolvedBlobTreeUri.isNullOrBlank() ->
+                    SafSidecarBlobSource(safStorage = safStorage, treeUri = resolvedBlobTreeUri)
+                else -> null
             }
         val outcome =
             withContext(ioDispatcher) {

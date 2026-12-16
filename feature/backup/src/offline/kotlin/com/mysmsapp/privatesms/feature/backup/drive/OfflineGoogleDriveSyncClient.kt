@@ -34,6 +34,21 @@ class OfflineGoogleDriveSyncClient : DriveSyncClient {
             diagnosticCode = "offline_flavor_disabled",
         )
 
+    override suspend fun listRemoteArchives(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): DriveArchiveListOutcome =
+        DriveArchiveListOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "offline_flavor_disabled",
+        )
+
+    override suspend fun openRemoteArchiveInputStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileId: String,
+    ): InputStream = throw CloudBackupDisabledException("Google Drive is disabled in the offline build flavor")
+
     override suspend fun openRemoteBlobInputStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
