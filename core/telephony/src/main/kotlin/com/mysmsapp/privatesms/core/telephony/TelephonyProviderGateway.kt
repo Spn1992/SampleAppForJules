@@ -15,6 +15,24 @@ import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Resource-scoped lazy [Sequence] whose underlying cursor or I/O handle is guaranteed to be
+ * released on [close] even when iteration terminates early or throws.
+ */
+interface CloseableSequence<out T> : AutoCloseable {
+    fun asSequence(): Sequence<T>
+
+    companion object {
+        fun <T> from(iterable: Iterable<T>): CloseableSequence<T> =
+            object : CloseableSequence<T> {
+                override fun asSequence(): Sequence<T> = iterable.asSequence()
+
+                override fun close() = Unit
+            }
+    }
+}
 
 data class ProviderMmsPartDescriptor(
     val partId: Long,
@@ -77,7 +95,7 @@ interface TelephonyProviderGateway {
 
     fun listAllMmsRecords(): List<ProviderMmsRecord>
 
-    fun streamAllMmsRecords(): Sequence<ProviderMmsRecord> = listAllMmsRecords().asSequence()
+    fun openMmsRecordStream(): CloseableSequence<ProviderMmsRecord> = CloseableSequence.from(listAllMmsRecords())
 
     fun listSmsMetadata(): List<ProviderMessageMetadata> =
         listAllSmsEnvelopes().map { sms ->
@@ -338,30 +356,21 @@ class AndroidTelephonyProviderGateway(
         }
     }
 
-    override fun streamAllMmsRecords(): Sequence<ProviderMmsRecord> =
-        sequence {
-            resolver
-                .query(
-                    Telephony.Mms.CONTENT_URI,
-                    MMS_PDU_PROJECTION,
-                    null,
-                    null,
-                    "${Telephony.Mms.DATE} ASC",
-                )?.use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val header = cursor.toMmsPduHeader()
-                        if (header.originalPduId > 0L) {
-                            yield(
-                                ProviderMmsRecord(
-                                    pdu = header,
-                                    addresses = readMmsAddresses(header.originalPduId),
-                                    parts = readMmsParts(header.originalPduId),
-                                ),
-                            )
-                        }
-                    }
-                }
-        }
+    override fun openMmsRecordStream(): CloseableSequence<ProviderMmsRecord> {
+        val cursor =
+            resolver.query(
+                Telephony.Mms.CONTENT_URI,
+                MMS_PDU_PROJECTION,
+                null,
+                null,
+                "${Telephony.Mms.DATE} ASC",
+            )
+        return CursorBackedMmsRecordStream(
+            cursor = cursor,
+            readAddresses = ::readMmsAddresses,
+            readParts = ::readMmsParts,
+        )
+    }
 
     override fun openMmsPartInputStream(partId: Long): InputStream {
         val partUri = MmsUris.singlePartUri(partId)
@@ -777,6 +786,74 @@ class AndroidTelephonyProviderGateway(
                 Telephony.Mms.Part.TEXT,
                 Telephony.Mms.Part._DATA,
             )
+    }
+}
+
+private class CursorBackedMmsRecordStream(
+    private val cursor: Cursor?,
+    private val readAddresses: (Long) -> List<MmsAddressEntry>,
+    private val readParts: (Long) -> List<ProviderMmsPartDescriptor>,
+) : CloseableSequence<ProviderMmsRecord> {
+    private val closed = AtomicBoolean(false)
+
+    override fun asSequence(): Sequence<ProviderMmsRecord> =
+        if (cursor == null) {
+            emptySequence()
+        } else {
+            Sequence { MmsCursorIterator() }
+        }
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            cursor?.let { c -> runCatching { if (!c.isClosed) c.close() } }
+        }
+    }
+
+    private inner class MmsCursorIterator : Iterator<ProviderMmsRecord> {
+        private var nextItem: ProviderMmsRecord? = null
+        private var computed = false
+
+        private fun advance() {
+            computed = true
+            nextItem = null
+            val c = cursor ?: return
+            if (closed.get() || c.isClosed) return
+            var stepSucceeded = false
+            try {
+                while (c.moveToNext()) {
+                    val header = c.toMmsPduHeader()
+                    if (header.originalPduId > 0L) {
+                        nextItem =
+                            ProviderMmsRecord(
+                                pdu = header,
+                                addresses = readAddresses(header.originalPduId),
+                                parts = readParts(header.originalPduId),
+                            )
+                        stepSucceeded = true
+                        return
+                    }
+                }
+                close()
+                stepSucceeded = true
+            } finally {
+                if (!stepSucceeded) {
+                    close()
+                }
+            }
+        }
+
+        override fun hasNext(): Boolean {
+            if (!computed) advance()
+            return nextItem != null
+        }
+
+        override fun next(): ProviderMmsRecord {
+            if (!computed) advance()
+            val item = nextItem ?: throw NoSuchElementException()
+            nextItem = null
+            computed = false
+            return item
+        }
     }
 }
 

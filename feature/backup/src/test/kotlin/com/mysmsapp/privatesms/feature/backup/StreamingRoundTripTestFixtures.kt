@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.security.PsmsbakHeader
 import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.Slot1KdfSpec
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.CloseableSequence
 import com.mysmsapp.privatesms.core.telephony.InsertedProviderMessage
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsPartDescriptor
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
@@ -104,7 +105,7 @@ internal class PassThroughMasterKeyWrapper : MasterKeyWrapper {
     ): ByteArray = wrappedBlob.copyOf()
 }
 
-internal class FakeTelephonyProviderGateway : TelephonyProviderGateway {
+internal open class FakeTelephonyProviderGateway : TelephonyProviderGateway {
     private val nextId = AtomicLong(1000L)
     private val seededMms = mutableListOf<ProviderMmsRecord>()
     private val partStreams = LinkedHashMap<Long, ByteArray>()
@@ -169,7 +170,7 @@ internal class FakeTelephonyProviderGateway : TelephonyProviderGateway {
 
     override fun listAllMmsRecords(): List<ProviderMmsRecord> = seededMms.toList()
 
-    override fun streamAllMmsRecords(): Sequence<ProviderMmsRecord> = seededMms.asSequence()
+    override fun openMmsRecordStream(): CloseableSequence<ProviderMmsRecord> = CloseableSequence.from(seededMms.toList())
 
     override fun deleteSms(providerSmsId: Long): Boolean = false
 

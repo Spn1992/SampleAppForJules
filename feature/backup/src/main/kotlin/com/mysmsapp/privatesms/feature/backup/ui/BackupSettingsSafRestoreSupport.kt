@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.net.Uri
+import android.provider.DocumentsContract
 import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
@@ -30,10 +32,29 @@ internal suspend fun resolveEffectiveBlobTreeUri(
     val uriString = (archiveSource as? RestoreArchiveSource.DocumentUri)?.uriString ?: return null
     return withContext(ioDispatcher) {
         runCatching {
-            val matchesConfigured = safStorage.listBackups(configuredSafTreeUri).any { it.uriString == uriString }
+            val matchesConfigured =
+                safStorage.listBackups(configuredSafTreeUri).any { entry ->
+                    matchesSafArchiveUri(entry.uriString, uriString)
+                }
             if (matchesConfigured) configuredSafTreeUri else null
         }.getOrNull()
     }
+}
+
+internal fun matchesSafArchiveUri(
+    entryUriString: String,
+    selectedUriString: String,
+): Boolean {
+    if (entryUriString == selectedUriString) return true
+    return runCatching {
+        val entryUri = Uri.parse(entryUriString)
+        val selectedUri = Uri.parse(selectedUriString)
+        val entryAuthority = entryUri.authority
+        val selectedAuthority = selectedUri.authority
+        entryAuthority != null &&
+            entryAuthority == selectedAuthority &&
+            DocumentsContract.getDocumentId(entryUri) == DocumentsContract.getDocumentId(selectedUri)
+    }.getOrDefault(false)
 }
 
 @Suppress("TooGenericExceptionCaught")

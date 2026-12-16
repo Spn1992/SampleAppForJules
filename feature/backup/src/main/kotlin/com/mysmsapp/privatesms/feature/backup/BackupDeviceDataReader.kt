@@ -14,6 +14,8 @@ import com.mysmsapp.privatesms.core.model.ReminderScheduleRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.telephony.CloseableSequence
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal object BackupDeviceDataReader {
     private val SMS_PROJECTION =
@@ -30,19 +32,14 @@ internal object BackupDeviceDataReader {
             Telephony.Sms.LOCKED,
         )
 
-    fun streamTelephonySmsMessages(contentResolver: ContentResolver): Sequence<SmsMessageRecord> =
-        sequence {
-            val cursor = querySmsCursor(contentResolver) ?: return@sequence
-            cursor.use { c ->
-                val cols = SmsCursorColumns.from(c)
-                while (c.moveToNext()) {
-                    yield(readSmsRow(c, cols))
-                }
-            }
-        }
+    fun openTelephonySmsStream(contentResolver: ContentResolver): CloseableSequence<SmsMessageRecord> =
+        CursorBackedSmsRecordStream(
+            cursor = querySmsCursor(contentResolver),
+            readRow = ::readSmsRow,
+        )
 
     fun readTelephonySmsMessages(contentResolver: ContentResolver): List<SmsMessageRecord> =
-        streamTelephonySmsMessages(contentResolver).toList()
+        openTelephonySmsStream(contentResolver).use { it.asSequence().toList() }
 
     private fun querySmsCursor(contentResolver: ContentResolver): Cursor? =
         try {
@@ -152,6 +149,66 @@ internal object BackupDeviceDataReader {
     ): Int {
         if (idx < 0 || isNull(idx)) return default
         return getInt(idx)
+    }
+
+    private class CursorBackedSmsRecordStream(
+        private val cursor: Cursor?,
+        private val readRow: (Cursor, SmsCursorColumns) -> SmsMessageRecord,
+    ) : CloseableSequence<SmsMessageRecord> {
+        private val closed = AtomicBoolean(false)
+
+        override fun asSequence(): Sequence<SmsMessageRecord> =
+            if (cursor == null) {
+                emptySequence()
+            } else {
+                Sequence { SmsCursorIterator(cursor, SmsCursorColumns.from(cursor)) }
+            }
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                cursor?.let { c -> runCatching { if (!c.isClosed) c.close() } }
+            }
+        }
+
+        private inner class SmsCursorIterator(
+            private val c: Cursor,
+            private val cols: SmsCursorColumns,
+        ) : Iterator<SmsMessageRecord> {
+            private var nextItem: SmsMessageRecord? = null
+            private var computed = false
+
+            private fun advance() {
+                computed = true
+                nextItem = null
+                if (closed.get() || c.isClosed) return
+                var stepSucceeded = false
+                try {
+                    if (c.moveToNext()) {
+                        nextItem = readRow(c, cols)
+                    } else {
+                        close()
+                    }
+                    stepSucceeded = true
+                } finally {
+                    if (!stepSucceeded) {
+                        close()
+                    }
+                }
+            }
+
+            override fun hasNext(): Boolean {
+                if (!computed) advance()
+                return nextItem != null
+            }
+
+            override fun next(): SmsMessageRecord {
+                if (!computed) advance()
+                val item = nextItem ?: throw NoSuchElementException()
+                nextItem = null
+                computed = false
+                return item
+            }
+        }
     }
 }
 

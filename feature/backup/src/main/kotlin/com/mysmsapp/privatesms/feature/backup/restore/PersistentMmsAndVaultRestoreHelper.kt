@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.restore
 
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
@@ -114,6 +115,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
         )
     }
 
+    @Suppress("TooGenericExceptionCaught")
     suspend fun restoreVaultTrashMms(
         record: VaultTrashMmsRecord,
         blobTable: Map<String, SidecarBlobReference>,
@@ -135,13 +137,28 @@ internal class PersistentMmsAndVaultRestoreHelper(
         val existingMetaId = existingByKey[key]
         if (existingMetaId != null) {
             originalToRestoredMetaId[record.originalMessageMetaId] = existingMetaId
-            return VaultTrashRestoreItemResult(inserted = false)
+            return backfillMissingVaultTrashMmsParts(
+                database = databaseProvider.get(),
+                attachmentCrypto = attachmentCrypto,
+                existingMetaId = existingMetaId,
+                blobTable = blobTable,
+                blobSource = blobSource,
+            )
         }
 
         val partsResult = restoreVaultTrashMmsParts(record.parts, blobTable, blobSource, attachmentCrypto)
         val (meta, pdu) = record.toMetaAndPduEntities(state)
         val addrs = record.toArchivedAddrEntities()
-        val insertedMetaId = databaseProvider.get().vaultTrashDao().insertRestoredVaultTrashMms(meta, pdu, addrs, partsResult.entities)
+        val insertedMetaId =
+            try {
+                databaseProvider.get().vaultTrashDao().insertRestoredVaultTrashMms(meta, pdu, addrs, partsResult.entities)
+            } catch (t: Throwable) {
+                deleteWrittenTinkAttachments(
+                    attachmentCrypto = attachmentCrypto,
+                    relativePaths = partsResult.entities.mapNotNull { it.encryptedFileRelativePath },
+                )
+                throw t
+            }
         existingByKey[key] = insertedMetaId
         originalToRestoredMetaId[record.originalMessageMetaId] = insertedMetaId
         return VaultTrashRestoreItemResult(
@@ -243,4 +260,78 @@ internal class PersistentMmsAndVaultRestoreHelper(
     companion object {
         private const val PAGE_SIZE = 200
     }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun backfillMissingVaultTrashMmsParts(
+    database: PrivateSmsDatabase,
+    attachmentCrypto: TinkStreamingAttachmentCrypto?,
+    existingMetaId: Long,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource?,
+): VaultTrashRestoreItemResult {
+    val crypto = attachmentCrypto
+    if (blobSource == null || crypto == null) return VaultTrashRestoreItemResult(inserted = false)
+    val dao = database.vaultTrashDao()
+    val missingParts =
+        dao.getArchivedMmsParts(existingMetaId).filter {
+            it.encryptedFileRelativePath == null && !it.plaintextSha256.isNullOrBlank()
+        }
+    if (missingParts.isEmpty()) return VaultTrashRestoreItemResult(inserted = false)
+
+    val warnings = mutableListOf<String>()
+    val updatedParts = mutableListOf<ArchivedMmsPartEntity>()
+    val writtenPaths = mutableListOf<String>()
+    var missingAttachments = 0
+    try {
+        for (part in missingParts) {
+            val restored = tryBackfillSinglePart(part, blobTable, blobSource, crypto, warnings)
+            if (restored != null) {
+                writtenPaths.add(requireNotNull(restored.encryptedFileRelativePath))
+                updatedParts.add(restored)
+            } else {
+                missingAttachments++
+            }
+        }
+        if (updatedParts.isNotEmpty()) {
+            dao.insertArchivedMmsParts(updatedParts)
+        }
+    } catch (t: Throwable) {
+        deleteWrittenTinkAttachments(crypto, writtenPaths)
+        throw t
+    }
+    return VaultTrashRestoreItemResult(
+        inserted = false,
+        attachmentsRestored = updatedParts.size,
+        missingAttachments = missingAttachments,
+        warnings = warnings,
+    )
+}
+
+private fun tryBackfillSinglePart(
+    part: ArchivedMmsPartEntity,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource,
+    crypto: TinkStreamingAttachmentCrypto,
+    warnings: MutableList<String>,
+): ArchivedMmsPartEntity? {
+    val sha =
+        part.plaintextSha256
+            ?.trim()
+            ?.lowercase()
+            .orEmpty()
+    val blobRef = blobTable[sha]
+    if (blobRef == null || !blobSource.blobExists(sha)) {
+        warnings.add(formatMissingAttachmentWarning(part.fileName, sha, blobRef == null))
+        return null
+    }
+    val aad = part.associatedData?.takeIf { it.isNotBlank() } ?: "restored:vault-mms:$sha:${part.seqOrder}"
+    val encryptedMeta = streamSidecarBlobToTinkAttachment(blobSource, blobRef, sha, crypto, aad)
+    return part.copy(
+        encryptedFileRelativePath = encryptedMeta.relativeFilePath,
+        plaintextSha256 = encryptedMeta.plaintextSha256,
+        ciphertextSha256 = encryptedMeta.ciphertextSha256,
+        plaintextByteSize = encryptedMeta.plaintextByteSize,
+        associatedData = encryptedMeta.associatedData,
+    )
 }

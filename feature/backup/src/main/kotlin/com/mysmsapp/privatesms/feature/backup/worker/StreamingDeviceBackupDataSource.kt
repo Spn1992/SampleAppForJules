@@ -5,7 +5,6 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
-import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
@@ -36,6 +35,7 @@ import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.ConcurrentLinkedQueue
 
 internal class StreamingDeviceBackupDataSource(
     private val context: Context,
@@ -44,33 +44,27 @@ internal class StreamingDeviceBackupDataSource(
     private val attachmentCrypto: TinkStreamingAttachmentCrypto?,
     override val createdAtEpochMs: Long,
 ) : StreamingBackupDataSource {
-    private val auditByMessageId: Map<String, ClassificationAuditEntity> by lazy {
-        runBlocking {
-            database
-                .classificationAuditDao()
-                .getAllReachableInAllMessages()
-                .associateBy { it.messageId }
+    private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
+
+    override fun close() {
+        while (true) {
+            val resource = openResources.poll() ?: break
+            runCatching { resource.close() }
         }
     }
 
-    override fun smsMessages(): Sequence<SmsMessageRecord> =
-        BackupDeviceDataReader.streamTelephonySmsMessages(context.contentResolver).map { record ->
-            val audit = record.providerMessageId?.let { auditByMessageId[it.toString()] }
-            if (audit != null) {
-                val parsedLabels =
-                    audit.labelsCsv
-                        .split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                record.copy(category = audit.category, labels = parsedLabels)
-            } else {
-                record
-            }
-        }
+    override fun smsMessages(): Sequence<SmsMessageRecord> {
+        val stream = BackupDeviceDataReader.openTelephonySmsStream(context.contentResolver).also { openResources.add(it) }
+        return stream
+            .asSequence()
+            .chunked(SMS_AUDIT_BATCH_SIZE)
+            .flatMap { batch -> enrichSmsBatchWithAudits(database, batch) }
+    }
 
     override fun mmsMessages(): Sequence<MmsMessageBackupSource> {
         val gateway = providerGateway ?: return emptySequence()
-        return gateway.streamAllMmsRecords().map { record ->
+        val stream = gateway.openMmsRecordStream().also { openResources.add(it) }
+        return stream.asSequence().map { record ->
             record.toBackupSource(gateway)
         }
     }
@@ -142,6 +136,38 @@ internal class StreamingDeviceBackupDataSource(
 
     companion object {
         private const val HIDDEN_PAGE_SIZE = 100
+        private const val SMS_AUDIT_BATCH_SIZE = 250
+    }
+}
+
+private fun enrichSmsBatchWithAudits(
+    database: PrivateSmsDatabase,
+    batch: List<SmsMessageRecord>,
+): Sequence<SmsMessageRecord> {
+    val messageIds = batch.mapNotNull { it.providerMessageId?.toString() }.distinct()
+    val auditsByMessageId =
+        if (messageIds.isEmpty()) {
+            emptyMap()
+        } else {
+            runBlocking {
+                database
+                    .classificationAuditDao()
+                    .getByMessageIds(messageIds)
+                    .associateBy { it.messageId }
+            }
+        }
+    return batch.asSequence().map { record ->
+        val audit = record.providerMessageId?.let { auditsByMessageId[it.toString()] }
+        if (audit != null) {
+            val parsedLabels =
+                audit.labelsCsv
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            record.copy(category = audit.category, labels = parsedLabels)
+        } else {
+            record
+        }
     }
 }
 

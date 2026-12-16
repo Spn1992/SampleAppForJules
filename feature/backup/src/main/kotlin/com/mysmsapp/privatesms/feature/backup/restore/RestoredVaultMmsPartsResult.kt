@@ -16,6 +16,8 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
+import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
@@ -37,8 +39,10 @@ internal data class RestoredVaultMmsPartsResult(
 internal fun buildExistingProviderMmsFingerprints(gateway: TelephonyProviderGateway): MutableSet<String> {
     val result = HashSet<String>()
     runCatching {
-        for (mms in gateway.streamAllMmsRecords()) {
-            result.add(providerMmsRecordToFingerprint(mms, gateway))
+        gateway.openMmsRecordStream().use { stream ->
+            for (mms in stream.asSequence()) {
+                result.add(providerMmsRecordToFingerprint(mms, gateway))
+            }
         }
     }
     return result
@@ -51,18 +55,24 @@ internal fun providerMmsRecordToFingerprint(
     val timestampMs = EpochMillis.fromMmsProvider(record.pdu.dateSeconds).value
     val parts =
         record.parts.map { part ->
+            val coalescedFileName =
+                RestoreFingerprinter.coalescePartFileName(
+                    fileName = part.fileName,
+                    name = part.name,
+                    contentLocation = part.contentLocation,
+                )
             if (part.hasBinaryDataStream) {
                 val (sha, size) = hashProviderPartStream(providerGateway, part.partId)
                 MmsPartRecord(
                     contentType = part.contentType,
-                    fileName = part.fileName ?: part.name.orEmpty(),
+                    fileName = coalescedFileName,
                     byteSize = size,
                     blobSha256 = sha,
                 )
             } else {
                 MmsPartRecord(
                     contentType = part.contentType,
-                    fileName = part.fileName ?: part.name.orEmpty(),
+                    fileName = coalescedFileName,
                     inlineText = part.textContent,
                     byteSize =
                         part.textContent
@@ -185,6 +195,7 @@ private fun buildProviderMmsPartEntry(
     ) to true
 }
 
+@Suppress("TooGenericExceptionCaught")
 internal fun restoreVaultTrashMmsParts(
     parts: List<ArchivedMmsPartRecord>,
     blobTable: Map<String, SidecarBlobReference>,
@@ -192,38 +203,45 @@ internal fun restoreVaultTrashMmsParts(
     attachmentCrypto: TinkStreamingAttachmentCrypto?,
 ): RestoredVaultMmsPartsResult {
     val warnings = mutableListOf<String>()
+    val writtenPaths = mutableListOf<String>()
     var attachmentsRestored = 0
     var missingAttachments = 0
     val entities =
-        parts.map { part ->
-            val sha =
-                part.blobSha256
-                    ?.trim()
-                    ?.lowercase()
-                    ?.takeIf { it.isNotEmpty() }
-            if (sha == null) {
-                part.toArchivedPartEntity(encrypted = null)
-            } else {
-                val blobRef = blobTable[sha]
-                val canDecrypt = blobRef != null && blobSource != null && attachmentCrypto != null
-                if (canDecrypt && blobSource.blobExists(sha)) {
-                    val aad = part.associatedData?.takeIf { it.isNotBlank() } ?: "restored:vault-mms:$sha:${part.seqOrder}"
-                    val encryptedMeta =
-                        streamSidecarBlobToTinkAttachment(
-                            blobSource = blobSource,
-                            blobRef = blobRef,
-                            blobSha256 = sha,
-                            attachmentCrypto = attachmentCrypto,
-                            associatedData = aad,
-                        )
-                    attachmentsRestored++
-                    part.toArchivedPartEntity(encrypted = encryptedMeta)
-                } else {
-                    missingAttachments++
-                    warnings.add(formatMissingAttachmentWarning(part.fileName, sha, blobRef == null))
+        try {
+            parts.map { part ->
+                val sha =
+                    part.blobSha256
+                        ?.trim()
+                        ?.lowercase()
+                        ?.takeIf { it.isNotEmpty() }
+                if (sha == null) {
                     part.toArchivedPartEntity(encrypted = null)
+                } else {
+                    val blobRef = blobTable[sha]
+                    val canDecrypt = blobRef != null && blobSource != null && attachmentCrypto != null
+                    if (canDecrypt && blobSource.blobExists(sha)) {
+                        val aad = part.associatedData?.takeIf { it.isNotBlank() } ?: "restored:vault-mms:$sha:${part.seqOrder}"
+                        val encryptedMeta =
+                            streamSidecarBlobToTinkAttachment(
+                                blobSource = blobSource,
+                                blobRef = blobRef,
+                                blobSha256 = sha,
+                                attachmentCrypto = attachmentCrypto,
+                                associatedData = aad,
+                            )
+                        writtenPaths.add(encryptedMeta.relativeFilePath)
+                        attachmentsRestored++
+                        part.toArchivedPartEntity(encrypted = encryptedMeta)
+                    } else {
+                        missingAttachments++
+                        warnings.add(formatMissingAttachmentWarning(part.fileName, sha, blobRef == null))
+                        part.toArchivedPartEntity(encrypted = null)
+                    }
                 }
             }
+        } catch (t: Throwable) {
+            deleteWrittenTinkAttachments(attachmentCrypto, writtenPaths)
+            throw t
         }
     return RestoredVaultMmsPartsResult(
         entities = entities,
@@ -231,6 +249,16 @@ internal fun restoreVaultTrashMmsParts(
         missingAttachments = missingAttachments,
         warnings = warnings,
     )
+}
+
+internal fun deleteWrittenTinkAttachments(
+    attachmentCrypto: TinkStreamingAttachmentCrypto?,
+    relativePaths: Iterable<String>,
+) {
+    if (attachmentCrypto == null) return
+    for (path in relativePaths) {
+        runCatching { attachmentCrypto.deleteCiphertextAttachment(path) }
+    }
 }
 
 @Suppress("TooGenericExceptionCaught")
@@ -244,55 +272,77 @@ internal fun streamSidecarBlobToTinkAttachment(
     val pipedOut = PipedOutputStream()
     val pipedIn = PipedInputStream(pipedOut, PIPE_BUFFER_BYTES)
     val producerError = AtomicReference<Throwable?>(null)
-    val originUuid = UUID.fromString(blobRef.originBackupId)
-    val producerThread =
-        Thread(
-            {
-                try {
-                    pipedOut.use { out ->
-                        blobSource.openBlobInputStream(blobSha256).use { encryptedIn ->
-                            SidecarBlobCipher.decryptBlob(
-                                ciphertextInput = encryptedIn,
-                                plaintextOutput = out,
-                                keyBase64 = blobRef.keyBase64,
-                                expectedSha256Hex = blobSha256,
-                                originBackupId = originUuid,
-                            )
-                        }
-                    }
-                } catch (t: Throwable) {
-                    producerError.set(t)
-                    runCatching { pipedOut.close() }
-                }
-            },
-            "psms-blob-to-tink",
-        )
-    producerThread.start()
+    val producerThread = startSidecarDecryptProducer(pipedOut, blobSource, blobRef, blobSha256, producerError)
     var metadata: EncryptedAttachmentMetadata? = null
     try {
-        pipedIn.use { input ->
-            metadata =
-                attachmentCrypto.encryptAndVerifyAttachment(
-                    plaintextSource = input,
-                    associatedData = associatedData,
-                )
-        }
-    } catch (t: Throwable) {
+        metadata =
+            attachmentCrypto.encryptAndVerifyAttachment(
+                plaintextSource = pipedIn,
+                associatedData = associatedData,
+            )
+        pipedIn.close()
+    } catch (e: CancellationException) {
+        runCatching { pipedIn.close() }
+        producerThread.interrupt()
         producerThread.join(PRODUCER_JOIN_TIMEOUT_MS)
-        val upstream = producerError.get()
-        if (upstream != null) {
-            upstream.addSuppressed(t)
-            throw IOException("Failed to decrypt sidecar blob during Vault/Trash restore", upstream)
+        metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
+        throw e
+    } catch (t: Throwable) {
+        val upstreamBeforeClose = producerError.get()
+        runCatching { pipedIn.close() }
+        producerThread.interrupt()
+        producerThread.join(PRODUCER_JOIN_TIMEOUT_MS)
+        metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
+        if (upstreamBeforeClose != null) {
+            upstreamBeforeClose.addSuppressed(t)
+            throw IOException("Failed to decrypt sidecar blob during Vault/Trash restore", upstreamBeforeClose)
         }
         throw t
     }
     producerThread.join(PRODUCER_JOIN_TIMEOUT_MS)
+    if (producerThread.isAlive) {
+        producerThread.interrupt()
+        metadata?.let { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) }
+        throw IOException("Timed out waiting for sidecar blob producer verification during Vault/Trash restore")
+    }
     val upstream = producerError.get()
     if (upstream != null) {
         metadata?.let { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) }
         throw IOException("Sidecar blob integrity verification failed during Vault/Trash restore", upstream)
     }
     return requireNotNull(metadata)
+}
+
+@Suppress("TooGenericExceptionCaught")
+private fun startSidecarDecryptProducer(
+    pipedOut: PipedOutputStream,
+    blobSource: SidecarBlobSource,
+    blobRef: SidecarBlobReference,
+    blobSha256: String,
+    producerError: AtomicReference<Throwable?>,
+): Thread {
+    val originUuid = UUID.fromString(blobRef.originBackupId)
+    return Thread(
+        {
+            try {
+                pipedOut.use { out ->
+                    blobSource.openBlobInputStream(blobSha256).use { encryptedIn ->
+                        SidecarBlobCipher.decryptBlob(
+                            ciphertextInput = encryptedIn,
+                            plaintextOutput = out,
+                            keyBase64 = blobRef.keyBase64,
+                            expectedSha256Hex = blobSha256,
+                            originBackupId = originUuid,
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                producerError.set(t)
+                runCatching { pipedOut.close() }
+            }
+        },
+        "psms-blob-to-tink",
+    ).also { it.start() }
 }
 
 internal fun formatMissingAttachmentWarning(
