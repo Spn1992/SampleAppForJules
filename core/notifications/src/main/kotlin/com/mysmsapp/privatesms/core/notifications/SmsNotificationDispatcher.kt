@@ -215,7 +215,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         threadId: Long?,
     ) {
-        if (!isIncomingNotificationPermitted(threadId, sender, messageUri)) return
+        if (!isIncomingNotificationPermitted(threadId, sender, messageUri, body)) return
         ensureChannelsRegistered()
         if (!canPostNotifications()) return
 
@@ -264,6 +264,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 subId = subId,
                 entries = entries,
                 otpCode = otpCode,
+                messageUri = messageUri,
                 silentOverride = false,
             )
 
@@ -271,6 +272,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         postSafely(notificationId, notification)
     }
 
+    @Suppress("LongMethod")
     override fun notifyIncomingMms(
         mmsUri: Uri?,
         sender: String?,
@@ -279,7 +281,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         threadId: Long?,
     ) {
-        if (!isIncomingNotificationPermitted(threadId, sender, mmsUri)) return
+        if (!isIncomingNotificationPermitted(threadId, sender, mmsUri, subject)) return
         ensureChannelsRegistered()
         if (!canPostNotifications()) return
 
@@ -335,6 +337,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 subId = subId,
                 entries = entries,
                 otpCode = otpCode,
+                messageUri = mmsUri,
                 silentOverride = false,
             )
 
@@ -537,6 +540,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         )
     }
 
+    @Suppress("LongMethod", "LongParameterList")
     private fun buildIncomingMessagingNotification(
         notificationId: Int,
         channelId: String,
@@ -548,6 +552,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         entries: List<ThreadMessageEntry>,
         otpCode: String?,
+        messageUri: Uri? = null,
         silentOverride: Boolean,
     ): Notification {
         val channelSpec = NotificationChannelsContract.allChannels.firstOrNull { it.channelId == channelId }
@@ -603,6 +608,15 @@ class AndroidSmsNotificationDispatcher private constructor(
                     otpCode = otpCode,
                     sender = sender,
                     threadId = threadId,
+                ),
+            )
+            builder.addAction(
+                buildCopyAndDeleteOtpAction(
+                    notificationId = notificationId,
+                    otpCode = otpCode,
+                    sender = sender,
+                    threadId = threadId,
+                    messageUri = messageUri,
                 ),
             )
         } else if (channelId != NotificationChannelRouter.CHANNEL_OTP && sender.isNotBlank()) {
@@ -774,6 +788,44 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    private fun buildCopyAndDeleteOtpAction(
+        notificationId: Int,
+        otpCode: String,
+        sender: String,
+        threadId: Long?,
+        messageUri: Uri?,
+    ): NotificationCompat.Action {
+        val copyAndDeleteIntent =
+            Intent(NotificationActionContract.ACTION_COPY_AND_DELETE_OTP).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_OTP_CODE, otpCode)
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+                putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+                messageUri?.toString()?.let { uriString ->
+                    putExtra(NotificationActionContract.EXTRA_MESSAGE_URI, uriString)
+                }
+            }
+        val copyAndDeletePendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                requestCodeForAction(notificationId, ACTION_SALT_COPY_AND_DELETE_OTP),
+                copyAndDeleteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_menu_delete,
+                "Copy & Delete",
+                copyAndDeletePendingIntent,
+            ).setShowsUserInterface(false)
+            .build()
+    }
+
     private fun pruneInactiveThreadStates() {
         if (threadStates.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -857,6 +909,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         sender: String?,
         messageUri: Uri?,
+        messageBody: String? = null,
     ): Boolean {
         val filter = privacyFilterProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return false
         return runCatching {
@@ -865,6 +918,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     threadId = threadId,
                     senderAddress = sender,
                     providerMessageUri = messageUri?.toString(),
+                    messageBody = messageBody,
                 )
             }
         }.getOrDefault(false)
@@ -939,6 +993,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_REPLY = 1
         private const val ACTION_SALT_MARK_READ = 2
         private const val ACTION_SALT_COPY_OTP = 3
+        private const val ACTION_SALT_COPY_AND_DELETE_OTP = 4
         private val MESSAGE_NOTIFICATION_CHANNEL_IDS =
             setOf(
                 NotificationChannelRouter.CHANNEL_PERSONAL,

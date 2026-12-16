@@ -994,6 +994,41 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v11 -> v12 migration adding:
+     * - `thread_triage_state.is_muted` (`INTEGER NOT NULL DEFAULT 0`) + index
+     * - `inbox_thread_summaries.custom_folder_name` (`TEXT`) + index
+     * - 100k-scale indexes on `message_meta(storage_state, address)` and
+     *   `sms_message_meta(category, timestampEpochMillis)`
+     */
+    val MIGRATION_11_12: Migration =
+        object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `thread_triage_state` ADD COLUMN `is_muted` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_thread_triage_state_is_muted` " +
+                        "ON `thread_triage_state` (`is_muted`)",
+                )
+                db.execSQL(
+                    "ALTER TABLE `inbox_thread_summaries` ADD COLUMN `custom_folder_name` TEXT",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_custom_folder_name` " +
+                        "ON `inbox_thread_summaries` (`custom_folder_name`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_address` " +
+                        "ON `message_meta` (`storage_state`, `address`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sms_message_meta_category_timestampEpochMillis` " +
+                        "ON `sms_message_meta` (`category`, `timestampEpochMillis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1006,6 +1041,7 @@ object DatabaseMigrations {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
+            MIGRATION_11_12,
         )
 }
 
@@ -1040,7 +1076,7 @@ object DatabaseMigrations {
         InboxThreadSummaryEntity::class,
         ExtractedOfferEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -1077,6 +1113,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun inboxThreadSummaryDao(): InboxThreadSummaryDao
 
     abstract fun extractedOfferDao(): ExtractedOfferDao
+
+    abstract fun boundedMessageQueryDao(): BoundedMessageQueryDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -1179,6 +1217,9 @@ object DatabaseModule {
 
     @Provides
     fun provideExtractedOfferDao(database: PrivateSmsDatabase): ExtractedOfferDao = database.extractedOfferDao()
+
+    @Provides
+    fun provideBoundedMessageQueryDao(database: PrivateSmsDatabase): BoundedMessageQueryDao = database.boundedMessageQueryDao()
 
     @Provides
     @Singleton

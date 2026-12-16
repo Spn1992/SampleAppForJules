@@ -66,6 +66,7 @@ class PassbookTypeConverters {
     indices = [
         Index(value = ["timestampEpochMillis"]),
         Index(value = ["senderAddress", "timestampEpochMillis"]),
+        Index(value = ["category", "timestampEpochMillis"]),
     ],
 )
 data class SmsMessageMetaEntity(

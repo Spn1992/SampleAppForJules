@@ -14,6 +14,17 @@ enum class InboxFilterTab(
     PROMOTIONS("Promotions"),
     STARRED("Starred"),
     ARCHIVED("Archived"),
+    ;
+
+    companion object {
+        fun fromStorageName(
+            raw: String?,
+            defaultValue: InboxFilterTab = ALL_MESSAGES,
+        ): InboxFilterTab {
+            if (raw.isNullOrBlank()) return defaultValue
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: defaultValue
+        }
+    }
 }
 
 /**
@@ -91,6 +102,8 @@ data class InboxThreadSummary(
     val isPinned: Boolean = false,
     val pinnedAtMillis: Long = 0L,
     val isArchived: Boolean = false,
+    val isMuted: Boolean = false,
+    val customFolderName: String? = null,
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0
