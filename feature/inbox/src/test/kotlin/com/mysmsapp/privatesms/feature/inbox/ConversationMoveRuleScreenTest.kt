@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.provider.Telephony
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -48,7 +49,11 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -71,6 +76,7 @@ class ConversationMoveRuleScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private lateinit var context: Context
     private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
 
@@ -96,9 +102,9 @@ class ConversationMoveRuleScreenTest {
 
     @Before
     fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        context = ApplicationProvider.getApplicationContext()
         db = PrivateSmsDatabase.buildInMemoryForTest(context)
-        repository = ScopedInboxRepository(db)
+        repository = ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined)
     }
 
     @After
@@ -108,18 +114,12 @@ class ConversationMoveRuleScreenTest {
 
     @Test
     fun `move sheet defaults to Only similar messages, captures Stitch screenshot, and supports Why is this here edit flow`() {
-        val controller =
-            InboxMoveRuleController(
-                repository = repository,
-                senderHeader = "AX-HDFCBK-S",
-                initialMessages = threadMessages,
-                initialSelectedMessageId = "msg-loan-2",
-                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-            )
-        runBlocking { controller.refresh() }
+        val fakeTelephonyRepo = FakeInMemoryTelephonyThreadRepository(sampleMoveRuleThreadRecords())
+        val viewModel = createTestLiveConversationViewModel(context, repository, fakeTelephonyRepo)
+        viewModel.bindConversation(senderAddress = "AX-HDFCBK-S", threadId = 1L)
 
         composeRule.setContent {
-            val state by controller.uiState.collectAsState()
+            val state by viewModel.uiState.collectAsState()
             MySmsTheme {
                 Box(
                     modifier =
@@ -129,20 +129,24 @@ class ConversationMoveRuleScreenTest {
                 ) {
                     ConversationMoveRuleScreen(
                         state = state,
-                        onSelectMessage = controller::selectMessageForMove,
-                        onSelectDestination = controller::selectDestination,
-                        onSelectScope = controller::selectScope,
-                        onApplyScopedMove = { runBlocking { controller.applyScopedMove() } },
-                        onJustThisMessageClick = { runBlocking { controller.applyJustThisMessageMove() } },
-                        onOpenWhyIsThisHere = controller::openWhyIsThisHere,
-                        onEditRuleFromWhySheet = controller::openEditRuleSheet,
-                        onDeleteActiveRule = { id -> runBlocking { controller.removeRule(id) } },
-                        onDismissSheet = controller::dismissSheet,
+                        onSelectMessage = viewModel::selectMessageForMove,
+                        onSelectDestination = viewModel::selectDestination,
+                        onSelectScope = viewModel::selectScope,
+                        onApplyScopedMove = viewModel::applyScopedMove,
+                        onJustThisMessageClick = viewModel::applyJustThisMessageMove,
+                        onOpenWhyIsThisHere = viewModel::openWhyIsThisHere,
+                        onEditRuleFromWhySheet = viewModel::openEditRuleSheet,
+                        onDeleteActiveRule = viewModel::removeRule,
+                        onDismissSheet = viewModel::dismissSheet,
                     )
                 }
             }
         }
 
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.messages.size == 2
+        }
+        composeRule.runOnIdle { viewModel.selectMessageForMove("sms:2") }
         composeRule.waitForIdle()
 
         // Verify header, Why card, default Promotions chip, and default Only similar messages radio card
@@ -193,10 +197,19 @@ class ConversationMoveRuleScreenTest {
 
         // Apply the scoped rule, then re-open Why is this here? to verify TRAI suffix + winning user rule + Edit action
         composeRule.onNodeWithTag("primary_move_cta").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            val current = viewModel.uiState.value
+            current.activeSheetMode == ActiveSheetMode.NONE &&
+                current.messages
+                    .firstOrNull { it.sms.messageId == "sms:2" }
+                    ?.decision
+                    ?.whyIsThisHere
+                    ?.appliedScopedRule != null
+        }
         composeRule.waitForIdle()
 
         // Re-select loan message and open Why is this here? sheet
-        composeRule.onNodeWithTag("sms_bubble_msg-loan-2").performClick()
+        composeRule.onNodeWithTag("sms_bubble_sms:2").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("why_is_this_here_card").performClick()
         composeRule.waitForIdle()
@@ -231,20 +244,25 @@ class ConversationMoveRuleScreenTest {
         composeRule.onNodeWithTag("move_message_bottom_sheet").assertIsDisplayed()
 
         // Subsequent OTP received on AX-HDFCBK-S remains in Transactions
-        runBlocking {
-            controller.receiveNewSms(
-                IncomingSms(
-                    messageId = "msg-otp-3",
-                    sender = "AX-HDFCBK-S",
-                    body = "382910 is your OTP for NetBanking login. Do not share.",
-                    timestampEpochMs = 1_764_927_000_000L,
-                    formattedTime = "12:10 PM",
-                ),
-            )
+        fakeTelephonyRepo.receiveSms(
+            ThreadSmsRecord(
+                providerId = 3L,
+                threadId = 1L,
+                address = "AX-HDFCBK-S",
+                body = "382910 is your OTP for NetBanking login. Do not share.",
+                timestampEpochMs = 1_764_927_000_000L,
+                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                subId = 1,
+                isRead = true,
+            ),
+        )
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.messages
+                .any { it.sms.messageId == "sms:3" }
         }
         val otpEvaluated =
-            controller.uiState.value.messages
-                .first { it.sms.messageId == "msg-otp-3" }
+            viewModel.uiState.value.messages
+                .first { it.sms.messageId == "sms:3" }
         assertEquals(SmsCategory.TRANSACTIONS, otpEvaluated.decision.category)
     }
 
@@ -262,17 +280,16 @@ class ConversationMoveRuleScreenTest {
                     formattedTime = "12:30 PM",
                 ),
             )
-        val controller =
-            InboxMoveRuleController(
-                repository = repository,
-                senderHeader = "VK-FAKEBK-P",
-                initialMessages = phishingMessages,
-                initialSheetMode = ActiveSheetMode.NONE,
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(phishingMessages) }
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("VK-FAKEBK-P"),
+                messages = evaluated,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
             )
-        runBlocking { controller.refresh() }
 
         composeRule.setContent {
-            val state by controller.uiState.collectAsState()
             MySmsTheme {
                 Box(
                     modifier =
@@ -280,7 +297,7 @@ class ConversationMoveRuleScreenTest {
                             .width(390.dp)
                             .height(844.dp),
                 ) {
-                    ConversationMoveRuleScreen(state = state)
+                    ConversationMoveRuleScreen(state = uiState)
                 }
             }
         }
@@ -421,20 +438,19 @@ class ConversationMoveRuleScreenTest {
 
     @Test
     fun `overflow menu displays Lock conversation to Vault and Move to Trash actions and invokes callbacks`() {
-        val controller =
-            InboxMoveRuleController(
-                repository = repository,
-                senderHeader = "AX-HDFCBK-S",
-                initialMessages = threadMessages,
-                initialSheetMode = ActiveSheetMode.NONE,
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadMessages) }
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                messages = evaluated,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
             )
-        runBlocking { controller.refresh() }
 
         var lockedToVaultCount = 0
         var movedToTrashCount = 0
 
         composeRule.setContent {
-            val state by controller.uiState.collectAsState()
             MySmsTheme {
                 Box(
                     modifier =
@@ -443,7 +459,7 @@ class ConversationMoveRuleScreenTest {
                             .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
-                        state = state,
+                        state = uiState,
                         onLockConversationToVault = { lockedToVaultCount++ },
                         onMoveConversationToTrash = { movedToTrashCount++ },
                     )
@@ -605,18 +621,12 @@ class ConversationMoveRuleScreenTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun `Move and Why sheets render inside modal dialog without sibling scrim and dismiss on Back and Escape`() {
-        val controller =
-            InboxMoveRuleController(
-                repository = repository,
-                senderHeader = "AX-HDFCBK-S",
-                initialMessages = threadMessages,
-                initialSelectedMessageId = "msg-loan-2",
-                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-            )
-        runBlocking { controller.refresh() }
+        val fakeTelephonyRepo = FakeInMemoryTelephonyThreadRepository(sampleMoveRuleThreadRecords())
+        val viewModel = createTestLiveConversationViewModel(context, repository, fakeTelephonyRepo)
+        viewModel.bindConversation(senderAddress = "AX-HDFCBK-S", threadId = 1L)
 
         composeRule.setContent {
-            val state by controller.uiState.collectAsState()
+            val state by viewModel.uiState.collectAsState()
             MySmsTheme {
                 Box(
                     modifier =
@@ -626,19 +636,23 @@ class ConversationMoveRuleScreenTest {
                 ) {
                     ConversationMoveRuleScreen(
                         state = state,
-                        onSelectMessage = controller::selectMessageForMove,
-                        onSelectDestination = controller::selectDestination,
-                        onSelectScope = controller::selectScope,
-                        onApplyScopedMove = { runBlocking { controller.applyScopedMove() } },
-                        onJustThisMessageClick = { runBlocking { controller.applyJustThisMessageMove() } },
-                        onOpenWhyIsThisHere = controller::openWhyIsThisHere,
-                        onEditRuleFromWhySheet = controller::openEditRuleSheet,
-                        onDeleteActiveRule = { id -> runBlocking { controller.removeRule(id) } },
-                        onDismissSheet = controller::dismissSheet,
+                        onSelectMessage = viewModel::selectMessageForMove,
+                        onSelectDestination = viewModel::selectDestination,
+                        onSelectScope = viewModel::selectScope,
+                        onApplyScopedMove = viewModel::applyScopedMove,
+                        onJustThisMessageClick = viewModel::applyJustThisMessageMove,
+                        onOpenWhyIsThisHere = viewModel::openWhyIsThisHere,
+                        onEditRuleFromWhySheet = viewModel::openEditRuleSheet,
+                        onDeleteActiveRule = viewModel::removeRule,
+                        onDismissSheet = viewModel::dismissSheet,
                     )
                 }
             }
         }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.messages.size == 2
+        }
+        composeRule.runOnIdle { viewModel.selectMessageForMove("sms:2") }
         composeRule.waitForIdle()
 
         // No sibling Box scrim exists; Move sheet is rendered in a modal Dialog window
@@ -662,10 +676,10 @@ class ConversationMoveRuleScreenTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("why_is_this_here_sheet").assertDoesNotExist()
-        assertEquals(ActiveSheetMode.NONE, controller.uiState.value.activeSheetMode)
+        assertEquals(ActiveSheetMode.NONE, viewModel.uiState.value.activeSheetMode)
 
         // Re-open Move sheet and verify Escape dismisses it
-        composeRule.onNodeWithTag("sms_bubble_msg-loan-2").performClick()
+        composeRule.onNodeWithTag("sms_bubble_sms:2").performClick()
         composeRule.waitForIdle()
         composeRule
             .onNode(hasTestTag("move_message_bottom_sheet") and hasAnyAncestor(isDialog()))
@@ -675,23 +689,23 @@ class ConversationMoveRuleScreenTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("move_message_bottom_sheet").assertDoesNotExist()
-        assertEquals(ActiveSheetMode.NONE, controller.uiState.value.activeSheetMode)
+        assertEquals(ActiveSheetMode.NONE, viewModel.uiState.value.activeSheetMode)
     }
 
     @Test
     fun `maintains 48dp touch bounds and non-overlapping chips at 200 percent font scale`() {
-        val controller =
-            InboxMoveRuleController(
-                repository = repository,
-                senderHeader = "AX-HDFCBK-S",
-                initialMessages = threadMessages,
-                initialSelectedMessageId = "msg-loan-2",
-                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadMessages) }
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                messages = evaluated,
+                selectedMessageId = "msg-loan-2",
+                activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                selectedDestination = SmsCategory.PROMOTIONS,
+                selectedScope = RuleScope.SIMILAR_MESSAGES,
             )
-        runBlocking { controller.refresh() }
 
         composeRule.setContent {
-            val state by controller.uiState.collectAsState()
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
@@ -703,18 +717,7 @@ class ConversationMoveRuleScreenTest {
                                 .width(390.dp)
                                 .height(844.dp),
                     ) {
-                        ConversationMoveRuleScreen(
-                            state = state,
-                            onSelectMessage = controller::selectMessageForMove,
-                            onSelectDestination = controller::selectDestination,
-                            onSelectScope = controller::selectScope,
-                            onApplyScopedMove = { runBlocking { controller.applyScopedMove() } },
-                            onJustThisMessageClick = { runBlocking { controller.applyJustThisMessageMove() } },
-                            onOpenWhyIsThisHere = controller::openWhyIsThisHere,
-                            onEditRuleFromWhySheet = controller::openEditRuleSheet,
-                            onDeleteActiveRule = { id -> runBlocking { controller.removeRule(id) } },
-                            onDismissSheet = controller::dismissSheet,
-                        )
+                        ConversationMoveRuleScreen(state = uiState)
                     }
                 }
             }

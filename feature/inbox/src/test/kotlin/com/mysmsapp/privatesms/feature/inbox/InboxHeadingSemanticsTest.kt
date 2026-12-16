@@ -4,8 +4,9 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -21,6 +22,9 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -75,18 +79,19 @@ class InboxHeadingSemanticsTest {
 
     @Test
     fun `conversation top bar and both bottom sheet titles expose Heading semantics`() {
-        val controller =
-            InboxMoveRuleController(
-                repository = repository,
-                senderHeader = "AX-HDFCBK-S",
-                initialMessages = threadMessages,
-                initialSelectedMessageId = "msg-loan-2",
-                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
-            )
-        runBlocking { controller.refresh() }
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(threadMessages) }
+        var uiState by mutableStateOf(
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                messages = evaluated,
+                selectedMessageId = "msg-loan-2",
+                activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                selectedDestination = SmsCategory.PROMOTIONS,
+                selectedScope = RuleScope.SIMILAR_MESSAGES,
+            ),
+        )
 
         composeRule.setContent {
-            val state by controller.uiState.collectAsState()
             MySmsTheme {
                 Box(
                     modifier =
@@ -95,9 +100,13 @@ class InboxHeadingSemanticsTest {
                             .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
-                        state = state,
-                        onOpenWhyIsThisHere = controller::openWhyIsThisHere,
-                        onDismissSheet = controller::dismissSheet,
+                        state = uiState,
+                        onOpenWhyIsThisHere = {
+                            uiState = uiState.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE)
+                        },
+                        onDismissSheet = {
+                            uiState = uiState.copy(activeSheetMode = ActiveSheetMode.NONE)
+                        },
                     )
                 }
             }
