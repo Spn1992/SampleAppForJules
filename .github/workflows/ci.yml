@@ -149,6 +149,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload offline debug androidTest APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apk-offline-debug-androidTest
+          path: app/build/outputs/apk/androidTest/offline/debug/app-offline-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload standard release APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -183,11 +191,8 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Run debug and release unit, Robolectric, and Compose UI tests
+      - name: Run debug and release unit, Robolectric, Compose UI, and Roborazzi screenshot tests
         run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
-
-      - name: Verify Roborazzi golden screenshots
-        run: ./gradlew --dependency-verification=strict :feature:inbox:verifyRoborazziDebug :feature:finance:verifyRoborazziDebug :feature:settings:verifyRoborazziStandardDebug --max-workers=2
 
       - name: Upload Roborazzi visual diff artifacts on failure
         if: ${{ failure() }}
@@ -300,8 +305,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Android SDK and Gradle
-        uses: ./.github/actions/setup-android-gradle
+      - name: Set up Android platform-tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: "platform-tools"
+          log-accepted-android-sdk-licenses: false
 
       - name: Enable KVM group permissions
         run: |
@@ -309,10 +317,20 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Assemble offline debug & androidTest APKs
-        run: |
-          chmod +x scripts/ci/verify_restricted_onboarding.sh
-          ./gradlew --dependency-verification=strict :app:assembleOfflineDebug :app:assembleOfflineDebugAndroidTest --no-daemon
+      - name: Download prebuilt offline debug APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: apk-offline-debug
+          path: app/build/outputs/apk/offline/debug
+
+      - name: Download prebuilt offline debug androidTest APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: apk-offline-debug-androidTest
+          path: app/build/outputs/apk/androidTest/offline/debug
+
+      - name: Make onboarding verification script executable
+        run: chmod +x scripts/ci/verify_restricted_onboarding.sh
 
       - name: AVD cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -346,4 +364,13 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: ./scripts/ci/verify_restricted_onboarding.sh --flavor offline --mode both
+          script: ./scripts/ci/verify_restricted_onboarding.sh --flavor offline --mode both --diagnostics-dir "${{ runner.temp }}/instrumented-diagnostics"
+
+      - name: Upload instrumented test diagnostics on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: instrumented-diagnostics-api-${{ matrix.api-level }}
+          path: ${{ runner.temp }}/instrumented-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 14

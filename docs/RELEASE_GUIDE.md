@@ -45,11 +45,11 @@ Per the official [Android Guide for App Modules](https://developer.android.com/b
 ## 3. Release Hardening & Pre-Release Verification Checklist
 Before producing any release APK or AAB:
 
-1. **Run Full Static, Checksum, License, Alignment & Unit Verification**:
+1. **Run Full Static, Checksum, License, Alignment, Unit & Roborazzi Verification**:
    ```bash
    ./scripts/ci/verify_gradle_gates.sh --max-workers=2
    ```
-   For release-only local verification (isolation gates, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs), run:
+   This runs all build, test (unit/Robolectric/Compose tests plus Roborazzi golden screenshot verification), and static stages. For release-only local verification (isolation gates, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs), run:
    ```bash
    ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
    ```
@@ -78,7 +78,7 @@ Before producing any release APK or AAB:
    You can also trigger `.github/workflows/release.yml` manually via `workflow_dispatch`, subject to strict ref guardrails:
    - Manual dispatch is **only** permitted when run from the repository's default branch or an existing `v*` tag. Runs triggered from unreviewed feature branches fail immediately in `validate-version` before `sign-and-package` requests `release` environment approval or accesses signing secrets.
    - If `inputs.tag` (or the default `v<versionName>` tag) already exists in Git and points to a different commit than the checked-out commit, `validate-version` fails with an error.
-3. The workflow validates the ref and confirms that the Git tag matches `gradle.properties`, runs the unprivileged verification suite (`gitleaks`, `./scripts/ci/verify_gradle_gates.sh --stage test`, `./scripts/ci/verify_gradle_gates.sh --stage static` covering Lint, Detekt, Spotless, Licensee, and `generateReleaseCycloneDxSbom`, plus `osv-scanner`), pauses for **`release` environment approval** before running `sign-and-package` (which requires all four environment-scoped signing secrets, runs `./scripts/ci/verify_gradle_gates.sh --stage release-build` for isolation gates, serialized release R8 assembly, and 16 KB alignment, and verifies `apksigner`, `zipalign`, `aapt2`, R8 Tink `seeds.txt`, and `SHA256SUMS.txt`), and then runs `publish-release` (also protected by `environment: release`) using an **idempotent draft-then-publish** flow:
+3. The workflow validates the ref and confirms that the Git tag matches `gradle.properties`, runs the unprivileged verification suite (`gitleaks`, `verify_action_pins.sh`, `./scripts/ci/verify_gradle_gates.sh --stage test` covering unit tests and Roborazzi golden screenshot verification, `./scripts/ci/verify_gradle_gates.sh --stage static` covering Lint, Detekt, Spotless, Licensee, and `generateReleaseCycloneDxSbom`, plus `osv-scanner`), pauses for **`release` environment approval** before running `sign-and-package` (which requires all four environment-scoped signing secrets, runs `./scripts/ci/verify_gradle_gates.sh --stage release-build` for isolation gates, serialized release R8 assembly, and 16 KB alignment, and verifies `apksigner`, `zipalign`, `aapt2`, R8 Tink `seeds.txt`, and `SHA256SUMS.txt`), and then runs `publish-release` (also protected by `environment: release`) using an **idempotent draft-then-publish** flow:
    - Checks `gh release view "$RELEASE_TAG" --json isDraft` **before** emitting provenance attestations.
    - Creates a draft GitHub Release (`gh release create --draft`) and uploads all five release assets (`app-standard-release.apk`, `app-offline-release.apk`, `standardRelease.cdx.json`, `offlineRelease.cdx.json`, `SHA256SUMS.txt`).
    - Emits GitHub build provenance attestations via `actions/attest-build-provenance@v2` only after draft creation and asset upload succeed.
@@ -91,6 +91,7 @@ Before producing any release APK or AAB:
      - Release notes with the production signing certificate SHA-256 fingerprint.
 4. **Retry Recovery for Partially Failed Releases**:
    - If `publish-release` fails mid-way (for example, due to a transient GitHub API or network error after creating the draft or uploading assets), rerun the failed job in GitHub Actions.
+   - Intermediate `release-sboms` and `release-bundle` workflow artifacts expire after **14 days**; if an approval wait or retry exceeds 14 days, start a new release workflow run.
    - `publish-release` detects the existing draft release (`isDraft=true`), refreshes the release notes with `gh release edit`, re-uploads all five assets with `gh release upload --clobber` (avoiding `already_exists` errors), emits provenance attestations, and promotes the draft with `gh release edit --draft=false`.
    - If a non-draft release already exists for `$RELEASE_TAG` (`isDraft=false`), rerunning `publish-release` fails cleanly before emitting duplicate attestations or modifying published assets.
 

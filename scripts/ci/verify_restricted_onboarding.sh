@@ -7,7 +7,7 @@ set -euo pipefail
 #      Enhanced Confirmation Mode (`PACKAGE_SOURCE_DOWNLOADED_FILE` = 4)
 #
 # Usage:
-#   ./scripts/ci/verify_restricted_onboarding.sh [--flavor offline|standard] [--mode both|default|sideload] [--app-apk PATH] [--test-apk PATH]
+#   ./scripts/ci/verify_restricted_onboarding.sh [--flavor offline|standard] [--mode both|default|sideload] [--app-apk PATH] [--test-apk PATH] [--diagnostics-dir PATH]
 #   ./scripts/ci/verify_restricted_onboarding.sh --self-test
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -29,14 +29,17 @@ RESOLVED_FLAVOR=""
 MODE="both"
 APP_APK=""
 TEST_APK=""
+DIAGNOSTICS_DIR=""
 SELF_TEST=false
 ADB_WAIT_TIMEOUT_SECONDS="${ADB_WAIT_TIMEOUT_SECONDS:-180}"
 INSTRUMENT_TIMEOUT_SECONDS="${INSTRUMENT_TIMEOUT_SECONDS:-300}"
+LOGCAT_TIMEOUT_SECONDS="${LOGCAT_TIMEOUT_SECONDS:-15}"
+FLOW_DIAGNOSTICS_CAPTURED=false
 
 usage() {
   cat <<'EOF'
 Usage:
-  ./scripts/ci/verify_restricted_onboarding.sh [--flavor offline|standard] [--mode both|default|sideload] [--app-apk PATH] [--test-apk PATH]
+  ./scripts/ci/verify_restricted_onboarding.sh [--flavor offline|standard] [--mode both|default|sideload] [--app-apk PATH] [--test-apk PATH] [--diagnostics-dir PATH]
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
 
 Options:
@@ -49,6 +52,7 @@ Options:
                              Install modes to verify (default: both).
   --app-apk PATH             Override path to the app debug APK.
   --test-apk PATH            Override path to the androidTest debug APK.
+  --diagnostics-dir PATH     Directory to save instrumentation logs and adb logcat dumps.
   --self-test                Run mocked adb verification tests without an emulator.
   -h, --help                 Show this help message.
 EOF
@@ -166,6 +170,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --test-apk=*)
       TEST_APK="${1#*=}"
+      shift
+      ;;
+    --diagnostics-dir)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --diagnostics-dir" >&2
+        exit 2
+      fi
+      DIAGNOSTICS_DIR="$2"
+      shift 2
+      ;;
+    --diagnostics-dir=*)
+      DIAGNOSTICS_DIR="${1#*=}"
       shift
       ;;
     --self-test)
@@ -376,9 +392,101 @@ EOF
       return 1
     fi
     grep -Fq "Timed out after 1s while running adb shell am instrument (default_adb)" "$instrument_err"
+
+    # 7. Verify timeout with partial output prints/saves output and captures logcat
+    local timeout_diag_dir="${tmp_dir}/diag-timeout"
+    local timeout_stdout="${tmp_dir}/adb_instrument_timeout_partial.out"
+    local timeout_stderr="${tmp_dir}/adb_instrument_timeout_partial.err"
+    cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "35"
+elif [[ "\$*" == "logcat -d" ]]; then
+  echo "LOGCAT_TIMEOUT_LINE"
+elif [[ "\$*" == *"am instrument"* ]]; then
+  echo "PARTIAL_TIMEOUT_INSTRUMENT_OUTPUT"
+  sleep 5
+fi
+exit 0
+EOF
+    chmod +x "${tmp_dir}/bin/adb"
+
+    local partial_timeout_status=0
+    INSTRUMENT_TIMEOUT_SECONDS=1 PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" \
+      --flavor offline --mode default \
+      --app-apk "$fake_offline_app" --test-apk "$fake_offline_test" \
+      --diagnostics-dir "$timeout_diag_dir" \
+      >"$timeout_stdout" 2>"$timeout_stderr" || partial_timeout_status=$?
+    if [[ "$partial_timeout_status" -ne 124 ]]; then
+      echo "Expected exit code 124 for timeout with partial output, got ${partial_timeout_status}" >&2
+      return 1
+    fi
+    grep -Fq "PARTIAL_TIMEOUT_INSTRUMENT_OUTPUT" "$timeout_stdout"
+    grep -Fq "PARTIAL_TIMEOUT_INSTRUMENT_OUTPUT" "${timeout_diag_dir}/default_adb-instrument.log"
+    grep -Fq "LOGCAT_TIMEOUT_LINE" "${timeout_diag_dir}/default_adb-logcat.txt"
   fi
 
-  echo "Self-test passed: verified offlineDebug & standardDebug flavor resolution (including auto-fallback), plain 'adb install', API 35+ 'adb install --package-source 4', API 33-34 appops fallback, and adb timeout guardrails."
+  # 8. Verify non-zero am instrument exit prints/saves partial output, captures logcat, and preserves exit code
+  local fail_diag_dir="${tmp_dir}/diag-fail"
+  local fail_stdout="${tmp_dir}/adb_instrument_fail.out"
+  cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "35"
+elif [[ "\$*" == "logcat -d" ]]; then
+  echo "LOGCAT_FAILURE_LINE"
+elif [[ "\$*" == *"am instrument"* ]]; then
+  echo "PARTIAL_FAILURE_INSTRUMENT_OUTPUT"
+  exit 42
+fi
+exit 0
+EOF
+  chmod +x "${tmp_dir}/bin/adb"
+
+  local fail_status=0
+  PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" \
+    --flavor offline --mode default \
+    --app-apk "$fake_offline_app" --test-apk "$fake_offline_test" \
+    --diagnostics-dir "$fail_diag_dir" \
+    >"$fail_stdout" 2>/dev/null || fail_status=$?
+  if [[ "$fail_status" -ne 42 ]]; then
+    echo "Expected exit code 42 for failing am instrument, got ${fail_status}" >&2
+    return 1
+  fi
+  grep -Fq "PARTIAL_FAILURE_INSTRUMENT_OUTPUT" "$fail_stdout"
+  grep -Fq "PARTIAL_FAILURE_INSTRUMENT_OUTPUT" "${fail_diag_dir}/default_adb-instrument.log"
+  grep -Fq "LOGCAT_FAILURE_LINE" "${fail_diag_dir}/default_adb-logcat.txt"
+
+  # 9. Verify failing adb logcat never masks original instrumentation exit code
+  local bad_logcat_diag_dir="${tmp_dir}/diag-bad-logcat"
+  cat > "${tmp_dir}/bin/adb" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == "shell getprop ro.build.version.sdk" ]]; then
+  echo "35"
+elif [[ "\$*" == "logcat -c" || "\$*" == "logcat -d" ]]; then
+  echo "logcat offline error" >&2
+  exit 99
+elif [[ "\$*" == *"am instrument"* ]]; then
+  echo "INSTRUMENT_FAILED_WITH_OFFLINE_LOGCAT"
+  exit 17
+fi
+exit 0
+EOF
+  chmod +x "${tmp_dir}/bin/adb"
+
+  local bad_logcat_status=0
+  PATH="${tmp_dir}/bin:${PATH}" "$SCRIPT_PATH" \
+    --flavor offline --mode default \
+    --app-apk "$fake_offline_app" --test-apk "$fake_offline_test" \
+    --diagnostics-dir "$bad_logcat_diag_dir" \
+    >/dev/null 2>&1 || bad_logcat_status=$?
+  if [[ "$bad_logcat_status" -ne 17 ]]; then
+    echo "Expected original exit code 17 when adb logcat fails, got ${bad_logcat_status}" >&2
+    return 1
+  fi
+  grep -Fq "INSTRUMENT_FAILED_WITH_OFFLINE_LOGCAT" "${bad_logcat_diag_dir}/default_adb-instrument.log"
+
+  echo "Self-test passed: verified offlineDebug & standardDebug flavor resolution (including auto-fallback), plain 'adb install', API 35+ 'adb install --package-source 4', API 33-34 appops fallback, adb timeout guardrails, partial output capture, and diagnostics/logcat collection."
 }
 
 if [[ "$SELF_TEST" == "true" ]]; then
@@ -432,26 +540,65 @@ if [[ ! -f "$TEST_APK" ]]; then
   exit 1
 fi
 
+clear_logcat() {
+  run_with_timeout "$LOGCAT_TIMEOUT_SECONDS" "adb logcat -c" adb logcat -c >/dev/null 2>&1 || true
+}
+
+dump_logcat() {
+  local mode_label="$1"
+  if [[ -z "$DIAGNOSTICS_DIR" ]]; then
+    return 0
+  fi
+  mkdir -p "$DIAGNOSTICS_DIR"
+  run_with_timeout "$LOGCAT_TIMEOUT_SECONDS" "adb logcat -d (${mode_label})" \
+    adb logcat -d > "${DIAGNOSTICS_DIR}/${mode_label}-logcat.txt" 2>&1 || true
+}
+
+handle_failure_exit() {
+  local exit_code=$?
+  if [[ "$exit_code" -ne 0 && "$FLOW_DIAGNOSTICS_CAPTURED" != "true" ]]; then
+    dump_logcat "early_failure"
+  fi
+}
+
 run_with_timeout "$ADB_WAIT_TIMEOUT_SECONDS" "adb wait-for-device" adb wait-for-device
+trap handle_failure_exit EXIT
 DEVICE_SDK="$(adb shell getprop ro.build.version.sdk | tr -d '\r\n')"
 echo "Connected Android device SDK: ${DEVICE_SDK}"
 
 run_default_adb_flow() {
   echo "=== [1/2] Testing standard developer install (plain adb install) ==="
+  FLOW_DIAGNOSTICS_CAPTURED=false
+  clear_logcat
   adb uninstall "$PACKAGE_ID" >/dev/null 2>&1 || true
   adb uninstall "$TEST_PACKAGE_ID" >/dev/null 2>&1 || true
 
   adb install -r "$APP_APK"
   adb install -r "$TEST_APK"
 
-  local output
+  local output=""
+  local status=0
   output="$(run_with_timeout "$INSTRUMENT_TIMEOUT_SECONDS" "adb shell am instrument (default_adb)" \
     adb shell am instrument -w \
     -e class "$TEST_CLASS" \
     -e installMode default_adb \
-    "$TEST_RUNNER")"
-  echo "$output"
+    "$TEST_RUNNER")" || status=$?
+  if [[ -n "$output" ]]; then
+    printf '%s\n' "$output"
+  fi
+  if [[ -n "$DIAGNOSTICS_DIR" ]]; then
+    mkdir -p "$DIAGNOSTICS_DIR"
+    printf '%s\n' "$output" > "${DIAGNOSTICS_DIR}/default_adb-instrument.log"
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    dump_logcat "default_adb"
+    FLOW_DIAGNOSTICS_CAPTURED=true
+    echo "Instrumentation exited with status ${status} for default_adb install mode" >&2
+    exit "$status"
+  fi
   if [[ "$output" != *"OK ("* ]]; then
+    dump_logcat "default_adb"
+    FLOW_DIAGNOSTICS_CAPTURED=true
     echo "Instrumentation failed for default_adb install mode" >&2
     exit 1
   fi
@@ -459,6 +606,8 @@ run_default_adb_flow() {
 
 run_sideload_restricted_flow() {
   echo "=== [2/2] Testing sideloaded restricted settings flow (adb install --package-source 4) ==="
+  FLOW_DIAGNOSTICS_CAPTURED=false
+  clear_logcat
   adb uninstall "$PACKAGE_ID" >/dev/null 2>&1 || true
   adb uninstall "$TEST_PACKAGE_ID" >/dev/null 2>&1 || true
 
@@ -480,15 +629,30 @@ run_sideload_restricted_flow() {
   fi
   adb install -r "$TEST_APK"
 
-  local output
+  local output=""
+  local status=0
   output="$(run_with_timeout "$INSTRUMENT_TIMEOUT_SECONDS" "adb shell am instrument (sideload_restricted)" \
     adb shell am instrument -w \
     -e class "$TEST_CLASS" \
     -e installMode sideload_restricted \
     -e packageSourceFlagSupported "$package_source_flag_supported" \
-    "$TEST_RUNNER")"
-  echo "$output"
+    "$TEST_RUNNER")" || status=$?
+  if [[ -n "$output" ]]; then
+    printf '%s\n' "$output"
+  fi
+  if [[ -n "$DIAGNOSTICS_DIR" ]]; then
+    mkdir -p "$DIAGNOSTICS_DIR"
+    printf '%s\n' "$output" > "${DIAGNOSTICS_DIR}/sideload_restricted-instrument.log"
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    dump_logcat "sideload_restricted"
+    FLOW_DIAGNOSTICS_CAPTURED=true
+    echo "Instrumentation exited with status ${status} for sideload_restricted install mode" >&2
+    exit "$status"
+  fi
   if [[ "$output" != *"OK ("* ]]; then
+    dump_logcat "sideload_restricted"
+    FLOW_DIAGNOSTICS_CAPTURED=true
     echo "Instrumentation failed for sideload_restricted install mode" >&2
     exit 1
   fi
