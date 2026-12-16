@@ -94,15 +94,24 @@ object MerchantNormalizer {
         return BRAND_ALIASES[joined] ?: joined
     }
 
+    private const val MIN_SUBSTRING_MATCH_LENGTH = 5
+
+    fun areNormalizedEquivalent(
+        normalizedFirst: String,
+        normalizedSecond: String,
+    ): Boolean {
+        if (normalizedFirst == normalizedSecond) return true
+        return (
+            normalizedFirst.length >= MIN_SUBSTRING_MATCH_LENGTH &&
+                normalizedSecond.length >= MIN_SUBSTRING_MATCH_LENGTH
+        ) &&
+            (normalizedFirst.contains(normalizedSecond) || normalizedSecond.contains(normalizedFirst))
+    }
+
     fun areEquivalent(
         first: String,
         second: String,
-    ): Boolean {
-        val n1 = normalize(first)
-        val n2 = normalize(second)
-        if (n1 == n2) return true
-        return (n1.length >= 5 && n2.length >= 5) && (n1.contains(n2) || n2.contains(n1))
-    }
+    ): Boolean = areNormalizedEquivalent(normalize(first), normalize(second))
 
     fun toDisplayTitle(rawMerchant: String): String {
         val trimmed = rawMerchant.trim()
