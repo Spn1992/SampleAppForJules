@@ -115,6 +115,11 @@ jobs:
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
 
+      - name: Self-test CI security scanner installer script
+        run: |
+          set -euo pipefail
+          ./scripts/ci/install_security_scanners.sh --self-test
+
       - name: Self-test CI restricted-settings adb orchestration script
         run: |
           set -euo pipefail
