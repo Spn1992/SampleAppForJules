@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -446,6 +447,75 @@ class InboxTriageAndSwipeAcceptanceTest {
         composeRule.waitForIdle()
         assertEquals(listOf(InboxSwipeAction.MOVE_TO), triggeredActions)
         composeRule.onNodeWithTag("swipeable_row_role_gated").assertIsDisplayed()
+    }
+
+    @Test
+    fun `InboxSwipeableThreadRow resets dismissState before action fires so re-entering composition does not re-fire onDismiss`() {
+        val thread = sampleSwipeThread()
+        val triggeredActions = mutableListOf<Pair<String, InboxSwipeAction>>()
+        var showRow by mutableStateOf(true)
+
+        composeRule.setContent {
+            val saveableStateHolder = rememberSaveableStateHolder()
+            MySmsTheme {
+                if (showRow) {
+                    saveableStateHolder.SaveableStateProvider(thread.threadKey) {
+                        InboxSwipeableThreadRow(
+                            thread = thread,
+                            isSelectionMode = false,
+                            isSmsRoleHeld = true,
+                            leftSwipeAction = InboxSwipeAction.ARCHIVE,
+                            rightSwipeAction = InboxSwipeAction.MOVE_TO_TRASH,
+                            onTriggerSwipeAction = { target, action ->
+                                triggeredActions += target.threadKey to action
+                                // Simulate immediate removal from visibleThreads (e.g. Archive / Trash)
+                                showRow = false
+                            },
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(72.dp)
+                                        .testTag("swipeable_row_reenter"),
+                            ) {
+                                Text(thread.displayTitle)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Left swipe triggers ARCHIVE and removes row from composition after dismissState.reset()
+        composeRule.onNodeWithTag("swipeable_row_reenter").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        assertEquals(listOf("thread:301" to InboxSwipeAction.ARCHIVE), triggeredActions)
+        composeRule.onNodeWithTag("swipeable_row_reenter").assertDoesNotExist()
+
+        // Re-entering composition via SaveableStateProvider must restore Settled and NOT re-fire onDismiss
+        showRow = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("swipeable_row_reenter").assertIsDisplayed()
+        assertEquals(listOf("thread:301" to InboxSwipeAction.ARCHIVE), triggeredActions)
+
+        // Right swipe triggers MOVE_TO_TRASH, removes row, and re-entering again must NOT re-fire onDismiss
+        composeRule.onNodeWithTag("swipeable_row_reenter").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf(
+                "thread:301" to InboxSwipeAction.ARCHIVE,
+                "thread:301" to InboxSwipeAction.MOVE_TO_TRASH,
+            ),
+            triggeredActions,
+        )
+        composeRule.onNodeWithTag("swipeable_row_reenter").assertDoesNotExist()
+
+        showRow = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("swipeable_row_reenter").assertIsDisplayed()
+        assertEquals(2, triggeredActions.size)
     }
 
     private fun sampleSwipeThread(): InboxThreadSummary =

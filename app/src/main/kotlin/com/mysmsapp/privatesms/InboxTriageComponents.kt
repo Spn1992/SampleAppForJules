@@ -223,9 +223,10 @@ private fun swipeActionColors(action: InboxSwipeAction): Pair<Color, Color> {
  * Material 3 swipe container wrapping each `InboxThreadRow` in `LazyColumn`.
  * - Left swipe (`EndToStart`) invokes [leftSwipeAction] (default: Mark Read/Unread).
  * - Right swipe (`StartToEnd`) invokes [rightSwipeAction] (default: Move To).
- * - Handles swipe actions in `SwipeToDismissBox`'s `onDismiss` callback and launches
- *   `dismissState.reset()` so rows snap back cleanly to `SwipeToDismissBoxValue.Settled`
- *   while reactive list updates or bottom sheets take effect.
+ * - Handles swipe actions in `SwipeToDismissBox`'s `onDismiss` callback and awaits
+ *   `dismissState.reset()` before invoking [onTriggerSwipeAction] so rows snap back
+ *   cleanly to `SwipeToDismissBoxValue.Settled` before list updates remove them from
+ *   composition (preventing `SaveableStateHolder` from restoring a dismissed state).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -251,16 +252,20 @@ internal fun InboxSwipeableThreadRow(
         onDismiss = { dismissValue ->
             when (dismissValue) {
                 SwipeToDismissBoxValue.EndToStart -> {
-                    if (canSwipeLeft) {
-                        onTriggerSwipeAction(thread, leftSwipeAction)
+                    coroutineScope.launch {
+                        dismissState.reset()
+                        if (canSwipeLeft) {
+                            onTriggerSwipeAction(thread, leftSwipeAction)
+                        }
                     }
-                    coroutineScope.launch { dismissState.reset() }
                 }
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    if (canSwipeRight) {
-                        onTriggerSwipeAction(thread, rightSwipeAction)
+                    coroutineScope.launch {
+                        dismissState.reset()
+                        if (canSwipeRight) {
+                            onTriggerSwipeAction(thread, rightSwipeAction)
+                        }
                     }
-                    coroutineScope.launch { dismissState.reset() }
                 }
                 SwipeToDismissBoxValue.Settled -> Unit
             }
