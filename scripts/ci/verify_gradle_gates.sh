@@ -2,17 +2,19 @@
 set -euo pipefail
 
 # Runs the staged Gradle verification gates shared between local verification
-# (AGENTS.md) and GitHub Actions (.github/workflows/ci.yml).
+# (AGENTS.md), pull request CI (.github/workflows/ci.yml), and production
+# releases (.github/workflows/release.yml).
 #
 # Every Gradle invocation enforces --dependency-verification=strict using
 # gradle/verification-metadata.xml.
 #
 # Usage:
-#   ./scripts/ci/verify_gradle_gates.sh [--stage build|test|static|all] [GRADLE_ARGS...]
+#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|static|all] [GRADLE_ARGS...]
 #
 # Examples:
 #   ./scripts/ci/verify_gradle_gates.sh
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --dry-run
@@ -25,14 +27,17 @@ GRADLE_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|test|static|all] [GRADLE_ARGS...]
+Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|static|all] [GRADLE_ARGS...]
 
 Stages:
-  build   Run architecture, dependency, bytecode, manifest, and network isolation
-          gates, assemble debug/AndroidTest/release APKs, and verify 16 KB alignment.
-  test    Run root `test` across all 27 Gradle modules.
-  static  Run release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation.
-  all     Run build, test, and static stages in order (default).
+  build          Run architecture, dependency, bytecode, manifest, and network isolation
+                 gates, assemble debug/AndroidTest/release APKs, and verify 16 KB alignment.
+  release-build  Run architecture, dependency, bytecode, manifest, and network isolation
+                 gates, assemble serialized release APKs, and verify 16 KB alignment
+                 (without debug or AndroidTest APKs).
+  test           Run root `test` across all 27 Gradle modules.
+  static         Run release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation.
+  all            Run build, test, and static stages in order (default).
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.
@@ -43,7 +48,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --stage)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --stage (expected build, test, static, or all)" >&2
+        echo "Missing value for --stage (expected build, release-build, test, static, or all)" >&2
         exit 2
       fi
       STAGE="$2"
@@ -75,23 +80,26 @@ run_gradle() {
   ./gradlew --dependency-verification=strict "$@" ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
 }
 
-run_build_stage() {
-  run_gradle \
-    verifyArchitectureBoundaries \
-    verifyResolvedDependencies \
-    verifyBytecodeIsolation \
-    :app:processOfflineDebugManifest \
-    :app:processOfflineReleaseManifest \
-    :app:processStandardDebugManifest \
-    :app:processStandardReleaseManifest \
-    verifyManifestPermissionsAndIsolation \
-    verifyNetworkIsolation \
-    :app:assembleStandardDebug \
-    :app:assembleOfflineDebug \
-    :app:assembleOfflineDebugAndroidTest \
-    :app:assembleStandardDebugAndroidTest \
-    verifyOfflineManifestNoInternet
+ISOLATION_TASKS=(
+  verifyArchitectureBoundaries
+  verifyResolvedDependencies
+  verifyBytecodeIsolation
+  :app:processOfflineDebugManifest
+  :app:processOfflineReleaseManifest
+  :app:processStandardDebugManifest
+  :app:processStandardReleaseManifest
+  verifyManifestPermissionsAndIsolation
+  verifyNetworkIsolation
+  verifyOfflineManifestNoInternet
+)
 
+run_isolation_checks() {
+  run_gradle \
+    "${ISOLATION_TASKS[@]}" \
+    ${1+"$@"}
+}
+
+run_serialized_release_assembly() {
   # Serialize release R8 minification tasks so standardRelease and offlineRelease
   # never run R8 concurrently inside the 2560m Gradle daemon heap on 7 GB CI runners.
   run_gradle \
@@ -100,6 +108,21 @@ run_build_stage() {
   run_gradle \
     :app:assembleOfflineRelease \
     verifyNative16KbAlignment
+}
+
+run_build_stage() {
+  run_isolation_checks \
+    :app:assembleStandardDebug \
+    :app:assembleOfflineDebug \
+    :app:assembleOfflineDebugAndroidTest \
+    :app:assembleStandardDebugAndroidTest
+
+  run_serialized_release_assembly
+}
+
+run_release_build_stage() {
+  run_isolation_checks
+  run_serialized_release_assembly
 }
 
 run_test_stage() {
@@ -122,6 +145,9 @@ case "$STAGE" in
   build)
     run_build_stage
     ;;
+  release-build)
+    run_release_build_stage
+    ;;
   test)
     run_test_stage
     ;;
@@ -134,7 +160,7 @@ case "$STAGE" in
     run_static_stage
     ;;
   *)
-    echo "Invalid --stage '$STAGE' (expected build, test, static, or all)" >&2
+    echo "Invalid --stage '$STAGE' (expected build, release-build, test, static, or all)" >&2
     exit 2
     ;;
 esac

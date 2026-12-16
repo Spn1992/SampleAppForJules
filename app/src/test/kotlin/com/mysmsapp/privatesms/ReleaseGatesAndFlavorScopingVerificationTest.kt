@@ -277,13 +277,16 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(ci.contains("osv-scanner"))
 
         assertTrue(verifyScript.contains("--dependency-verification=strict"))
+        assertTrue(verifyScript.contains("release-build"))
         assertTrue(verifyScript.contains("assembleStandardRelease"))
         assertTrue(verifyScript.contains("assembleOfflineRelease"))
         assertTrue(verifyScript.contains("lintRelease"))
         assertTrue(verifyScript.contains("lintStandardRelease"))
         assertTrue(verifyScript.contains("lintOfflineRelease"))
         assertTrue(verifyScript.contains("detekt"))
+        assertTrue(verifyScript.contains("spotlessCheck"))
         assertTrue(verifyScript.contains(":app:licensee"))
+        assertTrue(verifyScript.contains("generateReleaseCycloneDxSbom"))
 
         assertTrue(File(repoRoot, ".github/dependabot.yml").isFile)
         assertTrue(File(repoRoot, "config/detekt/detekt.yml").isFile)
@@ -395,10 +398,14 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verifyQuick.contains("gitleaks"))
         assertTrue(verifyQuick.contains("./scripts/ci/verify_restricted_onboarding.sh --self-test"))
         assertTrue(verifyUnitTests.contains("./.github/actions/setup-android-gradle"))
-        assertTrue(verifyUnitTests.contains("--dependency-verification=strict"))
-        assertTrue(verifyStaticAndSbom.contains("generateReleaseCycloneDxSbom"))
+        assertTrue(verifyUnitTests.contains("./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2"))
+        assertTrue(verifyStaticAndSbom.contains("./.github/actions/setup-android-gradle"))
+        assertTrue(verifyStaticAndSbom.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
         assertTrue(verifyStaticAndSbom.contains("osv-scanner"))
         assertTrue(verifyStaticAndSbom.contains("name: release-sboms"))
+        assertFalse(release.contains("actions/setup-java"), "release.yml must reuse ./.github/actions/setup-android-gradle")
+        assertFalse(release.contains("android-actions/setup-android"), "release.yml must reuse ./.github/actions/setup-android-gradle")
+        assertFalse(release.contains("./gradlew"), "release.yml must delegate Gradle invocations to verify_gradle_gates.sh")
     }
 
     @Test
@@ -426,6 +433,14 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "release.yml must never fall back to generating an ephemeral keystore",
         )
 
+        assertTrue(
+            signAndPackage.contains("./.github/actions/setup-android-gradle"),
+            "sign-and-package must reuse ./.github/actions/setup-android-gradle",
+        )
+        assertTrue(
+            signAndPackage.contains("./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2"),
+            "sign-and-package must run verify_gradle_gates.sh --stage release-build",
+        )
         assertTrue(signAndPackage.contains("trap "), "Assembly step must register a bash trap for keystore cleanup")
         assertTrue(signAndPackage.contains("if: always()"), "sign-and-package must include an if: always() cleanup step")
         assertTrue(signAndPackage.contains("shred -u"), "Keystore cleanup must overwrite and delete with shred -u")
