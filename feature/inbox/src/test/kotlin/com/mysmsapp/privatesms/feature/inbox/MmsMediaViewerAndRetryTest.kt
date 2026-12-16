@@ -23,9 +23,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
-import com.github.takahirom.roborazzi.RoborazziOptions
-import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -177,7 +174,6 @@ class MmsMediaViewerAndRetryTest {
         }
     }
 
-    @OptIn(ExperimentalRoborazziApi::class)
     @Test
     fun `tapping inline MMS photo opens lightbox with 48dp controls without opening move sheet, and non-image taps consume clicks`() {
         var selectedMessageId: String? = null
@@ -197,8 +193,8 @@ class MmsMediaViewerAndRetryTest {
         }
         composeRule.waitForIdle()
 
-        // Capture PR verification screenshot of the conversation with interactive MMS media + failed MMS banner
-        capturePrScreenshot("/tmp/mms_conversation_interactive_media.png")
+        // Capture/verify golden screenshot of the conversation with interactive MMS media + failed MMS banner
+        captureGoldenScreenshot("src/test/screenshots/mms_conversation_interactive_media.png")
 
         // Tap video, vCard, and PDF chip -> all must consume click without triggering IncomingSmsBubble.onSelectMessage
         composeRule.onNodeWithTag("mms_video_part_202").performClick()
@@ -237,7 +233,7 @@ class MmsMediaViewerAndRetryTest {
             loaded
         }
         composeRule.onNodeWithTag("mms_photo_viewer_image").assertIsDisplayed()
-        capturePrScreenshot("/tmp/mms_photo_viewer_lightbox.png")
+        captureGoldenScreenshot("src/test/screenshots/mms_photo_viewer_lightbox.png")
 
         // Tap Share inside lightbox -> triggers SHARE action
         composeRule.onNodeWithTag("mms_photo_viewer_share").performClick()
@@ -429,17 +425,14 @@ class MmsMediaViewerAndRetryTest {
         composeRule.onNodeWithTag("conversation_mms_status_banner").assertDoesNotExist()
     }
 
-    @OptIn(ExperimentalRoborazziApi::class)
-    private fun capturePrScreenshot(path: String) {
+    private fun captureGoldenScreenshot(path: String) {
         val file = File(path)
-        file.parentFile?.mkdirs()
-        val options = RoborazziOptions(taskType = RoborazziTaskType.Record)
         composeRule
             .onAllNodes(
                 androidx.compose.ui.test
                     .isRoot(),
             )[0]
-            .captureRoboImage(file, roborazziOptions = options)
+            .captureRoboImage(file)
     }
 
     private fun createSamplePng(

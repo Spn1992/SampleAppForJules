@@ -116,7 +116,7 @@ class ConversationActionsAndCustomFolderTest {
         composeRule.onNodeWithTag("message_action_report_1909").assertIsDisplayed()
         composeRule.onNodeWithTag("message_action_move_to_trash").assertIsDisplayed()
 
-        composeRule.onRoot().captureRoboImage("/tmp/message_actions_sheet.png")
+        composeRule.onRoot().captureRoboImage("src/test/screenshots/message_actions_sheet.png")
 
         composeRule.onNodeWithTag("message_action_copy_otp").performClick()
         assertEquals("482913", copiedOtp)

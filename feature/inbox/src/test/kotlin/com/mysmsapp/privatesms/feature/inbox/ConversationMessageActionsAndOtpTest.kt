@@ -19,9 +19,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
-import com.github.takahirom.roborazzi.RoborazziOptions
-import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -204,9 +201,8 @@ class ConversationMessageActionsAndOtpTest {
         composeRule.onNodeWithTag("message_action_delete").assertIsDisplayed()
         composeRule.onNodeWithTag("message_action_move_to").assertIsDisplayed()
 
-        val actionBarPng = File("/tmp/conversation_message_actions_and_otp.png")
+        val actionBarPng = File("src/test/screenshots/conversation_message_actions_and_otp.png")
         saveRootScreenshot(actionBarPng)
-        assertTrue(actionBarPng.exists() && actionBarPng.length() > 0)
     }
 
     private fun assertActionBarCallbacks(harness: ActionBarTestHarness) {
@@ -233,16 +229,12 @@ class ConversationMessageActionsAndOtpTest {
         assertTrue(harness.moveTriggered)
     }
 
-    @OptIn(ExperimentalRoborazziApi::class)
     private fun saveRootScreenshot(file: File) {
         composeRule
             .onNode(
                 androidx.compose.ui.test
                     .isRoot(),
-            ).captureRoboImage(
-                file = file,
-                roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record),
-            )
+            ).captureRoboImage(file = file)
     }
 
     private class ActionBarTestHarness(

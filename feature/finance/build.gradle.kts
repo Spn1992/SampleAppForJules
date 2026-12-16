@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.privatesms.android.feature)
+    alias(libs.plugins.roborazzi)
 }
 
 android {
@@ -8,12 +9,6 @@ android {
     sourceSets {
         named("testRelease") {
             kotlin.srcDir("../../intelligence/extractors/src/debug/kotlin")
-        }
-    }
-
-    testOptions {
-        unitTests.all { test ->
-            test.systemProperty("roborazzi.test.record", "true")
         }
     }
 }
@@ -33,4 +28,5 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.roborazzi.junit.rule)
 }

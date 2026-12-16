@@ -178,6 +178,20 @@ jobs:
       - name: Run debug and release unit, Robolectric, and Compose UI tests
         run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
+      - name: Verify Roborazzi golden screenshots
+        run: ./gradlew --dependency-verification=strict :feature:inbox:verifyRoborazziDebug :feature:finance:verifyRoborazziDebug :feature:settings:verifyRoborazziStandardDebug --max-workers=2
+
+      - name: Upload Roborazzi visual diff artifacts on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: roborazzi-diffs
+          path: |
+            **/build/outputs/roborazzi/**
+            **/build/reports/roborazzi/**
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload unit test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

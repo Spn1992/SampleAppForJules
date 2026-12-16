@@ -17,8 +17,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
-import com.github.takahirom.roborazzi.RoborazziOptions
-import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -324,8 +322,8 @@ class MmsConversationViewModelAndUiTest {
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
 
-        // Capture screenshot for PR verification
-        val screenshotFile = File("/tmp/mms_conversation_screen.png")
+        // Capture/verify golden screenshot via Roborazzi
+        val screenshotFile = File("src/test/screenshots/mms_conversation_screen.png")
         composeRule.onRootCapture(screenshotFile)
 
         // Verify interactions
@@ -748,14 +746,12 @@ class MmsConversationViewModelAndUiTest {
         return file
     }
 
-    @OptIn(ExperimentalRoborazziApi::class)
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onRootCapture(file: File) {
         onNodeWithTag("conversation_reply_bar").assertIsDisplayed()
-        val options = RoborazziOptions(taskType = RoborazziTaskType.Record)
         onAllNodes(
             androidx.compose.ui.test
                 .isRoot(),
-        )[0].captureRoboImage(file, roborazziOptions = options)
+        )[0].captureRoboImage(file)
     }
 
     private class RecordingMmsTransportCoordinator : MmsTransportCoordinator {

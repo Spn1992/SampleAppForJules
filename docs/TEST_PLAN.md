@@ -25,8 +25,18 @@
     - Verifies restricted-settings unlock state machine, 48dp touch targets, and TalkBack semantics across standard and sideloaded flows.
   - **`:feature:backup` (`StreamingBackupEngineTest`, `SidecarBlobStreamingAcceptanceTest`, `InPlaceIndexedRestoreAcceptanceTest`, `MmsRestoreFingerprintRobolectricTest`, `BackupTransportPolicyTest`)**:
     - Verifies constant-heap streaming encryption (260 MiB under `-Xmx256m`), canonical SMS/MMS restore deduplication, and SAF + HTTPS Google Drive (`appDataFolder`) E2EE backup/restore round-trip of `VAULT_OWNED` and `TRASH_OWNED` SMS + Group MMS attachments without writing cleartext to `TelephonyProvider`.
-  - **`:feature:settings` (`VaultAndRecycleBinComposeUiAndScreenshotTest`, `SettingsRecoveryTest`)**:
-    - Interactive Compose UI + Roborazzi tests for `Vault & Recycle Bin`, `Private Vault` (`FLAG_SECURE` verified), `Recycle Bin`, `DefaultSmsRoleBanner`, lost-role Settings recovery, and guided *"Restore hidden messages before switching default SMS app"* offboarding flow.
+  - **`:feature:settings` (`VaultAndRecycleBinComposeUiAndScreenshotTest`, `VaultPinGateAndRecoveryUiTest`, `SettingsRecoveryTest`)**:
+    - Interactive Compose UI + Roborazzi golden screenshot tests for `Vault & Recycle Bin`, `Private Vault` (`FLAG_SECURE` verified), `Recycle Bin`, `DefaultSmsRoleBanner`, lost-role Settings recovery, and guided *"Restore hidden messages before switching default SMS app"* offboarding flow.
+  - **Roborazzi Golden Screenshot Regression Gates (`:feature:inbox`, `:feature:finance`, `:feature:settings`)**:
+    - Committed golden PNG baselines live under `feature/{inbox,finance,settings}/src/test/screenshots/` and are verified strictly in CI without mutating files during plain `./gradlew test`.
+    - Verify baselines locally (matches CI):
+      ```bash
+      ./gradlew --dependency-verification=strict :feature:inbox:verifyRoborazziDebug :feature:finance:verifyRoborazziDebug :feature:settings:verifyRoborazziStandardDebug --max-workers=2
+      ```
+    - Record updated baselines after an intentional Compose UI change:
+      ```bash
+      ./gradlew --dependency-verification=strict :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
+      ```
   - **`:core:logging` (`SensitiveDataRedactorTest`, `PrivacySafeLoggerTest`)** & remaining `:core:*`, `:domain`, `:intelligence:*`, and `:feature:*` contract tests.
 - **Planned Unit Suites (Phases 4–5)**:
   - TRAI `-P/-S/-T/-G` header parser & 5-layer classification determinism.

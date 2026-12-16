@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.provider.Telephony
 import android.view.View
+import android.widget.ImageView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -41,9 +42,6 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
-import com.github.takahirom.roborazzi.RoborazziOptions
-import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -66,7 +64,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
-import java.io.FileOutputStream
 
 @Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
@@ -128,7 +125,7 @@ class ConversationMoveRuleScreenTest {
                             .height(844.dp),
                 ) {
                     ConversationMoveRuleScreen(
-                        state = state,
+                        state = state.withDeterministicRuleIds(),
                         onSelectMessage = viewModel::selectMessageForMove,
                         onSelectDestination = viewModel::selectDestination,
                         onSelectScope = viewModel::selectScope,
@@ -190,10 +187,9 @@ class ConversationMoveRuleScreenTest {
         composeRule.onNodeWithText("Move to Promotions").assertIsDisplayed()
         composeRule.onNodeWithText("Just this message").assertIsDisplayed()
 
-        // Capture screenshot 1: Move message & set rule sheet (matching Stitch mockup)
-        val moveSheetPng = File("/tmp/move_message_sheet.png")
+        // Capture/verify screenshot 1: Move message & set rule sheet (matching Stitch mockup)
+        val moveSheetPng = File("src/test/screenshots/move_message_sheet.png")
         saveRootScreenshot(moveSheetPng)
-        assertTrue(moveSheetPng.exists() && moveSheetPng.length() > 0)
 
         // Apply the scoped rule, then re-open Why is this here? to verify TRAI suffix + winning user rule + Edit action
         composeRule.onNodeWithTag("primary_move_cta").performClick()
@@ -233,10 +229,9 @@ class ConversationMoveRuleScreenTest {
             .assertIsDisplayed()
             .assertMinTouchTarget48dp("why_close_button")
 
-        // Capture screenshot 2: Why is this here? sheet with TRAI signal + winning scoped rule + Edit action
-        val whySheetPng = File("/tmp/why_is_this_here_sheet.png")
+        // Capture/verify screenshot 2: Why is this here? sheet with TRAI signal + winning scoped rule + Edit action
+        val whySheetPng = File("src/test/screenshots/why_is_this_here_sheet.png")
         saveRootScreenshot(whySheetPng)
-        assertTrue(whySheetPng.exists() && whySheetPng.length() > 0)
 
         // Clicking Edit rule navigates back to the Move message & set rule editor
         composeRule.onNodeWithTag("why_edit_rule_button").performClick()
@@ -310,9 +305,8 @@ class ConversationMoveRuleScreenTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
         composeRule.onNodeWithText("Promotions").assertIsDisplayed()
 
-        val phishingPng = File("/tmp/phishing_banner_conversation.png")
+        val phishingPng = File("src/test/screenshots/phishing_banner_conversation.png")
         saveRootScreenshot(phishingPng)
-        assertTrue(phishingPng.exists() && phishingPng.length() > 0)
     }
 
     @Test
@@ -422,10 +416,9 @@ class ConversationMoveRuleScreenTest {
         // Guardrail: never render "Delivered"
         composeRule.onNodeWithText("Delivered", substring = true).assertDoesNotExist()
 
-        // Capture screenshot matching Stitch mockup
-        val replyBarPng = File("/tmp/conversation_reply_bar_and_bubbles.png")
+        // Capture/verify screenshot matching Stitch mockup
+        val replyBarPng = File("src/test/screenshots/conversation_reply_bar_and_bubbles.png")
         saveRootScreenshot(replyBarPng)
-        assertTrue(replyBarPng.exists() && replyBarPng.length() > 0)
 
         // Verify 48.dp minimum touch target bounds on Retry button and SIM selector chip
         composeRule.onNodeWithTag("retry_sms_sms:103").assertMinTouchTarget48dp("retry_sms_sms:103")
@@ -606,16 +599,14 @@ class ConversationMoveRuleScreenTest {
         composeRule.onNodeWithText("10:13 AM · SIM 1 · Sent").assertIsDisplayed()
         composeRule.onNodeWithText("Failed to send · SIM 1").assertIsDisplayed()
 
-        val lightPng = File("/tmp/conversation_thread_light.png")
+        val lightPng = File("src/test/screenshots/conversation_thread_light.png")
         saveRootScreenshot(lightPng)
-        assertTrue(lightPng.exists() && lightPng.length() > 0)
 
         composeRule.runOnIdle { darkMode = true }
         composeRule.waitForIdle()
 
-        val darkPng = File("/tmp/conversation_thread_dark.png")
+        val darkPng = File("src/test/screenshots/conversation_thread_dark.png")
         saveRootScreenshot(darkPng)
-        assertTrue(darkPng.exists() && darkPng.length() > 0)
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -726,9 +717,8 @@ class ConversationMoveRuleScreenTest {
 
         assertDestinationChipsAccessibleAt200Percent()
 
-        val moveSheet200Png = File("/tmp/move_message_sheet_font200.png")
+        val moveSheet200Png = File("src/test/screenshots/move_message_sheet_font200.png")
         saveRootScreenshot(moveSheet200Png)
-        assertTrue(moveSheet200Png.exists() && moveSheet200Png.length() > 0)
     }
 
     private fun assertDestinationChipsAccessibleAt200Percent() {
@@ -816,7 +806,6 @@ class ConversationMoveRuleScreenTest {
         return this
     }
 
-    @OptIn(ExperimentalRoborazziApi::class)
     private fun saveRootScreenshot(file: File) {
         val roots =
             composeRule
@@ -829,10 +818,7 @@ class ConversationMoveRuleScreenTest {
                 .onNode(
                     androidx.compose.ui.test
                         .isRoot(),
-                ).captureRoboImage(
-                    file = file,
-                    roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record),
-                )
+                ).captureRoboImage(file = file)
         } else {
             saveCompositeWindowScreenshot(file)
         }
@@ -855,9 +841,37 @@ class ConversationMoveRuleScreenTest {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         views.forEach { view -> view.draw(canvas) }
-        outputFile.parentFile?.mkdirs()
-        FileOutputStream(outputFile).use { fos ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
-        }
+        val imageView =
+            ImageView(baseView.context).apply {
+                setImageBitmap(bitmap)
+                measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+                )
+                layout(0, 0, width, height)
+            }
+        imageView.captureRoboImage(file = outputFile)
     }
+
+    private fun ConversationMoveUiState.withDeterministicRuleIds(): ConversationMoveUiState =
+        copy(
+            messages =
+                messages.map { item ->
+                    val suffixPattern = Regex("_[0-9a-f]{8}$")
+                    val normalizedWinningId = item.decision.winningRuleId.replace(suffixPattern, "_deterministic")
+                    val rule = item.decision.whyIsThisHere.appliedScopedRule
+                    val normalizedRule =
+                        rule?.copy(ruleId = rule.ruleId.replace(suffixPattern, "_deterministic"))
+                    item.copy(
+                        decision =
+                            item.decision.copy(
+                                winningRuleId = normalizedWinningId,
+                                whyIsThisHere =
+                                    item.decision.whyIsThisHere.copy(
+                                        appliedScopedRule = normalizedRule,
+                                    ),
+                            ),
+                    )
+                },
+        )
 }
