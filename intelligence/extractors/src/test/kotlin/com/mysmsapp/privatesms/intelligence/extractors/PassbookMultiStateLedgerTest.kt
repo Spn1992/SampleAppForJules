@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -16,6 +17,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.YearMonth
 
 class PassbookMultiStateLedgerTest {
     private val extractor = IndianFinancialSmsExtractor()
@@ -349,5 +351,198 @@ class PassbookMultiStateLedgerTest {
                 }
             }
         assertNull(extractor.extract(PassbookSmsRecord("OTP-1", "AD-HDFCBK-T", "123456 is your OTP for login.", 1000L)))
+    }
+
+    @Test
+    fun `monthly net spend and paired summary totals filter strictly to target month across multi-month and boundary timestamps`() {
+        val messages = buildMultiMonthBoundaryCorpus()
+        val decRefTime = SamplePassbookCorpus.istEpochMillis(2026, 12, 15, 18, 0)
+        val decSummary = engine.processCorpus(messages = messages, referenceTimeEpochMillis = decRefTime)
+
+        assertEquals("Dec 2026", decSummary.monthLabel)
+        assertEquals(450_000L, decSummary.netSpendPaise)
+        assertEquals(3, decSummary.settledExpenseCount)
+        assertEquals(300_000L, decSummary.excludedInternalTransferPaise)
+        assertEquals(1_500_000L, decSummary.excludedMandateCapPaise)
+        assertEquals(11, decSummary.allTransactions.size)
+        assertEquals(2, decSummary.accounts.size)
+
+        val bucketByKey = decSummary.spendChartBuckets.associateBy { it.key }
+        assertEquals(0L, bucketByKey.getValue("autopay_settled").amountPaise)
+        assertEquals(250_000L, bucketByKey.getValue("rupay_credit_upi").amountPaise)
+        assertEquals(200_000L, bucketByKey.getValue("direct_bank_wallet").amountPaise)
+
+        val persistedDecSummary =
+            engine.buildSummaryFromPersistedRows(
+                transactions = decSummary.allTransactions,
+                accounts = decSummary.accounts,
+                reminders = decSummary.syncedReminders,
+                referenceTimeEpochMillis = decRefTime,
+            )
+        assertEquals(decSummary, persistedDecSummary)
+
+        val novSummary =
+            engine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 12, 0),
+            )
+        assertEquals("Nov 2026", novSummary.monthLabel)
+        assertEquals(225_000L, novSummary.netSpendPaise)
+        assertEquals(2, novSummary.settledExpenseCount)
+        assertEquals(400_000L, novSummary.excludedInternalTransferPaise)
+        assertEquals(1_000_000L, novSummary.excludedMandateCapPaise)
+
+        val janSummary =
+            engine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2027, 1, 5, 12, 0),
+            )
+        assertEquals("Jan 2027", janSummary.monthLabel)
+        assertEquals(60_000L, janSummary.netSpendPaise)
+        assertEquals(1, janSummary.settledExpenseCount)
+        assertEquals(0L, janSummary.excludedInternalTransferPaise)
+        assertEquals(0L, janSummary.excludedMandateCapPaise)
+
+        val overrideNovSummary =
+            engine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = decRefTime,
+                monthLabelOverride = "Nov 2026",
+            )
+        assertEquals("Nov 2026", overrideNovSummary.monthLabel)
+        assertEquals(225_000L, overrideNovSummary.netSpendPaise)
+        assertEquals(2, overrideNovSummary.settledExpenseCount)
+    }
+
+    private fun buildMultiMonthBoundaryCorpus(): List<PassbookSmsRecord> {
+        val (decStart, janStart) = SmsDateFormatter.monthEpochBounds(YearMonth.of(2026, 12))
+        return listOf(
+            hdfcDebitSms(
+                "DEC25-EXP",
+                "900.00",
+                "Swiggy",
+                "535011110001",
+                "50,000.00",
+                SamplePassbookCorpus.istEpochMillis(2025, 12, 15, 10, 0),
+            ),
+            hdfcDebitSms(
+                "NOV26-EXP",
+                "1,500.00",
+                "DMart",
+                "631511110002",
+                "48,500.00",
+                SamplePassbookCorpus.istEpochMillis(2026, 11, 15, 10, 0),
+            ),
+            hdfcWalletLoadSms(
+                "NOV26-XFER",
+                "4,000.00",
+                "631611110003",
+                "44,500.00",
+                SamplePassbookCorpus.istEpochMillis(2026, 11, 16, 11, 0),
+            ),
+            hdfcMandateCapSms("NOV26-CAP", "10,000.00", "BESCOM1111", SamplePassbookCorpus.istEpochMillis(2026, 11, 17, 12, 0)),
+            hdfcDebitSms("NOV26-END-BOUNDARY", "750.00", "BigBasket", "633411110004", "43,750.00", decStart - 1L),
+            hdfcDebitSms("DEC26-START-BOUNDARY", "1,200.00", "Swiggy", "633511110005", "42,550.00", decStart),
+            PassbookSmsRecord(
+                smsId = "DEC26-RUPAY",
+                senderAddress = "VM-SBICRD-T",
+                body =
+                    "INR 2,500.00 spent on SBI RuPay Credit Card XX9012 via UPI at DMart. " +
+                        "UPI Ref 634911110006. Avl Limit: INR 97,500.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 15, 14, 30),
+            ),
+            hdfcWalletLoadSms(
+                "DEC26-XFER",
+                "3,000.00",
+                "635011110007",
+                "39,550.00",
+                SamplePassbookCorpus.istEpochMillis(2026, 12, 16, 15, 0),
+            ),
+            hdfcMandateCapSms("DEC26-CAP", "15,000.00", "BESCOM2222", SamplePassbookCorpus.istEpochMillis(2026, 12, 17, 16, 0)),
+            hdfcDebitSms("DEC26-END-BOUNDARY", "800.00", "Namma Metro", "636511110008", "38,750.00", janStart - 1L),
+            hdfcDebitSms("JAN27-START-BOUNDARY", "600.00", "BigBasket", "700111110009", "38,150.00", janStart),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun hdfcDebitSms(
+        smsId: String,
+        amount: String,
+        merchant: String,
+        rrn: String,
+        balance: String,
+        timestampEpochMillis: Long,
+    ): PassbookSmsRecord =
+        PassbookSmsRecord(
+            smsId = smsId,
+            senderAddress = "AD-HDFCBK-T",
+            body = "INR $amount debited from HDFC Bank A/c XX1234 to $merchant via UPI. UPI Ref $rrn. Avl Bal: INR $balance.",
+            timestampEpochMillis = timestampEpochMillis,
+        )
+
+    private fun hdfcWalletLoadSms(
+        smsId: String,
+        amount: String,
+        rrn: String,
+        balance: String,
+        timestampEpochMillis: Long,
+    ): PassbookSmsRecord =
+        PassbookSmsRecord(
+            smsId = smsId,
+            senderAddress = "AD-HDFCBK-T",
+            body =
+                "INR $amount debited from HDFC Bank A/c XX1234 to paytmaddmoney@paytm " +
+                    "for Paytm Wallet Load. UPI Ref $rrn. Avl Bal: INR $balance.",
+            timestampEpochMillis = timestampEpochMillis,
+        )
+
+    private fun hdfcMandateCapSms(
+        smsId: String,
+        capAmount: String,
+        umnPrefix: String,
+        timestampEpochMillis: Long,
+    ): PassbookSmsRecord =
+        PassbookSmsRecord(
+            smsId = smsId,
+            senderAddress = "AD-HDFCBK-T",
+            body =
+                "UPI AutoPay mandate registered for BESCOM up to max amount INR $capAmount " +
+                    "from HDFC Bank A/c XX1234. UMN: $umnPrefix@okhdfcbank. Amt not debited now.",
+            timestampEpochMillis = timestampEpochMillis,
+        )
+
+    @Test
+    fun `cross-month 48-hour AutoPay notice on Nov 30 matches Dec 1 debit and counts in Dec 2026 AutoPay spend`() {
+        val messages =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "NOV30-NOTICE",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "Pre-debit notification: INR 649.00 will be debited on 01 Dec 2026 " +
+                            "from HDFC Bank A/c XX1234 towards Netflix AutoPay. Mandate Ref: UMN1122@okhdfcbank.",
+                    timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 9, 0),
+                ),
+                PassbookSmsRecord(
+                    smsId = "DEC01-DEBIT",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "INR 649.00 debited from HDFC Bank A/c XX1234 to Netflix Entertainment Pvt Ltd " +
+                            "via UPI AutoPay. UPI Ref 633599887766. Avl Bal: INR 52,000.00.",
+                    timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 9, 30),
+                ),
+            )
+
+        val decSummary =
+            engine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 2, 12, 0),
+            )
+        assertEquals("Dec 2026", decSummary.monthLabel)
+        assertEquals(64_900L, decSummary.netSpendPaise)
+        assertEquals(1, decSummary.settledExpenseCount)
+        assertEquals(1, decSummary.supersededNoticeCount)
+        val autoPayBucket = decSummary.spendChartBuckets.first { it.key == "autopay_settled" }
+        assertEquals(64_900L, autoPayBucket.amountPaise)
     }
 }
