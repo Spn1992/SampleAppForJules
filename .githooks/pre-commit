@@ -9,18 +9,15 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 GITLEAKS_VERSION="v8.24.2"
-GITLEAKS_LINUX_URL="https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_8.24.2_linux_x64.tar.gz"
 
 if ! command -v gitleaks >/dev/null 2>&1; then
   cat >&2 <<EOF
 [pre-commit] ERROR: 'gitleaks' is not installed or not on PATH.
 Secret scanning cannot be bypassed. Install gitleaks ${GITLEAKS_VERSION} (matching .github/workflows/ci.yml):
 
-  Linux (x86_64):
-    curl -fsSL -o /tmp/gitleaks.tar.gz ${GITLEAKS_LINUX_URL}
-    tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
-    chmod +x /usr/local/bin/gitleaks
-    rm -f /tmp/gitleaks.tar.gz
+  Linux (x86_64, SHA-256 verified):
+    ./scripts/ci/install_security_scanners.sh /usr/local/bin
+    # Or pass another writable directory on PATH (for example: "\$HOME/.local/bin")
 
   macOS (Homebrew):
     brew install gitleaks
@@ -54,13 +51,13 @@ validate_staged_yaml() {
   if command -v ruby >/dev/null 2>&1 && ruby -ryaml -e 'exit 0' >/dev/null 2>&1; then
     if ! ruby -ryaml -e 'YAML.safe_load(File.read(ARGV[0]), aliases: true)' "$tmp_yaml"; then
       rm -f "$tmp_yaml"
-      echo "[pre-commit] ERROR: Invalid YAML syntax in staged workflow '${file_path}'." >&2
+      echo "[pre-commit] ERROR: Invalid YAML syntax in staged file '${file_path}'." >&2
       return 1
     fi
   elif command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
     if ! python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1], "r", encoding="utf-8"))' "$tmp_yaml"; then
       rm -f "$tmp_yaml"
-      echo "[pre-commit] ERROR: Invalid YAML syntax in staged workflow '${file_path}'." >&2
+      echo "[pre-commit] ERROR: Invalid YAML syntax in staged file '${file_path}'." >&2
       return 1
     fi
   else
@@ -111,7 +108,7 @@ validate_staged_posix_sh() {
 if [ -n "$STAGED_EXISTING" ]; then
   printf '%s\n' "$STAGED_EXISTING" | while IFS= read -r file; do
     case "$file" in
-      .github/workflows/*.yml|.github/workflows/*.yaml)
+      .github/*.yml|.github/*.yaml)
         echo "[pre-commit] Validating YAML syntax: ${file}"
         validate_staged_yaml "$file"
         ;;
@@ -121,6 +118,9 @@ if [ -n "$STAGED_EXISTING" ]; then
         if [ "$file" = "scripts/ci/verify_restricted_onboarding.sh" ]; then
           echo "[pre-commit] Running self-test: ./scripts/ci/verify_restricted_onboarding.sh --self-test"
           ./scripts/ci/verify_restricted_onboarding.sh --self-test
+        elif [ "$file" = "scripts/ci/install_security_scanners.sh" ]; then
+          echo "[pre-commit] Running self-test: ./scripts/ci/install_security_scanners.sh --self-test"
+          ./scripts/ci/install_security_scanners.sh --self-test
         fi
         ;;
       .githooks/pre-commit)
@@ -133,7 +133,10 @@ fi
 
 if printf '%s\n' "$STAGED_ALL" | grep -Eq '(\.kt|\.java|\.gradle|\.gradle\.kts)$'; then
   echo "[pre-commit] Kotlin/Java/Gradle changes detected; running fast Gradle static guardrails..."
-  ./gradlew --no-daemon verifyLoggingGuardrails verifyArchitectureBoundaries detekt
+  if ! ./gradlew --no-daemon --dependency-verification=strict verifyLoggingGuardrails verifyArchitectureBoundaries detekt spotlessCheck; then
+    echo "[pre-commit] ERROR: Gradle static guardrails failed. If Spotless formatting failed, run './gradlew spotlessApply' and re-stage your changes." >&2
+    exit 1
+  fi
 fi
 
 echo "[pre-commit] All pre-commit checks passed."
