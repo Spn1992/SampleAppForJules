@@ -291,4 +291,48 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verificationXml.isFile && verificationXml.length() > 10_000L)
         assertTrue(verificationXml.readText().contains("<sha256 "))
     }
+
+    @Test
+    fun `CI workflow enforces ephemeral-only signing without production secrets or release artifact names`() {
+        val ci = File(repoRoot, ".github/workflows/ci.yml").readText()
+
+        listOf(
+            "secrets.RELEASE_KEYSTORE_BASE64",
+            "secrets.RELEASE_STORE_PASSWORD",
+            "secrets.RELEASE_KEY_ALIAS",
+            "secrets.RELEASE_KEY_PASSWORD",
+            "secrets.RELEASE_",
+            "RELEASE_KEYSTORE_BASE64",
+        ).forEach { forbiddenSecret ->
+            assertFalse(
+                ci.contains(forbiddenSecret),
+                ".github/workflows/ci.yml must not reference production signing secret $forbiddenSecret",
+            )
+        }
+        assertFalse(
+            Regex("(?<!ORG_GRADLE_PROJECT_)RELEASE_(KEYSTORE_BASE64|STORE_PASSWORD|KEY_ALIAS|KEY_PASSWORD)")
+                .containsMatchIn(ci),
+            ".github/workflows/ci.yml must not reference production RELEASE_* signing secret names",
+        )
+        listOf(
+            "apk-standard-release",
+            "apk-offline-release",
+            "sha256sums-release",
+        ).forEach { forbiddenArtifact ->
+            assertFalse(
+                ci.contains(forbiddenArtifact),
+                ".github/workflows/ci.yml must not upload production artifact name $forbiddenArtifact",
+            )
+        }
+        listOf(
+            "apk-standard-ci-ephemeral",
+            "apk-offline-ci-ephemeral",
+            "sha256sums-ci-ephemeral",
+        ).forEach { ephemeralArtifact ->
+            assertTrue(
+                ci.contains(ephemeralArtifact),
+                ".github/workflows/ci.yml must upload ephemeral verification artifact $ephemeralArtifact",
+            )
+        }
+    }
 }

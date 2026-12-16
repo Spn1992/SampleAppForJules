@@ -76,7 +76,7 @@ Before producing any release APK or AAB:
    - `SHA256SUMS.txt`
    - Release notes with the production signing certificate SHA-256 fingerprint.
 
-> **Note on Pull Request CI Artifacts**: Runs of `.github/workflows/ci.yml` without production signing secrets sign test APKs with an ephemeral verification keystore and upload them as `apk-standard-ci-ephemeral` and `apk-offline-ci-ephemeral` (with a `sha256sums-ci-ephemeral` manifest). Only GitHub Releases published by `.github/workflows/release.yml` are production-signed.
+> **Note on Pull Request CI Artifacts**: All runs of `.github/workflows/ci.yml` always sign verification APKs with an ephemeral keystore and upload them as `apk-standard-ci-ephemeral` and `apk-offline-ci-ephemeral` (with a `sha256sums-ci-ephemeral` manifest). Production signing secrets are never read in CI; only GitHub Releases published by `.github/workflows/release.yml` are production-signed.
 
 ---
 
