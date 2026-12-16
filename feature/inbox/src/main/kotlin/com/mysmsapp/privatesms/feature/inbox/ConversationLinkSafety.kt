@@ -1,0 +1,545 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.ContactsContract
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import java.net.URI
+import java.net.URLDecoder
+import java.util.Locale
+
+internal enum class DetectedLinkKind {
+    URL,
+    PHONE,
+    EMAIL,
+}
+
+internal data class DetectedLinkSpan(
+    val start: Int,
+    val end: Int,
+    val rawText: String,
+    val normalizedTarget: String,
+    val kind: DetectedLinkKind,
+)
+
+internal enum class UrlRiskSignal(
+    val label: String,
+) {
+    INSECURE_HTTP("Not HTTPS (http://)"),
+    IP_HOST("IP address host"),
+    PUNYCODE_HOST("Internationalized domain (xn--)"),
+    URL_SHORTENER("Shortened URL"),
+    APK_DOWNLOAD("Android app download (.apk)"),
+}
+
+internal data class UrlSafetyAssessment(
+    val normalizedUrl: String,
+    val displayUrl: String,
+    val riskSignals: List<UrlRiskSignal>,
+    val requiresConfirmation: Boolean,
+    val contextReasons: List<String>,
+)
+
+internal object ConversationLinkDetector {
+    private val urlRegex =
+        Regex(
+            pattern = """(?i)\b((?:https?://|www\.)[^\s<>()\[\]{}"']+)""",
+        )
+
+    private val emailRegex =
+        Regex(
+            pattern = """(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b""",
+        )
+
+    // Matches realistic phone numbers (at least 7 digits, up to 15 digits) while excluding
+    // 4-6 digit OTPs, currency amounts, and dates.
+    private val phoneRegex =
+        Regex(
+            pattern = """(?<![\w@/.+])(\+?\d[\d\s\-().]{6,19}\d)(?![\w@/])""",
+        )
+
+    private val trailingPunctuation = setOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
+
+    private val urlShortenerHosts =
+        setOf(
+            "bit.ly",
+            "tinyurl.com",
+            "t.co",
+            "goo.gl",
+            "rb.gy",
+            "cutt.ly",
+            "is.gd",
+            "ow.ly",
+            "buff.ly",
+            "shorturl.at",
+            "rebrand.ly",
+            "tiny.cc",
+            "lnkd.in",
+            "s.id",
+            "v.gd",
+            "u.to",
+            "bl.ink",
+            "short.io",
+        )
+
+    fun detectLinks(text: String): List<DetectedLinkSpan> {
+        if (text.isBlank()) return emptyList()
+        val spans = ArrayList<DetectedLinkSpan>()
+        collectUrlSpans(text, spans)
+        collectEmailSpans(text, spans)
+        collectPhoneSpans(text, spans)
+        spans.sortBy { it.start }
+        return spans
+    }
+
+    private fun collectUrlSpans(
+        text: String,
+        spans: MutableList<DetectedLinkSpan>,
+    ) {
+        for (match in urlRegex.findAll(text)) {
+            val trimmedEnd = trimTrailingPunctuation(text, match.range.first, match.range.last + 1)
+            if (trimmedEnd <= match.range.first) continue
+            val raw = text.substring(match.range.first, trimmedEnd)
+            val normalized =
+                if (raw.startsWith("www.", ignoreCase = true)) {
+                    "https://$raw"
+                } else {
+                    raw
+                }
+            spans +=
+                DetectedLinkSpan(
+                    start = match.range.first,
+                    end = trimmedEnd,
+                    rawText = raw,
+                    normalizedTarget = normalized,
+                    kind = DetectedLinkKind.URL,
+                )
+        }
+    }
+
+    private fun collectEmailSpans(
+        text: String,
+        spans: MutableList<DetectedLinkSpan>,
+    ) {
+        for (match in emailRegex.findAll(text)) {
+            val start = match.range.first
+            val end = match.range.last + 1
+            if (overlapsAny(spans, start, end)) continue
+            val raw = text.substring(start, end)
+            spans +=
+                DetectedLinkSpan(
+                    start = start,
+                    end = end,
+                    rawText = raw,
+                    normalizedTarget = raw,
+                    kind = DetectedLinkKind.EMAIL,
+                )
+        }
+    }
+
+    private fun collectPhoneSpans(
+        text: String,
+        spans: MutableList<DetectedLinkSpan>,
+    ) {
+        for (match in phoneRegex.findAll(text)) {
+            val start = match.range.first
+            val end = match.range.last + 1
+            if (overlapsAny(spans, start, end)) continue
+            val raw = text.substring(start, end).trim()
+            val digitsOnly = raw.filter(Char::isDigit)
+            if (digitsOnly.length !in 7..15 || looksLikeDateOrTime(raw)) continue
+            val normalized =
+                buildString {
+                    if (raw.startsWith("+")) append('+')
+                    append(digitsOnly)
+                }
+            spans +=
+                DetectedLinkSpan(
+                    start = start,
+                    end = end,
+                    rawText = raw,
+                    normalizedTarget = normalized,
+                    kind = DetectedLinkKind.PHONE,
+                )
+        }
+    }
+
+    fun assessUrlSafety(
+        url: String,
+        isSavedContact: Boolean,
+        isOtpMessage: Boolean,
+        hasPhishingBanner: Boolean,
+    ): UrlSafetyAssessment {
+        val normalized =
+            if (url.startsWith("www.", ignoreCase = true)) {
+                "https://$url"
+            } else {
+                url.trim()
+            }
+        val signals = collectUrlRiskSignals(normalized)
+        val contextReasons = collectUrlContextReasons(isSavedContact, isOtpMessage, hasPhishingBanner)
+        val decodedDisplay =
+            runCatching {
+                URLDecoder.decode(normalized, "UTF-8")
+            }.getOrDefault(normalized)
+
+        return UrlSafetyAssessment(
+            normalizedUrl = normalized,
+            displayUrl = decodedDisplay,
+            riskSignals = signals,
+            requiresConfirmation = contextReasons.isNotEmpty() || signals.isNotEmpty(),
+            contextReasons = contextReasons,
+        )
+    }
+
+    private fun collectUrlRiskSignals(normalized: String): List<UrlRiskSignal> {
+        val parsed = runCatching { URI(normalized) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase(Locale.ROOT).orEmpty()
+        val host = parsed?.host?.lowercase(Locale.ROOT).orEmpty()
+        val path = parsed?.path?.lowercase(Locale.ROOT).orEmpty()
+        val lowerNormalized = normalized.lowercase(Locale.ROOT)
+        return buildList {
+            if (scheme == "http" || lowerNormalized.startsWith("http://")) {
+                add(UrlRiskSignal.INSECURE_HTTP)
+            }
+            if (isIpAddressHost(host)) {
+                add(UrlRiskSignal.IP_HOST)
+            }
+            if (host.split('.').any { it.startsWith("xn--") }) {
+                add(UrlRiskSignal.PUNYCODE_HOST)
+            }
+            if (host in urlShortenerHosts) {
+                add(UrlRiskSignal.URL_SHORTENER)
+            }
+            if (path.endsWith(".apk") || lowerNormalized.substringBefore('?').endsWith(".apk")) {
+                add(UrlRiskSignal.APK_DOWNLOAD)
+            }
+        }
+    }
+
+    private fun collectUrlContextReasons(
+        isSavedContact: Boolean,
+        isOtpMessage: Boolean,
+        hasPhishingBanner: Boolean,
+    ): List<String> =
+        buildList {
+            if (!isSavedContact) {
+                add("Sender is not in your contacts")
+            }
+            if (isOtpMessage) {
+                add("Link inside an OTP message")
+            }
+            if (hasPhishingBanner) {
+                add("Conversation has a phishing alert")
+            }
+        }
+
+    private fun trimTrailingPunctuation(
+        text: String,
+        start: Int,
+        initialEnd: Int,
+    ): Int {
+        var end = initialEnd
+        while (end > start && text[end - 1] in trailingPunctuation) {
+            // Preserve balanced closing paren if URL itself contains an opening paren
+            if (text[end - 1] == ')' && text.substring(start, end - 1).contains('(')) {
+                break
+            }
+            end--
+        }
+        return end
+    }
+}
+
+private val ipv4HostRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+private val dateLikeCandidateRegex = Regex("""^\d{2,4}[-/]\d{1,2}[-/]\d{1,4}$""")
+
+private fun isIpAddressHost(host: String): Boolean {
+    if (host.isEmpty()) return false
+    if (ipv4HostRegex.matches(host)) return true
+    // IPv6 literal in URI host is wrapped in brackets or contains colons
+    return host.contains(':')
+}
+
+private fun looksLikeDateOrTime(candidate: String): Boolean {
+    if (candidate.startsWith("+")) return false
+    return dateLikeCandidateRegex.matches(candidate)
+}
+
+private fun overlapsAny(
+    existing: List<DetectedLinkSpan>,
+    start: Int,
+    end: Int,
+): Boolean = existing.any { span -> start < span.end && end > span.start }
+
+internal data class MessageBodyHighlightColors(
+    val linkColor: Color,
+    val searchHighlightBackground: Color,
+    val searchHighlightContent: Color,
+)
+
+internal data class MessageLinkCallbacks(
+    val onUrlClick: (String) -> Unit,
+    val onPhoneClick: (String) -> Unit,
+    val onEmailClick: (String) -> Unit,
+)
+
+internal fun buildMessageBodyAnnotatedString(
+    body: String,
+    searchQuery: String,
+    highlightColors: MessageBodyHighlightColors,
+    callbacks: MessageLinkCallbacks,
+): AnnotatedString =
+    buildAnnotatedString {
+        append(body)
+
+        val links = ConversationLinkDetector.detectLinks(body)
+        val linkStyles =
+            TextLinkStyles(
+                style =
+                    SpanStyle(
+                        color = highlightColors.linkColor,
+                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.Medium,
+                    ),
+            )
+        for (span in links) {
+            val annotation =
+                LinkAnnotation.Clickable(
+                    tag = "${span.kind.name}:${span.normalizedTarget}",
+                    styles = linkStyles,
+                    linkInteractionListener = {
+                        when (span.kind) {
+                            DetectedLinkKind.URL -> callbacks.onUrlClick(span.normalizedTarget)
+                            DetectedLinkKind.PHONE -> callbacks.onPhoneClick(span.normalizedTarget)
+                            DetectedLinkKind.EMAIL -> callbacks.onEmailClick(span.normalizedTarget)
+                        }
+                    },
+                )
+            addLink(annotation, start = span.start, end = span.end)
+        }
+
+        val trimmedQuery = searchQuery.trim()
+        if (trimmedQuery.isNotEmpty()) {
+            val lowerBody = body.lowercase(Locale.ROOT)
+            val lowerQuery = trimmedQuery.lowercase(Locale.ROOT)
+            var searchIndex = lowerBody.indexOf(lowerQuery, startIndex = 0)
+            while (searchIndex >= 0) {
+                val endIndex = (searchIndex + lowerQuery.length).coerceAtMost(body.length)
+                addStyle(
+                    style =
+                        SpanStyle(
+                            background = highlightColors.searchHighlightBackground,
+                            color = highlightColors.searchHighlightContent,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    start = searchIndex,
+                    end = endIndex,
+                )
+                searchIndex = lowerBody.indexOf(lowerQuery, startIndex = endIndex)
+            }
+        }
+    }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun UrlSafetyConfirmationDialog(
+    assessment: UrlSafetyAssessment,
+    onOpenInBrowser: () -> Unit,
+    onCopyLink: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("conversation_url_safety_dialog"),
+        title = {
+            Text(
+                text = "Check link before opening",
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Verify this destination before opening it in your browser:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                Surface(
+                    color = colors.surfaceContainerHigh,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = assessment.displayUrl,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = colors.onSurface,
+                        modifier =
+                            Modifier
+                                .padding(10.dp)
+                                .testTag("conversation_url_safety_full_url"),
+                    )
+                }
+                val allWarnings = assessment.riskSignals.map { it.label } + assessment.contextReasons
+                if (allWarnings.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (warning in allWarnings) {
+                            Surface(
+                                color = colors.errorContainer,
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Text(
+                                    text = warning,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = onCopyLink,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("conversation_url_safety_copy"),
+                ) {
+                    Text("Copy link")
+                }
+                TextButton(
+                    onClick = onOpenInBrowser,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("conversation_url_safety_open"),
+                ) {
+                    Text("Open in browser")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_url_safety_cancel"),
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+internal fun launchDialerIntent(
+    context: Context,
+    phoneNumber: String,
+): String? {
+    val intent =
+        Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phoneNumber.trim(), null)).apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    return startExternalIntentSafely(context, intent, "No dialer app available on this device.")
+}
+
+internal fun launchOpenUrlIntent(
+    context: Context,
+    url: String,
+): String? {
+    val normalized =
+        if (url.startsWith("www.", ignoreCase = true)) {
+            "https://$url"
+        } else {
+            url.trim()
+        }
+    val intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    return startExternalIntentSafely(context, intent, "No browser app available to open this link.")
+}
+
+internal fun launchSendEmailIntent(
+    context: Context,
+    emailAddress: String,
+): String? {
+    val intent =
+        Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", emailAddress.trim(), null)).apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    return startExternalIntentSafely(context, intent, "No email app available on this device.")
+}
+
+internal fun launchOpenOrAddContactIntent(
+    context: Context,
+    phoneNumber: String,
+    contactLookupKey: String?,
+): String? {
+    val intent =
+        if (!contactLookupKey.isNullOrBlank()) {
+            Intent(
+                Intent.ACTION_VIEW,
+                Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_LOOKUP_URI, Uri.encode(contactLookupKey)),
+            )
+        } else {
+            Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                type = ContactsContract.RawContacts.CONTENT_TYPE
+                putExtra(ContactsContract.Intents.Insert.PHONE, phoneNumber.trim())
+            }
+        }.apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    return startExternalIntentSafely(context, intent, "No Contacts app available on this device.")
+}
+
+private fun startExternalIntentSafely(
+    context: Context,
+    intent: Intent,
+    fallbackErrorMessage: String,
+): String? =
+    try {
+        context.startActivity(intent)
+        null
+    } catch (_: ActivityNotFoundException) {
+        fallbackErrorMessage
+    } catch (_: SecurityException) {
+        fallbackErrorMessage
+    }

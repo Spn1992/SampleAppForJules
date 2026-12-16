@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -291,6 +293,12 @@ class AndroidTelephonyThreadRepository(
         ioDispatcher = Dispatchers.IO,
         observerDebounceMs = DEFAULT_OBSERVER_DEBOUNCE_MS,
     )
+
+    internal var clockMs: () -> Long = System::currentTimeMillis
+    internal var draftSuppressionWindowMs: Long = DEFAULT_DRAFT_SUPPRESSION_WINDOW_MS
+
+    private val draftMutationsInFlight = AtomicInteger(0)
+    private val suppressSelfSmsUntilMs = AtomicLong(0L)
 
     private val mmsBatcher =
         TelephonyThreadMmsBatcher(
@@ -871,6 +879,16 @@ class AndroidTelephonyThreadRepository(
                 val observer =
                     object : ContentObserver(Handler(Looper.getMainLooper())) {
                         override fun onChange(selfChange: Boolean) {
+                            onChange(selfChange, null)
+                        }
+
+                        override fun onChange(
+                            selfChange: Boolean,
+                            uri: Uri?,
+                        ) {
+                            if (shouldIgnoreObserverChange(uri)) {
+                                return
+                            }
                             trySend(Unit)
                         }
                     }
@@ -971,12 +989,41 @@ class AndroidTelephonyThreadRepository(
         threadId: Long,
         address: String,
         body: String,
-    ): Boolean = draftStore.saveDraft(threadId, address, body)
+    ): Boolean =
+        withDraftWriteSuppression {
+            draftStore.saveDraft(threadId, address, body)
+        }
 
     override suspend fun clearDraft(
         threadId: Long,
         fallbackAddress: String?,
-    ): Int = draftStore.clearDraft(threadId, fallbackAddress)
+    ): Int =
+        withDraftWriteSuppression {
+            draftStore.clearDraft(threadId, fallbackAddress)
+        }
+
+    private suspend inline fun <T> withDraftWriteSuppression(crossinline block: suspend () -> T): T {
+        draftMutationsInFlight.incrementAndGet()
+        return try {
+            block()
+        } finally {
+            val windowEnd = clockMs() + draftSuppressionWindowMs.coerceAtLeast(0L)
+            suppressSelfSmsUntilMs.updateAndGet { prev -> maxOf(prev, windowEnd) }
+            draftMutationsInFlight.decrementAndGet()
+        }
+    }
+
+    private fun shouldIgnoreObserverChange(uri: Uri?): Boolean {
+        if (uri != null && isDraftContentUri(uri)) {
+            return true
+        }
+        val isWithinSelfDraftSuppression =
+            draftMutationsInFlight.get() > 0 || clockMs() < suppressSelfSmsUntilMs.get()
+        if (!isWithinSelfDraftSuppression) {
+            return false
+        }
+        return uri == null || isSmsContentUri(uri)
+    }
 
     override suspend fun loadThreadParticipants(threadId: Long): List<String> =
         withContext(ioDispatcher) {
@@ -1358,6 +1405,22 @@ class AndroidTelephonyThreadRepository(
 
     companion object {
         const val DEFAULT_OBSERVER_DEBOUNCE_MS = 250L
+        const val DEFAULT_DRAFT_SUPPRESSION_WINDOW_MS = 250L
+        private val DRAFT_URI_PREFIX: String =
+            Telephony.Sms.Draft.CONTENT_URI
+                .toString()
+        private val SMS_URI_PREFIX: String = Telephony.Sms.CONTENT_URI.toString()
+
+        internal fun isDraftContentUri(uri: Uri): Boolean {
+            val value = uri.toString()
+            return value == DRAFT_URI_PREFIX || value.startsWith("$DRAFT_URI_PREFIX/")
+        }
+
+        internal fun isSmsContentUri(uri: Uri): Boolean {
+            val value = uri.toString()
+            return value == SMS_URI_PREFIX || value.startsWith("$SMS_URI_PREFIX/")
+        }
+
         private const val SIGNATURE_HASH_GOLDEN_RATIO = -0x61c88647 // 0x9E3779B9
         private const val SIGNATURE_HASH_MIX_A = -0x7a143595 // 0x85EBCA6B
         private const val SIGNATURE_HASH_MIX_B = -0x3d4d51cb // 0xC2B2AE35

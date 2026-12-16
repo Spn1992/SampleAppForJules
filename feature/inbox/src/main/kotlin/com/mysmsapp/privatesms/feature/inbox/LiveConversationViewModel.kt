@@ -58,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -71,6 +72,15 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+
+/**
+ * Isolated reply typing and draft-saved state for [LiveConversationViewModel] so keystrokes do not
+ * emit full [ConversationMoveUiState] snapshots or recompose the message list.
+ */
+data class ConversationReplyDraftState(
+    val draft: String = "",
+    val isDraftSaved: Boolean = false,
+)
 
 /**
  * Live conversation ViewModel wired to [TelephonyThreadRepository], [OutboundSmsCustodyHandler],
@@ -169,6 +179,7 @@ class LiveConversationViewModel(
     private var rawThreadParticipantAddresses: List<String> = emptyList()
     private var allowMarkAsReadForBind: Boolean = true
     private var initialBindCompleted: Boolean = false
+    private var deepLinkHighlightedMessageId: String? = null
 
     private data class MessageEvalSignature(
         val sender: String,
@@ -179,6 +190,9 @@ class LiveConversationViewModel(
 
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<ConversationMoveUiState> = _uiState.asStateFlow()
+
+    private val _replyDraftState = MutableStateFlow(ConversationReplyDraftState())
+    val replyDraftState: StateFlow<ConversationReplyDraftState> = _replyDraftState.asStateFlow()
 
     init {
         customFolderDao?.let { dao ->
@@ -216,6 +230,7 @@ class LiveConversationViewModel(
         val normalizedHighlight = highlightedMessageId?.takeIf { it.isNotBlank() }
         if (boundSenderAddress == normalized && boundThreadId == threadId && observeJob?.isActive == true) {
             if (normalizedHighlight != null) {
+                deepLinkHighlightedMessageId = normalizedHighlight
                 _uiState.update { it.copy(highlightedMessageId = normalizedHighlight) }
             }
             if (allowMarkAsRead && !allowMarkAsReadForBind) {
@@ -276,6 +291,8 @@ class LiveConversationViewModel(
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
         lastThreadSignature = null
+        deepLinkHighlightedMessageId = normalizedHighlight
+        _replyDraftState.value = ConversationReplyDraftState()
 
         val initialHeaderDisplay = normalized.ifBlank { "Unknown sender" }
         _uiState.update { current ->
@@ -283,6 +300,7 @@ class LiveConversationViewModel(
                 threadHeader = TraiHeaderParser.parse(initialHeaderDisplay),
                 contactDisplayName = null,
                 contactPhotoUri = null,
+                contactLookupKey = null,
                 messages = emptyList(),
                 outboundMetaByMessageId = emptyMap(),
                 mmsMetaByMessageId = emptyMap(),
@@ -298,6 +316,10 @@ class LiveConversationViewModel(
                 groupParticipants = emptyList(),
                 senderDisplayNamesByAddress = emptyMap(),
                 isGroupMmsSupportedByCarrier = true,
+                isThreadSearchOpen = false,
+                threadSearchQuery = "",
+                threadSearchMatchIds = emptyList(),
+                activeThreadSearchMatchIndex = -1,
             )
         }
     }
@@ -431,11 +453,22 @@ class LiveConversationViewModel(
     ) {
         val restoredDraft = loadPersistedDraft(threadId = threadId, address = address)
         if (!restoredDraft.isNullOrBlank()) {
-            _uiState.update { current ->
-                if (current.replyDraft.isEmpty()) {
-                    current.copy(replyDraft = restoredDraft, isDraftSaved = true)
+            var restored = false
+            _replyDraftState.update { current ->
+                if (current.draft.isEmpty()) {
+                    restored = true
+                    current.copy(draft = restoredDraft, isDraftSaved = true)
                 } else {
                     current
+                }
+            }
+            if (restored) {
+                _uiState.update { current ->
+                    if (current.replyDraft.isEmpty()) {
+                        current.copy(replyDraft = restoredDraft, isDraftSaved = true)
+                    } else {
+                        current
+                    }
                 }
             }
         }
@@ -448,7 +481,7 @@ class LiveConversationViewModel(
         // Observe TelephonyProvider SMS + MMS updates so Sending -> Sent / Failed / Downloaded updates live
         smsChangesJob =
             viewModelScope.launch {
-                telephonyThreadRepository.observeSmsChanges().collect {
+                telephonyThreadRepository.observeSmsChanges().conflate().collect {
                     if (bindGeneration.get() != expectedGeneration) return@collect
                     val sender = boundSenderAddress.orEmpty()
                     val tid = boundThreadId
@@ -788,10 +821,13 @@ class LiveConversationViewModel(
                 } else {
                     current.mmsStatusMessage
                 }
+            val (nextSearchMatches, nextActiveSearchIndex, nextHighlightedId) =
+                recomputeThreadSearchState(current, evaluated)
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
                 contactDisplayName = resolvedContact?.displayName,
                 contactPhotoUri = resolvedContact?.photoThumbnailUri,
+                contactLookupKey = resolvedContact?.lookupKey,
                 dateLabel = latestDateLabel,
                 messages = evaluated,
                 outboundMetaByMessageId = outboundMeta,
@@ -799,6 +835,7 @@ class LiveConversationViewModel(
                 selectedSubscriptionId = resolvedSubId,
                 selectedMessageId = selected?.sms?.messageId,
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
+                highlightedMessageId = nextHighlightedId,
                 hasMoreOlderMessages = hasMoreOlder,
                 isLoadingOlderMessages = isLoadingOlder,
                 isGroupMmsThread = groupState.isGroupMmsThread,
@@ -806,8 +843,34 @@ class LiveConversationViewModel(
                 senderDisplayNamesByAddress = groupState.senderDisplayNamesByAddress,
                 isGroupMmsSupportedByCarrier = groupMmsSupported,
                 mmsStatusMessage = nextStatusMessage,
+                threadSearchMatchIds = nextSearchMatches,
+                activeThreadSearchMatchIndex = nextActiveSearchIndex,
             )
         }
+    }
+
+    private fun recomputeThreadSearchState(
+        current: ConversationMoveUiState,
+        evaluated: List<EvaluatedSmsMessage>,
+    ): Triple<List<String>, Int, String?> {
+        if (!current.isThreadSearchOpen) {
+            return Triple(emptyList(), -1, current.highlightedMessageId)
+        }
+        val nextSearchMatches = computeThreadSearchMatchIds(evaluated, current.threadSearchQuery)
+        val previousActiveMatchId =
+            current.threadSearchMatchIds.getOrNull(current.activeThreadSearchMatchIndex)
+        val nextActiveSearchIndex =
+            resolveNextActiveSearchIndex(
+                previousActiveMatchId = previousActiveMatchId,
+                nextMatches = nextSearchMatches,
+            )
+        val nextHighlightedId =
+            if (current.threadSearchQuery.isNotBlank()) {
+                nextSearchMatches.getOrNull(nextActiveSearchIndex)
+            } else {
+                current.highlightedMessageId
+            }
+        return Triple(nextSearchMatches, nextActiveSearchIndex, nextHighlightedId)
     }
 
     private data class ResolvedGroupThreadState(
@@ -1016,6 +1079,7 @@ class LiveConversationViewModel(
                 current.copy(
                     contactDisplayName = contact.displayName,
                     contactPhotoUri = contact.photoThumbnailUri,
+                    contactLookupKey = contact.lookupKey,
                 )
             }
         }
@@ -1123,13 +1187,22 @@ class LiveConversationViewModel(
         sims: List<ActiveSimSlot>,
         roleHeld: Boolean,
     ): ConversationMoveUiState {
-        val resolvedSubId =
+        val preferredSubId =
             resolveEffectiveSubscriptionId(
                 availableSims = sims,
                 manualSubscriptionId = manualSelectedSubscriptionId,
                 persistedThreadSubscriptionId = persistedThreadSubscriptionId,
                 threadRecords = loadedThreadRecords,
             )
+        val simState =
+            current
+                .toDualSimSelectionState()
+                .copy(selectedSubscriptionId = preferredSubId)
+                .refresh(
+                    hasReadPhoneStatePermission = hasPerm,
+                    availableSims = sims,
+                )
+        val resolvedSubId = simState.selectedSubscriptionId
         val updatedOutboundMeta =
             current.outboundMetaByMessageId.mapValues { (_, meta) ->
                 meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
@@ -1148,9 +1221,10 @@ class LiveConversationViewModel(
                 current.mmsStatusMessage
             }
         return current.copy(
-            hasReadPhoneStatePermission = hasPerm,
-            availableSims = sims,
+            hasReadPhoneStatePermission = simState.hasReadPhoneStatePermission,
+            availableSims = simState.availableSims,
             selectedSubscriptionId = resolvedSubId,
+            showSimPermissionRationale = simState.showSimPermissionRationale,
             outboundMetaByMessageId = updatedOutboundMeta,
             mmsMetaByMessageId = updatedMmsMeta,
             isSmsRoleHeld = roleHeld,
@@ -1235,14 +1309,20 @@ class LiveConversationViewModel(
     }
 
     fun onReplyDraftChanged(next: String) {
-        _uiState.update { current ->
+        _replyDraftState.update { current ->
             current.copy(
-                replyDraft = next,
+                draft = next,
                 isDraftSaved = false,
-                mmsBudget = current.mmsBudget?.withTextBody(next),
-                mmsStatusMessage = null,
-                scheduleConfirmationMessage = null,
             )
+        }
+        val currentUi = _uiState.value
+        if (currentUi.mmsStatusMessage != null || currentUi.scheduleConfirmationMessage != null) {
+            _uiState.update { current ->
+                current.copy(
+                    mmsStatusMessage = null,
+                    scheduleConfirmationMessage = null,
+                )
+            }
         }
         draftSaveJob?.cancel()
         val address = boundSenderAddress?.trim().orEmpty()
@@ -1286,8 +1366,8 @@ class LiveConversationViewModel(
                     appMetadataDao?.deleteByKey(key)
                 }
             }
-            _uiState.update { current ->
-                if (current.replyDraft.isBlank()) current.copy(isDraftSaved = false) else current
+            _replyDraftState.update { current ->
+                if (current.draft.isBlank()) current.copy(isDraftSaved = false) else current
             }
             return
         }
@@ -1324,8 +1404,8 @@ class LiveConversationViewModel(
                 }
             }
         if (persisted) {
-            _uiState.update { current ->
-                if (current.replyDraft == draft) current.copy(isDraftSaved = true) else current
+            _replyDraftState.update { current ->
+                if (current.draft == draft) current.copy(isDraftSaved = true) else current
             }
         }
     }
@@ -1346,7 +1426,14 @@ class LiveConversationViewModel(
 
     fun onOpenScheduleSheet(nowEpochMillis: Long = System.currentTimeMillis()) {
         val snapshot = _uiState.value
-        if (!snapshot.canScheduleReply) return
+        val activeDraft = currentActiveDraft(snapshot)
+        val canSchedule =
+            snapshot.isSmsRoleHeld &&
+                !snapshot.isSendingReply &&
+                activeDraft.isNotBlank() &&
+                snapshot.pendingAttachments.isEmpty() &&
+                !snapshot.isGroupMmsThread
+        if (!canSchedule) return
         val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
         val defaultCustom =
             snapshot.customScheduledEpochMillis
@@ -1446,7 +1533,17 @@ class LiveConversationViewModel(
     fun onConfirmScheduleReply(nowEpochMillis: Long = System.currentTimeMillis()) {
         val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value
-        val draft = snapshot.replyDraft.trim()
+        if (snapshot.isGroupMmsThread || snapshot.groupParticipants.size > 1) {
+            _uiState.update {
+                it.copy(
+                    showScheduleSheet = false,
+                    scheduleValidationError = null,
+                    mmsStatusMessage = GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE,
+                )
+            }
+            return
+        }
+        val draft = currentActiveDraft(snapshot).trim()
         if (recipient.isEmpty() || draft.isEmpty() || snapshot.isSendingReply || !snapshot.isSmsRoleHeld) {
             return
         }
@@ -1503,10 +1600,12 @@ class LiveConversationViewModel(
                 }
             if (outcome.isSuccess) {
                 val formatted = ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
+                _replyDraftState.value = ConversationReplyDraftState()
                 _uiState.update {
                     it.copy(
                         isSendingReply = false,
                         replyDraft = "",
+                        isDraftSaved = false,
                         scheduleConfirmationMessage = "Scheduled SMS for $formatted.",
                     )
                 }
@@ -1588,8 +1687,9 @@ class LiveConversationViewModel(
         val isGroup = _uiState.value.isGroupMmsThread
         val groupMmsSupported = if (isGroup) resolveCarrierGroupMmsEnabled(subscriptionId) else true
         _uiState.update { current ->
+            val simState = current.toDualSimSelectionState().selectSim(subscriptionId)
             current.copy(
-                selectedSubscriptionId = subscriptionId,
+                selectedSubscriptionId = simState.selectedSubscriptionId,
                 isGroupMmsSupportedByCarrier = groupMmsSupported,
                 mmsStatusMessage =
                     when {
@@ -1620,7 +1720,7 @@ class LiveConversationViewModel(
             _uiState.update { it.copy(mmsBudget = null) }
             return
         }
-        val draft = snapshot.replyDraft
+        val draft = currentActiveDraft(snapshot)
         val subId = snapshot.selectedSubscriptionId
         viewModelScope.launch {
             val budget =
@@ -1652,7 +1752,7 @@ class LiveConversationViewModel(
                 }
             _uiState.update { current ->
                 if (current.pendingAttachments == attachments) {
-                    current.copy(mmsBudget = budget.withTextBody(current.replyDraft))
+                    current.copy(mmsBudget = budget.withTextBody(currentActiveDraft(current)))
                 } else {
                     current
                 }
@@ -1661,36 +1761,152 @@ class LiveConversationViewModel(
     }
 
     fun onRequestSimPermissionRationale() {
-        _uiState.update { it.copy(showSimPermissionRationale = true) }
+        _uiState.update { current ->
+            val simState = current.toDualSimSelectionState().requestPermissionRationale()
+            current.copy(showSimPermissionRationale = simState.showSimPermissionRationale)
+        }
     }
 
     fun dismissSimPermissionRationale() {
-        _uiState.update { it.copy(showSimPermissionRationale = false) }
+        _uiState.update { current ->
+            val simState = current.toDualSimSelectionState().dismissPermissionRationale()
+            current.copy(showSimPermissionRationale = simState.showSimPermissionRationale)
+        }
     }
 
     fun onSimPermissionResult(granted: Boolean) {
-        _uiState.update { it.copy(showSimPermissionRationale = false) }
         if (granted) {
+            _uiState.update { current ->
+                val simState = current.toDualSimSelectionState().dismissPermissionRationale()
+                current.copy(showSimPermissionRationale = simState.showSimPermissionRationale)
+            }
             refreshSimAndRoleState()
         } else {
-            _uiState.update {
-                it.copy(
-                    hasReadPhoneStatePermission = false,
-                    availableSims = emptyList(),
-                    selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+            _uiState.update { current ->
+                val simState =
+                    current.toDualSimSelectionState().onPermissionResult(
+                        granted = false,
+                        availableSims = emptyList(),
+                    )
+                current.copy(
+                    hasReadPhoneStatePermission = simState.hasReadPhoneStatePermission,
+                    availableSims = simState.availableSims,
+                    selectedSubscriptionId = simState.selectedSubscriptionId,
+                    showSimPermissionRationale = simState.showSimPermissionRationale,
                 )
             }
         }
     }
 
+    fun openThreadSearch() {
+        _uiState.update { current ->
+            if (current.isThreadSearchOpen) {
+                current
+            } else {
+                current.copy(
+                    isThreadSearchOpen = true,
+                    threadSearchQuery = "",
+                    threadSearchMatchIds = emptyList(),
+                    activeThreadSearchMatchIndex = -1,
+                )
+            }
+        }
+    }
+
+    fun closeThreadSearch() {
+        _uiState.update { current ->
+            if (!current.isThreadSearchOpen && current.threadSearchQuery.isEmpty()) {
+                current
+            } else {
+                current.copy(
+                    isThreadSearchOpen = false,
+                    threadSearchQuery = "",
+                    threadSearchMatchIds = emptyList(),
+                    activeThreadSearchMatchIndex = -1,
+                    highlightedMessageId = deepLinkHighlightedMessageId,
+                )
+            }
+        }
+    }
+
+    fun onThreadSearchQueryChange(query: String) {
+        _uiState.update { current ->
+            val matches = computeThreadSearchMatchIds(current.messages, query)
+            val activeIndex = if (matches.isNotEmpty()) matches.lastIndex else -1
+            val highlighted =
+                if (query.isNotBlank()) {
+                    matches.getOrNull(activeIndex)
+                } else {
+                    deepLinkHighlightedMessageId
+                }
+            current.copy(
+                isThreadSearchOpen = true,
+                threadSearchQuery = query,
+                threadSearchMatchIds = matches,
+                activeThreadSearchMatchIndex = activeIndex,
+                highlightedMessageId = highlighted,
+            )
+        }
+    }
+
+    fun navigateToPreviousThreadMatch() {
+        _uiState.update { current ->
+            val matches = current.threadSearchMatchIds
+            if (matches.isEmpty()) return@update current
+            val currentIdx = current.activeThreadSearchMatchIndex
+            val nextIdx =
+                if (currentIdx <= 0 || currentIdx >= matches.size) {
+                    matches.lastIndex
+                } else {
+                    currentIdx - 1
+                }
+            current.copy(
+                activeThreadSearchMatchIndex = nextIdx,
+                highlightedMessageId = matches[nextIdx],
+            )
+        }
+    }
+
+    fun navigateToNextThreadMatch() {
+        _uiState.update { current ->
+            val matches = current.threadSearchMatchIds
+            if (matches.isEmpty()) return@update current
+            val currentIdx = current.activeThreadSearchMatchIndex
+            val nextIdx =
+                if (currentIdx < 0 || currentIdx >= matches.lastIndex) {
+                    0
+                } else {
+                    currentIdx + 1
+                }
+            current.copy(
+                activeThreadSearchMatchIndex = nextIdx,
+                highlightedMessageId = matches[nextIdx],
+            )
+        }
+    }
+
+    private fun resolveNextActiveSearchIndex(
+        previousActiveMatchId: String?,
+        nextMatches: List<String>,
+    ): Int {
+        if (nextMatches.isEmpty()) return -1
+        if (previousActiveMatchId != null) {
+            val preservedIndex = nextMatches.indexOf(previousActiveMatchId)
+            if (preservedIndex >= 0) return preservedIndex
+        }
+        return nextMatches.lastIndex
+    }
+
+    private fun currentActiveDraft(snapshot: ConversationMoveUiState): String = _replyDraftState.value.draft.ifEmpty { snapshot.replyDraft }
+
     fun onSendReply() {
         val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value
+        val draft = currentActiveDraft(snapshot)
         val isGroupThread = snapshot.isGroupMmsThread
         val groupRecipients = if (isGroupThread) resolveGroupReplyRecipients(snapshot) else emptyList()
-        if (!canDispatchReply(snapshot, recipient, groupRecipients)) return
+        if (!canDispatchReply(snapshot, draft, recipient, groupRecipients)) return
 
-        val draft = snapshot.replyDraft
         val attachments = snapshot.pendingAttachments
         if (isGroupThread || attachments.isNotEmpty()) {
             val mmsRecipients = if (isGroupThread) groupRecipients else listOf(recipient)
@@ -1704,6 +1920,7 @@ class LiveConversationViewModel(
             return
         }
 
+        _replyDraftState.value = ConversationReplyDraftState()
         _uiState.update {
             it.copy(
                 isSendingReply = true,
@@ -1730,11 +1947,12 @@ class LiveConversationViewModel(
 
     private fun canDispatchReply(
         snapshot: ConversationMoveUiState,
+        draft: String,
         recipient: String,
         groupRecipients: List<String>,
     ): Boolean {
         val hasRecipient = if (snapshot.isGroupMmsThread) groupRecipients.isNotEmpty() else recipient.isNotEmpty()
-        val hasPayload = snapshot.replyDraft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty()
+        val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty()
         return hasRecipient && hasPayload && !snapshot.isSendingReply && snapshot.isSmsRoleHeld
     }
 
@@ -1840,6 +2058,7 @@ class LiveConversationViewModel(
             }
             is MmsSubmissionResult.InFlight -> {
                 clearPersistedDraft(threadId = boundThreadId, address = primaryRecipient)
+                _replyDraftState.value = ConversationReplyDraftState()
                 _uiState.update {
                     it.copy(
                         replyDraft = "",
@@ -2398,6 +2617,8 @@ class LiveConversationViewModel(
 
     companion object {
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
+        internal const val GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE =
+            "Scheduled send isn't supported for Group MMS threads."
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
 
