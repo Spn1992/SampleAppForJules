@@ -20,8 +20,11 @@ import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -33,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -53,6 +57,8 @@ import java.io.File
 class NotificationActionReceiverRobolectricTest {
     private lateinit var context: Context
     private lateinit var smsProvider: NotificationActionTestSmsProvider
+    private lateinit var privacyDb: PrivateSmsDatabase
+    private lateinit var privacyFilter: MessageNotificationPrivacyFilter
 
     @Before
     fun setUp() {
@@ -65,13 +71,26 @@ class NotificationActionReceiverRobolectricTest {
             Manifest.permission.POST_NOTIFICATIONS,
         )
         smsProvider = Robolectric.setupContentProvider(NotificationActionTestSmsProvider::class.java, "sms")
+        privacyDb =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        privacyFilter = MessageNotificationPrivacyFilter(privacyDb.vaultTrashDao())
+    }
+
+    @After
+    fun tearDown() {
+        privacyDb.close()
     }
 
     @Test
     fun `inline Reply action sends SMS on original subId via OutboundSmsCustodyHandler and appends to MessagingStyle`() =
         runTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
-            val notifications = AndroidSmsNotificationDispatcher(context)
+            val notifications = AndroidSmsNotificationDispatcher(context, privacyFilter)
             val recordedSends = mutableListOf<Triple<Int, String, String>>()
             val fakeGateway =
                 object : SmsTransportGateway {
@@ -185,7 +204,7 @@ class NotificationActionReceiverRobolectricTest {
     fun `whitespace-only inline Reply does not send SMS and cancels notification to clear RemoteInput spinner`() =
         runTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
-            val notifications = AndroidSmsNotificationDispatcher(context)
+            val notifications = AndroidSmsNotificationDispatcher(context, privacyFilter)
             val recordedSends = mutableListOf<Triple<Int, String, String>>()
             val fakeGateway =
                 object : SmsTransportGateway {
@@ -285,7 +304,7 @@ class NotificationActionReceiverRobolectricTest {
     fun `Mark as read action updates unread SMS rows and cancels notification and empty group summary`() =
         runTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
-            val notifications = AndroidSmsNotificationDispatcher(context)
+            val notifications = AndroidSmsNotificationDispatcher(context, privacyFilter)
             val store = CompletedOnboardingStoreStub()
             val roleController = RoleHeldControllerStub()
             val guard = TelephonyAccessGuard(store, roleController)
@@ -350,7 +369,7 @@ class NotificationActionReceiverRobolectricTest {
         runTest {
             ShadowLog.clear()
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
-            val notifications = AndroidSmsNotificationDispatcher(context)
+            val notifications = AndroidSmsNotificationDispatcher(context, privacyFilter)
             val store = CompletedOnboardingStoreStub()
             val roleController = RoleHeldControllerStub()
             val guard = TelephonyAccessGuard(store, roleController)

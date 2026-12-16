@@ -352,7 +352,7 @@ class InboundSmsPersistenceHandler private constructor(
                         }
                     }
                 }.getOrNull()
-            } ?: true
+            } ?: false
         if (allowNotification) {
             notificationDispatcher.notifyIncomingSms(
                 messageUri = insertedUri,
@@ -570,7 +570,7 @@ class InboundMmsPersistenceHandler private constructor(
                         }
                     }
                 }.getOrNull()
-            } ?: true
+            } ?: false
         if (allowNotification) {
             notificationDispatcher.notifyIncomingMms(
                 mmsUri = mmsUri,

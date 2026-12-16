@@ -22,12 +22,14 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -37,6 +39,27 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class SmsNotificationDispatcherRobolectricTest {
+    private lateinit var defaultPrivacyDb: PrivateSmsDatabase
+    private lateinit var defaultPrivacyFilter: MessageNotificationPrivacyFilter
+
+    @Before
+    fun setUpPrivacyFilter() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        defaultPrivacyDb =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        defaultPrivacyFilter = MessageNotificationPrivacyFilter(defaultPrivacyDb.vaultTrashDao())
+    }
+
+    @After
+    fun tearDownPrivacyFilter() {
+        defaultPrivacyDb.close()
+    }
+
     private fun registerLauncherActivity(context: Context) {
         val pm = shadowOf(context.packageManager)
         val activityInfo =
@@ -63,7 +86,7 @@ class SmsNotificationDispatcherRobolectricTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         registerLauncherActivity(context)
 
-        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        val dispatcher = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
         dispatcher.notifyIncomingSms(
             messageUri = Uri.parse("content://sms/inbox/101"),
             sender = "AD-AIRTEL-S",
@@ -159,7 +182,7 @@ class SmsNotificationDispatcherRobolectricTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         registerLauncherActivity(context)
 
-        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        val dispatcher = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
         dispatcher.notifyIncomingSms(
             messageUri = Uri.parse("content://sms/inbox/1"),
             sender = "+919876543210",
@@ -277,7 +300,7 @@ class SmsNotificationDispatcherRobolectricTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         registerLauncherActivity(context)
 
-        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        val dispatcher = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
         dispatcher.notifyIncomingMms(
             mmsUri = Uri.parse("content://mms/inbox/55"),
             sender = "+919911223344",
@@ -387,7 +410,7 @@ class SmsNotificationDispatcherRobolectricTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         registerLauncherActivity(context)
 
-        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        val dispatcher = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
         val manager = context.getSystemService(NotificationManager::class.java)!!
 
         // Post an initial OTP notification on thread 70
@@ -436,7 +459,7 @@ class SmsNotificationDispatcherRobolectricTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         registerLauncherActivity(context)
 
-        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        val dispatcher = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
         val manager = context.getSystemService(NotificationManager::class.java)!!
         val threadId = 91L
         val sender = "+919876543299"
@@ -483,7 +506,7 @@ class SmsNotificationDispatcherRobolectricTest {
                 setAppLockEnabled(true)
                 lockSession()
             }
-        val dispatcher = AndroidSmsNotificationDispatcher(context, auth)
+        val dispatcher = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter, auth)
         val manager = context.getSystemService(NotificationManager::class.java)!!
         val smsId = dispatcher.threadNotificationId(77L, "+15550100001")
         val mmsId = dispatcher.threadNotificationId(78L, "+15550100002")

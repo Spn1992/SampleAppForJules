@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import androidx.room.Update
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -277,7 +278,7 @@ interface VaultTrashDao {
             upsertVaultedThread(
                 VaultedThreadEntity(
                     threadId = updatedMeta.threadId,
-                    normalizedAddressKey = updatedMeta.address,
+                    normalizedAddressKey = SenderAddressNormalizer.DEFAULT.normalize(updatedMeta.address),
                     lockedAtMillis = updatedMeta.updatedAtMillis,
                 ),
             )

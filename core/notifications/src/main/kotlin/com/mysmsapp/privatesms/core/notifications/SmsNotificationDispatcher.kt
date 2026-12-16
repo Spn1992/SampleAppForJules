@@ -838,7 +838,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         sender: String?,
         messageUri: Uri?,
     ): Boolean {
-        val filter = privacyFilterProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return true
+        val filter = privacyFilterProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return false
         return runCatching {
             runBlocking(Dispatchers.IO) {
                 filter.shouldPostIncomingNotification(
@@ -847,7 +847,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     providerMessageUri = messageUri?.toString(),
                 )
             }
-        }.getOrDefault(true)
+        }.getOrDefault(false)
     }
 
     private fun canPostNotifications(): Boolean =

@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -139,7 +140,7 @@ class TelephonySyncReconciler(
 
         val vaultedThreads = dao.getAllVaultedThreads()
         val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
-        val vaultedAddresses = vaultedThreads.map { it.normalizedAddressKey }.toSet()
+        val vaultedAddresses = normalizeVaultedAddresses(vaultedThreads)
         val now = clockMillis()
 
         val outcome =
@@ -210,7 +211,7 @@ class TelephonySyncReconciler(
             )
         }
         val autoVaulted =
-            if (sms.originalThreadId in vaultedThreadsById || sms.address in vaultedAddresses) {
+            if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
                 stateMachine.lockToVault(listOf(existingMeta.messageMetaId))
                 1
             } else {
@@ -297,7 +298,7 @@ class TelephonySyncReconciler(
 
         val vaultedThreads = dao.getAllVaultedThreads()
         val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
-        val vaultedAddresses = vaultedThreads.map { it.normalizedAddressKey }.toSet()
+        val vaultedAddresses = normalizeVaultedAddresses(vaultedThreads)
         val now = clockMillis()
         val slotBySubId = simMetadataHelper.activeSimSlotMap()
 
@@ -511,7 +512,7 @@ class TelephonySyncReconciler(
                 searchableBody = sms.body,
             ),
         )
-        if (sms.originalThreadId in vaultedThreadsById || sms.address in vaultedAddresses) {
+        if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
             stateMachine.lockToVault(listOf(insertedId))
             return true
         }
@@ -610,15 +611,41 @@ class TelephonySyncReconciler(
         )
     }
 
+    private fun normalizeVaultedAddresses(vaultedThreads: List<com.mysmsapp.privatesms.core.database.VaultedThreadEntity>): Set<String> =
+        vaultedThreads
+            .map { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    private fun isSmsVaulted(
+        sms: com.mysmsapp.privatesms.core.model.SmsEnvelope,
+        vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
+        vaultedAddresses: Set<String>,
+    ): Boolean {
+        if (sms.originalThreadId in vaultedThreadsById) return true
+        val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(sms.address)
+        return normalizedAddress.isNotEmpty() && normalizedAddress in vaultedAddresses
+    }
+
     private fun isMmsVaulted(
         mms: ProviderMmsRecord,
         parsed: ParsedMmsMetaFields,
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
-    ): Boolean =
-        mms.pdu.originalThreadId in vaultedThreadsById ||
-            parsed.allParticipantDisplay in vaultedAddresses ||
-            parsed.primarySender in vaultedAddresses
+    ): Boolean {
+        if (mms.pdu.originalThreadId in vaultedThreadsById) return true
+        if (vaultedAddresses.isEmpty()) return false
+        val participantMatch =
+            mms.addresses.any { entry ->
+                val normalized = SenderAddressNormalizer.DEFAULT.normalize(entry.address)
+                normalized.isNotEmpty() && normalized in vaultedAddresses
+            }
+        if (participantMatch) return true
+        val normalizedPrimary = SenderAddressNormalizer.DEFAULT.normalize(parsed.primarySender)
+        if (normalizedPrimary.isNotEmpty() && normalizedPrimary in vaultedAddresses) return true
+        val normalizedAll = SenderAddressNormalizer.DEFAULT.normalize(parsed.allParticipantDisplay)
+        return normalizedAll.isNotEmpty() && normalizedAll in vaultedAddresses
+    }
 
     private data class ParsedSingleRowUri(
         val protocol: MessageProtocol,
