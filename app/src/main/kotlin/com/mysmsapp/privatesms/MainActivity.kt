@@ -40,7 +40,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.ScheduleSend
@@ -2051,7 +2050,6 @@ internal fun PreLockVaultPinGateOverlay(
             onRequestDeviceLockRecovery = onRequestBiometricUnlock,
             onSubmitPinForUnlock = { pin -> SecretMemory.zeroize(pin) },
             onConfigureNewPin = onConfirmNewPin,
-            modifier = Modifier.verticalScroll(rememberScrollState()),
         )
     }
 }
