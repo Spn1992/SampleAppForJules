@@ -35,10 +35,13 @@ object TraiHeaderParser {
     private val SHORT_CODE_REGEX =
         Regex("^\\d{3,6}$")
 
+    // Characters stripped from numeric phone / shortcode senders
+    private val PHONE_STRIP_REGEX =
+        Regex("[\\s()-]")
+
     fun parse(rawSender: String): TraiHeaderInfo {
         val trimmed = rawSender.trim()
         val upper = trimmed.uppercase(Locale.ROOT)
-        val compactPhone = trimmed.replace(Regex("[\\s()-]"), "")
 
         DLT_WITH_SUFFIX_REGEX.matchEntire(upper)?.let { match ->
             val prefix = match.groupValues[1]
@@ -63,6 +66,8 @@ object TraiHeaderParser {
                 displaySubtitle = suffix.subtitle,
             )
         }
+
+        val compactPhone = trimmed.replace(PHONE_STRIP_REGEX, "")
 
         PROMO_140_REGEX.matchEntire(compactPhone)?.let { match ->
             return TraiHeaderInfo(

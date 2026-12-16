@@ -19,8 +19,49 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.GeneralSecurityException
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class PrivacySafeLoggerTest {
+    private fun sampleDecision(
+        ruleId: String,
+        templateHash: String = "a3f5c8d90123456789abcdef0123456789abcdef0123456789abcdef01234567",
+    ): ClassificationDecision =
+        ClassificationDecision(
+            messageId = "msg-$ruleId",
+            category = SmsCategory.TRANSACTIONS,
+            labels = setOf(MessageLabel.OTP),
+            transactionScore = 0.92,
+            promotionScore = 0.05,
+            confidence = 0.94,
+            traiHeader =
+                TraiHeaderInfo(
+                    rawSender = "AX-HDFCBK-S",
+                    normalizedSender = "AX-HDFCBK-S",
+                    operatorCirclePrefix = "AX",
+                    principalEntityCode = "HDFCBK",
+                    suffix = TraiSuffix.S,
+                    senderKind = SenderKind.DLT_HEADER,
+                ),
+            verifiedAnchor = VerifiedAnchorType.OTP,
+            anchorLocked = true,
+            normalizedTemplateHash = templateHash,
+            winningRuleId = ruleId,
+            rulePackVersion = "1.0.0",
+            whyIsThisHere =
+                WhyIsThisHereInfo(
+                    traiSuffix = TraiSuffix.S,
+                    traiSignalSummary = "TRAI -S (Service) prior (+0.15)",
+                    traiPriorWeight = 0.15,
+                    winningRuleId = ruleId,
+                    winningSignalSummary = "Verified OTP anchor (+0.95, locked)",
+                    compactCardSummary = "Matched TRAI -S header + locked by OTP anchor",
+                    passbookNote = "Not added to Passbook (OTP notice)",
+                ),
+        )
+
     @Test
     fun `diagnostic log records only rule IDs scores and hex template hashes without sensitive text`() {
         val logger = PrivacySafeLogger()
@@ -153,6 +194,95 @@ class PrivacySafeLoggerTest {
             assertFalse(logged.contains("Secret SMS"))
         } finally {
             unmockkStatic(Log::class)
+        }
+    }
+
+    @Test
+    fun `classification ring buffer evicts oldest entries FIFO at capacity and scrubs formatted lines`() {
+        val logger = PrivacySafeLogger(maxClassificationEntries = 3, maxStructuredEntries = 3)
+        repeat(5) { idx ->
+            logger.recordClassification(
+                decision = sampleDecision(ruleId = "rule.item.$idx"),
+                latencyMicros = idx.toLong(),
+            )
+        }
+
+        val entries = logger.entries()
+        assertEquals(3, entries.size)
+        assertEquals(listOf("rule.item.2", "rule.item.3", "rule.item.4"), entries.map { it.winningRuleId })
+
+        val lines = logger.formattedLines()
+        assertEquals(3, lines.size)
+        assertTrue(lines[0].contains("rule=rule.item.2"))
+        assertTrue(lines[2].contains("rule=rule.item.4"))
+        assertTrue(lines.none { it.contains("HDFCBK") })
+
+        logger.clear()
+        assertTrue(logger.entries().isEmpty())
+    }
+
+    @Test
+    fun `structured ring buffer evicts oldest entries FIFO at capacity and redacts sensitive fields`() {
+        val logger = PrivacySafeLogger(maxClassificationEntries = 2, maxStructuredEntries = 3)
+        repeat(5) { idx ->
+            logger.info(
+                event = "sync_event_$idx from +919876543210 OTP 482910",
+                attributes = mapOf("smsBody" to "Rs. 5000 debited", "insertedCount" to "$idx"),
+            )
+        }
+
+        val recorded = logger.recordedEntries()
+        assertEquals(3, recorded.size)
+        assertTrue(recorded[0].event.startsWith("sync_event_2"))
+        assertTrue(recorded[1].event.startsWith("sync_event_3"))
+        assertTrue(recorded[2].event.startsWith("sync_event_4"))
+        for (entry in recorded) {
+            assertFalse(entry.event.contains("9876543210"))
+            assertFalse(entry.event.contains("482910"))
+            assertEquals("[REDACTED]", entry.attributes["smsBody"])
+        }
+    }
+
+    @Test
+    fun `concurrent classification and structured writes with snapshot reads stay thread-safe and bounded`() {
+        val capacity = 50
+        val logger = PrivacySafeLogger(maxClassificationEntries = capacity, maxStructuredEntries = capacity)
+        val threads = 6
+        val perThreadWrites = 200
+        val startLatch = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(threads)
+        try {
+            val tasks =
+                (0 until threads).map { worker ->
+                    Callable {
+                        startLatch.await(5, TimeUnit.SECONDS)
+                        repeat(perThreadWrites) { step ->
+                            logger.recordClassification(
+                                decision = sampleDecision(ruleId = "w$worker.s$step"),
+                                latencyMicros = step.toLong(),
+                            )
+                            logger.warn(
+                                event = "worker_$worker step_$step otp 739104",
+                                attributes = mapOf("statusCode" to "$step", "sender" to "AX-HDFCBK-S"),
+                            )
+                            if (step % 25 == 0) {
+                                val lines = logger.formattedLines()
+                                assertTrue(lines.size <= capacity)
+                                assertTrue(logger.recordedEntries().size <= capacity)
+                            }
+                        }
+                        true
+                    }
+                }
+            startLatch.countDown()
+            val results = executor.invokeAll(tasks).map { it.get(15, TimeUnit.SECONDS) }
+            assertTrue(results.all { it })
+            assertEquals(capacity, logger.entries().size)
+            assertEquals(capacity, logger.formattedLines().size)
+            assertEquals(capacity, logger.recordedEntries().size)
+            assertTrue(logger.recordedEntries().all { it.attributes["sender"] == "[REDACTED]" })
+        } finally {
+            executor.shutdownNow()
         }
     }
 }
