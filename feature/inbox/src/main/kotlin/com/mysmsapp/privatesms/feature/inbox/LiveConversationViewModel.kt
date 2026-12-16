@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
@@ -165,6 +166,7 @@ class LiveConversationViewModel(
         LinkedHashMap<String, Pair<MessageEvalSignature, EvaluatedSmsMessage>>()
     private var boundSenderAddress: String? = null
     private var boundThreadId: Long = -1L
+    private var rawThreadParticipantAddresses: List<String> = emptyList()
     private var allowMarkAsReadForBind: Boolean = true
     private var initialBindCompleted: Boolean = false
 
@@ -270,6 +272,7 @@ class LiveConversationViewModel(
         manualSelectedSubscriptionId = null
         persistedThreadSubscriptionId = null
         loadedThreadRecords = emptyList()
+        rawThreadParticipantAddresses = emptyList()
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
         lastThreadSignature = null
@@ -291,6 +294,10 @@ class LiveConversationViewModel(
                 highlightedMessageId = normalizedHighlight,
                 hasMoreOlderMessages = false,
                 isLoadingOlderMessages = false,
+                isGroupMmsThread = false,
+                groupParticipants = emptyList(),
+                senderDisplayNamesByAddress = emptyMap(),
+                isGroupMmsSupportedByCarrier = true,
             )
         }
     }
@@ -730,7 +737,37 @@ class LiveConversationViewModel(
             threadRecords.lastOrNull()?.let {
                 formatDaySeparatorLabel(it.timestampEpochMs)
             } ?: "Today"
+        val groupState =
+            resolveGroupMmsThreadState(
+                threadId = boundThreadId,
+                threadRecords = threadRecords,
+                availableSims = _uiState.value.availableSims,
+            )
+        if (bindGeneration.get() != expectedGeneration) return
 
+        updateUiStateWithLoadedThread(
+            threadRecords = threadRecords,
+            resolvedSender = resolvedSender,
+            resolvedContact = resolvedContact,
+            latestDateLabel = latestDateLabel,
+            evaluated = evaluated,
+            groupState = groupState,
+            hasMoreOlder = hasMoreOlder,
+            isLoadingOlder = isLoadingOlder,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun updateUiStateWithLoadedThread(
+        threadRecords: List<ThreadSmsRecord>,
+        resolvedSender: String,
+        resolvedContact: ContactSummary?,
+        latestDateLabel: String,
+        evaluated: List<EvaluatedSmsMessage>,
+        groupState: ResolvedGroupThreadState,
+        hasMoreOlder: Boolean,
+        isLoadingOlder: Boolean,
+    ) {
         _uiState.update { current ->
             val outboundMeta = buildOutboundMetaMap(threadRecords, current.availableSims)
             val mmsMeta = buildMmsMetaMap(threadRecords, current.availableSims)
@@ -744,6 +781,13 @@ class LiveConversationViewModel(
             val selected =
                 evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
                     ?: evaluated.lastOrNull()
+            val groupMmsSupported = !groupState.isGroupMmsThread || resolveCarrierGroupMmsEnabled(resolvedSubId)
+            val nextStatusMessage =
+                if (groupState.isGroupMmsThread && !groupMmsSupported) {
+                    MmsErrorMapper.groupMmsUnsupported().userMessage
+                } else {
+                    current.mmsStatusMessage
+                }
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
                 contactDisplayName = resolvedContact?.displayName,
@@ -757,8 +801,131 @@ class LiveConversationViewModel(
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
                 hasMoreOlderMessages = hasMoreOlder,
                 isLoadingOlderMessages = isLoadingOlder,
+                isGroupMmsThread = groupState.isGroupMmsThread,
+                groupParticipants = groupState.participants,
+                senderDisplayNamesByAddress = groupState.senderDisplayNamesByAddress,
+                isGroupMmsSupportedByCarrier = groupMmsSupported,
+                mmsStatusMessage = nextStatusMessage,
             )
         }
+    }
+
+    private data class ResolvedGroupThreadState(
+        val isGroupMmsThread: Boolean,
+        val participants: List<GroupParticipantUiModel>,
+        val senderDisplayNamesByAddress: Map<String, String>,
+    )
+
+    private suspend fun resolveGroupMmsThreadState(
+        threadId: Long,
+        threadRecords: List<ThreadSmsRecord>,
+        availableSims: List<ActiveSimSlot>,
+    ): ResolvedGroupThreadState =
+        withContext(ioDispatcher) {
+            val canonicalParticipants =
+                if (threadId > 0L) {
+                    telephonyThreadRepository.loadThreadParticipants(threadId)
+                } else {
+                    emptyList()
+                }
+            val hydratedAddresses = ArrayList<String>(canonicalParticipants.size + threadRecords.size)
+            hydratedAddresses += canonicalParticipants
+            for (rec in threadRecords) {
+                if (rec.participantAddresses.isNotEmpty()) {
+                    hydratedAddresses += rec.participantAddresses
+                } else if (rec.isMms && rec.address.isNotBlank()) {
+                    hydratedAddresses += rec.address
+                }
+            }
+            rawThreadParticipantAddresses = hydratedAddresses
+            buildResolvedGroupThreadState(
+                rawParticipants = hydratedAddresses,
+                threadRecords = threadRecords,
+                availableSims = availableSims,
+            )
+        }
+
+    private fun buildResolvedGroupThreadState(
+        rawParticipants: List<String>,
+        threadRecords: List<ThreadSmsRecord>,
+        availableSims: List<ActiveSimSlot>,
+    ): ResolvedGroupThreadState {
+        val selfNumbers = collectSelfNumbers(availableSims)
+        val nonSelfAddresses = ActiveSimProvider.filterOutSelfNumbers(rawParticipants, selfNumbers)
+        val isGroupThread = nonSelfAddresses.size > 1
+        if (!isGroupThread) {
+            return ResolvedGroupThreadState(
+                isGroupMmsThread = false,
+                participants = emptyList(),
+                senderDisplayNamesByAddress = emptyMap(),
+            )
+        }
+        val senderNames = LinkedHashMap<String, String>()
+        val participants =
+            nonSelfAddresses.map { address ->
+                val contact = contactsResolver.lookupByPhoneNumber(address)
+                val displayName = contact?.displayName?.takeIf { it.isNotBlank() }
+                recordDisplayName(senderNames, address, displayName)
+                GroupParticipantUiModel(
+                    address = address,
+                    displayName = displayName,
+                    photoThumbnailUri = contact?.photoThumbnailUri,
+                )
+            }
+        populateMissingIncomingSenderNames(threadRecords, senderNames)
+        return ResolvedGroupThreadState(
+            isGroupMmsThread = true,
+            participants = participants,
+            senderDisplayNamesByAddress = senderNames,
+        )
+    }
+
+    private fun populateMissingIncomingSenderNames(
+        threadRecords: List<ThreadSmsRecord>,
+        senderNames: MutableMap<String, String>,
+    ) {
+        for (rec in threadRecords) {
+            if (rec.isOutbound) continue
+            val sender = rec.address.trim()
+            if (sender.isEmpty()) continue
+            val normalizedKey = ActiveSimProvider.normalizePhoneKey(sender)
+            if (sender in senderNames || normalizedKey in senderNames) continue
+            val contactName = contactsResolver.lookupByPhoneNumber(sender)?.displayName?.takeIf { it.isNotBlank() }
+            recordDisplayName(senderNames, sender, contactName)
+        }
+    }
+
+    private fun recordDisplayName(
+        senderNames: MutableMap<String, String>,
+        address: String,
+        displayName: String?,
+    ) {
+        if (displayName.isNullOrBlank()) return
+        senderNames[address] = displayName
+        val normalizedKey = ActiveSimProvider.normalizePhoneKey(address)
+        if (normalizedKey.isNotEmpty()) {
+            senderNames[normalizedKey] = displayName
+        }
+    }
+
+    private fun collectSelfNumbers(availableSims: List<ActiveSimSlot>): Set<String> {
+        val selfNumbers = LinkedHashSet<String>()
+        for (sim in availableSims) {
+            sim.phoneNumber
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { selfNumbers += it }
+        }
+        if (activeSimProvider.hasReadPhoneStatePermission()) {
+            selfNumbers += activeSimProvider.getActiveSimPhoneNumbers()
+        }
+        return selfNumbers
+    }
+
+    private fun resolveCarrierGroupMmsEnabled(subscriptionId: Int): Boolean {
+        val resolver = mmsCarrierConfigResolver ?: return true
+        val effectiveSubId = if (subscriptionId >= 0) subscriptionId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        return runCatching { resolver.resolveForSubscription(effectiveSubId).groupMmsEnabled }.getOrDefault(true)
     }
 
     private suspend fun evaluateThreadRecordsDelta(
@@ -940,31 +1107,76 @@ class LiveConversationViewModel(
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
                 _uiState.update { current ->
-                    val resolvedSubId =
-                        resolveEffectiveSubscriptionId(
-                            availableSims = sims,
-                            manualSubscriptionId = manualSelectedSubscriptionId,
-                            persistedThreadSubscriptionId = persistedThreadSubscriptionId,
-                            threadRecords = loadedThreadRecords,
-                        )
-                    val updatedOutboundMeta =
-                        current.outboundMetaByMessageId.mapValues { (_, meta) ->
-                            meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
-                        }
-                    val updatedMmsMeta =
-                        current.mmsMetaByMessageId.mapValues { (_, meta) ->
-                            meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
-                        }
-                    current.copy(
-                        hasReadPhoneStatePermission = hasPerm,
-                        availableSims = sims,
-                        selectedSubscriptionId = resolvedSubId,
-                        outboundMetaByMessageId = updatedOutboundMeta,
-                        mmsMetaByMessageId = updatedMmsMeta,
-                        isSmsRoleHeld = roleHeld,
+                    applyRefreshedSimAndRoleState(
+                        current = current,
+                        hasPerm = hasPerm,
+                        sims = sims,
+                        roleHeld = roleHeld,
                     )
                 }
             }
+    }
+
+    private fun applyRefreshedSimAndRoleState(
+        current: ConversationMoveUiState,
+        hasPerm: Boolean,
+        sims: List<ActiveSimSlot>,
+        roleHeld: Boolean,
+    ): ConversationMoveUiState {
+        val resolvedSubId =
+            resolveEffectiveSubscriptionId(
+                availableSims = sims,
+                manualSubscriptionId = manualSelectedSubscriptionId,
+                persistedThreadSubscriptionId = persistedThreadSubscriptionId,
+                threadRecords = loadedThreadRecords,
+            )
+        val updatedOutboundMeta =
+            current.outboundMetaByMessageId.mapValues { (_, meta) ->
+                meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
+            }
+        val updatedMmsMeta =
+            current.mmsMetaByMessageId.mapValues { (_, meta) ->
+                meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
+            }
+        val filteredParticipants = filterGroupParticipantsForSims(current, sims)
+        val nextIsGroup = current.isGroupMmsThread && filteredParticipants.size > 1
+        val groupMmsSupported = !nextIsGroup || resolveCarrierGroupMmsEnabled(resolvedSubId)
+        val nextStatusMessage =
+            if (nextIsGroup && !groupMmsSupported) {
+                MmsErrorMapper.groupMmsUnsupported().userMessage
+            } else {
+                current.mmsStatusMessage
+            }
+        return current.copy(
+            hasReadPhoneStatePermission = hasPerm,
+            availableSims = sims,
+            selectedSubscriptionId = resolvedSubId,
+            outboundMetaByMessageId = updatedOutboundMeta,
+            mmsMetaByMessageId = updatedMmsMeta,
+            isSmsRoleHeld = roleHeld,
+            isGroupMmsThread = nextIsGroup,
+            groupParticipants = filteredParticipants,
+            isGroupMmsSupportedByCarrier = groupMmsSupported,
+            mmsStatusMessage = nextStatusMessage,
+        )
+    }
+
+    private fun filterGroupParticipantsForSims(
+        current: ConversationMoveUiState,
+        sims: List<ActiveSimSlot>,
+    ): List<GroupParticipantUiModel> {
+        if (!current.isGroupMmsThread) return current.groupParticipants
+        val selfNumbers = sims.mapNotNull { it.phoneNumber?.trim()?.takeIf(String::isNotEmpty) }
+        val allowedKeys =
+            ActiveSimProvider
+                .filterOutSelfNumbers(
+                    recipients = current.groupParticipants.map { it.address },
+                    selfNumbers = selfNumbers,
+                ).map { ActiveSimProvider.normalizePhoneKey(it) }
+                .toHashSet()
+        return current.groupParticipants.filter {
+            ActiveSimProvider.normalizePhoneKey(it.address) in allowedKeys
+        }
     }
 
     private fun applyResolvedSimSelection(expectedGeneration: Long) {
@@ -1373,7 +1585,20 @@ class LiveConversationViewModel(
     fun onSelectSim(subscriptionId: Int) {
         manualSelectedSubscriptionId = subscriptionId
         persistedThreadSubscriptionId = subscriptionId.takeIf { it >= 0 }
-        _uiState.update { it.copy(selectedSubscriptionId = subscriptionId) }
+        val isGroup = _uiState.value.isGroupMmsThread
+        val groupMmsSupported = if (isGroup) resolveCarrierGroupMmsEnabled(subscriptionId) else true
+        _uiState.update { current ->
+            current.copy(
+                selectedSubscriptionId = subscriptionId,
+                isGroupMmsSupportedByCarrier = groupMmsSupported,
+                mmsStatusMessage =
+                    when {
+                        isGroup && !groupMmsSupported -> MmsErrorMapper.groupMmsUnsupported().userMessage
+                        current.mmsStatusMessage == MmsErrorMapper.groupMmsUnsupported().userMessage -> null
+                        else -> current.mmsStatusMessage
+                    },
+            )
+        }
         recalculateMmsBudget()
         if (subscriptionId >= 0) {
             val threadId = boundThreadId
@@ -1461,18 +1686,21 @@ class LiveConversationViewModel(
     fun onSendReply() {
         val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value
+        val isGroupThread = snapshot.isGroupMmsThread
+        val groupRecipients = if (isGroupThread) resolveGroupReplyRecipients(snapshot) else emptyList()
+        if (!canDispatchReply(snapshot, recipient, groupRecipients)) return
+
         val draft = snapshot.replyDraft
         val attachments = snapshot.pendingAttachments
-        if (recipient.isEmpty() ||
-            (draft.isBlank() && attachments.isEmpty()) ||
-            snapshot.isSendingReply ||
-            !snapshot.isSmsRoleHeld
-        ) {
-            return
-        }
-
-        if (attachments.isNotEmpty()) {
-            sendMmsReply(recipient = recipient, draft = draft, attachments = attachments, subId = snapshot.selectedSubscriptionId)
+        if (isGroupThread || attachments.isNotEmpty()) {
+            val mmsRecipients = if (isGroupThread) groupRecipients else listOf(recipient)
+            sendMmsReply(
+                recipients = mmsRecipients,
+                draft = draft,
+                attachments = attachments,
+                subId = snapshot.selectedSubscriptionId,
+                isGroupMms = isGroupThread,
+            )
             return
         }
 
@@ -1493,107 +1721,157 @@ class LiveConversationViewModel(
                     subId = snapshot.selectedSubscriptionId,
                 )
             }
-            val resolvedTid =
-                if (boundThreadId > 0L) {
-                    boundThreadId
-                } else {
-                    telephonyThreadRepository.resolveThreadId(recipient) ?: -1L
-                }
+            val resolvedTid = resolveBoundOrLookupThreadId(recipient)
             boundThreadId = resolvedTid
             refreshThreadFromTelephony(recipient, resolvedTid)
             _uiState.update { it.copy(isSendingReply = false) }
         }
     }
 
-    private fun sendMmsReply(
+    private fun canDispatchReply(
+        snapshot: ConversationMoveUiState,
         recipient: String,
+        groupRecipients: List<String>,
+    ): Boolean {
+        val hasRecipient = if (snapshot.isGroupMmsThread) groupRecipients.isNotEmpty() else recipient.isNotEmpty()
+        val hasPayload = snapshot.replyDraft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty()
+        return hasRecipient && hasPayload && !snapshot.isSendingReply && snapshot.isSmsRoleHeld
+    }
+
+    private fun resolveGroupReplyRecipients(snapshot: ConversationMoveUiState): List<String> {
+        val selfNumbers = collectSelfNumbers(snapshot.availableSims)
+        val candidates =
+            if (snapshot.groupParticipants.isNotEmpty()) {
+                snapshot.groupParticipants.map { it.address }
+            } else {
+                rawThreadParticipantAddresses
+            }
+        return ActiveSimProvider.filterOutSelfNumbers(candidates, selfNumbers)
+    }
+
+    private fun sendMmsReply(
+        recipients: List<String>,
         draft: String,
         attachments: List<DraftMmsAttachment>,
         subId: Int,
+        isGroupMms: Boolean,
     ) {
-        val roleHeld = smsRoleController?.isSmsRoleHeld() ?: true
-        if (!roleHeld) {
-            _uiState.update {
-                it.copy(
-                    isSmsRoleHeld = false,
-                    mmsStatusMessage = MmsErrorMapper.defaultSmsRoleRequired().userMessage,
-                )
-            }
-            return
-        }
-        val coordinator = mmsTransportCoordinator
-        val loader = mmsAttachmentUriLoader
-        if (coordinator == null || loader == null) {
-            _uiState.update {
-                it.copy(mmsStatusMessage = "MMS sending is not available on this screen.")
-            }
-            return
-        }
-
+        val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        val coordinator = validateMmsSendPreconditions(recipients, attachments, effectiveSubId, isGroupMms) ?: return
+        val primaryRecipient = boundSenderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: recipients.first()
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null) }
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
-                    val inputs =
-                        attachments.mapNotNull { att ->
-                            runCatching { Uri.parse(att.uri) }.getOrNull()?.let { loader.readAttachmentInput(it) }
-                        }
-                    if (inputs.isEmpty()) {
-                        return@withContext null
-                    }
-                    val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                    val inputs = loadMmsAttachmentInputs(attachments, draft) ?: return@withContext null
                     coordinator.sendMultimediaMessage(
                         OutboundMmsRequest(
-                            recipients = listOf(recipient),
+                            recipients = recipients,
                             textBody = draft.takeIf { it.isNotBlank() },
                             attachments = inputs,
                             subscriptionId = effectiveSubId,
                         ),
                     )
                 }
+            handleMmsSubmissionResult(result, primaryRecipient)
+        }
+    }
 
-            when (result) {
-                null -> {
-                    _uiState.update {
-                        it.copy(
-                            isSendingReply = false,
-                            mmsStatusMessage = "Could not read selected attachment. Please pick the file again.",
-                        )
-                    }
+    private fun validateMmsSendPreconditions(
+        recipients: List<String>,
+        attachments: List<DraftMmsAttachment>,
+        effectiveSubId: Int,
+        isGroupMms: Boolean,
+    ): MmsTransportCoordinator? {
+        if (smsRoleController?.isSmsRoleHeld() == false) {
+            _uiState.update {
+                it.copy(
+                    isSmsRoleHeld = false,
+                    mmsStatusMessage = MmsErrorMapper.defaultSmsRoleRequired().userMessage,
+                )
+            }
+            return null
+        }
+        val coordinator = mmsTransportCoordinator
+        if (coordinator == null || (attachments.isNotEmpty() && mmsAttachmentUriLoader == null)) {
+            _uiState.update { it.copy(mmsStatusMessage = "MMS sending is not available on this screen.") }
+            return null
+        }
+        if ((isGroupMms || recipients.size > 1) && !resolveCarrierGroupMmsEnabled(effectiveSubId)) {
+            _uiState.update {
+                it.copy(
+                    isGroupMmsSupportedByCarrier = false,
+                    mmsStatusMessage = MmsErrorMapper.groupMmsUnsupported().userMessage,
+                )
+            }
+            return null
+        }
+        return coordinator
+    }
+
+    private suspend fun loadMmsAttachmentInputs(
+        attachments: List<DraftMmsAttachment>,
+        draft: String,
+    ): List<com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput>? {
+        val loader = mmsAttachmentUriLoader
+        if (attachments.isEmpty()) {
+            return if (draft.isBlank()) null else emptyList()
+        }
+        if (loader == null) return null
+        val loaded =
+            attachments.mapNotNull { att ->
+                runCatching { Uri.parse(att.uri) }.getOrNull()?.let { loader.readAttachmentInput(it) }
+            }
+        return loaded.takeIf { it.isNotEmpty() }
+    }
+
+    private suspend fun handleMmsSubmissionResult(
+        result: MmsSubmissionResult?,
+        primaryRecipient: String,
+    ) {
+        when (result) {
+            null -> {
+                _uiState.update {
+                    it.copy(
+                        isSendingReply = false,
+                        mmsStatusMessage = "Could not read selected attachment. Please pick the file again.",
+                    )
                 }
-                is MmsSubmissionResult.InFlight -> {
-                    clearPersistedDraft(threadId = boundThreadId, address = recipient)
-                    _uiState.update {
-                        it.copy(
-                            replyDraft = "",
-                            isDraftSaved = false,
-                            pendingAttachments = emptyList(),
-                            mmsBudget = null,
-                            isSendingReply = false,
-                            mmsStatusMessage = null,
-                        )
-                    }
-                    val resolvedTid =
-                        if (boundThreadId > 0L) {
-                            boundThreadId
-                        } else {
-                            telephonyThreadRepository.resolveThreadId(recipient) ?: -1L
-                        }
-                    boundThreadId = resolvedTid
-                    refreshThreadFromTelephony(recipient, resolvedTid)
-                    backgroundInboxSorter?.refreshInboxIfAuthorized()
+            }
+            is MmsSubmissionResult.InFlight -> {
+                clearPersistedDraft(threadId = boundThreadId, address = primaryRecipient)
+                _uiState.update {
+                    it.copy(
+                        replyDraft = "",
+                        isDraftSaved = false,
+                        pendingAttachments = emptyList(),
+                        mmsBudget = null,
+                        isSendingReply = false,
+                        mmsStatusMessage = null,
+                    )
                 }
-                is MmsSubmissionResult.Rejected -> {
-                    _uiState.update {
-                        it.copy(
-                            isSendingReply = false,
-                            mmsStatusMessage = result.error.userMessage,
-                        )
-                    }
+                val resolvedTid = resolveBoundOrLookupThreadId(primaryRecipient)
+                boundThreadId = resolvedTid
+                refreshThreadFromTelephony(primaryRecipient, resolvedTid)
+                backgroundInboxSorter?.refreshInboxIfAuthorized()
+            }
+            is MmsSubmissionResult.Rejected -> {
+                _uiState.update {
+                    it.copy(
+                        isSendingReply = false,
+                        mmsStatusMessage = result.error.userMessage,
+                    )
                 }
             }
         }
     }
+
+    private suspend fun resolveBoundOrLookupThreadId(recipient: String): Long =
+        if (boundThreadId > 0L) {
+            boundThreadId
+        } else {
+            telephonyThreadRepository.resolveThreadId(recipient) ?: -1L
+        }
 
     fun onRetryMmsDownload(mmsId: Long) {
         val roleHeld = smsRoleController?.isSmsRoleHeld() ?: true
@@ -1953,6 +2231,16 @@ class LiveConversationViewModel(
 
     fun openWhyIsThisHere() {
         _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.WHY_IS_THIS_HERE) }
+    }
+
+    fun openGroupParticipantsSheet() {
+        _uiState.update { current ->
+            if (current.isGroupMmsThread || current.groupParticipants.isNotEmpty()) {
+                current.copy(activeSheetMode = ActiveSheetMode.GROUP_PARTICIPANTS)
+            } else {
+                current
+            }
+        }
     }
 
     fun openEditRuleSheet() {

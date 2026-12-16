@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -121,6 +122,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -147,7 +149,9 @@ import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
@@ -169,6 +173,40 @@ enum class ActiveSheetMode {
     MESSAGE_ACTIONS,
     MOVE_AND_SET_RULE,
     WHY_IS_THIS_HERE,
+    GROUP_PARTICIPANTS,
+}
+
+data class GroupParticipantUiModel(
+    val address: String,
+    val displayName: String? = null,
+    val photoThumbnailUri: String? = null,
+    val isSelf: Boolean = false,
+    val subtitle: String? = null,
+) {
+    val primaryLabel: String
+        get() = if (isSelf) "You" else displayName?.takeIf { it.isNotBlank() } ?: address
+
+    val secondaryLabel: String
+        get() = subtitle?.takeIf { it.isNotBlank() } ?: address
+
+    val shortFirstName: String
+        get() {
+            if (isSelf) return "You"
+            val name = displayName?.trim().orEmpty()
+            return if (name.isNotEmpty()) {
+                name.substringBefore(' ').ifBlank { name }
+            } else {
+                address
+            }
+        }
+
+    val initials: String
+        get() =
+            if (isSelf) {
+                "You"
+            } else {
+                ContactSummary.computeContactInitials(displayName?.takeIf { it.isNotBlank() } ?: address)
+            }
 }
 
 /**
@@ -240,12 +278,27 @@ data class ConversationMoveUiState(
     val scheduleConfirmationMessage: String? = null,
     val hasMoreOlderMessages: Boolean = false,
     val isLoadingOlderMessages: Boolean = false,
+    val isGroupMmsThread: Boolean = false,
+    val groupParticipants: List<GroupParticipantUiModel> = emptyList(),
+    val senderDisplayNamesByAddress: Map<String, String> = emptyMap(),
+    val isGroupMmsSupportedByCarrier: Boolean = true,
 ) {
+    val groupTotalPeopleCount: Int
+        get() = if (isGroupMmsThread) groupParticipants.size + 1 else 0
+
     val headerDisplayTitle: String
-        get() = contactDisplayName?.takeIf { it.isNotBlank() } ?: threadHeader.rawSender
+        get() =
+            if (isGroupMmsThread && groupParticipants.isNotEmpty()) {
+                formatGroupParticipantTitle(groupParticipants, groupTotalPeopleCount)
+            } else {
+                contactDisplayName?.takeIf { it.isNotBlank() } ?: threadHeader.rawSender
+            }
 
     val headerDisplaySubtitle: String
         get() {
+            if (isGroupMmsThread) {
+                return "$groupTotalPeopleCount people · Group MMS · Tap for details"
+            }
             val resolvedName = contactDisplayName?.trim().orEmpty()
             return if (resolvedName.isNotEmpty() && !resolvedName.equals(threadHeader.rawSender, ignoreCase = true)) {
                 threadHeader.rawSender
@@ -269,13 +322,28 @@ data class ConversationMoveUiState(
         get() = selectedSim?.chipLabel ?: "Default SIM"
 
     val isMmsReply: Boolean
-        get() = pendingAttachments.isNotEmpty()
+        get() = pendingAttachments.isNotEmpty() || isGroupMmsThread
 
     val canSendReply: Boolean
         get() = isSmsRoleHeld && !isSendingReply && (replyDraft.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val canScheduleReply: Boolean
-        get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank() && pendingAttachments.isEmpty()
+        get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank() && pendingAttachments.isEmpty() && !isGroupMmsThread
+}
+
+private fun formatGroupParticipantTitle(
+    participants: List<GroupParticipantUiModel>,
+    totalPeopleCount: Int,
+): String {
+    val first = participants[0].shortFirstName
+    if (participants.size == 1) return first
+    val second = participants[1].shortFirstName
+    val remainingCount = (totalPeopleCount - 2).coerceAtLeast(0)
+    return if (participants.size >= 3 && remainingCount > 0) {
+        "$first, $second +$remainingCount"
+    } else {
+        "$first, $second"
+    }
 }
 
 @Composable
@@ -330,6 +398,8 @@ fun ConversationMoveRuleScreen(
     onDismissCustomFolderDialog: () -> Unit = {},
     onDismissActionFeedback: () -> Unit = {},
     onLoadOlderMessages: () -> Unit = {},
+    onOpenGroupParticipants: (() -> Unit)? = null,
+    onMessageParticipant: ((GroupParticipantUiModel) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -338,7 +408,21 @@ fun ConversationMoveRuleScreen(
     val selectedItem = state.selectedItem
     var viewerPhotoPart by remember { mutableStateOf<ThreadMmsPart?>(null) }
     var localMediaError by remember(state.mmsStatusMessage) { mutableStateOf<String?>(null) }
+    var showLocalGroupParticipantsSheet by remember(state.threadHeader.rawSender, state.isGroupMmsThread) {
+        mutableStateOf(false)
+    }
     val effectiveMmsStatusMessage = state.mmsStatusMessage ?: localMediaError
+    val handleOpenGroupParticipants: () -> Unit = {
+        if (onOpenGroupParticipants != null) {
+            onOpenGroupParticipants()
+        } else {
+            showLocalGroupParticipantsSheet = true
+        }
+    }
+    val handleDismissSheet: () -> Unit = {
+        showLocalGroupParticipantsSheet = false
+        onDismissSheet()
+    }
 
     val handleMediaLaunch: (ThreadMmsPart, MmsMediaAction) -> Unit = { part, action ->
         if (onLaunchMmsMedia != null) {
@@ -398,6 +482,9 @@ fun ConversationMoveRuleScreen(
                 displayTitle = state.headerDisplayTitle,
                 displaySubtitle = state.headerDisplaySubtitle,
                 contactPhotoUri = state.contactPhotoUri,
+                isGroupMmsThread = state.isGroupMmsThread,
+                groupParticipants = state.groupParticipants,
+                onOpenGroupParticipants = handleOpenGroupParticipants,
                 onBackClick = onBackClick,
                 onLockConversationToVault = onLockConversationToVault,
                 onBlockSender = onBlockSender,
@@ -410,10 +497,11 @@ fun ConversationMoveRuleScreen(
                     state.messages.firstNotNullOfOrNull { it.decision.phishingBanner }
                 }
             val messageListState =
-                remember(state.messages, state.outboundMetaByMessageId) {
+                remember(state.messages, state.outboundMetaByMessageId, state.isGroupMmsThread) {
                     buildConversationMessageEntries(
                         messages = state.messages,
                         outboundMetaByMessageId = state.outboundMetaByMessageId,
+                        isGroupMmsThread = state.isGroupMmsThread,
                     )
                 }
             val hasDatePill = !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
@@ -709,6 +797,8 @@ fun ConversationMoveRuleScreen(
                 hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
                 canSend = state.canSendReply,
                 canSchedule = state.canScheduleReply,
+                isGroupMmsThread = state.isGroupMmsThread,
+                groupTotalPeopleCount = state.groupTotalPeopleCount,
                 onDraftChanged = onReplyDraftChanged,
                 onSendClick = onSendReply,
                 onScheduleClick = onOpenScheduleSheet,
@@ -748,7 +838,8 @@ fun ConversationMoveRuleScreen(
             ConversationModalSheetOverlay(
                 state = state,
                 selectedItem = selectedItem,
-                onDismissSheet = onDismissSheet,
+                showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
+                onDismissSheet = handleDismissSheet,
                 onOpenWhyIsThisHere = onOpenWhyIsThisHere,
                 onSelectDestination = onSelectDestination,
                 onSelectScope = onSelectScope,
@@ -762,6 +853,19 @@ fun ConversationMoveRuleScreen(
                 onBlockSender = onBlockSender,
                 onReportSpam1909 = onReportSpam1909,
                 onMoveConversationToTrash = onMoveConversationToTrash,
+                onMessageParticipant = { participant ->
+                    if (onMessageParticipant != null) {
+                        onMessageParticipant(participant)
+                    } else {
+                        copyTextToClipboard(
+                            context = context,
+                            label = "Phone number",
+                            text = participant.address,
+                            isSensitive = false,
+                        )
+                    }
+                    handleDismissSheet()
+                },
             )
         }
 
@@ -780,6 +884,7 @@ fun ConversationMoveRuleScreen(
 private fun ConversationModalSheetOverlay(
     state: ConversationMoveUiState,
     selectedItem: EvaluatedSmsMessage?,
+    showLocalGroupParticipantsSheet: Boolean = false,
     onDismissSheet: () -> Unit,
     onOpenWhyIsThisHere: () -> Unit,
     onSelectDestination: (SmsCategory) -> Unit,
@@ -794,23 +899,16 @@ private fun ConversationModalSheetOverlay(
     onBlockSender: () -> Unit,
     onReportSpam1909: () -> Unit,
     onMoveConversationToTrash: () -> Unit,
+    onMessageParticipant: (GroupParticipantUiModel) -> Unit = {},
 ) {
-    if (state.activeSheetMode == ActiveSheetMode.NONE ||
-        state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR ||
-        selectedItem == null
-    ) {
-        return
-    }
+    val effectiveSheetMode =
+        resolveEffectiveModalSheetMode(
+            activeSheetMode = state.activeSheetMode,
+            showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
+            hasSelectedItem = selectedItem != null,
+        ) ?: return
     val colors = MaterialTheme.colorScheme
-    val activeSheetTag =
-        when (state.activeSheetMode) {
-            ActiveSheetMode.MESSAGE_ACTIONS -> "message_actions_bottom_sheet"
-            ActiveSheetMode.MOVE_AND_SET_RULE -> "move_message_bottom_sheet"
-            ActiveSheetMode.WHY_IS_THIS_HERE -> "why_is_this_here_sheet"
-            ActiveSheetMode.MESSAGE_ACTION_BAR,
-            ActiveSheetMode.NONE,
-            -> null
-        }
+    val activeSheetTag = resolveModalSheetTestTag(effectiveSheetMode)
     @OptIn(ExperimentalMaterial3Api::class)
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -818,11 +916,21 @@ private fun ConversationModalSheetOverlay(
         testTag = activeSheetTag,
         containerColor = colors.surfaceContainerLowest,
     ) {
-        when (state.activeSheetMode) {
+        when (effectiveSheetMode) {
+            ActiveSheetMode.GROUP_PARTICIPANTS -> {
+                GroupParticipantsBottomSheetContent(
+                    participants = state.groupParticipants,
+                    totalPeopleCount = state.groupTotalPeopleCount,
+                    selectedSimLabel = state.selectedSimChipLabel,
+                    onMessageParticipant = onMessageParticipant,
+                )
+            }
+
             ActiveSheetMode.MESSAGE_ACTIONS -> {
+                val item = checkNotNull(selectedItem)
                 val detectedOtp =
-                    remember(selectedItem.sms.body) {
-                        OtpCodeExtractor.extractOtpCode(selectedItem.sms.body)
+                    remember(item.sms.body) {
+                        OtpCodeExtractor.extractOtpCode(item.sms.body)
                     }
                 MessageActionsBottomSheetContent(
                     detectedOtp = detectedOtp,
@@ -832,7 +940,7 @@ private fun ConversationModalSheetOverlay(
                             onCopyOtp(detectedOtp)
                         }
                     },
-                    onCopyMessage = { onCopyMessage(selectedItem.sms.body) },
+                    onCopyMessage = { onCopyMessage(item.sms.body) },
                     onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
                     onBlockSenderClick = {
                         onDismissSheet()
@@ -850,9 +958,10 @@ private fun ConversationModalSheetOverlay(
             }
 
             ActiveSheetMode.MOVE_AND_SET_RULE -> {
+                val item = checkNotNull(selectedItem)
                 MoveMessageBottomSheetContent(
                     senderDisplay = state.threadHeader.rawSender,
-                    decision = selectedItem.decision,
+                    decision = item.decision,
                     selectedDestination = state.selectedDestination,
                     selectedScope = state.selectedScope,
                     selectedCustomFolderName = state.selectedCustomFolderName,
@@ -865,9 +974,10 @@ private fun ConversationModalSheetOverlay(
             }
 
             ActiveSheetMode.WHY_IS_THIS_HERE -> {
+                val item = checkNotNull(selectedItem)
                 WhyIsThisHereSheetContent(
                     senderDisplay = state.threadHeader.rawSender,
-                    decision = selectedItem.decision,
+                    decision = item.decision,
                     onEditRuleClick = onEditRuleFromWhySheet,
                     onRemoveRuleClick = { ruleId -> onDeleteActiveRule(ruleId) },
                     onCloseClick = onDismissSheet,
@@ -877,6 +987,154 @@ private fun ConversationModalSheetOverlay(
             ActiveSheetMode.MESSAGE_ACTION_BAR,
             ActiveSheetMode.NONE,
             -> Unit
+        }
+    }
+}
+
+@Composable
+private fun GroupParticipantsBottomSheetContent(
+    participants: List<GroupParticipantUiModel>,
+    totalPeopleCount: Int,
+    selectedSimLabel: String,
+    onMessageParticipant: (GroupParticipantUiModel) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val count = totalPeopleCount.coerceAtLeast(participants.size + 1)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+    ) {
+        Text(
+            text = "Group participants",
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            color = colors.onSurface,
+            modifier =
+                Modifier
+                    .semantics { heading() }
+                    .testTag("group_participants_sheet_title"),
+        )
+        Text(
+            text = "$count people · Group MMS",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .padding(top = 2.dp, bottom = 12.dp)
+                    .testTag("group_participants_sheet_subtitle"),
+        )
+
+        participants.forEachIndexed { index, participant ->
+            if (index > 0) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = colors.outlineVariant.copy(alpha = 0.35f),
+                )
+            }
+            GroupParticipantRow(
+                participant = participant,
+                index = index,
+                onMessageClick = { onMessageParticipant(participant) },
+            )
+        }
+
+        if (participants.isNotEmpty()) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = colors.outlineVariant.copy(alpha = 0.35f),
+            )
+        }
+        GroupParticipantRow(
+            participant =
+                GroupParticipantUiModel(
+                    address = "",
+                    displayName = "You",
+                    isSelf = true,
+                    subtitle = "This device · $selectedSimLabel",
+                ),
+            index = participants.size,
+            onMessageClick = null,
+        )
+
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = colors.outlineVariant.copy(alpha = 0.45f),
+            modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+        )
+        Text(
+            text = "Replies send as a Group MMS to all participants.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun GroupParticipantRow(
+    participant: GroupParticipantUiModel,
+    index: Int,
+    onMessageClick: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(vertical = 8.dp)
+                .testTag("group_participant_row_$index"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            color = colors.secondaryContainer,
+            shape = CircleShape,
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = participant.initials,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSecondaryContainer,
+                    maxLines = 1,
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = participant.primaryLabel,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = participant.secondaryLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onMessageClick != null && !participant.isSelf) {
+            IconButton(
+                onClick = onMessageClick,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("group_participant_message_$index"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                    contentDescription = "Message ${participant.primaryLabel}",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -913,9 +1171,39 @@ private data class ConversationMessageListState(
     val timelineItems: List<ConversationTimelineItem>,
 )
 
+private fun resolveEffectiveModalSheetMode(
+    activeSheetMode: ActiveSheetMode,
+    showLocalGroupParticipantsSheet: Boolean,
+    hasSelectedItem: Boolean,
+): ActiveSheetMode? {
+    val candidate =
+        if (showLocalGroupParticipantsSheet && activeSheetMode == ActiveSheetMode.NONE) {
+            ActiveSheetMode.GROUP_PARTICIPANTS
+        } else {
+            activeSheetMode
+        }
+    return when {
+        candidate == ActiveSheetMode.NONE || candidate == ActiveSheetMode.MESSAGE_ACTION_BAR -> null
+        candidate != ActiveSheetMode.GROUP_PARTICIPANTS && !hasSelectedItem -> null
+        else -> candidate
+    }
+}
+
+private fun resolveModalSheetTestTag(sheetMode: ActiveSheetMode): String? =
+    when (sheetMode) {
+        ActiveSheetMode.MESSAGE_ACTIONS -> "message_actions_bottom_sheet"
+        ActiveSheetMode.MOVE_AND_SET_RULE -> "move_message_bottom_sheet"
+        ActiveSheetMode.WHY_IS_THIS_HERE -> "why_is_this_here_sheet"
+        ActiveSheetMode.GROUP_PARTICIPANTS -> "group_participants_bottom_sheet"
+        ActiveSheetMode.MESSAGE_ACTION_BAR,
+        ActiveSheetMode.NONE,
+        -> null
+    }
+
 private fun buildConversationMessageEntries(
     messages: List<EvaluatedSmsMessage>,
     outboundMetaByMessageId: Map<String, OutboundMessageMeta>,
+    isGroupMmsThread: Boolean = false,
 ): ConversationMessageListState {
     val distinctDates =
         messages
@@ -928,53 +1216,33 @@ private fun buildConversationMessageEntries(
 
     var previousDate: LocalDate? = null
     var previousWasOutbound: Boolean? = null
+    var previousIncomingSenderKey: String? = null
 
     val timelineItems = ArrayList<ConversationTimelineItem>(messages.size + distinctDates.size)
     messages.forEachIndexed { index, item ->
         val outboundMeta = outboundMetaByMessageId[item.sms.messageId]
         val isOutbound = outboundMeta != null
+        val currentSenderKey =
+            if (!isOutbound && isGroupMmsThread) ActiveSimProvider.normalizePhoneKey(item.sms.sender) else null
+        val incomingSenderChanged =
+            isIncomingSenderChanged(isGroupMmsThread, isOutbound, previousWasOutbound, currentSenderKey, previousIncomingSenderKey)
         val currentDate =
             item.sms.timestampEpochMs
                 .takeIf { it > 0L }
                 ?.toLocalDateOrNull()
         val isNewDay = usePerDaySeparators && currentDate != null && currentDate != previousDate
-        val dateSeparatorLabel =
-            if (isNewDay) {
-                formatThreadDateSeparator(checkNotNull(currentDate))
-            } else {
-                null
-            }
+        val dateSeparatorLabel = if (isNewDay) formatThreadDateSeparator(checkNotNull(currentDate)) else null
         if (dateSeparatorLabel != null && currentDate != null) {
-            timelineItems +=
-                ConversationTimelineItem.DayHeader(
-                    dateKey = currentDate.toString(),
-                    label = dateSeparatorLabel,
-                    isFirst = index == 0,
-                )
+            timelineItems += ConversationTimelineItem.DayHeader(currentDate.toString(), dateSeparatorLabel, isFirst = index == 0)
         }
-        val topGapDp =
-            when {
-                isNewDay || index == 0 -> 0
-                previousWasOutbound == isOutbound -> 6
-                else -> 14
-            }
-        val isFirstInGroup = isNewDay || previousWasOutbound != isOutbound
-
-        if (currentDate != null) {
-            previousDate = currentDate
-        }
+        val topGapDp = resolveMessageTopGapDp(index, isNewDay, previousWasOutbound, isOutbound, incomingSenderChanged)
+        val isFirstInGroup = isNewDay || previousWasOutbound != isOutbound || incomingSenderChanged
+        if (currentDate != null) previousDate = currentDate
         previousWasOutbound = isOutbound
-
+        previousIncomingSenderKey = if (isOutbound) null else currentSenderKey
         timelineItems +=
             ConversationTimelineItem.MessageItem(
-                ConversationMessageEntry(
-                    item = item,
-                    outboundMeta = outboundMeta,
-                    dateSeparatorLabel = dateSeparatorLabel,
-                    isFirstMessage = index == 0,
-                    topGapDp = topGapDp,
-                    isFirstInGroup = isFirstInGroup,
-                ),
+                ConversationMessageEntry(item, outboundMeta, dateSeparatorLabel, index == 0, topGapDp, isFirstInGroup),
             )
     }
 
@@ -983,6 +1251,31 @@ private fun buildConversationMessageEntries(
         timelineItems = timelineItems,
     )
 }
+
+private fun isIncomingSenderChanged(
+    isGroupMmsThread: Boolean,
+    isOutbound: Boolean,
+    previousWasOutbound: Boolean?,
+    currentSenderKey: String?,
+    previousIncomingSenderKey: String?,
+): Boolean =
+    isGroupMmsThread &&
+        !isOutbound &&
+        previousWasOutbound == false &&
+        currentSenderKey != previousIncomingSenderKey
+
+private fun resolveMessageTopGapDp(
+    index: Int,
+    isNewDay: Boolean,
+    previousWasOutbound: Boolean?,
+    isOutbound: Boolean,
+    incomingSenderChanged: Boolean,
+): Int =
+    when {
+        isNewDay || index == 0 -> 0
+        previousWasOutbound == isOutbound && !incomingSenderChanged -> 6
+        else -> 14
+    }
 
 @Composable
 private fun ConversationDateSeparator(
@@ -1016,6 +1309,9 @@ private fun ConversationTopBar(
     displayTitle: String = header.rawSender,
     displaySubtitle: String = header.displaySubtitle,
     contactPhotoUri: String? = null,
+    isGroupMmsThread: Boolean = false,
+    groupParticipants: List<GroupParticipantUiModel> = emptyList(),
+    onOpenGroupParticipants: () -> Unit = {},
     onBackClick: () -> Unit,
     onLockConversationToVault: () -> Unit,
     onBlockSender: () -> Unit,
@@ -1028,7 +1324,7 @@ private fun ConversationTopBar(
     val avatarInitials = remember(displayTitle) { extractSenderInitials(displayTitle) }
     val contactBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = contactPhotoUri) {
         value =
-            if (contactPhotoUri.isNullOrBlank()) {
+            if (contactPhotoUri.isNullOrBlank() || isGroupMmsThread) {
                 null
             } else {
                 withContext(Dispatchers.IO) {
@@ -1049,7 +1345,29 @@ private fun ConversationTopBar(
                 titleMaxLines = 1,
                 titleOverflow = TextOverflow.Ellipsis,
                 titleTestTag = "conversation_top_bar_title",
-                subtitle = displaySubtitle,
+                subtitle = if (isGroupMmsThread) null else displaySubtitle,
+                subtitleContent =
+                    if (isGroupMmsThread) {
+                        {
+                            Text(
+                                text = displaySubtitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "View group participants",
+                                            onClick = onOpenGroupParticipants,
+                                        ).testTag("conversation_top_bar_subtitle"),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 subtitleStyle = MaterialTheme.typography.labelMedium,
                 subtitleColor = colors.onSurfaceVariant,
                 subtitleMaxLines = 1,
@@ -1068,39 +1386,47 @@ private fun ConversationTopBar(
                         )
                     }
 
-                    Surface(
-                        color = colors.secondaryContainer,
-                        shape = CircleShape,
-                        modifier =
-                            Modifier
-                                .padding(end = 10.dp)
-                                .size(40.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            val photo = contactBitmap
-                            if (photo != null) {
-                                Image(
-                                    bitmap = photo,
-                                    contentDescription = displayTitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxSize()
-                                            .clip(CircleShape),
-                                )
-                            } else if (avatarInitials != null) {
-                                Text(
-                                    text = avatarInitials,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.onSecondaryContainer,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Outlined.Person,
-                                    contentDescription = null,
-                                    tint = colors.onSecondaryContainer,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                    if (isGroupMmsThread) {
+                        GroupOverlappingAvatarBadge(
+                            participants = groupParticipants,
+                            onClick = onOpenGroupParticipants,
+                            modifier = Modifier.padding(end = 10.dp),
+                        )
+                    } else {
+                        Surface(
+                            color = colors.secondaryContainer,
+                            shape = CircleShape,
+                            modifier =
+                                Modifier
+                                    .padding(end = 10.dp)
+                                    .size(40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                val photo = contactBitmap
+                                if (photo != null) {
+                                    Image(
+                                        bitmap = photo,
+                                        contentDescription = displayTitle,
+                                        contentScale = ContentScale.Crop,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape),
+                                    )
+                                } else if (avatarInitials != null) {
+                                    Text(
+                                        text = avatarInitials,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.onSecondaryContainer,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Person,
+                                        contentDescription = null,
+                                        tint = colors.onSecondaryContainer,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1224,11 +1550,99 @@ fun PromotionalPhishingWarningBanner(
     )
 }
 
+@Composable
+private fun GroupOverlappingAvatarBadge(
+    participants: List<GroupParticipantUiModel>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val firstInitials = participants.getOrNull(0)?.initials ?: "G"
+    val secondInitials = participants.getOrNull(1)?.initials ?: "+"
+    Box(
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .width(46.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "View group participants",
+                    onClick = onClick,
+                ).testTag("conversation_group_avatar_badge"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .width(44.dp)
+                    .height(28.dp),
+        ) {
+            Surface(
+                color = colors.tertiaryContainer,
+                shape = CircleShape,
+                border = BorderStroke(1.5.dp, colors.surfaceContainerLow),
+                modifier =
+                    Modifier
+                        .size(28.dp)
+                        .align(Alignment.CenterEnd),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = secondInitials,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onTertiaryContainer,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Surface(
+                color = colors.secondaryContainer,
+                shape = CircleShape,
+                border = BorderStroke(1.5.dp, colors.surfaceContainerLow),
+                modifier =
+                    Modifier
+                        .size(28.dp)
+                        .align(Alignment.CenterStart),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = firstInitials,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSecondaryContainer,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingSenderAttributionLabel(
+    label: String?,
+    messageId: String,
+) {
+    if (label.isNullOrBlank()) return
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+            Modifier
+                .padding(start = 4.dp, bottom = 4.dp)
+                .testTag("incoming_sender_label_$messageId"),
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IncomingSmsBubble(
     item: EvaluatedSmsMessage,
     mmsMeta: MmsMessageMeta? = null,
+    senderAttributionLabel: String? = null,
     isHighlighted: Boolean,
     isStarred: Boolean = false,
     isFirstInGroup: Boolean,
@@ -1255,11 +1669,17 @@ private fun IncomingSmsBubble(
                     mmsMeta.downloadState == MmsDownloadState.DOWNLOADING
             )
     if (isPendingOrFailedMms) {
-        IncomingMmsDownloadStatusCard(
-            mmsMeta = mmsMeta,
-            shape = shape,
-            onRetryMmsDownload = onRetryMmsDownload,
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            IncomingSenderAttributionLabel(
+                label = senderAttributionLabel,
+                messageId = item.sms.messageId,
+            )
+            IncomingMmsDownloadStatusCard(
+                mmsMeta = mmsMeta,
+                shape = shape,
+                onRetryMmsDownload = onRetryMmsDownload,
+            )
+        }
         return
     }
 
@@ -1278,10 +1698,14 @@ private fun IncomingSmsBubble(
             BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
         }
 
-    Box(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.CenterStart,
+        horizontalAlignment = Alignment.Start,
     ) {
+        IncomingSenderAttributionLabel(
+            label = senderAttributionLabel,
+            messageId = item.sms.messageId,
+        )
         val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
         val isOtpMessage = MessageLabel.OTP in item.decision.labels
         val extractedOtpCode =
@@ -1996,9 +2420,22 @@ private fun ConversationMessageListItem(
                 onOpenMmsAttachment = onOpenMmsAttachment,
             )
         } else {
+            val senderAttributionLabel =
+                if (state.isGroupMmsThread && entry.isFirstInGroup) {
+                    val rawSender =
+                        entry.item.sms.sender
+                            .trim()
+                    val normalizedKey = ActiveSimProvider.normalizePhoneKey(rawSender)
+                    state.senderDisplayNamesByAddress[rawSender]
+                        ?: state.senderDisplayNamesByAddress[normalizedKey]
+                        ?: rawSender.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
             IncomingSmsBubble(
                 item = entry.item,
                 mmsMeta = mmsMeta,
+                senderAttributionLabel = senderAttributionLabel,
                 isHighlighted = isHighlighted,
                 isStarred = isStarred,
                 isFirstInGroup = entry.isFirstInGroup,
@@ -2185,6 +2622,8 @@ private fun rememberReplyBarStatus(
     isDraftSaved: Boolean,
     pendingAttachments: List<DraftMmsAttachment>,
     mmsBudget: MmsDraftBudgetState?,
+    isGroupMmsThread: Boolean = false,
+    groupTotalPeopleCount: Int = 0,
 ): Pair<String, Color> {
     val colors = MaterialTheme.colorScheme
     val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
@@ -2199,7 +2638,17 @@ private fun rememberReplyBarStatus(
         } else {
             null
         }
-    val baseStatusText = effectiveMmsBudget?.formatBudgetLabel() ?: segmentMetrics.formatSummary()
+    val baseStatusText =
+        when {
+            isGroupMmsThread && effectiveMmsBudget != null ->
+                "Group MMS · $groupTotalPeopleCount people · ${effectiveMmsBudget.formatBudgetLabel()}"
+            isGroupMmsThread ->
+                "Group MMS · $groupTotalPeopleCount people"
+            effectiveMmsBudget != null ->
+                effectiveMmsBudget.formatBudgetLabel()
+            else ->
+                segmentMetrics.formatSummary()
+        }
     val statusColor = if (effectiveMmsBudget?.isOverBudget == true) colors.error else colors.onSurfaceVariant
     val statusText = if (isDraftSaved && draft.isNotBlank()) "Draft saved · $baseStatusText" else baseStatusText
     return statusText to statusColor
@@ -2216,6 +2665,8 @@ private fun ConversationReplyBar(
     hasReadPhoneStatePermission: Boolean,
     canSend: Boolean,
     canSchedule: Boolean,
+    isGroupMmsThread: Boolean = false,
+    groupTotalPeopleCount: Int = 0,
     onDraftChanged: (String) -> Unit,
     onSendClick: () -> Unit,
     onScheduleClick: () -> Unit,
@@ -2227,13 +2678,15 @@ private fun ConversationReplyBar(
     onRequestSimPermissionRationale: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val isMms = pendingAttachments.isNotEmpty()
+    val isMms = pendingAttachments.isNotEmpty() || isGroupMmsThread
     val (statusText, statusColor) =
         rememberReplyBarStatus(
             draft = draft,
             isDraftSaved = isDraftSaved,
             pendingAttachments = pendingAttachments,
             mmsBudget = mmsBudget,
+            isGroupMmsThread = isGroupMmsThread,
+            groupTotalPeopleCount = groupTotalPeopleCount,
         )
 
     Surface(
@@ -2373,12 +2826,37 @@ private fun ConversationReplyBar(
                                 .clickable(enabled = canSend, onClick = onSendClick),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = if (isMms) "Send MMS" else "Send SMS",
-                                tint = if (canSend) sendColors.content else colors.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
-                            )
+                            if (isGroupMmsThread) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Send MMS",
+                                        tint = if (canSend) sendColors.content else colors.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "MMS",
+                                        style =
+                                            MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                lineHeight = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                        color = if (canSend) sendColors.content else colors.onSurfaceVariant,
+                                        modifier = Modifier.testTag("conversation_send_mms_badge"),
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = if (isMms) "Send MMS" else "Send SMS",
+                                    tint = if (canSend) sendColors.content else colors.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
                     }
                 }

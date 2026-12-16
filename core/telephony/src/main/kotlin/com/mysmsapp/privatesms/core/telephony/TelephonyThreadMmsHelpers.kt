@@ -10,13 +10,37 @@ internal const val MMS_MAX_IN_CLAUSE_CHUNK_SIZE = 200
 internal const val MMS_INSERT_ADDRESS_TOKEN = "insert-address-token"
 internal const val MMS_MIME_SMIL = "application/smil"
 internal const val MMS_MIME_TEXT_PLAIN = "text/plain"
+internal const val MMS_ADDR_TYPE_BCC = 129 // PduHeaders.BCC (0x81)
+internal const val MMS_ADDR_TYPE_CC = 130 // PduHeaders.CC (0x82)
 internal const val MMS_ADDR_TYPE_FROM = 137 // PduHeaders.FROM (0x89)
 internal const val MMS_ADDR_TYPE_TO = 151 // PduHeaders.TO (0x97)
+
+internal data class QueriedMmsAddresses(
+    val primaryAddress: String,
+    val fromAddress: String?,
+    val recipientAddresses: List<String>,
+    val participantAddresses: List<String>,
+)
+
+internal class BatchAddrAccumulators(
+    initialCapacity: Int,
+) {
+    val fromById: MutableMap<Long, String> = HashMap(initialCapacity)
+    val recipientsById: MutableMap<Long, MutableList<String>> = HashMap(initialCapacity)
+    val fallbackById: MutableMap<Long, String> = HashMap(initialCapacity)
+}
+
 internal const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
 internal const val MMS_STATUS_DOWNLOADING = 129 // 0x81
 internal const val MMS_STATUS_TRANSIENT_FAILURE = 130 // 0x82
 internal const val MMS_STATUS_PERMANENT_FAILURE = 135 // 0x87
 private const val MILLIS_PER_SECOND = 1_000L
+private val OUTBOUND_MMS_BOXES =
+    intArrayOf(
+        Telephony.Mms.MESSAGE_BOX_SENT,
+        Telephony.Mms.MESSAGE_BOX_OUTBOX,
+        Telephony.Mms.MESSAGE_BOX_FAILED,
+    )
 
 internal fun appendMmsKeysetClause(
     clauses: MutableList<String>,
@@ -69,11 +93,16 @@ internal fun readMmsHeaderRow(
     val msgBox = cursor.getMmsIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
     val mmsType = cursor.getMmsIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
     val status = cursor.getMmsIntOrDefault(Telephony.Mms.STATUS, 0)
-    val isOutboundBox = isOutboundMmsBox(msgBox)
+    val isOutboundBox = msgBox in OUTBOUND_MMS_BOXES
     val contentLocation = cursor.getMmsStringOrEmpty(Telephony.Mms.CONTENT_LOCATION).trim().takeIf { it.isNotEmpty() }
 
-    if (pendingOnly && !isPendingMmsNotification(isOutboundBox, mmsType, status, contentLocation)) {
-        return null
+    if (pendingOnly) {
+        val state = resolveMmsDownloadStateModel(mmsType, status)
+        val isPending =
+            !isOutboundBox &&
+                !contentLocation.isNullOrBlank() &&
+                (state == MmsDownloadState.RETRYABLE_FAILURE || state == MmsDownloadState.DOWNLOADING)
+        if (!isPending) return null
     }
 
     return RawThreadMmsHeader(
@@ -95,7 +124,7 @@ internal fun readMmsHeaderRow(
 
 internal fun buildHydratedMmsRecord(
     header: RawThreadMmsHeader,
-    resolvedAddress: String,
+    resolvedAddresses: QueriedMmsAddresses?,
     normalizedFallback: String,
     partsResult: QueriedMmsParts,
 ): ThreadSmsRecord {
@@ -113,10 +142,13 @@ internal fun buildHydratedMmsRecord(
             !header.subject.isNullOrBlank() -> header.subject
             else -> ""
         }
+    val primaryAddress = resolvedAddresses?.primaryAddress?.ifEmpty { normalizedFallback } ?: normalizedFallback
+    val participants = resolvedAddresses?.participantAddresses.orEmpty()
     return ThreadSmsRecord(
         providerId = header.mmsId,
         threadId = header.threadId,
-        address = resolvedAddress.ifEmpty { normalizedFallback },
+        address = primaryAddress,
+        participantAddresses = participants,
         body = bodyText,
         timestampEpochMs = header.effectiveDate,
         smsType = mapMmsMessageBoxToSmsType(header.msgBox),
@@ -135,9 +167,7 @@ internal fun buildHydratedMmsRecord(
 internal fun readBatchAddrRowsInto(
     cursor: Cursor,
     idSet: Set<Long>,
-    preferRecipientByMmsId: Map<Long, Boolean>,
-    preferredById: MutableMap<Long, String>,
-    fallbackById: MutableMap<Long, String>,
+    accumulators: BatchAddrAccumulators,
 ): Boolean {
     var sawMatchingRow = false
     while (cursor.moveToNext()) {
@@ -147,15 +177,64 @@ internal fun readBatchAddrRowsInto(
         val addr = cursor.getMmsStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
         if (addr.isEmpty() || addr.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) continue
         val type = cursor.getMmsIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
-        val preferredType =
-            if (preferRecipientByMmsId[mmsId] == true) MMS_ADDR_TYPE_TO else MMS_ADDR_TYPE_FROM
-        if (type == preferredType) {
-            preferredById.putIfAbsent(mmsId, addr)
-        } else {
-            fallbackById.putIfAbsent(mmsId, addr)
+        when (type) {
+            MMS_ADDR_TYPE_FROM -> accumulators.fromById.putIfAbsent(mmsId, addr)
+            MMS_ADDR_TYPE_TO,
+            MMS_ADDR_TYPE_CC,
+            MMS_ADDR_TYPE_BCC,
+            -> accumulators.recipientsById.getOrPut(mmsId) { ArrayList() } += addr
+            else -> accumulators.fallbackById.putIfAbsent(mmsId, addr)
         }
     }
     return sawMatchingRow
+}
+
+internal fun buildQueriedMmsAddresses(
+    fromAddress: String?,
+    recipientAddresses: List<String>,
+    fallbackAddress: String?,
+    preferRecipient: Boolean,
+    normalizeAddress: (String) -> String,
+): QueriedMmsAddresses {
+    val dedupedRecipients = deduplicateAddresses(recipientAddresses, normalizeAddress)
+    val primary =
+        if (preferRecipient) {
+            dedupedRecipients.firstOrNull()
+                ?: fromAddress
+                ?: fallbackAddress.orEmpty()
+        } else {
+            fromAddress
+                ?: dedupedRecipients.firstOrNull()
+                ?: fallbackAddress.orEmpty()
+        }
+    val allCandidates = ArrayList<String>(dedupedRecipients.size + 2)
+    if (!fromAddress.isNullOrBlank()) allCandidates += fromAddress
+    allCandidates += dedupedRecipients
+    if (!fallbackAddress.isNullOrBlank()) allCandidates += fallbackAddress
+    return QueriedMmsAddresses(
+        primaryAddress = primary,
+        fromAddress = fromAddress,
+        recipientAddresses = dedupedRecipients,
+        participantAddresses = deduplicateAddresses(allCandidates, normalizeAddress),
+    )
+}
+
+internal fun deduplicateAddresses(
+    addresses: List<String>,
+    normalizeAddress: (String) -> String,
+): List<String> {
+    if (addresses.isEmpty()) return emptyList()
+    val seenKeys = LinkedHashSet<String>(addresses.size)
+    val result = ArrayList<String>(addresses.size)
+    for (raw in addresses) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) continue
+        val key = normalizeAddress(trimmed).ifEmpty { trimmed.uppercase(Locale.ROOT) }
+        if (seenKeys.add(key)) {
+            result += trimmed
+        }
+    }
+    return result
 }
 
 internal fun readBatchPartRowsInto(
@@ -220,19 +299,3 @@ internal fun resolveMmsDownloadStateModel(
             MmsDownloadState.RETRYABLE_FAILURE
         else -> MmsDownloadState.DOWNLOADED
     }
-
-private fun isOutboundMmsBox(msgBox: Int): Boolean =
-    msgBox == Telephony.Mms.MESSAGE_BOX_SENT ||
-        msgBox == Telephony.Mms.MESSAGE_BOX_OUTBOX ||
-        msgBox == Telephony.Mms.MESSAGE_BOX_FAILED
-
-private fun isPendingMmsNotification(
-    isOutboundBox: Boolean,
-    mmsType: Int,
-    status: Int,
-    contentLocation: String?,
-): Boolean {
-    if (isOutboundBox || contentLocation.isNullOrBlank()) return false
-    val state = resolveMmsDownloadStateModel(mmsType, status)
-    return state == MmsDownloadState.RETRYABLE_FAILURE || state == MmsDownloadState.DOWNLOADING
-}

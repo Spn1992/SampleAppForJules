@@ -96,6 +96,7 @@ data class ThreadSmsRecord(
     val mmsTransactionId: String? = null,
     val mmsMessageSizeBytes: Long = 0L,
     val mmsSubject: String? = null,
+    val participantAddresses: List<String> = emptyList(),
 ) {
     val stableMessageId: String
         get() = if (isMms) "mms:$providerId" else "sms:$providerId"
@@ -261,6 +262,8 @@ interface TelephonyThreadRepository {
         threadId: Long,
         fallbackAddress: String? = null,
     ): Int = 0
+
+    suspend fun loadThreadParticipants(threadId: Long): List<String> = emptyList()
 
     companion object {
         const val DEFAULT_THREAD_PAGE_SIZE = 50
@@ -934,7 +937,7 @@ class AndroidTelephonyThreadRepository(
                     val addrMap = mmsBatcher.queryMmsAddressesBatch(preferRecipient)
                     val targetKey = normalizeAddressForMatch(normalizedFallback)
                     pendingHeaders.filter { hdr ->
-                        val addr = addrMap[hdr.mmsId].orEmpty()
+                        val addr = addrMap[hdr.mmsId]?.primaryAddress.orEmpty()
                         addr.equals(normalizedFallback, ignoreCase = true) ||
                             (addr.isNotEmpty() && targetKey.isNotEmpty() && normalizeAddressForMatch(addr) == targetKey)
                     }
@@ -974,6 +977,94 @@ class AndroidTelephonyThreadRepository(
         threadId: Long,
         fallbackAddress: String?,
     ): Int = draftStore.clearDraft(threadId, fallbackAddress)
+
+    override suspend fun loadThreadParticipants(threadId: Long): List<String> =
+        withContext(ioDispatcher) {
+            if (threadId <= 0L || !accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyList()
+            }
+            val canonical = queryCanonicalParticipantsForThread(threadId)
+            if (canonical.isNotEmpty()) {
+                return@withContext canonical
+            }
+            queryMmsFallbackParticipantsForThread(threadId)
+        }
+
+    private fun queryCanonicalParticipantsForThread(threadId: Long): List<String> {
+        val recipientIds = queryRecipientIdsForThread(threadId)
+        if (recipientIds.isEmpty()) return emptyList()
+        val addressesById = HashMap<Long, String>(recipientIds.size)
+        for (chunk in recipientIds.chunked(MMS_MAX_IN_CLAUSE_CHUNK_SIZE)) {
+            val idSet = chunk.toHashSet()
+            val placeholders = chunk.joinToString(",") { "?" }
+            val selection = "${BaseColumns._ID} IN ($placeholders)"
+            val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+            val succeeded =
+                runCatching {
+                    context.contentResolver
+                        .query(
+                            MmsUris.canonicalAddressesUri(),
+                            arrayOf(BaseColumns._ID, Telephony.CanonicalAddressesColumns.ADDRESS),
+                            selection,
+                            selectionArgs,
+                            null,
+                        )?.use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val id = cursor.getLongOrDefault(BaseColumns._ID, -1L)
+                                if (id !in idSet) continue
+                                val addr =
+                                    cursor
+                                        .getMmsStringOrEmpty(Telephony.CanonicalAddressesColumns.ADDRESS)
+                                        .trim()
+                                if (addr.isNotEmpty()) {
+                                    addressesById[id] = addr
+                                }
+                            }
+                            true
+                        } ?: false
+                }.getOrDefault(false)
+            if (!succeeded) return emptyList()
+        }
+        val ordered = recipientIds.mapNotNull { addressesById[it] }
+        return deduplicateAddresses(ordered, ::normalizeAddressForMatch)
+    }
+
+    private fun queryRecipientIdsForThread(threadId: Long): List<Long> =
+        runCatching {
+            context.contentResolver
+                .query(
+                    MmsUris.simpleConversationsUri(),
+                    arrayOf(BaseColumns._ID, Telephony.ThreadsColumns.RECIPIENT_IDS),
+                    "${BaseColumns._ID} = ?",
+                    arrayOf(threadId.toString()),
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val rowTid = cursor.getLongOrDefault(BaseColumns._ID, -1L)
+                        if (rowTid != threadId) continue
+                        val rawIds = cursor.getMmsStringOrEmpty(Telephony.ThreadsColumns.RECIPIENT_IDS).trim()
+                        if (rawIds.isNotEmpty()) {
+                            return@use rawIds
+                                .split(Regex("\\s+"))
+                                .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0L } }
+                                .distinct()
+                        }
+                    }
+                    emptyList()
+                }.orEmpty()
+        }.getOrDefault(emptyList())
+
+    private fun queryMmsFallbackParticipantsForThread(threadId: Long): List<String> {
+        val headers = mmsBatcher.queryMmsHeaders(threadId = threadId)
+        if (headers.isEmpty()) return emptyList()
+        val preferRecipientById = headers.associate { it.mmsId to it.isOutboundBox }
+        val addressesById = mmsBatcher.queryMmsAddressesBatch(preferRecipientById)
+        val combined = ArrayList<String>()
+        for (header in headers) {
+            addressesById[header.mmsId]?.participantAddresses?.let { combined += it }
+        }
+        return deduplicateAddresses(combined, ::normalizeAddressForMatch)
+    }
 
     private fun querySmsRowsForThread(
         threadId: Long,
