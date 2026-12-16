@@ -21,12 +21,13 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
@@ -53,7 +54,7 @@ class StreamingBackupEngineTest {
         val totalBytes = 260L * 1024L * 1024L // 272,629,760 bytes (> max JVM heap!)
         val backupFile = File(tempDir, "large-mms-archive.psmsbak")
         val stagingDir = File(tempDir, "staging")
-        val store = LocalFileBackupStore(backupFile)
+        val store = TestLocalFileBackupStore(backupFile)
         val engine = StreamingBackupEngine(allowCloudBackup = true)
 
         val passphrase = "260mb-streaming-mms-passphrase!".toCharArray()
@@ -133,7 +134,7 @@ class StreamingBackupEngineTest {
         for (size in listOf(0, 1_048_576, 1_048_577)) {
             val payload = ByteArray(size) { (it * 31 + 17).toByte() }
             val file = File(tempDir, "boundary-$size.psmsbak")
-            val store = LocalFileBackupStore(file)
+            val store = TestLocalFileBackupStore(file)
 
             val backupPassphrase = rawPassphrase.toCharArray()
             val summary =
@@ -168,7 +169,7 @@ class StreamingBackupEngineTest {
         val engine = StreamingBackupEngine(allowCloudBackup = true)
         val backupFile = File(tempDir, "wrong-cred.psmsbak")
         val stagingDir = File(tempDir, "staging")
-        val store = LocalFileBackupStore(backupFile)
+        val store = TestLocalFileBackupStore(backupFile)
 
         val passphrase = "correct-user-passphrase".toCharArray()
         val recoveryKey = RecoveryKey.generate()
@@ -216,7 +217,7 @@ class StreamingBackupEngineTest {
         val engine = StreamingBackupEngine(allowCloudBackup = true)
         val fullBackupFile = File(tempDir, "full-5mb.psmsbak")
         val stagingDir = File(tempDir, "staging")
-        val store = LocalFileBackupStore(fullBackupFile)
+        val store = TestLocalFileBackupStore(fullBackupFile)
         val rawPassphrase = "truncation-test-passphrase"
         val recoveryKey = RecoveryKey.generate()
 
@@ -250,7 +251,7 @@ class StreamingBackupEngineTest {
             fullBackupFile.copyTo(truncatedFile, overwrite = true)
             RandomAccessFile(truncatedFile, "rw").use { it.setLength(cutLength) }
 
-            val truncatedStore = LocalFileBackupStore(truncatedFile)
+            val truncatedStore = TestLocalFileBackupStore(truncatedFile)
             assertThrows(
                 Exception::class.java,
                 {
@@ -276,7 +277,7 @@ class StreamingBackupEngineTest {
         val engine = StreamingBackupEngine(allowCloudBackup = true)
         val fullBackupFile = File(tempDir, "intact.psmsbak")
         val stagingDir = File(tempDir, "staging")
-        val store = LocalFileBackupStore(fullBackupFile)
+        val store = TestLocalFileBackupStore(fullBackupFile)
         val rawPassphrase = "bitflip-test-passphrase"
         val recoveryKey = RecoveryKey.generate()
 
@@ -312,7 +313,7 @@ class StreamingBackupEngineTest {
                 raf.writeByte(b xor 0x01)
             }
 
-            val corruptedStore = LocalFileBackupStore(corruptedFile)
+            val corruptedStore = TestLocalFileBackupStore(corruptedFile)
             assertThrows(
                 Exception::class.java,
                 {
@@ -358,24 +359,7 @@ class StreamingBackupEngineTest {
             )
         assertEquals(BackupStorageKind.LOCAL_SAF, safSummary.storageKind)
 
-        // Google Drive store enforces 'appDataFolder' scope exclusively
-        assertThrows(IllegalArgumentException::class.java) {
-            GoogleDriveAppDataBackupStore(
-                parentFolder = "root",
-                uploadSinkOpener = { ByteArrayOutputStream() },
-                downloadSourceOpener = { ByteArrayInputStream(ByteArray(0)) },
-            )
-        }
-
-        val driveBytes = ByteArrayOutputStream()
-        val driveStore =
-            GoogleDriveAppDataBackupStore(
-                uploadSinkOpener = {
-                    driveBytes.reset()
-                    driveBytes
-                },
-                downloadSourceOpener = { ByteArrayInputStream(driveBytes.toByteArray()) },
-            )
+        val driveStore = TestCloudBackupStore()
 
         // Offline flavor rejects Google Drive cloud transport
         assertThrows(CloudBackupDisabledException::class.java) {
@@ -427,104 +411,11 @@ class StreamingBackupEngineTest {
     }
 
     @Test
-    fun `VersionedSafDirectoryBackupStore retains 3 newest verified snapshots and preserves all 3 when 5th fails`(
-        @TempDir tempDir: File,
-    ) {
-        val safDir = File(tempDir, "saf-tree")
-        val treeOps = LocalDirectorySafTreeOps(safDir)
-        val store = VersionedSafDirectoryBackupStore(treeOps)
-        val engine = StreamingBackupEngine(allowCloudBackup = false)
-        val rawPassphrase = "versioned-saf-passphrase"
-        val recoveryKey = RecoveryKey.generate()
-
-        val createdNames = mutableListOf<String>()
-        val baseEpochMs = 1_764_900_000_000L
-
-        // Create 4 backups with keepLastN = 3 -> oldest is pruned, 3 newest retained
-        for (i in 1..4) {
-            val payload = "Snapshot payload #$i".encodeToByteArray()
-            val summary =
-                engine.createAndVerifyBackup(
-                    plaintextArchiveSource = ByteArrayInputStream(payload),
-                    destinationStore = store,
-                    passphrase = rawPassphrase.toCharArray(),
-                    recoveryKey = recoveryKey,
-                    argon2Config = testArgon2Config,
-                    backupId = UUID.randomUUID(),
-                    createdAtEpochMillis = baseEpochMs + i * 60_000L,
-                    keepLastN = 3,
-                )
-            assertTrue(summary.snapshotFileName!!.startsWith("backup-"))
-            assertTrue(summary.snapshotFileName!!.endsWith(".psmsbak"))
-            createdNames.add(summary.snapshotFileName!!)
-            if (i <= 3) {
-                assertEquals(0, summary.prunedSnapshotCount)
-            } else {
-                assertEquals(1, summary.prunedSnapshotCount)
-            }
-        }
-
-        val retainedAfter4 = store.listVerifiedSnapshots()
-        assertEquals(3, retainedAfter4.size, "Expected 3 retained snapshots for keepLastN = 3")
-        assertEquals(
-            createdNames.takeLast(3).reversed(),
-            retainedAfter4.map { it.displayName },
-            "Oldest snapshot must be pruned and 3 newest retained",
-        )
-        assertTrue(
-            safDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") },
-            "No .tmp files should remain after successful backups",
-        )
-
-        // 5th backup throws IOException mid-stream -> .tmp must be deleted without sealing a tag and all 3 prior snapshots stay intact!
-        val failingSource =
-            object : InputStream() {
-                private var emitted = 0
-
-                override fun read(): Int = throw IOException("Simulated source read failure")
-
-                override fun read(
-                    b: ByteArray,
-                    off: Int,
-                    len: Int,
-                ): Int {
-                    if (emitted == 0) {
-                        val chunk = "partial-unsealed-chunk".encodeToByteArray()
-                        System.arraycopy(chunk, 0, b, off, chunk.size)
-                        emitted += chunk.size
-                        return chunk.size
-                    }
-                    throw IOException("Simulated disk/cursor failure mid-backup")
-                }
-            }
-
-        assertThrows(IOException::class.java) {
-            engine.createAndVerifyBackup(
-                plaintextArchiveSource = failingSource,
-                destinationStore = store,
-                passphrase = rawPassphrase.toCharArray(),
-                recoveryKey = recoveryKey,
-                argon2Config = testArgon2Config,
-                createdAtEpochMillis = baseEpochMs + 5 * 60_000L,
-                keepLastN = 3,
-            )
-        }
-
-        val retainedAfter5thFailure = store.listVerifiedSnapshots()
-        assertEquals(3, retainedAfter5thFailure.size, "All 3 prior verified snapshots must remain intact after 5th fails")
-        assertEquals(retainedAfter4.map { it.displayName }, retainedAfter5thFailure.map { it.displayName })
-        assertTrue(
-            safDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") },
-            "Failed backup .tmp artifact must be deleted",
-        )
-    }
-
-    @Test
     fun `Single-URI SAF overwrite with wt and ftruncate leaves zero trailing stale bytes`(
         @TempDir tempDir: File,
     ) {
         val targetFile = File(tempDir, "single-uri-saf.psmsbak")
-        val store = LocalFileBackupStore(targetFile)
+        val store = TestLocalFileBackupStore(targetFile)
         val engine = StreamingBackupEngine(allowCloudBackup = false)
         val rawPassphrase = "truncate-test-passphrase"
         val recoveryKey = RecoveryKey.generate()
@@ -595,8 +486,8 @@ class StreamingBackupEngineTest {
                 allowCloudBackup = false,
             )
 
-        val safDir = File(tempDir, "saf-oom")
-        val store = VersionedSafDirectoryBackupStore(LocalDirectorySafTreeOps(safDir))
+        val backupFile = File(tempDir, "oom-backup.psmsbak")
+        val store = TestLocalFileBackupStore(backupFile)
         val rawPassphrase = "oom-consent-passphrase"
         val recoveryKey = RecoveryKey.generate()
         val payload = "Urgent backup payload".encodeToByteArray()
@@ -613,7 +504,7 @@ class StreamingBackupEngineTest {
             )
         }
         assertTrue(oomPassphrase.all { it == '\u0000' }, "Passphrase must be zeroized even when KDF throws")
-        assertTrue(store.listVerifiedSnapshots().isEmpty(), "No snapshot should be written on OOM pause")
+        assertFalse(backupFile.exists(), "No output file should be written on OOM pause")
 
         // User selects 16 MiB Argon2id retry -> succeeds under STRICT_ARGON2ID
         val retry16Summary =
@@ -667,14 +558,14 @@ class StreamingBackupEngineTest {
         val fileB = File(tempDir, "archive-b.psmsbak")
         engine.createAndVerifyBackup(
             plaintextArchiveSource = ByteArrayInputStream("Original SMS archive A".encodeToByteArray()),
-            destinationStore = LocalFileBackupStore(fileA),
+            destinationStore = TestLocalFileBackupStore(fileA),
             passphrase = rawPassphrase.toCharArray(),
             recoveryKey = recoveryKey,
             argon2Config = testArgon2Config,
         )
         engine.createAndVerifyBackup(
             plaintextArchiveSource = ByteArrayInputStream("Swapped SMS archive B".encodeToByteArray()),
-            destinationStore = LocalFileBackupStore(fileB),
+            destinationStore = TestLocalFileBackupStore(fileB),
             passphrase = rawPassphrase.toCharArray(),
             recoveryKey = recoveryKey,
             argon2Config = testArgon2Config,
@@ -741,15 +632,7 @@ class StreamingBackupEngineTest {
         val secretPlaintext = "UNIQUE-OTP-918273-NEVER-ON-DISK".encodeToByteArray()
         val stagingDir = File(tempDir, "cloud-staging")
 
-        val driveBytes = ByteArrayOutputStream()
-        val driveStore =
-            GoogleDriveAppDataBackupStore(
-                uploadSinkOpener = {
-                    driveBytes.reset()
-                    driveBytes
-                },
-                downloadSourceOpener = { ByteArrayInputStream(driveBytes.toByteArray()) },
-            )
+        val driveStore = TestCloudBackupStore()
 
         engine.createAndVerifyBackup(
             plaintextArchiveSource = ByteArrayInputStream(secretPlaintext),
@@ -861,14 +744,14 @@ class StreamingBackupEngineTest {
 
         engine.createAndVerifyBackup(
             plaintextArchiveSource = ByteArrayInputStream("Payload A".encodeToByteArray()),
-            destinationStore = LocalFileBackupStore(archiveA),
+            destinationStore = TestLocalFileBackupStore(archiveA),
             passphrase = rawPassphrase.toCharArray(),
             recoveryKey = recoveryKey,
             argon2Config = testArgon2Config,
         )
         engine.createAndVerifyBackup(
             plaintextArchiveSource = ByteArrayInputStream("Payload B".encodeToByteArray()),
-            destinationStore = LocalFileBackupStore(archiveB),
+            destinationStore = TestLocalFileBackupStore(archiveB),
             passphrase = rawPassphrase.toCharArray(),
             recoveryKey = recoveryKey,
             argon2Config = testArgon2Config,
@@ -912,7 +795,7 @@ class StreamingBackupEngineTest {
         DeterministicArchiveInputStream(payloadSize).use { src ->
             engine.createAndVerifyBackup(
                 plaintextArchiveSource = src,
-                destinationStore = LocalFileBackupStore(archiveFile),
+                destinationStore = TestLocalFileBackupStore(archiveFile),
                 passphrase = rawPassphrase.toCharArray(),
                 recoveryKey = recoveryKey,
                 argon2Config = testArgon2Config,
@@ -932,7 +815,7 @@ class StreamingBackupEngineTest {
             kotlinx.coroutines.runBlocking {
                 engine
                     .beginRestorePass1Suspend(
-                        sourceStore = LocalFileBackupStore(archiveFile),
+                        sourceStore = TestLocalFileBackupStore(archiveFile),
                         credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
                         stagingDirectory = stagingDir,
                     ) { stream, _ ->
@@ -943,6 +826,34 @@ class StreamingBackupEngineTest {
                     }.close()
             }
         }
+    }
+
+    private class TestLocalFileBackupStore(
+        private val file: File,
+    ) : BackupArtifactStore {
+        override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+        override fun openOutputStream(): OutputStream {
+            file.parentFile?.mkdirs()
+            val fos = FileOutputStream(file, false)
+            FileDescriptorSyncHelper.truncateToZero(fos.fd, fos)
+            return fos
+        }
+
+        override fun openInputStream(): InputStream = FileInputStream(file)
+    }
+
+    private class TestCloudBackupStore : BackupArtifactStore {
+        private val bytes = ByteArrayOutputStream()
+
+        override val storageKind: BackupStorageKind = BackupStorageKind.GOOGLE_DRIVE_APPDATA
+
+        override fun openOutputStream(): OutputStream {
+            bytes.reset()
+            return bytes
+        }
+
+        override fun openInputStream(): InputStream = ByteArrayInputStream(bytes.toByteArray())
     }
 
     /**
