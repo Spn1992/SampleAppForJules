@@ -12,6 +12,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessage
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartStatusInput
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
@@ -34,6 +36,7 @@ class SchedulerViewModel
         private val coordinator: DirectBootScheduleCoordinator,
         private val radioDispatcher: ScheduledSmsRadioDispatcher,
         private val exactAlarmCapability: ExactAlarmCapability,
+        private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     ) : ViewModel() {
         private val transientStatusMessage = MutableStateFlow<String?>(null)
 
@@ -153,9 +156,10 @@ class SchedulerViewModel
                 val orderedParts = bundle.orderedParts
                 val totalParts = orderedParts.size.coerceAtLeast(1)
                 val recipientTitle =
-                    bundle.message.recipientDisplayName.ifBlank {
-                        bundle.message.recipientAddress
-                    }
+                    resolveRecipientDisplayName(
+                        recipientAddress = bundle.message.recipientAddress,
+                        storedDisplayName = bundle.message.recipientDisplayName,
+                    )
                 val sentPartCount =
                     orderedParts.count {
                         it.state == ScheduledMessagePartState.SENT.name
@@ -176,7 +180,7 @@ class SchedulerViewModel
                                 input =
                                     NeedsAttentionMessageInput(
                                         scheduleUuid = bundle.message.scheduleUuid,
-                                        recipientDisplayName = bundle.message.recipientDisplayName,
+                                        recipientDisplayName = recipientTitle,
                                         recipientAddress = bundle.message.recipientAddress,
                                         simLabel = bundle.message.simLabel,
                                         scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
@@ -286,5 +290,20 @@ class SchedulerViewModel
                 editableDetailsByUuid = editableDetails,
                 statusMessage = statusMessage,
             )
+        }
+
+        private fun resolveRecipientDisplayName(
+            recipientAddress: String,
+            storedDisplayName: String,
+        ): String {
+            val freshName =
+                runCatching {
+                    contactsResolver
+                        .lookupByPhoneNumber(recipientAddress)
+                        ?.displayName
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                }.getOrNull()
+            return freshName ?: storedDisplayName.ifBlank { recipientAddress }
         }
     }

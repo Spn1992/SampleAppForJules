@@ -16,6 +16,7 @@ enum class OnboardingStep {
     APP_INFO_UNLOCK,
     FINAL_GRANT,
     NOTIFICATIONS,
+    CONTACTS,
     COMPLETED,
 }
 
@@ -27,6 +28,7 @@ data class OnboardingUiState(
     val isOemGuideExpanded: Boolean = false,
     val isSmsRoleHeld: Boolean = false,
     val isNotificationsGranted: Boolean = false,
+    val isContactsGranted: Boolean = false,
     val requiresRuntimeNotificationPrompt: Boolean = false,
     val hasTriggeredInitialRolePrompt: Boolean = false,
     val awaitingReturnFromAppInfo: Boolean = false,
@@ -35,6 +37,9 @@ data class OnboardingUiState(
 ) {
     val stepLabel: String
         get() {
+            if (step == OnboardingStep.CONTACTS) {
+                return "Optional · Contacts"
+            }
             val totalSteps = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
             val currentStep =
                 when (step) {
@@ -47,6 +52,7 @@ data class OnboardingUiState(
                     -> SECOND_STEP
 
                     OnboardingStep.NOTIFICATIONS,
+                    OnboardingStep.CONTACTS,
                     OnboardingStep.COMPLETED,
                     -> totalSteps
                 }
@@ -74,6 +80,8 @@ sealed interface OnboardingEffect {
     data object OpenAppInfoSettings : OnboardingEffect
 
     data object RequestNotificationsPermission : OnboardingEffect
+
+    data object RequestContactsPermission : OnboardingEffect
 
     data object NavigateToInbox : OnboardingEffect
 }

@@ -48,6 +48,22 @@ interface SmsNotificationDispatcher {
         threadId: Long? = null,
     )
 
+    @Suppress("LongParameterList")
+    fun notifyIncomingSms(
+        messageUri: Uri?,
+        sender: String,
+        body: String,
+        subId: Int = -1,
+        threadId: Long? = null,
+        senderDisplayName: String?,
+    ) = notifyIncomingSms(
+        messageUri = messageUri,
+        sender = sender,
+        body = body,
+        subId = subId,
+        threadId = threadId,
+    )
+
     fun notifyIncomingMms(
         mmsUri: Uri?,
         sender: String?,
@@ -55,6 +71,24 @@ interface SmsNotificationDispatcher {
         retryableDownloadPending: Boolean,
         subId: Int = -1,
         threadId: Long? = null,
+    )
+
+    @Suppress("LongParameterList")
+    fun notifyIncomingMms(
+        mmsUri: Uri?,
+        sender: String?,
+        subject: String?,
+        retryableDownloadPending: Boolean,
+        subId: Int = -1,
+        threadId: Long? = null,
+        senderDisplayName: String?,
+    ) = notifyIncomingMms(
+        mmsUri = mmsUri,
+        sender = sender,
+        subject = subject,
+        retryableDownloadPending = retryableDownloadPending,
+        subId = subId,
+        threadId = threadId,
     )
 
     fun notifyFailedMessage(
@@ -66,14 +100,17 @@ interface SmsNotificationDispatcher {
         messageUri: Uri?,
         recipient: String,
         threadId: Long?,
+        recipientDisplayName: String? = null,
     ) = notifyFailedMessage(messageUri, recipient)
 
+    @Suppress("LongParameterList")
     fun appendInlineReply(
         notificationId: Int,
         sender: String,
         replyText: String,
         threadId: Long? = null,
         subId: Int = -1,
+        senderDisplayName: String? = null,
     ) = Unit
 
     fun cancelThreadNotification(notificationId: Int) = Unit
@@ -141,6 +178,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     private data class ThreadNotificationState(
         val channelId: String,
         val sender: String,
+        val senderDisplayName: String? = null,
         val threadId: Long?,
         val subId: Int,
         val messages: List<ThreadMessageEntry> = emptyList(),
@@ -215,6 +253,24 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         threadId: Long?,
     ) {
+        notifyIncomingSms(
+            messageUri = messageUri,
+            sender = sender,
+            body = body,
+            subId = subId,
+            threadId = threadId,
+            senderDisplayName = null,
+        )
+    }
+
+    override fun notifyIncomingSms(
+        messageUri: Uri?,
+        sender: String,
+        body: String,
+        subId: Int,
+        threadId: Long?,
+        senderDisplayName: String?,
+    ) {
         if (!isIncomingNotificationPermitted(threadId, sender, messageUri, body)) return
         ensureChannelsRegistered()
         if (!canPostNotifications()) return
@@ -234,7 +290,8 @@ class AndroidSmsNotificationDispatcher private constructor(
             postSafely(notificationId, notification)
             return
         }
-        val displayTitle = sender.ifBlank { "New message" }
+        val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        val displayTitle = cleanDisplayName ?: sender.ifBlank { "New message" }
         val otpCode = NotificationChannelRouter.extractOtpCode(body)
 
         val entries =
@@ -242,6 +299,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 notificationId = notificationId,
                 channelId = channelId,
                 sender = sender,
+                senderDisplayName = cleanDisplayName,
                 threadId = threadId,
                 subId = subId,
                 entry =
@@ -272,6 +330,25 @@ class AndroidSmsNotificationDispatcher private constructor(
         postSafely(notificationId, notification)
     }
 
+    override fun notifyIncomingMms(
+        mmsUri: Uri?,
+        sender: String?,
+        subject: String?,
+        retryableDownloadPending: Boolean,
+        subId: Int,
+        threadId: Long?,
+    ) {
+        notifyIncomingMms(
+            mmsUri = mmsUri,
+            sender = sender,
+            subject = subject,
+            retryableDownloadPending = retryableDownloadPending,
+            subId = subId,
+            threadId = threadId,
+            senderDisplayName = null,
+        )
+    }
+
     @Suppress("LongMethod")
     override fun notifyIncomingMms(
         mmsUri: Uri?,
@@ -280,6 +357,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         retryableDownloadPending: Boolean,
         subId: Int,
         threadId: Long?,
+        senderDisplayName: String?,
     ) {
         if (!isIncomingNotificationPermitted(threadId, sender, mmsUri, subject)) return
         ensureChannelsRegistered()
@@ -301,7 +379,8 @@ class AndroidSmsNotificationDispatcher private constructor(
             postSafely(notificationId, notification)
             return
         }
-        val displayTitle = normalizedSender.ifBlank { "New MMS" }
+        val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        val displayTitle = cleanDisplayName ?: normalizedSender.ifBlank { "New MMS" }
         val preview =
             when {
                 retryableDownloadPending -> "MMS ready to download when mobile data is available"
@@ -315,6 +394,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 notificationId = notificationId,
                 channelId = channelId,
                 sender = normalizedSender,
+                senderDisplayName = cleanDisplayName,
                 threadId = threadId,
                 subId = subId,
                 entry =
@@ -351,6 +431,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         replyText: String,
         threadId: Long?,
         subId: Int,
+        senderDisplayName: String?,
     ) {
         if (replyText.isBlank()) return
         ensureChannelsRegistered()
@@ -373,13 +454,17 @@ class AndroidSmsNotificationDispatcher private constructor(
         val effectiveSender = sender.ifBlank { existing?.sender.orEmpty() }
         val effectiveThreadId = threadId?.takeIf { it > 0L } ?: existing?.threadId
         val effectiveSubId = if (subId >= 0) subId else (existing?.subId ?: -1)
-        val displayTitle = effectiveSender.ifBlank { "Conversation" }
+        val effectiveDisplayName =
+            senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: existing?.senderDisplayName?.takeIf { it.isNotBlank() }
+        val displayTitle = effectiveDisplayName ?: effectiveSender.ifBlank { "Conversation" }
 
         val entries =
             recordThreadMessage(
                 notificationId = notificationId,
                 channelId = channelId,
                 sender = effectiveSender,
+                senderDisplayName = effectiveDisplayName,
                 threadId = effectiveThreadId,
                 subId = effectiveSubId,
                 entry =
@@ -457,18 +542,23 @@ class AndroidSmsNotificationDispatcher private constructor(
         messageUri = messageUri,
         recipient = recipient,
         threadId = null,
+        recipientDisplayName = null,
     )
 
     override fun notifyFailedMessage(
         messageUri: Uri?,
         recipient: String,
         threadId: Long?,
+        recipientDisplayName: String?,
     ) {
         ensureChannelsRegistered()
         if (!canPostNotifications()) return
 
         val channelId = NotificationChannelRouter.CHANNEL_FAILED
         val isLocked = isWholeAppLocked()
+        val displayRecipient =
+            recipientDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: recipient.trim()
         val publicRedacted =
             buildRedactedPublicNotification(
                 channelId = channelId,
@@ -482,7 +572,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setContentText(
                     when {
                         isLocked -> "Message not sent"
-                        recipient.isNotBlank() -> "Tap to review failed reply to $recipient"
+                        displayRecipient.isNotBlank() -> "Tap to review failed reply to $displayRecipient"
                         else -> "Tap to review failed message"
                     },
                 ).setCategory(NotificationCompat.CATEGORY_ERROR)
@@ -637,6 +727,16 @@ class AndroidSmsNotificationDispatcher private constructor(
                 threadId = threadId,
             ),
         )
+
+        if (otpCode == null && channelId != NotificationChannelRouter.CHANNEL_OTP && sender.isNotBlank()) {
+            builder.addAction(
+                buildBlockSenderAction(
+                    notificationId = notificationId,
+                    sender = sender,
+                    threadId = threadId,
+                ),
+            )
+        }
 
         return builder.build()
     }
@@ -826,6 +926,38 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    private fun buildBlockSenderAction(
+        notificationId: Int,
+        sender: String,
+        threadId: Long?,
+    ): NotificationCompat.Action {
+        val blockIntent =
+            Intent(NotificationActionContract.ACTION_BLOCK_SENDER).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+        val blockPendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                requestCodeForAction(notificationId, ACTION_SALT_BLOCK_SENDER),
+                blockIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Block sender",
+                blockPendingIntent,
+            ).setShowsUserInterface(false)
+            .build()
+    }
+
     private fun pruneInactiveThreadStates() {
         if (threadStates.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -836,10 +968,12 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadStates.keys.retainAll(activeIds)
     }
 
+    @Suppress("LongParameterList")
     private fun recordThreadMessage(
         notificationId: Int,
         channelId: String,
         sender: String,
+        senderDisplayName: String? = null,
         threadId: Long?,
         subId: Int,
         entry: ThreadMessageEntry,
@@ -853,12 +987,14 @@ class AndroidSmsNotificationDispatcher private constructor(
                 existing?.copy(
                     channelId = channelId,
                     sender = sender.ifBlank { existing.sender },
+                    senderDisplayName = senderDisplayName?.takeIf { it.isNotBlank() } ?: existing.senderDisplayName,
                     threadId = threadId?.takeIf { it > 0L } ?: existing.threadId,
                     subId = if (subId >= 0) subId else existing.subId,
                     messages = updatedMessages,
                 ) ?: ThreadNotificationState(
                     channelId = channelId,
                     sender = sender,
+                    senderDisplayName = senderDisplayName?.takeIf { it.isNotBlank() },
                     threadId = threadId?.takeIf { it > 0L },
                     subId = subId,
                     messages = updatedMessages,
@@ -994,6 +1130,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_MARK_READ = 2
         private const val ACTION_SALT_COPY_OTP = 3
         private const val ACTION_SALT_COPY_AND_DELETE_OTP = 4
+        private const val ACTION_SALT_BLOCK_SENDER = 5
         private val MESSAGE_NOTIFICATION_CHANNEL_IDS =
             setOf(
                 NotificationChannelRouter.CHANNEL_PERSONAL,

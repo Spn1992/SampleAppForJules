@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import android.Manifest
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -41,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -152,6 +155,9 @@ object ComposeTestTags {
     const val CONTACT_SUGGESTIONS_CARD = "compose_contact_suggestions_card"
     const val OPEN_SYSTEM_CONTACTS_BUTTON = "compose_open_system_contacts_button"
     const val CONTACTS_PERMISSION_DIALOG = "compose_contacts_permission_dialog"
+    const val CONTACTS_PERMISSION_CARD = "compose_contacts_permission_card"
+    const val CONTACTS_ALLOW_BUTTON = "compose_contacts_allow_button"
+    const val CONTACTS_OPEN_SETTINGS_BUTTON = "compose_contacts_open_settings_button"
     const val MULTI_NUMBER_PICKER_DIALOG = "compose_multi_number_picker_dialog"
 
     fun contactSuggestionRow(index: Int): String = "compose_contact_suggestion_$index"
@@ -232,6 +238,7 @@ data class ComposeUiState(
     val showSimPermissionRationale: Boolean = false,
     val hasReadContactsPermission: Boolean = false,
     val showContactsPermissionRationale: Boolean = false,
+    val contactsPermissionDeniedOnce: Boolean = false,
     val contactSuggestions: List<ContactSummary> = emptyList(),
     val multiNumberContactChoices: List<ContactSummary> = emptyList(),
     val editingScheduleUuid: String? = null,
@@ -270,6 +277,11 @@ data class ComposeUiState(
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
+
+    val shouldShowInlineContactsPermissionCard: Boolean
+        get() =
+            !hasReadContactsPermission &&
+                ComposeRecipientHelpers.activeRecipientToken(recipients).any { it.isLetter() }
 
     val dualSimState: DualSimSelectionState
         get() =
@@ -453,14 +465,24 @@ class ComposeViewModel(
     fun refreshRoleState() {
         val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
         val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
+        val previouslyHadContactsPerm = _uiState.value.hasReadContactsPermission
+        val hasContactsPerm = contactsResolver.hasReadContactsPermission()
+        if (hasContactsPerm && !previouslyHadContactsPerm) {
+            contactsResolver.clearCache()
+        }
         _uiState.update { current ->
             val nextSimState = current.dualSimState.refresh(hasPerm, sims)
             current
                 .withDualSimState(nextSimState)
                 .copy(
                     isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
-                    hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
+                    hasReadContactsPermission = hasContactsPerm,
+                    contactsPermissionDeniedOnce =
+                        if (hasContactsPerm) false else current.contactsPermissionDeniedOnce,
                 )
+        }
+        if (hasContactsPerm && !previouslyHadContactsPerm) {
+            refreshContactSuggestions(_uiState.value.recipients)
         }
     }
 
@@ -503,10 +525,14 @@ class ComposeViewModel(
     }
 
     fun onContactsPermissionResult(granted: Boolean) {
+        if (granted) {
+            contactsResolver.clearCache()
+        }
         _uiState.update {
             it.copy(
                 showContactsPermissionRationale = false,
                 hasReadContactsPermission = granted,
+                contactsPermissionDeniedOnce = !granted,
                 contactSuggestions = if (granted) it.contactSuggestions else emptyList(),
             )
         }
@@ -891,6 +917,7 @@ class ComposeViewModel(
                             simLabel = simLabel,
                             scheduledEpochMillis = scheduledEpochMillis,
                             nowEpochMillis = nowEpochMillis,
+                            contactsResolver = contactsResolver,
                         )
                     }
                 }
@@ -1119,6 +1146,7 @@ private object ComposeViewModelHelpers {
         simLabel: String?,
         scheduledEpochMillis: Long,
         nowEpochMillis: Long,
+        contactsResolver: ContactsResolver = EmptyContactsResolver,
     ) {
         recipientList.forEachIndexed { index, recipient ->
             val editingUuid = snapshot.editingScheduleUuid?.takeIf { it.isNotBlank() }
@@ -1133,11 +1161,17 @@ private object ComposeViewModelHelpers {
                     nowEpochMillis = nowEpochMillis,
                 )
             } else {
+                val resolvedDisplayName =
+                    contactsResolver
+                        .lookupByPhoneNumber(recipient)
+                        ?.displayName
+                        ?.takeIf { it.isNotBlank() }
+                        ?: recipient
                 dispatcher.scheduleMessage(
                     scheduleUuid = UUID.randomUUID().toString(),
                     conversationId = 0L,
                     recipientAddress = recipient,
-                    recipientDisplayName = recipient,
+                    recipientDisplayName = resolvedDisplayName,
                     bodyText = snapshot.body,
                     subId = effectiveSubId,
                     simLabel = simLabel,
@@ -1299,6 +1333,7 @@ fun ComposeRoute(
             }
         }
 
+    val context = LocalContext.current
     val launchContactPicker: () -> Unit = {
         if (uiState.hasReadContactsPermission) {
             pickContactLauncher.launch(null)
@@ -1313,6 +1348,20 @@ fun ComposeRoute(
         onBodyChanged = viewModel::onBodyChanged,
         onPickContactClick = launchContactPicker,
         onOpenSystemContactsClick = launchContactPicker,
+        onAllowContactsClick = {
+            pendingPickAfterPermission = false
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        },
+        onOpenContactsSettingsClick = {
+            runCatching {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        },
         onSelectContactSuggestion = viewModel::onSelectContactSuggestion,
         onConfirmContactsPermissionRequest = {
             viewModel.dismissContactsPermissionRationale()
@@ -1428,6 +1477,8 @@ fun ComposeScreen(
     onBackClick: () -> Unit,
     onPickContactClick: () -> Unit = {},
     onOpenSystemContactsClick: () -> Unit = onPickContactClick,
+    onAllowContactsClick: () -> Unit = {},
+    onOpenContactsSettingsClick: () -> Unit = {},
     onSelectContactSuggestion: (ContactSummary) -> Unit = {},
     onConfirmContactsPermissionRequest: () -> Unit = {},
     onDismissContactsPermissionRationale: () -> Unit = {},
@@ -1517,7 +1568,13 @@ fun ComposeScreen(
                         },
                     )
 
-                    if (uiState.contactSuggestions.isNotEmpty()) {
+                    if (uiState.shouldShowInlineContactsPermissionCard) {
+                        InlineContactsPermissionCard(
+                            showOpenSettings = uiState.contactsPermissionDeniedOnce,
+                            onAllowContactsClick = onAllowContactsClick,
+                            onOpenContactsSettingsClick = onOpenContactsSettingsClick,
+                        )
+                    } else if (uiState.contactSuggestions.isNotEmpty()) {
                         ContactSuggestionsCard(
                             suggestions = uiState.contactSuggestions,
                             onSelectContact = onSelectContactSuggestion,
@@ -1679,6 +1736,67 @@ private fun ScheduleSendPreset.toComposePreset(): SchedulePresetOption =
         ScheduleSendPreset.TOMORROW_MORNING -> SchedulePresetOption.TOMORROW_MORNING
         ScheduleSendPreset.CUSTOM -> SchedulePresetOption.CUSTOM
     }
+
+@Composable
+private fun InlineContactsPermissionCard(
+    showOpenSettings: Boolean,
+    onAllowContactsClick: () -> Unit,
+    onOpenContactsSettingsClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(ComposeTestTags.CONTACTS_PERMISSION_CARD),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Search contacts by name",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text =
+                    "Allow local Contacts access to autocomplete names while typing. " +
+                        "Contacts stay strictly on-device, or keep typing a phone number.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = onAllowContactsClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ComposeTestTags.CONTACTS_ALLOW_BUTTON),
+                ) {
+                    Text("Allow contacts")
+                }
+                if (showOpenSettings) {
+                    TextButton(
+                        onClick = onOpenContactsSettingsClick,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(ComposeTestTags.CONTACTS_OPEN_SETTINGS_BUTTON),
+                    ) {
+                        Text("Open Settings")
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun ContactSuggestionsCard(

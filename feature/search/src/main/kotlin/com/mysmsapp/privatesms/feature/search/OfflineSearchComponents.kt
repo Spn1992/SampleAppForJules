@@ -248,6 +248,17 @@ internal fun OfflineSearchResultCard(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val titleText = item.displayTitle.ifBlank { item.address }
+    val showAddressSubtitle =
+        item.address.isNotBlank() &&
+            !titleText.equals(item.address.trim(), ignoreCase = true)
+    val highlightedTitle =
+        buildHighlightedPreview(
+            text = titleText,
+            query = query,
+            highlightBg = colors.secondaryContainer,
+            highlightFg = colors.onSecondaryContainer,
+        )
     val highlightedPreview =
         buildHighlightedPreview(
             text = item.previewSummary,
@@ -273,25 +284,40 @@ internal fun OfflineSearchResultCard(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = item.displayTitle.ifBlank { item.address },
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = formatSearchTimestamp(item.timestampMillis),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = highlightedTitle,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = formatSearchTimestamp(item.timestampMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                if (showAddressSubtitle) {
+                    Text(
+                        text = item.address,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("offline_search_result_address_${item.messageMetaId}"),
+                    )
+                }
             }
             Text(
                 text = highlightedPreview,

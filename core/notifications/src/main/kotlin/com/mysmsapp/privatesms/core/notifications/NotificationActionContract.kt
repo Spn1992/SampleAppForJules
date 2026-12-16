@@ -18,6 +18,10 @@ object NotificationActionContract {
     const val ACTION_MARK_AS_READ = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_AS_READ"
     const val ACTION_COPY_OTP = "com.mysmsapp.privatesms.action.NOTIFICATION_COPY_OTP"
     const val ACTION_COPY_AND_DELETE_OTP = "com.mysmsapp.privatesms.action.NOTIFICATION_COPY_AND_DELETE_OTP"
+    const val ACTION_BLOCK_SENDER = "com.mysmsapp.privatesms.action.NOTIFICATION_BLOCK_SENDER"
+    const val ACTION_SNOOZE_REMINDER = "com.mysmsapp.privatesms.action.NOTIFICATION_SNOOZE_REMINDER"
+    const val ACTION_MARK_REMINDER_DONE = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_REMINDER_DONE"
+    const val ACTION_RETRY_SCHEDULED_SMS = "com.mysmsapp.privatesms.action.NOTIFICATION_RETRY_SCHEDULED_SMS"
 
     const val KEY_TEXT_REPLY = "com.mysmsapp.privatesms.extra.KEY_TEXT_REPLY"
 
@@ -27,8 +31,14 @@ object NotificationActionContract {
     const val EXTRA_NOTIFICATION_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_ID"
     const val EXTRA_OTP_CODE = "com.mysmsapp.privatesms.extra.NOTIFICATION_OTP_CODE"
     const val EXTRA_MESSAGE_URI = "com.mysmsapp.privatesms.extra.NOTIFICATION_MESSAGE_URI"
+    const val EXTRA_SCHEDULE_UUID = "com.mysmsapp.privatesms.extra.NOTIFICATION_SCHEDULE_UUID"
+    const val EXTRA_REMINDER_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_REMINDER_ID"
 
     const val EXTRA_OPEN_CONVERSATION = "com.mysmsapp.privatesms.extra.OPEN_CONVERSATION"
     const val EXTRA_CONVERSATION_SENDER = "com.mysmsapp.privatesms.extra.CONVERSATION_SENDER"
     const val EXTRA_CONVERSATION_THREAD_ID = "com.mysmsapp.privatesms.extra.CONVERSATION_THREAD_ID"
+    const val EXTRA_NOTIFICATION_DESTINATION = "com.mysmsapp.privatesms.extra.NOTIFICATION_DESTINATION"
+
+    const val DESTINATION_REMINDERS = "reminders"
+    const val DESTINATION_SCHEDULER = "scheduler"
 }

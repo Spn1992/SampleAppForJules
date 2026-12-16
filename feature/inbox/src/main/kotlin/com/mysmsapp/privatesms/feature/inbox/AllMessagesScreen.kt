@@ -35,6 +35,7 @@ fun AllMessagesScreen(
     messages: List<PassbookSmsRecord>,
     highlightedSmsId: String?,
     modifier: Modifier = Modifier,
+    resolvedDisplayNamesByAddress: Map<String, String> = emptyMap(),
     onMessageClick: (PassbookSmsRecord) -> Unit = {},
 ) {
     val ordered =
@@ -83,6 +84,14 @@ fun AllMessagesScreen(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ordered, key = { it.smsId }) { sms ->
                     val isHighlighted = sms.smsId == highlightedSmsId
+                    val resolvedName =
+                        resolvedDisplayNamesByAddress[sms.senderAddress]
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                    val displayTitle = resolvedName ?: sms.senderAddress
+                    val showAddressCaption =
+                        resolvedName != null &&
+                            !resolvedName.equals(sms.senderAddress.trim(), ignoreCase = true)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color =
@@ -107,7 +116,7 @@ fun AllMessagesScreen(
                                 .heightIn(min = 48.dp)
                                 .clickable(
                                     role = Role.Button,
-                                    onClickLabel = "Open ${sms.senderAddress} conversation",
+                                    onClickLabel = "Open $displayTitle conversation",
                                     onClick = { onMessageClick(sms) },
                                 ).testTag("all_messages_card_${sms.smsId}"),
                     ) {
@@ -125,7 +134,7 @@ fun AllMessagesScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = sms.senderAddress,
+                                        text = displayTitle,
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
@@ -155,6 +164,14 @@ fun AllMessagesScreen(
                                     text = SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (showAddressCaption) {
+                                Text(
+                                    text = sms.senderAddress,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("all_messages_address_${sms.smsId}"),
                                 )
                             }
                             Text(

@@ -175,8 +175,11 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -395,6 +398,9 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var smsNotificationDispatcher: Lazy<SmsNotificationDispatcher>
 
+    @Inject
+    lateinit var contactsResolver: ContactsResolver
+
     private data class ConversationDeepLinkPayload(
         val senderAddress: String,
         val threadId: Long,
@@ -402,6 +408,7 @@ class MainActivity : FragmentActivity() {
 
     private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
+    private val pendingNotificationDestination = MutableStateFlow<String?>(null)
 
     private val newIntentListener =
         Consumer<Intent> { incoming ->
@@ -412,6 +419,10 @@ class MainActivity : FragmentActivity() {
             extractConversationDeepLinkFromActivityIntent(incoming)?.let { deepLink ->
                 clearConversationDeepLinkExtras(incoming)
                 pendingConversationDeepLink.value = deepLink
+            }
+            extractNotificationDestinationFromActivityIntent(incoming)?.let { destination ->
+                clearNotificationDestinationExtras(incoming)
+                pendingNotificationDestination.value = destination
             }
         }
 
@@ -431,6 +442,9 @@ class MainActivity : FragmentActivity() {
         }
         extractConversationDeepLinkFromActivityIntent(intent)?.let { deepLink ->
             pendingConversationDeepLink.value = deepLink
+        }
+        extractNotificationDestinationFromActivityIntent(intent)?.let { destination ->
+            pendingNotificationDestination.value = destination
         }
         addOnNewIntentListener(newIntentListener)
 
@@ -473,6 +487,7 @@ class MainActivity : FragmentActivity() {
                 val onboardingState by onboardingStateStore.completionState.collectAsStateWithLifecycle()
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
+                val notificationDestination by pendingNotificationDestination.collectAsStateWithLifecycle()
                 val authSessionManager = remember { vaultAuthSessionManager.get() }
                 val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
                 val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
@@ -616,6 +631,61 @@ class MainActivity : FragmentActivity() {
                         ) {
                             launchSingleTop = true
                         }
+                    }
+
+                    LaunchedEffect(notificationDestination, onboardingState, isAppLocked) {
+                        if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                            return@LaunchedEffect
+                        }
+                        val destination = notificationDestination ?: return@LaunchedEffect
+                        pendingNotificationDestination.value = null
+                        clearNotificationDestinationExtras(intent)
+                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                            navController.navigate(AppRoutes.INBOX) {
+                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            }
+                        }
+                        when (destination) {
+                            NotificationActionContract.DESTINATION_REMINDERS -> {
+                                navigateToHub(PrimarySectionTab.REMINDERS)
+                            }
+                            NotificationActionContract.DESTINATION_SCHEDULER -> {
+                                navController.navigate(AppRoutes.SCHEDULER) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    }
+
+                    var lastReadContactsPerm by remember {
+                        mutableStateOf(contactsResolver.hasReadContactsPermission())
+                    }
+                    var lastContactsCacheGen by remember {
+                        mutableStateOf((contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L)
+                    }
+                    LifecycleResumeEffect(contactsResolver, onboardingState) {
+                        val currentPerm = contactsResolver.hasReadContactsPermission()
+                        val currentGen = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L
+                        val permChanged = currentPerm != lastReadContactsPerm
+                        val cacheChanged = currentGen != lastContactsCacheGen
+                        if (permChanged || cacheChanged) {
+                            lastReadContactsPerm = currentPerm
+                            lastContactsCacheGen = currentGen
+                            if (permChanged) {
+                                contactsResolver.clearCache()
+                            }
+                            if (onboardingState == OnboardingCompletionState.Completed) {
+                                preLockScope.launch(Dispatchers.IO) {
+                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    runCatching {
+                                        telephonySyncReconciler
+                                            .get()
+                                            .refreshContactDisplayTitlesIfNeeded(force = permChanged)
+                                    }
+                                }
+                            }
+                        }
+                        onPauseOrDispose { }
                     }
 
                     LifecycleResumeEffect(directBootScheduleCoordinator) {
@@ -837,6 +907,7 @@ class MainActivity : FragmentActivity() {
                                         highlightedAllMessagesContent = { smsId ->
                                             HighlightedAllMessagesSection(
                                                 highlightedSmsId = smsId,
+                                                contactsResolver = contactsResolver,
                                                 onBackToInbox = { highlightedSmsId = null },
                                                 onOpenHighlightedMessage = { sender, messageId ->
                                                     navController.navigate(
@@ -1918,6 +1989,18 @@ class MainActivity : FragmentActivity() {
         target?.removeExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER)
         target?.removeExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID)
     }
+
+    private fun extractNotificationDestinationFromActivityIntent(source: Intent?): String? {
+        if (source == null) return null
+        return source
+            .getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun clearNotificationDestinationExtras(target: Intent?) {
+        target?.removeExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION)
+    }
 }
 
 private sealed interface PendingVaultLockAction {
@@ -1991,9 +2074,39 @@ internal fun HighlightedAllMessagesSection(
     highlightedSmsId: String,
     onBackToInbox: () -> Unit,
     onOpenHighlightedMessage: (String, String) -> Unit = { _, _ -> },
+    contactsResolver: ContactsResolver = EmptyContactsResolver,
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+    val resolvedDisplayNamesByAddress by produceState<Map<String, String>>(
+        initialValue = emptyMap(),
+        key1 = passbookState.messages,
+        key2 = contactsResolver,
+    ) {
+        val addresses =
+            passbookState.messages
+                .map { it.senderAddress }
+                .filter { it.isNotBlank() }
+                .distinct()
+        value =
+            if (addresses.isEmpty()) {
+                emptyMap()
+            } else {
+                withContext(Dispatchers.IO) {
+                    buildMap {
+                        addresses.forEach { addr ->
+                            contactsResolver
+                                .lookupByPhoneNumber(addr)
+                                ?.displayName
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { name ->
+                                    put(addr, name)
+                                }
+                        }
+                    }
+                }
+            }
+    }
     LaunchedEffect(highlightedSmsId, passbookState.isFinanceLocked) {
         if (passbookState.isFinanceLocked) {
             passbookViewModel.highlightSourceSms(null)
@@ -2060,6 +2173,7 @@ internal fun HighlightedAllMessagesSection(
             AllMessagesScreen(
                 messages = passbookState.messages,
                 highlightedSmsId = highlightedSmsId,
+                resolvedDisplayNamesByAddress = resolvedDisplayNamesByAddress,
                 onMessageClick = { record ->
                     onOpenHighlightedMessage(record.senderAddress, record.smsId)
                 },
