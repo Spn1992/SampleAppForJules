@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsTimestampStore
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
+import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver
@@ -151,7 +152,12 @@ class AndroidSmsTransportGateway
             body: String,
             sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
         ) {
-            val smsManager = resolveSmsManager(subId)
+            val smsManager =
+                SmsManagerResolver.resolve(
+                    context = context,
+                    subId = subId,
+                    policy = SmsManagerResolver.SubscriptionPolicy.DEFAULT_SMS_FALLBACK,
+                )
             val parts = resolveParts(smsManager, body)
             if (parts.size > 1) {
                 val sentIntents =
@@ -199,7 +205,12 @@ class AndroidSmsTransportGateway
             destinationContentUri: Uri,
             downloadedIntent: PendingIntent?,
         ) {
-            val smsManager = resolveSmsManager(subId)
+            val smsManager =
+                SmsManagerResolver.resolve(
+                    context = context,
+                    subId = subId,
+                    policy = SmsManagerResolver.SubscriptionPolicy.DEFAULT_SMS_FALLBACK,
+                )
             smsManager.downloadMultimediaMessage(
                 context,
                 contentLocation,
@@ -207,28 +218,6 @@ class AndroidSmsTransportGateway
                 null,
                 downloadedIntent,
             )
-        }
-
-        private fun resolveSmsManager(subId: Int): SmsManager {
-            val effectiveSubId =
-                if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && subId >= 0) {
-                    subId
-                } else {
-                    SubscriptionManager.getDefaultSmsSubscriptionId()
-                }
-            val hasValidSub = effectiveSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && effectiveSubId >= 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val base = context.getSystemService(SmsManager::class.java)
-                if (base != null) {
-                    return if (hasValidSub) base.createForSubscriptionId(effectiveSubId) else base
-                }
-            }
-            @Suppress("DEPRECATION")
-            return if (hasValidSub) {
-                SmsManager.getSmsManagerForSubscriptionId(effectiveSubId)
-            } else {
-                SmsManager.getDefault()
-            }
         }
     }
 

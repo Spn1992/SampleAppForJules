@@ -1,14 +1,12 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.Manifest
-import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.provider.Telephony
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -41,23 +39,13 @@ class AndroidSmsRoleController
         override val sdkInt: Int
             get() = Build.VERSION.SDK_INT
 
-        override fun isSmsRoleAvailable(): Boolean =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val roleManager = context.getSystemService(RoleManager::class.java)
-                roleManager?.isRoleAvailable(RoleManager.ROLE_SMS) == true
-            } else {
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
-            }
+        override fun isSmsRoleAvailable(): Boolean = SmsRolePlatformHelper.isSmsRoleAvailable(context)
 
         override fun isSmsRoleHeld(): Boolean =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val roleManager = context.getSystemService(RoleManager::class.java)
-                roleManager != null &&
-                    roleManager.isRoleAvailable(RoleManager.ROLE_SMS) &&
-                    roleManager.isRoleHeld(RoleManager.ROLE_SMS)
-            } else {
-                Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
-            }
+            SmsRolePlatformHelper.isSmsRoleHeld(
+                context = context,
+                policy = SmsRolePlatformHelper.RoleHeldPolicy.STRICT_ROLE_MANAGER,
+            )
 
         override fun isNotificationsPermissionGranted(): Boolean =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -70,17 +58,10 @@ class AndroidSmsRoleController
             }
 
         override fun createRequestSmsRoleIntent(): Intent =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val roleManager =
-                    requireNotNull(context.getSystemService(RoleManager::class.java)) {
-                        "RoleManager system service is unavailable"
-                    }
-                roleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)
-            } else {
-                Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).apply {
-                    putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, context.packageName)
-                }
-            }
+            SmsRolePlatformHelper.createRequestSmsRoleIntent(
+                context = context,
+                policy = SmsRolePlatformHelper.RequestRoleIntentPolicy.REQUIRE_ROLE_MANAGER,
+            )
 
         override fun createAppInfoSettingsIntent(): Intent =
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
