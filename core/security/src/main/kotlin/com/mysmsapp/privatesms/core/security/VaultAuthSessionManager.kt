@@ -136,24 +136,32 @@ class VaultAuthSessionManager(
         }
     }
 
-    fun configureVaultPin(pin: CharArray) {
+    fun canBootstrapInitialPin(hasExistingProtectedVaultItems: Boolean = false): Boolean =
+        synchronized(lock) {
+            canBootstrapInitialPinLocked(hasExistingProtectedVaultItems)
+        }
+
+    fun configureVaultPin(
+        pin: CharArray,
+        hasExistingProtectedVaultItems: Boolean = false,
+    ) {
         try {
             require(pin.size in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it.isDigit() }) {
                 "Vault PIN must be $MIN_PIN_LENGTH to $MAX_PIN_LENGTH digits."
             }
             synchronized(lock) {
-                check(_isUnlocked.value || pinConfigurationAuthorized) {
-                    "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
-                }
+                requireVaultPinConfigAuthorizedLocked(hasExistingProtectedVaultItems)
             }
             val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
             val hash = derivePinHash(pin, salt, pbkdf2Iterations)
             var committed = false
             try {
                 synchronized(lock) {
-                    check(_isUnlocked.value || pinConfigurationAuthorized) {
-                        "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
-                    }
+                    requireVaultPinConfigAuthorizedLocked(hasExistingProtectedVaultItems)
+                    val isInitialBootstrap =
+                        !_isUnlocked.value &&
+                            !pinConfigurationAuthorized &&
+                            canBootstrapInitialPinLocked(hasExistingProtectedVaultItems)
                     storedSalt?.let { SecretMemory.zeroize(it) }
                     storedPinHash?.let { SecretMemory.zeroize(it) }
                     storedSalt = salt
@@ -163,6 +171,13 @@ class VaultAuthSessionManager(
                     throttledUntilMs = 0L
                     persistedReadError = false
                     pinConfigurationAuthorized = false
+                    if (isInitialBootstrap) {
+                        val now = clockMillis()
+                        lastVaultActivityMillis = now
+                        lastAppActivityMillis = now
+                        _isUnlocked.value = true
+                        _isAppUnlocked.value = true
+                    }
                     if (!hydratedOnce) {
                         pinMutatedBeforeHydration = true
                         throttleMutatedBeforeHydration = true
@@ -180,6 +195,24 @@ class VaultAuthSessionManager(
             persistenceActor.enqueueWrite()
         } finally {
             SecretMemory.zeroize(pin)
+        }
+    }
+
+    private fun canBootstrapInitialPinLocked(hasExistingProtectedVaultItems: Boolean): Boolean =
+        hydratedOnce &&
+            !persistedReadError &&
+            storedSalt == null &&
+            storedPinHash == null &&
+            !persistedAppLockEnabled &&
+            !hasExistingProtectedVaultItems
+
+    private fun requireVaultPinConfigAuthorizedLocked(hasExistingProtectedVaultItems: Boolean) {
+        val authorized =
+            _isUnlocked.value ||
+                pinConfigurationAuthorized ||
+                canBootstrapInitialPinLocked(hasExistingProtectedVaultItems)
+        check(authorized) {
+            "Authenticate to unlock Private Vault before setting or changing the Vault PIN."
         }
     }
 

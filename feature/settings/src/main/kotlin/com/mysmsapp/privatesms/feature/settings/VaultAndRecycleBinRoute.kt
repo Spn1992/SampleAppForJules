@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
@@ -158,17 +159,36 @@ fun VaultAndRecycleBinStatefulRoute(
         }
     }
 
+    val isBiometricAvailable =
+        biometricAuthenticator.checkAvailability(
+            context = context,
+            allowDeviceCredentialFallback = true,
+        ) == VaultBiometricAvailability.AVAILABLE
+
+    fun canOpenEnterPinSheetWhileLocked(): Boolean = isPinConfigured && !hasPinStorageReadError
+
+    fun canBootstrapInitialPin(): Boolean =
+        authSessionManager.canBootstrapInitialPin(
+            hasExistingProtectedVaultItems = vaultEntities.isNotEmpty(),
+        )
+
     // Clear pending PIN creation sheet if session locks (e.g., ON_STOP or inactivity timeout).
     LaunchedEffect(isVaultUnlocked) {
         if (!isVaultUnlocked) {
             pendingPinSetupAfterAuth = false
-            if (!isPinConfigured || hasPinStorageReadError) {
+            if (hasPinStorageReadError || (!isPinConfigured && !canBootstrapInitialPin())) {
                 showPinSheet = false
             }
         }
     }
 
-    fun canOpenEnterPinSheetWhileLocked(): Boolean = isPinConfigured && !hasPinStorageReadError
+    // Ensure the PIN creation sheet closes immediately once a new PIN finishes configuring.
+    LaunchedEffect(isPinConfigured) {
+        if (isPinConfigured) {
+            showPinSheet = false
+            isVerifyingPin = false
+        }
+    }
 
     fun launchBiometricPrompt(
         allowDeviceCredentialFallback: Boolean,
@@ -179,6 +199,9 @@ fun VaultAndRecycleBinStatefulRoute(
             pendingPinSetupAfterAuth = false
             if (!openPinSetupOnSuccess && canOpenEnterPinSheetWhileLocked()) {
                 authFeedbackMessage = biometricUnavailableMsg
+                showPinSheet = true
+            } else if (canBootstrapInitialPin()) {
+                authFeedbackMessage = null
                 showPinSheet = true
             } else {
                 authFeedbackMessage = if (hasPinStorageReadError) pinStorageReadErrorMsg else pinSetupRequiresAuthMsg
@@ -218,6 +241,9 @@ fun VaultAndRecycleBinStatefulRoute(
                         if (!requestedPinSetup && canOpenEnterPinSheetWhileLocked()) {
                             authFeedbackMessage = biometricUnavailableMsg
                             showPinSheet = true
+                        } else if (canBootstrapInitialPin()) {
+                            authFeedbackMessage = null
+                            showPinSheet = true
                         } else {
                             authFeedbackMessage =
                                 if (hasPinStorageReadError) {
@@ -247,6 +273,11 @@ fun VaultAndRecycleBinStatefulRoute(
             }
 
             canOpenEnterPinSheetWhileLocked() -> {
+                authFeedbackMessage = null
+                showPinSheet = true
+            }
+
+            !isBiometricAvailable && canBootstrapInitialPin() -> {
                 authFeedbackMessage = null
                 showPinSheet = true
             }
@@ -294,9 +325,13 @@ fun VaultAndRecycleBinStatefulRoute(
     }
 
     fun handleConfigureNewPin(pin: CharArray) {
-        if (isVerifyingPin || !authSessionManager.isUnlocked.value) {
+        val hasExistingProtectedVaultItems = vaultEntities.isNotEmpty()
+        val canConfigureNow =
+            authSessionManager.isUnlocked.value ||
+                authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
+        if (isVerifyingPin || !canConfigureNow) {
             SecretMemory.zeroize(pin)
-            if (!authSessionManager.isUnlocked.value) {
+            if (!canConfigureNow) {
                 authFeedbackMessage = pinSetupRequiresAuthMsg
                 showPinSheet = false
             }
@@ -308,7 +343,10 @@ fun VaultAndRecycleBinStatefulRoute(
                 val configured =
                     withContext(Dispatchers.Default) {
                         runCatching {
-                            authSessionManager.configureVaultPin(pin = pin)
+                            authSessionManager.configureVaultPin(
+                                pin = pin,
+                                hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
+                            )
                         }
                     }
                 if (configured.isSuccess) {
@@ -398,6 +436,8 @@ fun VaultAndRecycleBinStatefulRoute(
                 },
                 isPinConfigured = isPinConfigured,
                 hasPinStorageReadError = hasPinStorageReadError,
+                canBootstrapInitialPin = canBootstrapInitialPin(),
+                isBiometricAvailable = isBiometricAvailable,
                 showPinSheet = showPinSheet,
                 remainingThrottleSeconds = remainingThrottleSeconds,
                 authFeedbackMessage = authFeedbackMessage,
@@ -477,6 +517,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 isVaultUnlocked = isVaultUnlocked,
                 lockedVaultTrashCount = lockedVaultTrashCount,
                 isPinConfigured = isPinConfigured,
+                isBiometricAvailable = isBiometricAvailable,
                 showPinSheet = showPinSheet,
                 remainingThrottleSeconds = remainingThrottleSeconds,
                 authFeedbackMessage = authFeedbackMessage,
@@ -535,6 +576,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 isVaultUnlocked = isVaultUnlocked,
                 isPinConfigured = isPinConfigured,
                 hasPinStorageReadError = hasPinStorageReadError,
+                isBiometricAvailable = isBiometricAvailable,
                 showPinSheet = showPinSheet,
                 remainingThrottleSeconds = remainingThrottleSeconds,
                 authFeedbackMessage = authFeedbackMessage,

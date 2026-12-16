@@ -449,7 +449,11 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                 inactivityTimeoutMillis = 5L * 60L * 1000L,
                 pbkdf2Iterations = 10_000,
             )
-        val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Unavailable)
+        val fakeBiometric =
+            FakeVaultBiometricAuthenticator(
+                availability = VaultBiometricAvailability.NONE_ENROLLED,
+                nextResult = VaultBiometricAuthResult.Unavailable,
+            )
         val roleController = DefaultSmsRoleController(context)
 
         composeRule.setContent {
@@ -471,25 +475,21 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        // Navigate to Private Vault while empty; biometric Unavailable must NOT open Create Vault PIN while locked
+        // Navigate to Private Vault while empty; initial PIN bootstrap opens Create Vault PIN directly even when biometrics are unavailable
         composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
         composeRule.waitForIdle()
-        assertEquals(1, fakeBiometric.invocationCount)
-        assertTrue(fakeBiometric.lastRequest?.allowDeviceCredentialFallback == true)
-        assertEquals(0, composeRule.onAllNodesWithText("Create Vault PIN").fetchSemanticsNodes().size)
+        assertEquals(0, fakeBiometric.invocationCount)
         assertFalse(authSession.isUnlocked.value)
         assertFalse(authSession.isPinConfigured.value)
-        composeRule.onNodeWithTag("vault_auth_feedback_banner").assertIsDisplayed()
-
-        // Once biometric / device-credential verification succeeds, Create Vault PIN sheet opens in unlocked session
-        fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
-        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
-        composeRule.waitForIdle()
-        assertEquals(2, fakeBiometric.invocationCount)
-        assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_pin_no_screen_lock_notice").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_key_biometric").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("private_vault_management_screen").captureRoboImage(
+            file = File("/tmp/vault_pin_create_no_screen_lock.png"),
+            roborazziOptions = recordScreenshotOptions,
+        )
 
         // Set 4-digit PIN: 2580 -> Continue -> Confirm 2580 -> Save Vault PIN
         listOf('2', '5', '8', '0').forEach { digit ->

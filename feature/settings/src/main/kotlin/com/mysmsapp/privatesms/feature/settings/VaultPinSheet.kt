@@ -28,12 +28,14 @@ fun VaultPinSheet(
     onSubmitPinForUnlock: (CharArray) -> Unit,
     onConfigureNewPin: (CharArray) -> Unit,
     modifier: Modifier = Modifier,
+    isBiometricAvailable: Boolean = true,
 ) {
     val titleEnter = stringResource(R.string.vault_pin_sheet_title_enter)
     val titleCreate = stringResource(R.string.vault_pin_sheet_title_create)
     val titleConfirm = stringResource(R.string.vault_pin_sheet_title_confirm)
     val subtitleCreate = stringResource(R.string.vault_pin_sheet_subtitle_create)
     val subtitleConfirm = stringResource(R.string.vault_pin_sheet_subtitle_confirm)
+    val noDeviceScreenLockNotice = stringResource(R.string.vault_pin_no_screen_lock_notice)
     val closeCd = stringResource(R.string.vault_pin_sheet_close_cd)
     val biometricCd = stringResource(R.string.vault_pin_key_biometric_cd)
     val backspaceCd = stringResource(R.string.vault_pin_key_backspace_cd)
@@ -57,6 +59,7 @@ fun VaultPinSheet(
         onSubmitPinForUnlock = onSubmitPinForUnlock,
         onConfigureNewPin = onConfigureNewPin,
         modifier = modifier,
+        isBiometricAvailable = isBiometricAvailable,
         strings =
             SharedVaultPinSheetStrings(
                 titleEnter = titleEnter,
@@ -64,6 +67,7 @@ fun VaultPinSheet(
                 titleConfirm = titleConfirm,
                 subtitleCreate = subtitleCreate,
                 subtitleConfirm = subtitleConfirm,
+                noDeviceScreenLockNotice = noDeviceScreenLockNotice,
                 closeContentDescription = closeCd,
                 dotsDescriptionFormat = { current, total -> String.format(dotsFormat, current, total) },
                 biometricKeyContentDescription = biometricCd,

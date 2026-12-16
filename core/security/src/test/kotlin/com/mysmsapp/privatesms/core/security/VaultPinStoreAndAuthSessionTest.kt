@@ -150,8 +150,29 @@ class VaultPinStoreAndAuthSessionTest {
     }
 
     @Test
-    fun `configureVaultPin rejects calls while locked on fresh and existing PINs`() {
-        // Bypass path 1: fresh locked session with no PIN configured
+    fun `configureVaultPin allows clean initial bootstrap and unlocks Vault and App Lock`() {
+        val bootstrapSession =
+            VaultAuthSessionManager(
+                pinStore = InMemoryVaultPinStore(),
+                pbkdf2Iterations = 10_000,
+            )
+        assertTrue(bootstrapSession.canBootstrapInitialPin(hasExistingProtectedVaultItems = false))
+        assertFalse(bootstrapSession.canBootstrapInitialPin(hasExistingProtectedVaultItems = true))
+        val initialPin = "1234".toCharArray()
+        bootstrapSession.configureVaultPin(initialPin, hasExistingProtectedVaultItems = false)
+        assertTrue(initialPin.all { it == '\u0000' })
+        assertTrue(bootstrapSession.isPinConfigured.value)
+        assertTrue(bootstrapSession.isUnlocked.value)
+        assertTrue(bootstrapSession.isAppUnlocked.value)
+        assertFalse(bootstrapSession.canBootstrapInitialPin(hasExistingProtectedVaultItems = false))
+        bootstrapSession.lockSession()
+        assertFalse(bootstrapSession.isUnlocked.value)
+        assertTrue(bootstrapSession.unlockVaultWithPin("1234".toCharArray()))
+    }
+
+    @Test
+    fun `configureVaultPin rejects locked calls when protected state exists`() {
+        // Bypass path 1: fresh locked session with existing vaulted items must reject unauthenticated PIN setup
         val sessionA =
             VaultAuthSessionManager(
                 pinStore = InMemoryVaultPinStore(),
@@ -159,11 +180,12 @@ class VaultPinStoreAndAuthSessionTest {
             )
         val blockedFirstPin = "1234".toCharArray()
         assertThrows(IllegalStateException::class.java) {
-            sessionA.configureVaultPin(blockedFirstPin)
+            sessionA.configureVaultPin(blockedFirstPin, hasExistingProtectedVaultItems = true)
         }
         assertTrue(blockedFirstPin.all { it == '\u0000' })
         assertFalse(sessionA.isPinConfigured.value)
         assertFalse(sessionA.isUnlocked.value)
+        assertFalse(sessionA.isAppUnlocked.value)
         assertFalse(sessionA.unlockVaultWithPin("1234".toCharArray()))
         assertFalse(sessionA.isUnlocked.value)
 
