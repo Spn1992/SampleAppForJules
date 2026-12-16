@@ -44,7 +44,7 @@ data class SyncReconciliationReport(
  * 4. Incoming messages arriving in a thread marked in `vaulted_thread_rule` are automatically
  *    transitioned into `VAULT_OWNED` so private threads never remain exposed in `TelephonyProvider`.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList", "LargeClass")
 class TelephonySyncReconciler(
     private val dao: VaultTrashDao,
     private val providerGateway: TelephonyProviderGateway,
@@ -52,8 +52,12 @@ class TelephonySyncReconciler(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val ioDispatcher: CoroutineDispatcher? = null,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val isUserUnlocked: () -> Boolean = { true },
 ) {
     private val syncMutex = Mutex()
+    private var lastRefreshedContactsPermission: Boolean? = null
+    private var lastRefreshedContactsGeneration: Long = -1L
     private val simMetadataHelper =
         SimMetadataBackfillHelper(
             dao = dao,
@@ -61,6 +65,133 @@ class TelephonySyncReconciler(
             activeSimProvider = activeSimProvider,
             clockMillis = clockMillis,
         )
+
+    suspend fun refreshContactDisplayTitlesIfNeeded(force: Boolean = false): Int {
+        val dispatcher = ioDispatcher
+        return if (dispatcher != null) {
+            withContext(dispatcher) { syncMutex.withLock { refreshContactDisplayTitlesLocked(force) } }
+        } else {
+            syncMutex.withLock { refreshContactDisplayTitlesLocked(force) }
+        }
+    }
+
+    private suspend fun refreshContactDisplayTitlesLocked(force: Boolean): Int {
+        if (!isUserUnlocked()) return 0
+        val hasPermission = runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+        val generation = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L
+        if (
+            !force &&
+            lastRefreshedContactsPermission == hasPermission &&
+            lastRefreshedContactsGeneration == generation
+        ) {
+            return 0
+        }
+
+        val providerBackedRows = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+        val now = clockMillis()
+        val perPassCache = HashMap<String, String?>()
+        var updatedCount = 0
+
+        for (meta in providerBackedRows) {
+            val nextDisplayTitle =
+                resolveDisplayTitleForMeta(
+                    meta = meta,
+                    hasPermission = hasPermission,
+                    perPassCache = perPassCache,
+                )
+            if (nextDisplayTitle != meta.displayTitle) {
+                dao.updateProviderBackedDisplayTitleAndFts(
+                    messageMetaId = meta.messageMetaId,
+                    displayTitle = nextDisplayTitle,
+                    updatedAtMillis = now,
+                )
+                updatedCount += 1
+            }
+        }
+
+        lastRefreshedContactsPermission = hasPermission
+        lastRefreshedContactsGeneration = generation
+        return updatedCount
+    }
+
+    private fun resolveDisplayTitleForMeta(
+        meta: MessageMetaEntity,
+        hasPermission: Boolean,
+        perPassCache: MutableMap<String, String?>,
+    ): String =
+        when (meta.protocol) {
+            MessageProtocol.SMS -> {
+                val raw = meta.address.trim()
+                if (raw.isEmpty()) {
+                    "Unknown sender"
+                } else if (!hasPermission) {
+                    raw
+                } else {
+                    lookupContactNameCached(raw, perPassCache) ?: raw
+                }
+            }
+            MessageProtocol.MMS -> {
+                val participants =
+                    meta.address
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                if (participants.isEmpty()) {
+                    meta.displayTitle
+                } else if (!hasPermission) {
+                    val rawJoined = participants.joinToString(", ")
+                    if (meta.displayTitle == rawJoined || participants.size == 1) rawJoined else meta.displayTitle
+                } else {
+                    val resolvedParticipants =
+                        participants.map { address ->
+                            lookupContactNameCached(address, perPassCache) ?: address
+                        }
+                    val resolvedJoined = resolvedParticipants.joinToString(", ")
+                    val rawJoined = participants.joinToString(", ")
+                    if (meta.displayTitle == rawJoined || resolvedJoined != rawJoined) {
+                        resolvedJoined
+                    } else {
+                        meta.displayTitle
+                    }
+                }
+            }
+        }
+
+    private fun resolveSmsDisplayTitle(address: String): String {
+        val raw = address.trim()
+        if (raw.isEmpty()) return "Unknown sender"
+        if (!isUserUnlocked()) return raw
+        val hasPermission = runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+        if (!hasPermission) return raw
+        return runCatching {
+            contactsResolver
+                .lookupByPhoneNumber(raw)
+                ?.displayName
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }.getOrNull() ?: raw
+    }
+
+    private fun lookupContactNameCached(
+        address: String,
+        perPassCache: MutableMap<String, String?>,
+    ): String? {
+        val trimmed = address.trim()
+        if (trimmed.isEmpty()) return null
+        if (perPassCache.containsKey(trimmed)) {
+            return perPassCache[trimmed]
+        }
+        val resolved =
+            runCatching {
+                contactsResolver
+                    .lookupByPhoneNumber(trimmed)
+                    ?.displayName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            }.getOrNull()
+        perPassCache[trimmed] = resolved
+        return resolved
+    }
 
     suspend fun backfillSimMetadataIfNeeded(): Int {
         val dispatcher = ioDispatcher
@@ -195,7 +326,7 @@ class TelephonySyncReconciler(
                 address = sms.address,
                 timestampMillis = sms.dateMillis,
                 isRead = sms.read,
-                displayTitle = sms.address.ifBlank { "Unknown sender" },
+                displayTitle = resolveSmsDisplayTitle(sms.address),
                 previewSummary = sms.body.take(120),
                 updatedAtMillis = now,
             )
@@ -494,7 +625,7 @@ class TelephonySyncReconciler(
                 storageState = MessageStorageState.PROVIDER_BACKED,
                 timestampMillis = sms.dateMillis,
                 isRead = sms.read,
-                displayTitle = sms.address.ifBlank { "Unknown sender" },
+                displayTitle = resolveSmsDisplayTitle(sms.address),
                 previewSummary = sms.body.take(120),
                 attachmentCount = 0,
                 mmsPhotoCount = 0,
@@ -579,13 +710,31 @@ class TelephonySyncReconciler(
                 ?.address
                 ?: mms.addresses.firstOrNull()?.address
                 ?: "Group MMS"
-        val allParticipantDisplay =
+        val rawParticipants =
             mms.addresses
                 .map { it.address }
                 .filter { it.isNotBlank() && !it.equals("insert-address-token", ignoreCase = true) }
                 .distinct()
+        val allParticipantDisplay =
+            rawParticipants
                 .joinToString(", ")
                 .ifBlank { primarySender }
+        val resolvedParticipantDisplay =
+            if (isUserUnlocked() && runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)) {
+                rawParticipants
+                    .map { participant ->
+                        runCatching {
+                            contactsResolver
+                                .lookupByPhoneNumber(participant)
+                                ?.displayName
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                        }.getOrNull() ?: participant
+                    }.joinToString(", ")
+                    .ifBlank { resolveSmsDisplayTitle(primarySender) }
+            } else {
+                allParticipantDisplay
+            }
         val textBody =
             mms.parts
                 .filter {
@@ -597,7 +746,7 @@ class TelephonySyncReconciler(
             mms.parts.count {
                 it.hasBinaryDataStream && it.contentType.startsWith("image/", ignoreCase = true)
             }
-        val displayTitle = mms.pdu.subject?.takeIf { it.isNotBlank() } ?: allParticipantDisplay
+        val displayTitle = mms.pdu.subject?.takeIf { it.isNotBlank() } ?: resolvedParticipantDisplay
         val timestampMillis = EpochMillis.fromMmsProvider(mms.pdu.dateSeconds).value
         return ParsedMmsMetaFields(
             primarySender = primarySender,

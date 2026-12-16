@@ -157,11 +157,14 @@ abstract class TelephonyModule {
 
         @Provides
         @Singleton
+        @Suppress("LongParameterList")
         fun provideTelephonySyncReconciler(
+            @ApplicationContext context: Context,
             dao: VaultTrashDao,
             providerGateway: TelephonyProviderGateway,
             stateMachine: VaultTrashStateMachine,
             activeSimProvider: ActiveSimProvider,
+            contactsResolver: ContactsResolver,
         ): TelephonySyncReconciler =
             TelephonySyncReconciler(
                 dao = dao,
@@ -169,6 +172,11 @@ abstract class TelephonyModule {
                 stateMachine = stateMachine,
                 ioDispatcher = Dispatchers.IO,
                 activeSimProvider = activeSimProvider,
+                contactsResolver = contactsResolver,
+                isUserUnlocked = {
+                    val userManager = context.getSystemService(android.os.UserManager::class.java)
+                    userManager?.isUserUnlocked != false
+                },
             )
 
         @Provides

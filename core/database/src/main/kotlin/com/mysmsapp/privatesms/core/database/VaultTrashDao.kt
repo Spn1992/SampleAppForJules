@@ -194,6 +194,39 @@ interface VaultTrashDao {
 
     @Query(
         """
+        UPDATE message_meta
+        SET display_title = :displayTitle, updated_at_millis = :updatedAtMillis
+        WHERE message_meta_id = :messageMetaId
+          AND storage_state = 'PROVIDER_BACKED'
+        """,
+    )
+    suspend fun updateProviderBackedDisplayTitle(
+        messageMetaId: Long,
+        displayTitle: String,
+        updatedAtMillis: Long,
+    ): Int
+
+    @Query("UPDATE message_search_fts SET display_title = :displayTitle WHERE rowid = :messageMetaId")
+    suspend fun updateFtsDisplayTitle(
+        messageMetaId: Long,
+        displayTitle: String,
+    )
+
+    @Transaction
+    suspend fun updateProviderBackedDisplayTitleAndFts(
+        messageMetaId: Long,
+        displayTitle: String,
+        updatedAtMillis: Long,
+    ): Int {
+        val updated = updateProviderBackedDisplayTitle(messageMetaId, displayTitle, updatedAtMillis)
+        if (updated > 0) {
+            updateFtsDisplayTitle(messageMetaId, displayTitle)
+        }
+        return updated
+    }
+
+    @Query(
+        """
         SELECT m.* FROM message_meta AS m
         INNER JOIN message_search_fts AS fts ON m.message_meta_id = fts.rowid
         WHERE m.storage_state = 'PROVIDER_BACKED'

@@ -955,6 +955,7 @@ class DirectBootScheduleCoordinator(
             reminderType = reminderType,
             title = reminder.title,
             subtitle = subtitle,
+            reminderId = reminder.reminderId,
         )
     }
 

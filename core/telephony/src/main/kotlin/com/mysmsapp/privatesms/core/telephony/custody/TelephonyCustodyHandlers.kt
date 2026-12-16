@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.UserManager
 import android.provider.Settings
 import android.provider.Telephony
 import android.telephony.SmsManager
@@ -20,6 +21,8 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsTimestampStore
 import com.mysmsapp.privatesms.core.telephony.MmsUris
@@ -226,12 +229,14 @@ class AndroidSmsTransportGateway
  * inserts into `Telephony.Sms.Inbox.CONTENT_URI`, and posts redacted notifications.
  */
 @Singleton
+@Suppress("LongParameterList")
 class InboundSmsPersistenceHandler private constructor(
     private val context: Context,
     private val notificationDispatcher: SmsNotificationDispatcher,
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
     private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
+    private val contactsResolver: ContactsResolver,
     private val logger: AppLogger,
 ) {
     @Inject
@@ -241,6 +246,7 @@ class InboundSmsPersistenceHandler private constructor(
         backgroundInboxSorter: BackgroundInboxSorter,
         notificationPrivacyFilter: Lazy<MessageNotificationPrivacyFilter>,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        contactsResolver: ContactsResolver,
         logger: AppLogger,
     ) : this(
         context = context,
@@ -248,6 +254,7 @@ class InboundSmsPersistenceHandler private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
         telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
+        contactsResolver = contactsResolver,
         logger = logger,
     )
 
@@ -258,12 +265,14 @@ class InboundSmsPersistenceHandler private constructor(
         logger: AppLogger = PrivacySafeLogger(),
         notificationPrivacyFilter: MessageNotificationPrivacyFilter? = null,
         telephonySyncReconciler: TelephonySyncReconciler? = null,
+        contactsResolver: ContactsResolver = EmptyContactsResolver,
     ) : this(
         context = context,
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
         notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
         telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
+        contactsResolver = contactsResolver,
         logger = logger,
     )
 
@@ -343,12 +352,14 @@ class InboundSmsPersistenceHandler private constructor(
                 }.getOrNull()
             } ?: false
         if (allowNotification) {
+            val senderDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, sender)
             notificationDispatcher.notifyIncomingSms(
                 messageUri = insertedUri,
                 sender = sender,
                 body = fullBody,
                 subId = subId,
                 threadId = resolvedThreadId,
+                senderDisplayName = senderDisplayName,
             )
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
@@ -377,6 +388,7 @@ data class PersistedInboundMmsResult(
  * is unavailable or transfer initiation fails.
  */
 @Singleton
+@Suppress("LongParameterList")
 class InboundMmsPersistenceHandler private constructor(
     private val context: Context,
     private val smsTransportGateway: SmsTransportGateway,
@@ -385,6 +397,7 @@ class InboundMmsPersistenceHandler private constructor(
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
     private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
+    private val contactsResolver: ContactsResolver,
     private val logger: AppLogger,
 ) {
     @Inject
@@ -396,6 +409,7 @@ class InboundMmsPersistenceHandler private constructor(
         backgroundInboxSorter: BackgroundInboxSorter,
         notificationPrivacyFilter: Lazy<MessageNotificationPrivacyFilter>,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        contactsResolver: ContactsResolver,
         logger: AppLogger,
     ) : this(
         context = context,
@@ -405,6 +419,7 @@ class InboundMmsPersistenceHandler private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
         telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
+        contactsResolver = contactsResolver,
         logger = logger,
     )
 
@@ -417,6 +432,7 @@ class InboundMmsPersistenceHandler private constructor(
         logger: AppLogger = PrivacySafeLogger(),
         notificationPrivacyFilter: MessageNotificationPrivacyFilter? = null,
         telephonySyncReconciler: TelephonySyncReconciler? = null,
+        contactsResolver: ContactsResolver = EmptyContactsResolver,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -425,6 +441,7 @@ class InboundMmsPersistenceHandler private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
         telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
+        contactsResolver = contactsResolver,
         logger = logger,
     )
 
@@ -561,6 +578,8 @@ class InboundMmsPersistenceHandler private constructor(
                 }.getOrNull()
             } ?: false
         if (allowNotification) {
+            val senderDisplayName =
+                parsed.fromAddress?.let { resolveContactDisplayNameSafely(context, contactsResolver, it) }
             notificationDispatcher.notifyIncomingMms(
                 mmsUri = mmsUri,
                 sender = parsed.fromAddress,
@@ -568,6 +587,7 @@ class InboundMmsPersistenceHandler private constructor(
                 retryableDownloadPending = retryablePending,
                 subId = subId,
                 threadId = threadId,
+                senderDisplayName = senderDisplayName,
             )
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
@@ -652,12 +672,14 @@ sealed interface OutboundSmsResult {
  * `MESSAGE_TYPE_FAILED` with a `failed_messages` alert on error.
  */
 @Singleton
+@Suppress("LongParameterList")
 class OutboundSmsCustodyHandler(
     private val context: Context,
     private val smsTransportGateway: SmsTransportGateway,
     private val notificationDispatcher: SmsNotificationDispatcher,
     private val providerStore: TelephonySmsProviderStore,
     private val smsRoleController: SmsRoleController? = null,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val logger: AppLogger = PrivacySafeLogger(),
 ) {
     @Inject
@@ -667,12 +689,14 @@ class OutboundSmsCustodyHandler(
         notificationDispatcher: SmsNotificationDispatcher,
         providerStore: TelephonySmsProviderStore,
         smsRoleController: SmsRoleController,
+        contactsResolver: ContactsResolver,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
         notificationDispatcher = notificationDispatcher,
         providerStore = providerStore,
         smsRoleController = smsRoleController,
+        contactsResolver = contactsResolver,
         logger = PrivacySafeLogger(),
     )
 
@@ -682,12 +706,14 @@ class OutboundSmsCustodyHandler(
         notificationDispatcher: SmsNotificationDispatcher,
         backgroundInboxSorter: BackgroundInboxSorter,
         logger: AppLogger = PrivacySafeLogger(),
+        contactsResolver: ContactsResolver = EmptyContactsResolver,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
         notificationDispatcher = notificationDispatcher,
         providerStore = TelephonySmsProviderStore(context, backgroundInboxSorter),
         smsRoleController = null,
+        contactsResolver = contactsResolver,
         logger = logger,
     )
 
@@ -773,6 +799,8 @@ class OutboundSmsCustodyHandler(
                 notificationDispatcher.notifyFailedMessage(
                     messageUri = failedUri,
                     recipient = recipient,
+                    threadId = null,
+                    recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
                 )
             }
         }
@@ -849,6 +877,8 @@ class OutboundSmsCustodyHandler(
             notificationDispatcher.notifyFailedMessage(
                 messageUri = smsUri,
                 recipient = recipient,
+                threadId = null,
+                recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
             )
             providerStore.refreshInboxIfAuthorized()
             OutboundSmsResult.Failed(listOf(smsUri), "Retry dispatch failed")
@@ -894,6 +924,8 @@ class OutboundSmsCustodyHandler(
                 notificationDispatcher.notifyFailedMessage(
                     messageUri = smsUri,
                     recipient = resolvedRecipient,
+                    threadId = null,
+                    recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, resolvedRecipient),
                 )
             }
             logger.warn(
@@ -984,4 +1016,22 @@ class OutboundSmsCustodyHandler(
             PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
         )
     }
+}
+
+private fun resolveContactDisplayNameSafely(
+    context: Context,
+    contactsResolver: ContactsResolver,
+    address: String,
+): String? {
+    val trimmed = address.trim()
+    if (trimmed.isEmpty()) return null
+    val userManager = context.getSystemService(UserManager::class.java)
+    if (userManager != null && !userManager.isUserUnlocked) return null
+    return runCatching {
+        contactsResolver
+            .lookupByPhoneNumber(trimmed)
+            ?.displayName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }.getOrNull()
 }

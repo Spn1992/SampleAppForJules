@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Button
@@ -56,6 +57,8 @@ object OnboardingTestTags {
     const val REQUEST_SMS_ROLE_BUTTON = "onboarding_request_sms_role_button"
     const val NOTIFICATIONS_PRIMARY_BUTTON = "onboarding_notifications_primary_button"
     const val NOTIFICATIONS_SKIP_BUTTON = "onboarding_notifications_skip_button"
+    const val CONTACTS_PRIMARY_BUTTON = "onboarding_contacts_primary_button"
+    const val CONTACTS_SKIP_BUTTON = "onboarding_contacts_skip_button"
     const val EXPLANATION_STATUS = "onboarding_explanation_status"
 }
 
@@ -80,6 +83,13 @@ fun OnboardingRoute(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
             viewModel.onNotificationsPermissionResult(granted)
+        }
+
+    val contactsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            viewModel.onContactsPermissionResult(granted)
         }
 
     LifecycleResumeEffect(viewModel) {
@@ -114,6 +124,10 @@ fun OnboardingRoute(
                     }
                 }
 
+                OnboardingEffect.RequestContactsPermission -> {
+                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                }
+
                 OnboardingEffect.NavigateToInbox -> {
                     onOnboardingCompleted()
                 }
@@ -131,6 +145,8 @@ fun OnboardingRoute(
         onBackFromUnlockClick = viewModel::onBackFromUnlockClicked,
         onPrimaryNotificationsClick = viewModel::onPrimaryNotificationsActionClicked,
         onSkipNotificationsClick = viewModel::onSkipNotificationsClicked,
+        onPrimaryContactsClick = viewModel::onPrimaryContactsActionClicked,
+        onSkipContactsClick = viewModel::onSkipContactsClicked,
         modifier = modifier,
     )
 }
@@ -147,6 +163,8 @@ fun OnboardingScreen(
     onPrimaryNotificationsClick: () -> Unit,
     onSkipNotificationsClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onPrimaryContactsClick: () -> Unit = {},
+    onSkipContactsClick: () -> Unit = {},
 ) {
     when (uiState.step) {
         OnboardingStep.EXPLANATION,
@@ -174,6 +192,15 @@ fun OnboardingScreen(
                 onRetryRolePromptClick = onRetryRolePromptClick,
                 onToggleOemGuide = onToggleOemGuide,
                 onSelectOemSkin = onSelectOemSkin,
+                modifier = modifier,
+            )
+        }
+
+        OnboardingStep.CONTACTS -> {
+            ContactsStepScreen(
+                uiState = uiState,
+                onPrimaryClick = onPrimaryContactsClick,
+                onSkipClick = onSkipContactsClick,
                 modifier = modifier,
             )
         }
@@ -419,6 +446,113 @@ private fun NotificationsStepScreen(
                 icon = Icons.Filled.NotificationsActive,
                 title = "Lock-screen OTP privacy",
                 description = "Verification codes stay hidden on your lock screen by default and promotions never ring.",
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun ContactsStepScreen(
+    uiState: OnboardingUiState,
+    onPrimaryClick: () -> Unit,
+    onSkipClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            GuidedStepTopBar(
+                stepLabel = uiState.stepLabel,
+                onBackClick = null,
+            )
+        },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onPrimaryClick,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(OnboardingTestTags.CONTACTS_PRIMARY_BUTTON),
+                        shape = CircleShape,
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                    ) {
+                        Text(
+                            text = "Allow contacts",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    TextButton(
+                        onClick = onSkipClick,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(OnboardingTestTags.CONTACTS_SKIP_BUTTON),
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = "Skip for now",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "See names instead of numbers",
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text =
+                        "Allow contacts access to display saved contact names across your inbox, " +
+                            "notifications, offline search, and new messages.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            PromiseFeatureCard(
+                icon = Icons.Filled.Person,
+                title = "Search & compose by name",
+                description = "Find messages and pick recipients by contact name without memorizing phone numbers.",
+            )
+
+            PromiseFeatureCard(
+                icon = Icons.Filled.Lock,
+                title = "100% private & on-device",
+                description = "Contacts are read locally only to match numbers and never leave your phone.",
             )
 
             Spacer(modifier = Modifier.height(8.dp))

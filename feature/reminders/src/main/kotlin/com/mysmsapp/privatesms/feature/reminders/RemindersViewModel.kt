@@ -17,6 +17,8 @@ import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
@@ -43,6 +45,7 @@ class RemindersViewModel
         private val radioDispatcher: ScheduledSmsRadioDispatcher,
         private val exactAlarmCapability: ExactAlarmCapability,
         private val financeAuthSessionManager: FinanceAuthSessionManager,
+        private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     ) : ViewModel() {
         private data class RemindersGateState(
             val canScheduleExactAlarms: Boolean,
@@ -200,11 +203,19 @@ class RemindersViewModel
                         it.message.state == ScheduledMessageState.NEEDS_ATTENTION.name ||
                             it.message.state == ScheduledMessageState.FAILED.name
                     }.map { bundle ->
+                        val resolvedDisplayName =
+                            runCatching {
+                                contactsResolver
+                                    .lookupByPhoneNumber(bundle.message.recipientAddress)
+                                    ?.displayName
+                                    ?.trim()
+                                    ?.takeIf { it.isNotEmpty() }
+                            }.getOrNull() ?: bundle.message.recipientDisplayName
                         NeedsAttentionMessageCardMapper.map(
                             input =
                                 NeedsAttentionMessageInput(
                                     scheduleUuid = bundle.message.scheduleUuid,
-                                    recipientDisplayName = bundle.message.recipientDisplayName,
+                                    recipientDisplayName = resolvedDisplayName,
                                     recipientAddress = bundle.message.recipientAddress,
                                     simLabel = bundle.message.simLabel,
                                     scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
