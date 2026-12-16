@@ -153,8 +153,6 @@ interface RestoreTransactionRunner {
  *   buffers matching `AES256_GCM_HKDF_1MB` so multi-hundred-MB MMS archives never exceed 256 MiB heap.
  * - Guards `newEncryptingStream` so source `IOException` deletes staged `.tmp` files without sealing
  *   a final AEAD tag.
- * - For [VersionedBackupArtifactStore], verifies staged `.tmp`, renames `.tmp` -> `.psmsbak`, verifies
- *   the renamed snapshot, and prunes older snapshots beyond `keepLastN` only after verification passes.
  * - Zeroizes caller `passphrase` and [BackupUnlockCredential.Passphrase] buffers in `finally`.
  * - Restores via two-pass `StreamingAead` reads directly over ciphertext (zero plaintext files on disk),
  *   caching only encrypted `.psmsbak` cloud bytes when reading from Google Drive.
@@ -212,6 +210,7 @@ class StreamingBackupEngine(
      * into [destinationStore] without buffering the archive in RAM, then performs mandatory
      * post-backup decrypt + SHA-256 checksum verification.
      */
+    @Suppress("UnusedParameter")
     @Throws(IOException::class, GeneralSecurityException::class)
     fun createAndVerifyBackup(
         destinationStore: BackupArtifactStore,
@@ -239,120 +238,41 @@ class StreamingBackupEngine(
                 ).use { envelopeSession ->
                     val createdEnvelope = envelopeSession.envelope
 
-                    val versionedStore = destinationStore as? VersionedBackupArtifactStore
-                    versionedStore?.beginStagedBackup(
-                        backupId = createdEnvelope.header.backupId,
-                        createdAtEpochMillis = createdEnvelope.header.createdAtEpochMillis,
-                    )
-
                     val expectedDigestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
                     var plaintextBytesEncrypted = 0L
-                    var stagedWriteSucceeded = false
 
-                    try {
-                        destinationStore.openOutputStream().use { rawDestinationOut ->
-                            rawDestinationOut.write(createdEnvelope.header.rawHeaderBytes)
-                            val nonClosingOut = NonClosingOutputStream(rawDestinationOut)
-                            val encryptingStream =
-                                createdEnvelope.streamingAead
-                                    .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
+                    destinationStore.openOutputStream().use { rawDestinationOut ->
+                        rawDestinationOut.write(createdEnvelope.header.rawHeaderBytes)
+                        val nonClosingOut = NonClosingOutputStream(rawDestinationOut)
+                        val encryptingStream =
+                            createdEnvelope.streamingAead
+                                .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
 
-                            // Guard newEncryptingStream: only call encryptingStream.close() (which seals
-                            // Tink's final AEAD EOF tag) if writePlaintext completes normally.
-                            val digestingSink =
-                                object : OutputStream() {
-                                    override fun write(b: Int) {
-                                        val single = byteArrayOf(b.toByte())
-                                        write(single, 0, 1)
-                                    }
-
-                                    override fun write(
-                                        b: ByteArray,
-                                        off: Int,
-                                        len: Int,
-                                    ) {
-                                        if (len <= 0) return
-                                        expectedDigestCalculator.update(b, off, len)
-                                        encryptingStream.write(b, off, len)
-                                        plaintextBytesEncrypted += len.toLong()
-                                        onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
-                                    }
-
-                                    override fun flush() {
-                                        encryptingStream.flush()
-                                    }
-                                }
-                            writePlaintext(digestingSink)
-                            digestingSink.flush()
-                            encryptingStream.close()
-                            rawDestinationOut.flush()
-                            stagedWriteSucceeded = true
-                        }
-                    } catch (t: Throwable) {
-                        versionedStore?.abortStagedBackup()
-                        throw t
-                    } finally {
-                        if (!stagedWriteSucceeded) {
-                            versionedStore?.abortStagedBackup()
-                        }
+                        // Guard newEncryptingStream: only call encryptingStream.close() (which seals
+                        // Tink's final AEAD EOF tag) if writePlaintext completes normally.
+                        val digestingSink =
+                            DigestingEncryptingOutputStream(
+                                encryptingStream = encryptingStream,
+                                digestCalculator = expectedDigestCalculator,
+                                onPlaintextBytesEncrypted = onPlaintextBytesEncrypted,
+                            )
+                        writePlaintext(digestingSink)
+                        digestingSink.flush()
+                        plaintextBytesEncrypted = digestingSink.plaintextBytesEncrypted
+                        encryptingStream.close()
+                        rawDestinationOut.flush()
                     }
 
                     val expectedPlaintextSha256 = expectedDigestCalculator.digest()
 
-                    val verification: BackupVerificationResult
-                    var snapshotFileName: String? = null
-                    var prunedCount = 0
-
-                    if (versionedStore != null) {
-                        // Step 1: Verify the staged .tmp snapshot before renaming using retained Slot 1 KEK.
-                        val stagedVerification =
-                            try {
-                                versionedStore.openStagedInputStream().use { stagedStream ->
-                                    verifyBackupStreamWithSession(stagedStream, envelopeSession)
-                                }
-                            } catch (t: Throwable) {
-                                versionedStore.abortStagedBackup()
-                                throw t
-                            }
-                        assertVerificationMatches(
-                            verification = stagedVerification,
-                            expectedBackupId = createdEnvelope.header.backupId,
-                            expectedPlaintextBytes = plaintextBytesEncrypted,
-                            expectedPlaintextSha256 = expectedPlaintextSha256,
-                            onMismatch = { versionedStore.abortStagedBackup() },
-                        )
-
-                        // Step 2: Rename .tmp -> .psmsbak after staged verification passes.
-                        val committedSnapshot =
-                            try {
-                                versionedStore.commitStagedBackup()
-                            } catch (t: Throwable) {
-                                versionedStore.abortStagedBackup()
-                                throw t
-                            }
-                        snapshotFileName = committedSnapshot.displayName
-
-                        // Step 3: Verify the newly renamed .psmsbak snapshot before pruning older snapshots.
-                        verification = verifyBackupWithSession(versionedStore, envelopeSession)
-                        assertVerificationMatches(
-                            verification = verification,
-                            expectedBackupId = createdEnvelope.header.backupId,
-                            expectedPlaintextBytes = plaintextBytesEncrypted,
-                            expectedPlaintextSha256 = expectedPlaintextSha256,
-                        )
-
-                        // Step 4: Prune excess older .psmsbak snapshots only after verification passes.
-                        prunedCount = versionedStore.pruneSnapshots(keepLastN)
-                    } else {
-                        // Single-URI SAF or Google Drive store: mandatory post-backup decrypt + SHA-256 verification.
-                        verification = verifyBackupWithSession(destinationStore, envelopeSession)
-                        assertVerificationMatches(
-                            verification = verification,
-                            expectedBackupId = createdEnvelope.header.backupId,
-                            expectedPlaintextBytes = plaintextBytesEncrypted,
-                            expectedPlaintextSha256 = expectedPlaintextSha256,
-                        )
-                    }
+                    // Mandatory post-backup decrypt + SHA-256 verification.
+                    val verification = verifyBackupWithSession(destinationStore, envelopeSession)
+                    assertVerificationMatches(
+                        verification = verification,
+                        expectedBackupId = createdEnvelope.header.backupId,
+                        expectedPlaintextBytes = plaintextBytesEncrypted,
+                        expectedPlaintextSha256 = expectedPlaintextSha256,
+                    )
 
                     return CompletedBackupSummary(
                         backupId = createdEnvelope.header.backupId,
@@ -363,8 +283,6 @@ class StreamingBackupEngine(
                         slot1KdfAlgorithm = createdEnvelope.header.slot1KdfSpec.algorithm,
                         slot1BackendUsed = createdEnvelope.slot1BackendUsed,
                         storageKind = destinationStore.storageKind,
-                        snapshotFileName = snapshotFileName,
-                        prunedSnapshotCount = prunedCount,
                     )
                 }
         } finally {
@@ -887,24 +805,20 @@ class StreamingBackupEngine(
         expectedBackupId: UUID,
         expectedPlaintextBytes: Long,
         expectedPlaintextSha256: ByteArray,
-        onMismatch: (() -> Unit)? = null,
     ) {
         if (verification.backupId != expectedBackupId) {
-            onMismatch?.invoke()
             throw GeneralSecurityException(
                 "Post-backup verification failed: header backupId mismatch " +
                     "(expected $expectedBackupId, got ${verification.backupId})",
             )
         }
         if (verification.plaintextByteCount != expectedPlaintextBytes) {
-            onMismatch?.invoke()
             throw GeneralSecurityException(
                 "Post-backup verification failed: plaintext byte count mismatch " +
                     "(expected $expectedPlaintextBytes, got ${verification.plaintextByteCount})",
             )
         }
         if (!SecretMemory.constantTimeEquals(expectedPlaintextSha256, verification.plaintextSha256)) {
-            onMismatch?.invoke()
             throw GeneralSecurityException(
                 "Post-backup verification failed: decrypted SHA-256 digest does not match source archive",
             )
@@ -1062,6 +976,36 @@ class StreamingBackupEngine(
 
         companion object {
             private const val DRAIN_BUFFER_BYTES = 65_536
+        }
+    }
+
+    private class DigestingEncryptingOutputStream(
+        private val encryptingStream: OutputStream,
+        private val digestCalculator: MessageDigest,
+        private val onPlaintextBytesEncrypted: ((Long) -> Unit)?,
+    ) : OutputStream() {
+        var plaintextBytesEncrypted: Long = 0L
+            private set
+
+        override fun write(b: Int) {
+            val single = byteArrayOf(b.toByte())
+            write(single, 0, 1)
+        }
+
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) {
+            if (len <= 0) return
+            digestCalculator.update(b, off, len)
+            encryptingStream.write(b, off, len)
+            plaintextBytesEncrypted += len.toLong()
+            onPlaintextBytesEncrypted?.invoke(plaintextBytesEncrypted)
+        }
+
+        override fun flush() {
+            encryptingStream.flush()
         }
     }
 
