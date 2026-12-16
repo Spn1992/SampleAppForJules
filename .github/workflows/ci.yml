@@ -191,7 +191,7 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Run debug and release unit, Robolectric, Compose UI, and Roborazzi screenshot tests
+      - name: Run build-logic, debug and release unit, Robolectric, Compose UI, and Roborazzi screenshot tests
         run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
       - name: Upload Roborazzi visual diff artifacts on failure
@@ -213,6 +213,8 @@ jobs:
           path: |
             **/build/test-results/**
             **/build/reports/tests/**
+            build-logic/convention/build/test-results/**
+            build-logic/convention/build/reports/tests/**
           if-no-files-found: ignore
           retention-days: 14
 
@@ -233,6 +235,7 @@ jobs:
 
       - name: Run release Android Lint, Detekt, Spotless, license reports, and runtime CVE scan (osv-scanner)
         run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
           test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
