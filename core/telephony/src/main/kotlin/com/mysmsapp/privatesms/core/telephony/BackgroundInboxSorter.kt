@@ -5,6 +5,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
+import androidx.annotation.VisibleForTesting
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
@@ -311,6 +312,8 @@ class ContentResolverTelephonyInboxThreadLoader(
     private val mmsPartsPreviewCache = HashMap<MessageCacheKey, MmsPartsPreview>()
     private val classificationCache = HashMap<MessageCacheKey, ClassificationDecision>()
     private var hydratedFromStore = false
+    private var cachedSortedSummaries: List<InboxThreadSummary>? = null
+    private var accumulatorVersion: Long = 0L
 
     @Volatile
     private var lastAppliedRulesToken: String? = null
@@ -335,22 +338,64 @@ class ContentResolverTelephonyInboxThreadLoader(
                 ""
             }
         val nowMs = System.currentTimeMillis()
-        val matched =
+        val hasContactsPermission = contactsResolver.hasReadContactsPermission()
+        val matchedThreadKeys = HashSet<String>()
+        val patchedSummaries: List<InboxThreadSummary>? =
             synchronized(threadCacheLock) {
-                var anyMatched = false
                 for (acc in threadAccumulators.values) {
                     if (acc.matchesThread(threadId, normalizedFallback, normalizedKey)) {
                         acc.markReadInPlace()
                         pendingPersistThreadKeys += acc.threadKey
-                        anyMatched = true
+                        matchedThreadKeys += acc.threadKey
+                    }
+                    if (!hasContactsPermission) {
+                        acc.cachedContact = null
                     }
                 }
-                anyMatched
+                if (matchedThreadKeys.isEmpty()) {
+                    return null
+                }
+                accumulatorVersion += 1L
+                val existingSummaries = cachedSortedSummaries
+                if (existingSummaries != null && existingSummaries.size == threadAccumulators.size) {
+                    val updated =
+                        existingSummaries.map { summary ->
+                            patchSummaryForMarkRead(
+                                summary = summary,
+                                isMatched = summary.threadKey in matchedThreadKeys,
+                                hasContactsPermission = hasContactsPermission,
+                            )
+                        }
+                    cachedSortedSummaries = updated
+                    updated
+                } else {
+                    null
+                }
             }
-        if (!matched) {
-            return null
+        if (patchedSummaries != null) {
+            return patchedSummaries
         }
         return snapshotSortedThreads(nowMs = nowMs, triageByThreadKey = cachedTriageByThreadKey)
+    }
+
+    private fun patchSummaryForMarkRead(
+        summary: InboxThreadSummary,
+        isMatched: Boolean,
+        hasContactsPermission: Boolean,
+    ): InboxThreadSummary {
+        var patched = summary
+        if (isMatched && patched.unreadCount != 0) {
+            patched = patched.copy(unreadCount = 0)
+        }
+        if (!hasContactsPermission && (patched.displayTitle != patched.senderAddress || patched.contactPhotoUri != null)) {
+            patched =
+                patched.copy(
+                    displayTitle = patched.senderAddress,
+                    avatarInitials = computeAvatarInitials(patched.senderAddress),
+                    contactPhotoUri = null,
+                )
+        }
+        return patched
     }
 
     override suspend fun persistPendingUnreadUpdates() {
@@ -387,6 +432,8 @@ class ContentResolverTelephonyInboxThreadLoader(
             classificationCache.clear()
             pendingPersistThreadKeys.clear()
             hydratedFromStore = false
+            cachedSortedSummaries = null
+            accumulatorVersion += 1L
         }
         cachedTriageByThreadKey = emptyMap()
         lastAppliedRulesToken = null
@@ -557,6 +604,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                 acc.restoreFromEntity(entity)
             }
             hydratedFromStore = true
+            accumulatorVersion += 1L
         }
         return HydrationState(
             wasFullScan = false,
@@ -622,6 +670,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                 classificationCache[msg.cacheKey] = decision
                 dirtyThreadKeys += threadKey
             }
+            accumulatorVersion += 1L
         }
     }
 
@@ -765,6 +814,7 @@ class ContentResolverTelephonyInboxThreadLoader(
                     }
                 acc.merge(msg, decision)
             }
+            accumulatorVersion += 1L
         }
     }
 
@@ -776,6 +826,8 @@ class ContentResolverTelephonyInboxThreadLoader(
             threadAccumulators.clear()
             trackedMessageIds.clear()
             classificationCache.clear()
+            cachedSortedSummaries = null
+            accumulatorVersion += 1L
         }
         val smsOk =
             streamSmsPages(
@@ -818,6 +870,9 @@ class ContentResolverTelephonyInboxThreadLoader(
                 if (acc.setUnreadCount(unreadByKey[key] ?: 0)) {
                     changedKeys += key
                 }
+            }
+            if (changedKeys.isNotEmpty()) {
+                accumulatorVersion += 1L
             }
         }
         return changedKeys
@@ -886,21 +941,132 @@ class ContentResolverTelephonyInboxThreadLoader(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap(),
     ): List<InboxThreadSummary> {
-        val snapshot =
+        val hasContactsPermission = contactsResolver.hasReadContactsPermission()
+        val cacheGenerationBefore = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration
+        val snapshotVersion: Long
+        val snapshotInputs =
             synchronized(threadCacheLock) {
+                snapshotVersion = accumulatorVersion
                 threadAccumulators.values.mapNotNull { acc ->
-                    val triage = triageByThreadKey[acc.threadKey]
-                    acc.toSummary(
-                        nowMs = nowMs,
-                        triage = triage,
-                        contactsResolver = contactsResolver,
+                    acc.toSnapshotInput(
+                        triage = triageByThreadKey[acc.threadKey],
+                        contactsPermissionGranted = hasContactsPermission,
+                        contactCacheGeneration = cacheGenerationBefore,
                     )
                 }
             }
-        return snapshot.sortedWith(
-            compareByDescending<InboxThreadSummary> { it.isPinned }
-                .thenByDescending { if (it.isPinned) it.pinnedAtMillis else 0L }
-                .thenByDescending { it.timestampEpochMs },
+
+        val resolvedBySender = resolveUncachedContacts(snapshotInputs, hasContactsPermission)
+
+        val sortedSummaries =
+            snapshotInputs
+                .map { input ->
+                    val resolvedContact =
+                        when {
+                            !hasContactsPermission -> null
+                            input.hasValidCachedContact -> input.cachedContact
+                            else -> resolvedBySender[input.rawSender]
+                        }
+                    buildThreadSummary(
+                        input = input,
+                        nowMs = nowMs,
+                        resolvedContact = resolvedContact,
+                    )
+                }.sortedWith(THREAD_SUMMARY_COMPARATOR)
+
+        commitSnapshotContactCache(
+            snapshotInputs = snapshotInputs,
+            resolvedBySender = resolvedBySender,
+            hasContactsPermission = hasContactsPermission,
+            cacheGenerationBefore = cacheGenerationBefore,
+            snapshotVersion = snapshotVersion,
+            sortedSummaries = sortedSummaries,
+        )
+        return sortedSummaries
+    }
+
+    private fun resolveUncachedContacts(
+        snapshotInputs: List<ThreadSnapshotInput>,
+        hasContactsPermission: Boolean,
+    ): Map<String, ContactSummary?> {
+        if (!hasContactsPermission) {
+            return emptyMap()
+        }
+        val resolvedBySender = HashMap<String, ContactSummary?>()
+        for (input in snapshotInputs) {
+            if (!input.hasValidCachedContact && !resolvedBySender.containsKey(input.rawSender)) {
+                resolvedBySender[input.rawSender] = contactsResolver.lookupByPhoneNumber(input.rawSender)
+            }
+        }
+        return resolvedBySender
+    }
+
+    @Suppress("LongParameterList")
+    private fun commitSnapshotContactCache(
+        snapshotInputs: List<ThreadSnapshotInput>,
+        resolvedBySender: Map<String, ContactSummary?>,
+        hasContactsPermission: Boolean,
+        cacheGenerationBefore: Long?,
+        snapshotVersion: Long,
+        sortedSummaries: List<InboxThreadSummary>,
+    ) {
+        val cacheGenerationAfter = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration
+        val canStoreResolvedContacts =
+            hasContactsPermission &&
+                cacheGenerationBefore != null &&
+                cacheGenerationAfter == cacheGenerationBefore &&
+                resolvedBySender.isNotEmpty()
+        synchronized(threadCacheLock) {
+            if (canStoreResolvedContacts) {
+                for (input in snapshotInputs) {
+                    if (!input.hasValidCachedContact) {
+                        val acc = threadAccumulators[input.threadKey] ?: continue
+                        val currentSender = acc.latestMessageSnapshot()?.sender?.ifBlank { "Unknown sender" }
+                        if (currentSender == input.rawSender) {
+                            acc.cachedContact =
+                                CachedThreadContact(
+                                    sender = input.rawSender,
+                                    generation = cacheGenerationBefore,
+                                    summary = resolvedBySender[input.rawSender],
+                                )
+                        }
+                    }
+                }
+            }
+            if (accumulatorVersion == snapshotVersion) {
+                cachedSortedSummaries = sortedSummaries
+            }
+        }
+    }
+
+    private fun buildThreadSummary(
+        input: ThreadSnapshotInput,
+        nowMs: Long,
+        resolvedContact: ContactSummary?,
+    ): InboxThreadSummary {
+        val resolvedDisplayTitle =
+            resolvedContact?.displayName?.takeIf { it.isNotBlank() } ?: input.rawSender
+        return InboxThreadSummary(
+            threadKey = input.threadKey,
+            threadId = input.threadId,
+            senderAddress = input.rawSender,
+            displayTitle = resolvedDisplayTitle,
+            avatarInitials = computeAvatarInitials(resolvedDisplayTitle),
+            contactPhotoUri = resolvedContact?.photoThumbnailUri,
+            snippet = input.snippet,
+            isMms = input.isMms,
+            mmsDownloadState = input.mmsDownloadState,
+            timestampEpochMs = input.timestampEpochMs,
+            formattedTimestamp = formatRelativeThreadTime(input.timestampEpochMs, nowMs),
+            unreadCount = input.unreadCount,
+            simBadgeLabel = SubscriptionIdExtractor.formatSimBadgeLabel(input.subId),
+            isOtp = input.isOtp,
+            category = input.resolvedCategory,
+            isStarred = input.triage?.isStarred == true,
+            hasAutoPayNotice = input.hasAutoPay,
+            isPinned = input.triage?.isPinned == true,
+            pinnedAtMillis = if (input.triage?.isPinned == true) input.triage.pinnedAtMillis else 0L,
+            isArchived = input.triage?.isArchived == true,
         )
     }
 
@@ -1192,6 +1358,34 @@ class ContentResolverTelephonyInboxThreadLoader(
                 mmsDownloadState = downloadState,
             )
         }
+    }
+
+    @VisibleForTesting
+    internal fun probeCachedMmsMetadataLookup(mmsIds: List<Long>): Int {
+        val headers =
+            mmsIds.map { id ->
+                RawMmsHeader(
+                    mmsId = id,
+                    threadId = 0L,
+                    effectiveDate = 0L,
+                    readFlag = true,
+                    subId = -1,
+                    subject = "",
+                    messageSize = 0L,
+                    mmsType = 0,
+                    status = 0,
+                )
+            }
+        val keys =
+            headers.map { hdr ->
+                MessageCacheKey(
+                    stableSmsId = "mms:${hdr.mmsId}",
+                    timestampEpochMs = hdr.effectiveDate,
+                    isRead = hdr.readFlag,
+                    mmsDownloadState = MmsDownloadState.DOWNLOADED,
+                )
+            }
+        return lookupCachedMmsMetadata(headers, keys).cachedSenders.size
     }
 
     private fun lookupCachedMmsMetadata(
@@ -1486,6 +1680,30 @@ class ContentResolverTelephonyInboxThreadLoader(
             else -> null
         }
 
+    private data class ThreadSnapshotInput(
+        val threadKey: String,
+        val threadId: Long,
+        val rawSender: String,
+        val snippet: String,
+        val isMms: Boolean,
+        val mmsDownloadState: MmsDownloadState,
+        val timestampEpochMs: Long,
+        val unreadCount: Int,
+        val subId: Int,
+        val isOtp: Boolean,
+        val resolvedCategory: SmsCategory,
+        val hasAutoPay: Boolean,
+        val triage: ThreadTriageStateEntity?,
+        val cachedContact: ContactSummary?,
+        val hasValidCachedContact: Boolean,
+    )
+
+    private data class CachedThreadContact(
+        val sender: String,
+        val generation: Long,
+        val summary: ContactSummary?,
+    )
+
     private class ThreadAccumulator(
         val threadKey: String,
     ) {
@@ -1495,6 +1713,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         private var unreadCount: Int = 0
         private var otpDetected: Boolean = false
         private var hasAutoPay: Boolean = false
+        var cachedContact: CachedThreadContact? = null
 
         fun currentUnreadCount(): Int = unreadCount
 
@@ -1628,40 +1847,43 @@ class ContentResolverTelephonyInboxThreadLoader(
             latestMessage = latestMessage?.copy(isRead = true)
         }
 
-        fun toSummary(
-            nowMs: Long,
-            triage: ThreadTriageStateEntity? = null,
-            contactsResolver: ContactsResolver = EmptyContactsResolver,
-        ): InboxThreadSummary? {
+        fun toSnapshotInput(
+            triage: ThreadTriageStateEntity?,
+            contactsPermissionGranted: Boolean,
+            contactCacheGeneration: Long?,
+        ): ThreadSnapshotInput? {
             val latest = latestMessage ?: return null
             val rawSender = latest.sender.ifBlank { "Unknown sender" }
-            val resolvedContact = contactsResolver.lookupByPhoneNumber(rawSender)
-            val resolvedDisplayTitle = resolvedContact?.displayName?.takeIf { it.isNotBlank() } ?: rawSender
+            if (!contactsPermissionGranted) {
+                cachedContact = null
+            }
+            val currentCache = cachedContact
+            val hasValidCache =
+                contactsPermissionGranted &&
+                    contactCacheGeneration != null &&
+                    currentCache != null &&
+                    currentCache.sender == rawSender &&
+                    currentCache.generation == contactCacheGeneration
             val resolvedCategory =
                 latestDecision?.category
                     ?: persistedCategory
                     ?: inferLightweightCategory(rawSender, otpDetected)
-            return InboxThreadSummary(
+            return ThreadSnapshotInput(
                 threadKey = threadKey,
                 threadId = latest.threadId,
-                senderAddress = rawSender,
-                displayTitle = resolvedDisplayTitle,
-                avatarInitials = computeAvatarInitials(resolvedDisplayTitle),
-                contactPhotoUri = resolvedContact?.photoThumbnailUri,
+                rawSender = rawSender,
                 snippet = latest.snippet,
                 isMms = latest.isMms,
                 mmsDownloadState = latest.mmsDownloadState,
                 timestampEpochMs = latest.timestampEpochMs,
-                formattedTimestamp = formatRelativeThreadTime(latest.timestampEpochMs, nowMs),
                 unreadCount = unreadCount,
-                simBadgeLabel = SubscriptionIdExtractor.formatSimBadgeLabel(latest.subId),
+                subId = latest.subId,
                 isOtp = otpDetected,
-                category = resolvedCategory,
-                isStarred = triage?.isStarred == true,
-                hasAutoPayNotice = hasAutoPay,
-                isPinned = triage?.isPinned == true,
-                pinnedAtMillis = if (triage?.isPinned == true) triage.pinnedAtMillis else 0L,
-                isArchived = triage?.isArchived == true,
+                resolvedCategory = resolvedCategory,
+                hasAutoPay = hasAutoPay,
+                triage = triage,
+                cachedContact = if (hasValidCache) currentCache?.summary else null,
+                hasValidCachedContact = hasValidCache,
             )
         }
     }
@@ -1843,6 +2065,10 @@ class ContentResolverTelephonyInboxThreadLoader(
     companion object {
         const val DEFAULT_BATCH_SIZE = 250
         const val MAX_IN_CLAUSE_CHUNK_SIZE = 500
+        private val THREAD_SUMMARY_COMPARATOR =
+            compareByDescending<InboxThreadSummary> { it.isPinned }
+                .thenByDescending { if (it.isPinned) it.pinnedAtMillis else 0L }
+                .thenByDescending { it.timestampEpochMs }
         private val AUTOPAY_PRE_DEBIT_REGEX =
             Regex("""(?i)\b(will be debited|pre[- ]?debit|autopay|e[- ]?mandate)\b""")
         private const val MMS_ADDR_TYPE_FROM = 137 // PduHeaders.FROM (0x89)

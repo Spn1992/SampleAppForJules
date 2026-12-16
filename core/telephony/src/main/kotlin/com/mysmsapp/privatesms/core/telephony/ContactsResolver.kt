@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Resources
+import android.database.ContentObserver
 import android.database.Cursor
 import android.net.Uri
 import android.provider.ContactsContract
@@ -11,6 +12,8 @@ import android.util.LruCache
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -100,6 +103,21 @@ class AndroidContactsResolver
         )
 
         private val lookupCache = LruCache<String, CachedLookup>(MAX_CACHE_ENTRIES)
+        private val cacheGenerationCounter = AtomicLong(0L)
+        private val observerRegistered = AtomicBoolean(false)
+        private val contactsObserver =
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) {
+                    clearCache()
+                }
+            }
+
+        val cacheGeneration: Long
+            get() = cacheGenerationCounter.get()
+
+        init {
+            ensureContactsObserverRegistered()
+        }
 
         override fun hasReadContactsPermission(): Boolean =
             ContextCompat.checkSelfPermission(
@@ -111,11 +129,13 @@ class AndroidContactsResolver
             if (!hasReadContactsPermission()) {
                 return null
             }
+            ensureContactsObserverRegistered()
             val trimmed = address.trim()
             if (!isPhoneLookupCandidate(trimmed)) {
                 return null
             }
             val cacheKey = normalizeLookupKey(trimmed)
+            val generationBeforeQuery = cacheGenerationCounter.get()
             synchronized(lookupCache) {
                 lookupCache.get(cacheKey)?.let { cached ->
                     return cached.summary
@@ -124,7 +144,9 @@ class AndroidContactsResolver
 
             val resolved = queryPhoneLookupSafely(trimmed)
             synchronized(lookupCache) {
-                lookupCache.put(cacheKey, CachedLookup(resolved))
+                if (cacheGenerationCounter.get() == generationBeforeQuery) {
+                    lookupCache.put(cacheKey, CachedLookup(resolved))
+                }
             }
             return resolved
         }
@@ -230,6 +252,28 @@ class AndroidContactsResolver
             synchronized(lookupCache) {
                 lookupCache.evictAll()
             }
+            cacheGenerationCounter.incrementAndGet()
+        }
+
+        private fun ensureContactsObserverRegistered() {
+            if (observerRegistered.get() || !hasReadContactsPermission()) {
+                return
+            }
+            if (observerRegistered.compareAndSet(false, true)) {
+                try {
+                    context.contentResolver.registerContentObserver(
+                        ContactsContract.Contacts.CONTENT_URI,
+                        true,
+                        contactsObserver,
+                    )
+                } catch (_: SecurityException) {
+                    observerRegistered.set(false)
+                } catch (_: IllegalArgumentException) {
+                    observerRegistered.set(false)
+                } catch (_: RuntimeException) {
+                    observerRegistered.set(false)
+                }
+            }
         }
 
         @Suppress("NestedBlockDepth")
@@ -310,7 +354,7 @@ class AndroidContactsResolver
         }
 
         companion object {
-            private const val MAX_CACHE_ENTRIES = 512
+            private const val MAX_CACHE_ENTRIES = 4096
             private const val MIN_PHONE_DIGITS = 5
 
             private val PHONE_LOOKUP_PROJECTION =
