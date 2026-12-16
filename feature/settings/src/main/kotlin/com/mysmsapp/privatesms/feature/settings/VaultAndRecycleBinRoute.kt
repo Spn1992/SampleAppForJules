@@ -81,6 +81,8 @@ fun VaultAndRecycleBinStatefulRoute(
     val isVaultUnlocked by authSessionManager.isUnlocked.collectAsState()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsState()
+    val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsState()
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
     var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
 
@@ -113,12 +115,24 @@ fun VaultAndRecycleBinStatefulRoute(
                 hiddenThreads = emptyList(),
             ),
     )
-    val vaultEntities by dao
-        .observeMessagesByState(MessageStorageState.VAULT_OWNED)
-        .collectAsState(initial = emptyList())
-    val trashEntities by dao
-        .observeMessagesByState(MessageStorageState.TRASH_OWNED)
-        .collectAsState(initial = emptyList())
+    val hiddenMessagesOrNull by
+        remember(dao) {
+            dao.observeAllHiddenMessages()
+        }.collectAsState(initial = null)
+    val vaultEntities =
+        remember(hiddenMessagesOrNull) {
+            hiddenMessagesOrNull?.filter { it.storageState == MessageStorageState.VAULT_OWNED }.orEmpty()
+        }
+    val trashEntities =
+        remember(hiddenMessagesOrNull) {
+            hiddenMessagesOrNull?.filter { it.storageState == MessageStorageState.TRASH_OWNED }.orEmpty()
+        }
+    val hasExistingProtectedVaultItems =
+        hiddenMessagesOrNull == null ||
+            hiddenMessagesOrNull.orEmpty().any {
+                it.storageState == MessageStorageState.VAULT_OWNED ||
+                    it.originBeforeTrash == MessageStorageState.VAULT_OWNED
+            }
 
     // Auto-lock immediately when host lifecycle enters ON_STOP; re-check timeout on ON_RESUME.
     DisposableEffect(lifecycleOwner, authSessionManager) {
@@ -169,9 +183,11 @@ fun VaultAndRecycleBinStatefulRoute(
     fun canOpenEnterPinSheetWhileLocked(): Boolean = isPinConfigured && !hasPinStorageReadError
 
     fun canBootstrapInitialPin(): Boolean =
-        authSessionManager.canBootstrapInitialPin(
-            hasExistingProtectedVaultItems = vaultEntities.isNotEmpty(),
-        )
+        isAuthStateHydrated &&
+            !isAppLockEnabled &&
+            authSessionManager.canBootstrapInitialPin(
+                hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
+            )
 
     fun setPinSheetVisible(visible: Boolean) {
         pinSheetGeneration += 1L
@@ -206,7 +222,7 @@ fun VaultAndRecycleBinStatefulRoute(
             if (!openPinSetupOnSuccess && canOpenEnterPinSheetWhileLocked()) {
                 authFeedbackMessage = biometricUnavailableMsg
                 setPinSheetVisible(true)
-            } else if (canBootstrapInitialPin()) {
+            } else if (destination == VaultSettingsDestination.PRIVATE_VAULT && canBootstrapInitialPin()) {
                 authFeedbackMessage = null
                 setPinSheetVisible(true)
             } else {
@@ -247,7 +263,7 @@ fun VaultAndRecycleBinStatefulRoute(
                         if (!requestedPinSetup && canOpenEnterPinSheetWhileLocked()) {
                             authFeedbackMessage = biometricUnavailableMsg
                             setPinSheetVisible(true)
-                        } else if (canBootstrapInitialPin()) {
+                        } else if (destination == VaultSettingsDestination.PRIVATE_VAULT && canBootstrapInitialPin()) {
                             authFeedbackMessage = null
                             setPinSheetVisible(true)
                         } else {
@@ -336,16 +352,8 @@ fun VaultAndRecycleBinStatefulRoute(
     }
 
     fun handleConfigureNewPin(pin: CharArray) {
-        val hasExistingProtectedVaultItems = vaultEntities.isNotEmpty()
-        val canConfigureNow =
-            authSessionManager.isUnlocked.value ||
-                authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
-        if (isVerifyingPin || !canConfigureNow) {
+        if (isVerifyingPin) {
             SecretMemory.zeroize(pin)
-            if (!canConfigureNow) {
-                authFeedbackMessage = pinSetupRequiresAuthMsg
-                setPinSheetVisible(false)
-            }
             return
         }
         val requestGeneration = pinSheetGeneration
@@ -353,12 +361,24 @@ fun VaultAndRecycleBinStatefulRoute(
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 val configured =
-                    withContext(Dispatchers.Default) {
-                        runCatching {
-                            authSessionManager.configureVaultPin(
-                                pin = pin,
-                                hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
-                            )
+                    withContext(Dispatchers.IO) {
+                        val hasExistingProtectedItems =
+                            dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
+                                dao
+                                    .getMessagesByState(MessageStorageState.TRASH_OWNED)
+                                    .any { it.originBeforeTrash == MessageStorageState.VAULT_OWNED }
+                        val canConfigureNow =
+                            authSessionManager.isUnlocked.value ||
+                                authSessionManager.canBootstrapInitialPin(hasExistingProtectedItems)
+                        if (!canConfigureNow) {
+                            Result.failure(IllegalStateException("Vault PIN configuration requires prior authentication."))
+                        } else {
+                            runCatching {
+                                authSessionManager.configureVaultPin(
+                                    pin = pin,
+                                    hasExistingProtectedVaultItems = hasExistingProtectedItems,
+                                )
+                            }
                         }
                     }
                 if (pinSheetGeneration == requestGeneration) {
@@ -366,7 +386,12 @@ fun VaultAndRecycleBinStatefulRoute(
                         authFeedbackMessage = null
                         setPinSheetVisible(false)
                     } else {
-                        authFeedbackMessage = pinSetupRequiresAuthMsg
+                        authFeedbackMessage =
+                            if (authSessionManager.hasPinStorageReadError.value) {
+                                pinStorageReadErrorMsg
+                            } else {
+                                pinSetupRequiresAuthMsg
+                            }
                         setPinSheetVisible(false)
                     }
                 }

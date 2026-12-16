@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.app.Activity
 import android.content.Context
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,9 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
@@ -52,6 +55,8 @@ import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -839,6 +844,162 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertTrue(authSession.isUnlocked.value)
         composeRule.onNodeWithText("+919877711111").assertIsDisplayed()
         composeRule.onNodeWithText("Restore 2 selected & switch SMS app").assertIsDisplayed()
+    }
+
+    @Test
+    fun vaultOriginatedTrashWithoutPin_blocksInitialBootstrapAndShowsFeedbackOnRecycleBinUnlock() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val provider = UiTestTelephonyProvider()
+        val vaultTrashSmsId = provider.seedSms("+919877733333", "Private message moved to Recycle Bin")
+
+        val dao = db.vaultTrashDao()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("vault_trash_no_pin_files"), EphemeralAesGcmKeyWrapper())
+        val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
+        val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val fakeBiometric =
+            FakeVaultBiometricAuthenticator(
+                availability = VaultBiometricAvailability.NONE_ENROLLED,
+                nextResult = VaultBiometricAuthResult.Unavailable,
+            )
+        val roleController = DefaultSmsRoleController(context)
+
+        kotlinx.coroutines.runBlocking {
+            reconciler.reconcileWithProvider()
+            val id = dao.findByProviderMessage(MessageProtocol.SMS, vaultTrashSmsId)!!.messageMetaId
+            stateMachine.lockToVault(listOf(id))
+            stateMachine.moveToTrash(listOf(id))
+        }
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    VaultAndRecycleBinStatefulRoute(
+                        stateMachine = stateMachine,
+                        dao = dao,
+                        authSessionManager = authSession,
+                        roleController = roleController,
+                        biometricAuthenticator = fakeBiometric,
+                        onNavigateUpFromHub = {},
+                        onLaunchSystemDefaultSmsPicker = {},
+                        onRequestEncryptedSafBackup = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Private Vault must block initial PIN bootstrap because vault-originated trash exists
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithText("Create Vault PIN").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("vault_auth_feedback_banner").assertIsDisplayed()
+        assertFalse(authSession.isPinConfigured.value)
+
+        // Recycle Bin "Unlock Vault" must show actionable feedback instead of silently no-oping
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_unlock_vault_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_auth_feedback").assertIsDisplayed()
+        assertFalse(authSession.isUnlocked.value)
+        assertFalse(authSession.isPinConfigured.value)
+    }
+
+    private fun submitCreatePin(digits: List<Char>) {
+        repeat(2) {
+            digits.forEach { digit ->
+                composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+            }
+            composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+            composeRule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun vaultRoute_failsClosedBeforeInitialHiddenMessagesEmissionAndQueriesDaoDirectlyOnPinSave() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val provider = UiTestTelephonyProvider()
+        val vaultTrashSmsId = provider.seedSms("+919877744444", "Vault trash inserted before PIN save")
+        val realDao = db.vaultTrashDao()
+        val hiddenFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
+        val controlledDao =
+            object : VaultTrashDao by realDao {
+                override fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>> = hiddenFlow
+            }
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("vault_fail_closed_files"), EphemeralAesGcmKeyWrapper())
+        val stateMachine = VaultTrashStateMachine(realDao, provider, crypto)
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val fakeBiometric =
+            FakeVaultBiometricAuthenticator(
+                availability = VaultBiometricAvailability.NONE_ENROLLED,
+                nextResult = VaultBiometricAuthResult.Unavailable,
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    VaultAndRecycleBinStatefulRoute(
+                        stateMachine = stateMachine,
+                        dao = controlledDao,
+                        authSessionManager = authSession,
+                        roleController = DefaultSmsRoleController(context),
+                        biometricAuthenticator = fakeBiometric,
+                        onNavigateUpFromHub = {},
+                        onLaunchSystemDefaultSmsPicker = {},
+                        onRequestEncryptedSafBackup = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Before Room emits, tapping Setup PIN must fail closed
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithText("Create Vault PIN").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("vault_auth_feedback_banner").assertIsDisplayed()
+
+        // 2. Once Room emits empty list, PIN creation sheet can open
+        assertTrue(hiddenFlow.tryEmit(emptyList()))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
+
+        // 3. Insert vault-originated trash directly into DAO while UI flow snapshot stays empty
+        seedVaultOriginatedTrash(realDao, provider, stateMachine, vaultTrashSmsId)
+
+        // 4. Submitting PIN must query DAO directly on IO and reject bootstrap
+        submitCreatePin(listOf('2', '4', '6', '8'))
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            org.robolectric.Shadows
+                .shadowOf(Looper.getMainLooper())
+                .idle()
+            composeRule.onAllNodesWithTag("vault_auth_feedback_banner").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertFalse(authSession.isPinConfigured.value)
+        composeRule.onNodeWithTag("vault_auth_feedback_banner").assertIsDisplayed()
+    }
+
+    private fun seedVaultOriginatedTrash(
+        dao: VaultTrashDao,
+        provider: UiTestTelephonyProvider,
+        stateMachine: VaultTrashStateMachine,
+        providerSmsId: Long,
+    ) {
+        kotlinx.coroutines.runBlocking {
+            TelephonySyncReconciler(dao, provider, stateMachine).reconcileWithProvider()
+            val id = dao.findByProviderMessage(MessageProtocol.SMS, providerSmsId)!!.messageMetaId
+            stateMachine.lockToVault(listOf(id))
+            stateMachine.moveToTrash(listOf(id))
+        }
     }
 }
 

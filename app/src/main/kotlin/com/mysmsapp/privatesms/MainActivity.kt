@@ -126,11 +126,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferences
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
@@ -1291,17 +1293,17 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 composable(AppRoutes.APP_LOCK) {
-                                    val vaultedMessages by
+                                    val hiddenMessages by
                                         remember {
                                             privateSmsDatabase
                                                 .get()
                                                 .vaultTrashDao()
-                                                .observeMessagesByState(MessageStorageState.VAULT_OWNED)
-                                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                                .observeAllHiddenMessages()
+                                        }.collectAsStateWithLifecycle(initialValue = null)
                                     AppLockRoute(
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
-                                        hasExistingProtectedVaultItems = vaultedMessages.isNotEmpty(),
+                                        hasExistingProtectedVaultItems = hasProtectedVaultItems(hiddenMessages),
                                         onBackClick = { navController.popBackStack() },
                                     )
                                 }
@@ -1440,19 +1442,19 @@ class MainActivity : FragmentActivity() {
 
                                 composable(AppRoutes.BACKUP) {
                                     val vm: BackupSettingsViewModel = hiltViewModel()
-                                    val vaultedMessages by
+                                    val hiddenMessages by
                                         remember {
                                             privateSmsDatabase
                                                 .get()
                                                 .vaultTrashDao()
-                                                .observeMessagesByState(MessageStorageState.VAULT_OWNED)
-                                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                                .observeAllHiddenMessages()
+                                        }.collectAsStateWithLifecycle(initialValue = null)
                                     BackupSettingsRoute(
                                         viewModel = vm,
                                         onNavigateBack = { navController.popBackStack() },
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
-                                        hasExistingProtectedVaultItems = vaultedMessages.isNotEmpty(),
+                                        hasExistingProtectedVaultItems = hasProtectedVaultItems(hiddenMessages),
                                     )
                                 }
                             }
@@ -1523,11 +1525,9 @@ class MainActivity : FragmentActivity() {
                                                 try {
                                                     val hasExistingProtectedVaultItems =
                                                         withContext(Dispatchers.IO) {
-                                                            privateSmsDatabase
-                                                                .get()
-                                                                .vaultTrashDao()
-                                                                .getMessagesByState(MessageStorageState.VAULT_OWNED)
-                                                                .isNotEmpty()
+                                                            hasProtectedVaultItems(
+                                                                privateSmsDatabase.get().vaultTrashDao(),
+                                                            )
                                                         }
                                                     val configured =
                                                         withContext(Dispatchers.Default) {
@@ -3372,3 +3372,16 @@ private fun avatarPaletteFor(index: Int): Pair<Color, Color> {
         else -> extended.avatarCoralContainer to extended.onAvatarCoralContainer
     }
 }
+
+internal fun hasProtectedVaultItems(hiddenMessages: List<MessageMetaEntity>?): Boolean =
+    hiddenMessages == null ||
+        hiddenMessages.any {
+            it.storageState == MessageStorageState.VAULT_OWNED ||
+                it.originBeforeTrash == MessageStorageState.VAULT_OWNED
+        }
+
+internal suspend fun hasProtectedVaultItems(dao: VaultTrashDao): Boolean =
+    dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
+        dao
+            .getMessagesByState(MessageStorageState.TRASH_OWNED)
+            .any { it.originBeforeTrash == MessageStorageState.VAULT_OWNED }

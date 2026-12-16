@@ -28,6 +28,9 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
+import com.mysmsapp.privatesms.core.security.VaultPinRecord
+import com.mysmsapp.privatesms.core.security.VaultPinStore
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
@@ -36,6 +39,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,6 +51,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
@@ -408,5 +413,91 @@ class BackupRecoveryKeySecurityTest {
                 .isNotEmpty(),
         )
         assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+    }
+
+    @Test
+    fun recoveryKey_collectsHydrationAndAppLockStateWithoutStaleBootstrapFlag() {
+        val viewModel = createRecoveryTestViewModel("recovery_hydration_saf")
+        val releaseHydration = CountDownLatch(1)
+        val delayedStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+                private var record = VaultPinRecord()
+
+                override fun read(): VaultPinRecord {
+                    releaseHydration.await()
+                    return record
+                }
+
+                override fun write(record: VaultPinRecord) {
+                    this.record = record
+                }
+
+                override fun clear() {
+                    record = VaultPinRecord()
+                }
+            }
+        val authSession =
+            VaultAuthSessionManager(
+                pinStore = delayedStore,
+                pbkdf2Iterations = 10_000,
+                ioDispatcher = Dispatchers.IO,
+            )
+        val unavailableBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(VaultBiometricAuthResult.Unavailable)
+                }
+            }
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsRoute(
+                    viewModel = viewModel,
+                    authSessionManager = authSession,
+                    biometricAuthenticator = unavailableBiometric,
+                    hasExistingProtectedVaultItems = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Before hydration completes, initial PIN bootstrap CTA must NOT be offered
+        assertFalse(authSession.isAuthStateHydrated.value)
+        composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recovery_auth_error_banner").performScrollTo().assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("backup_setup_vault_pin_btn").fetchSemanticsNodes().size)
+
+        // 2. Complete hydration -> tapping recovery key now offers inline Set up Vault PIN CTA
+        releaseHydration.countDown()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            authSession.isAuthStateHydrated.value
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("backup_setup_vault_pin_btn").performScrollTo().assertIsDisplayed()
+
+        // 3. Enabling App Lock must immediately hide the bootstrap CTA via StateFlow collection
+        authSession.setAppLockEnabled(true)
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("backup_setup_vault_pin_btn").fetchSemanticsNodes().size)
+
+        // Re-tapping recovery key must keep bootstrap CTA hidden
+        composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("backup_setup_vault_pin_btn").fetchSemanticsNodes().size)
     }
 }

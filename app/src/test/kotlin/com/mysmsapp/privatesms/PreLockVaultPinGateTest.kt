@@ -19,10 +19,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -183,5 +189,64 @@ class PreLockVaultPinGateTest {
         assertTrue(authSession.isUnlocked.value)
         assertTrue(authSession.isAppUnlocked.value)
         assertEquals(1, lockedCount)
+    }
+
+    @Test
+    fun hasProtectedVaultItems_failsClosedOnNullAndDetectsVaultOriginatedTrash() {
+        assertTrue(hasProtectedVaultItems(hiddenMessages = null))
+        assertFalse(hasProtectedVaultItems(hiddenMessages = emptyList()))
+
+        val inboxTrash =
+            MessageMetaEntity(
+                threadId = 1L,
+                address = "+919800000001",
+                protocol = MessageProtocol.SMS,
+                providerMessageId = 10L,
+                storageState = MessageStorageState.TRASH_OWNED,
+                originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
+                timestampMillis = 1_000L,
+                isRead = true,
+                displayTitle = "Inbox Trash",
+                previewSummary = "Standard deleted SMS",
+                createdAtMillis = 1_000L,
+                updatedAtMillis = 1_000L,
+            )
+        val vaultItem =
+            inboxTrash.copy(
+                threadId = 2L,
+                address = "+919800000002",
+                storageState = MessageStorageState.VAULT_OWNED,
+                originBeforeTrash = null,
+            )
+        val vaultOriginatedTrash =
+            inboxTrash.copy(
+                threadId = 3L,
+                address = "+919800000003",
+                storageState = MessageStorageState.TRASH_OWNED,
+                originBeforeTrash = MessageStorageState.VAULT_OWNED,
+            )
+
+        assertFalse(hasProtectedVaultItems(listOf(inboxTrash)))
+        assertTrue(hasProtectedVaultItems(listOf(vaultItem)))
+        assertTrue(hasProtectedVaultItems(listOf(inboxTrash, vaultOriginatedTrash)))
+
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val dao = db.vaultTrashDao()
+            runBlocking {
+                assertFalse(hasProtectedVaultItems(dao))
+                dao.insertMessageMeta(inboxTrash)
+                assertFalse(hasProtectedVaultItems(dao))
+                dao.insertMessageMeta(vaultOriginatedTrash)
+                assertTrue(hasProtectedVaultItems(dao))
+            }
+        } finally {
+            db.close()
+        }
     }
 }

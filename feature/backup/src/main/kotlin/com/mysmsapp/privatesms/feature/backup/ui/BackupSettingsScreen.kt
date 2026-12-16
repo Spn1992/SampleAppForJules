@@ -153,6 +153,8 @@ fun BackupSettingsRoute(
     var isVerifyingPin by remember { mutableStateOf(false) }
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsState()
+    val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsState()
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
     var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
     val isBiometricAvailable =
@@ -161,7 +163,9 @@ fun BackupSettingsRoute(
             allowDeviceCredentialFallback = true,
         ) == VaultBiometricAvailability.AVAILABLE
     val canBootstrapInitialPin =
-        !isPinConfigured &&
+        isAuthStateHydrated &&
+            !isAppLockEnabled &&
+            !isPinConfigured &&
             !hasPinStorageReadError &&
             authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
 
@@ -205,6 +209,13 @@ fun BackupSettingsRoute(
         }
     }
 
+    fun canBootstrapInitialPinNow(): Boolean =
+        authSessionManager.isAuthStateHydrated.value &&
+            !authSessionManager.isAppLockEnabled.value &&
+            !authSessionManager.isPinConfigured.value &&
+            !authSessionManager.hasPinStorageReadError.value &&
+            authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
+
     fun launchRecoveryKeyAuth() {
         val activity = context.findHostActivity()
         if (activity == null) {
@@ -214,9 +225,10 @@ fun BackupSettingsRoute(
                 recoveryAuthError = "Biometrics unavailable on this device. Use your Vault PIN."
                 showRecoveryPinSheet = true
             } else {
-                offerPinSetupInBanner = canBootstrapInitialPin
+                val canBootstrapNow = canBootstrapInitialPinNow()
+                offerPinSetupInBanner = canBootstrapNow
                 recoveryAuthError =
-                    if (canBootstrapInitialPin) {
+                    if (canBootstrapNow) {
                         "Biometric or device screen lock is unavailable. Set up a Vault PIN to view your recovery key."
                     } else {
                         "Biometric or device credential verification is required to view the recovery key."
@@ -251,9 +263,10 @@ fun BackupSettingsRoute(
                             recoveryAuthError = "Biometrics unavailable. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
                         } else {
-                            offerPinSetupInBanner = canBootstrapInitialPin
+                            val canBootstrapNow = canBootstrapInitialPinNow()
+                            offerPinSetupInBanner = canBootstrapNow
                             recoveryAuthError =
-                                if (canBootstrapInitialPin) {
+                                if (canBootstrapNow) {
                                     "Biometric or device lock verification is unavailable. Set up a Vault PIN to view your recovery key."
                                 } else {
                                     "Biometric or device lock verification is unavailable."
