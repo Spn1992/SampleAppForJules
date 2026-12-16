@@ -60,7 +60,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.staging.WorkManagerMmsStagedFi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.util.Locale
 
 enum class MmsMediaAction {
     VIEW,
@@ -273,11 +272,10 @@ internal suspend fun launchMmsMediaWithFileProvider(
     action: MmsMediaAction,
     stagingStore: MmsPduStagingStore = MmsPduStagingStore(context),
 ): String? {
-    val normalizedMime =
-        part.contentType
-            .trim()
-            .lowercase(Locale.ROOT)
-            .ifBlank { "application/octet-stream" }
+    val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(part.contentType)
+    if (normalizedMime !in MmsPduStagingStore.ALLOWED_EXTERNAL_MEDIA_MIME_TYPES) {
+        return UNSUPPORTED_EXTERNAL_MEDIA_ERROR
+    }
 
     val exported =
         try {
@@ -355,6 +353,8 @@ internal fun friendlyMediaTypeLabel(normalizedMimeType: String): String =
         else -> "file"
     }
 
+private const val UNSUPPORTED_EXTERNAL_MEDIA_ERROR =
+    "For your security, this attachment type cannot be opened in an external app."
 private const val MAX_LIGHTBOX_DIMENSION_PX = 2048
 private const val MIN_ZOOM_SCALE = 1f
 private const val DOUBLE_TAP_ZOOM_SCALE = 2.5f

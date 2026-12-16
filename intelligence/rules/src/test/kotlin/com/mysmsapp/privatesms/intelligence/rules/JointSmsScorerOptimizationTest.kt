@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.rules
 
+import com.mysmsapp.privatesms.core.logging.ClassificationAuditLogEntry
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -179,7 +180,7 @@ class JointSmsScorerOptimizationTest {
     }
 
     @Test
-    fun `lazy templateHash skips hashing only when includeTemplateHash is false no SIMILAR_MESSAGES rule matches and logger is null`() {
+    fun `lazy templateHash skips hashing even with logger attached unless includeTemplateHash or SIMILAR_MESSAGES needs it`() {
         val sms =
             IncomingSms(
                 messageId = "lazy-1",
@@ -200,9 +201,10 @@ class JointSmsScorerOptimizationTest {
         val logger = PrivacySafeLogger()
         val scorerWithLogger = JointSmsScorer(diagnosticLogger = logger)
         val loggedDecision = scorerWithLogger.classify(sms, includeTemplateHash = false)
-        assertEquals(expectedHash, loggedDecision.normalizedTemplateHash)
+        assertEquals("", loggedDecision.normalizedTemplateHash)
         assertEquals(1, logger.entries().size)
-        assertEquals(expectedHash, logger.entries().single().normalizedTemplateHash)
+        assertEquals(ClassificationAuditLogEntry.OMITTED_TEMPLATE_HASH, logger.entries().single().normalizedTemplateHash)
+        assertTrue(logger.formattedLines().single().contains("tplHash=omitted"))
 
         val similarRule =
             ScopedMoveRule(
@@ -223,5 +225,77 @@ class JointSmsScorerOptimizationTest {
         assertEquals(expectedHash, matchedSimilarDecision.normalizedTemplateHash)
         assertEquals("rule-lazy-similar", matchedSimilarDecision.winningRuleId)
         assertFalse(matchedSimilarDecision.normalizedTemplateHash.isEmpty())
+    }
+
+    @Test
+    fun `classifyBatch records only trailing entries within logger capacity and preserves FIFO order`() {
+        val logger = PrivacySafeLogger(maxClassificationEntries = 3)
+        val scorer = JointSmsScorer(diagnosticLogger = logger)
+        val messages =
+            (1..5).map { idx ->
+                IncomingSms(
+                    messageId = "batch-$idx",
+                    sender = if (idx % 2 == 0) "AX-HDFCBK-S" else "AD-MYSHOP-P",
+                    body =
+                        if (idx % 2 == 0) {
+                            "Rs. $idx,000.00 debited from A/c XX1234 on 05-Dec-2026."
+                        } else {
+                            "Mega sale #$idx! Flat 50% off today."
+                        },
+                )
+            }
+        val decisions = scorer.classifyBatch(messages, includeTemplateHash = false)
+        assertEquals(5, decisions.size)
+        assertTrue(decisions.all { it.normalizedTemplateHash.isEmpty() })
+
+        val entries = logger.entries()
+        assertEquals(3, entries.size)
+        assertEquals(decisions.takeLast(3).map { it.winningRuleId }, entries.map { it.winningRuleId })
+        assertTrue(entries.all { it.normalizedTemplateHash == ClassificationAuditLogEntry.OMITTED_TEMPLATE_HASH })
+    }
+
+    @Test
+    fun `SmsTemplateNormalizer fast guards match full regex normalization across diverse SMS templates`() {
+        val cases =
+            listOf(
+                "Hello there, are we still meeting for lunch?" to "hello there are we still meeting for lunch",
+                "Visit https://example.com/pay or hdfcbk.io/pl now!" to "visit <URL> or <URL> now",
+                "Rs. 1,250.00 debited from A/c XX4821 on 05-Dec-2026 at 10:15 AM." to
+                    "<AMT> debited from a c <ACCT> on <DATE> at <TIME>",
+                "INR 500 credited on 12/05/2026 23:45:10 ref TXN998877" to
+                    "<AMT> credited on <DATE> <TIME> ref <NUM>",
+                "Your OTP is 482910 for login. Do not share." to "your otp is <NUM> for login do not share",
+                "Check http://localhost/test for details" to "check <URL> for details",
+            )
+        for ((raw, expected) in cases) {
+            assertEquals("Mismatch for: $raw", expected, SmsTemplateNormalizer.normalizeStructure(raw))
+        }
+    }
+
+    @Test
+    fun `shouldExcludeFromPassbook matches classify gating for promo service transactional phishing and anchor messages`() {
+        val samples =
+            listOf(
+                IncomingSms("p-1", "AD-MYSHOP-P", "Flat 50% off! Use code SAVE50. Shop now!"),
+                IncomingSms("p-phish", "AD-LOANIT-P", "Urgent: Your KYC is suspended, click bit.ly/kyc to verify OTP now."),
+                IncomingSms("s-debit", "AX-HDFCBK-S", "Rs. 1,250.00 debited from A/c XX4821 at SWIGGY on 05-Dec-2026. EMI T&C Apply"),
+                IncomingSms("t-otp", "VM-HDFCBK-T", "671209 is your OTP for NetBanking login."),
+                IncomingSms("s-loan", "AX-HDFCBK-S", "Dear Customer, Pre-approved Personal Loan of Rs. 5,00,000. Check hdfcbk.io/pl"),
+                IncomingSms("personal", "+919876543210", "Hey, can you send Rs 500 when free?"),
+            )
+        val scorerNoLogger = JointSmsScorer(diagnosticLogger = null)
+        val logger = PrivacySafeLogger()
+        val scorerWithLogger = JointSmsScorer(diagnosticLogger = logger)
+
+        for (sms in samples) {
+            val decision = scorerNoLogger.classify(sms, includeTemplateHash = false)
+            val expectedExcluded =
+                decision.category == SmsCategory.PROMOTIONS ||
+                    decision.category == SmsCategory.SPAM ||
+                    decision.phishingBanner != null
+            assertEquals("No-logger mismatch for ${sms.messageId}", expectedExcluded, scorerNoLogger.shouldExcludeFromPassbook(sms))
+            assertEquals("With-logger mismatch for ${sms.messageId}", expectedExcluded, scorerWithLogger.shouldExcludeFromPassbook(sms))
+        }
+        assertEquals(samples.size, logger.entries().size)
     }
 }

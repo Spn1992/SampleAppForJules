@@ -369,6 +369,70 @@ class MmsMediaViewerAndRetryTest {
         }
 
     @Test
+    fun `launchMmsMediaWithFileProvider blocks disallowed MIME types before export or startActivity for VIEW and SHARE`() =
+        runBlocking {
+            val payloadFile =
+                File(context.cacheDir, "blocked_payload.bin").apply {
+                    writeBytes("<html><body>test</body></html>".toByteArray())
+                }
+            val exportDir = File(context.cacheDir, "mms_media_export")
+            exportDir.deleteRecursively()
+
+            val disallowedMimes =
+                listOf(
+                    "application/vnd.android.package-archive",
+                    "text/html",
+                    "text/html; charset=utf-8",
+                    "application/xhtml+xml",
+                    "image/svg+xml",
+                    "application/octet-stream",
+                    "",
+                    "   ",
+                    "; charset=utf-8",
+                )
+            val appShadow = shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>())
+            var partId = 700L
+            for (mime in disallowedMimes) {
+                for (action in MmsMediaAction.entries) {
+                    val part = ThreadMmsPart(partId++, Uri.fromFile(payloadFile), mime, "inert_attachment.bin")
+                    val error = launchMmsMediaWithFileProvider(context, part, action)
+                    assertNotNull("Expected error for disallowed MIME '$mime' ($action)", error)
+                    assertEquals(null, appShadow.nextStartedActivity)
+                }
+            }
+            assertTrue("Disallowed MIME types must not export staged files", exportDir.listFiles().isNullOrEmpty())
+        }
+
+    @Test
+    fun `launchMmsMediaWithFileProvider allows safe MIME types including parameterized PDF`() =
+        runBlocking {
+            val pdfFile = File(context.cacheDir, "safe_doc.pdf").apply { writeBytes("%PDF-1.4\nOK".toByteArray()) }
+            val mp4File = File(context.cacheDir, "safe_vid.mp4").apply { writeBytes(byteArrayOf(0, 0, 0, 24)) }
+            val vcfFile = File(context.cacheDir, "safe_card.vcf").apply { writeText("BEGIN:VCARD\nEND:VCARD") }
+            val pngFile = createSamplePng(File(context.cacheDir, "safe_img.png"), 16, 16, 0xFF336699.toInt())
+
+            val allowedCases =
+                listOf(
+                    Triple(Uri.fromFile(pdfFile), "application/pdf; name=\"doc.pdf\"", "application/pdf"),
+                    Triple(Uri.fromFile(mp4File), "video/mp4", "video/mp4"),
+                    Triple(Uri.fromFile(vcfFile), "text/x-vcard", "text/x-vcard"),
+                    Triple(Uri.fromFile(pngFile), "image/png", "image/png"),
+                )
+            val appShadow = shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>())
+            allowedCases.forEachIndexed { idx, (uri, rawMime, expectedBaseMime) ->
+                val part = ThreadMmsPart(800L + idx, uri, rawMime, "attachment_$idx")
+                val action = if (expectedBaseMime == "image/png") MmsMediaAction.SHARE else MmsMediaAction.VIEW
+                val error = launchMmsMediaWithFileProvider(context, part, action)
+                assertEquals("Expected safe MIME '$rawMime' to succeed", null, error)
+                val started = appShadow.nextStartedActivity
+                assertNotNull("Expected activity launch for '$rawMime'", started)
+                if (action == MmsMediaAction.VIEW) {
+                    assertEquals(expectedBaseMime, started.type)
+                }
+            }
+        }
+
+    @Test
     fun `ConversationMoveRuleScreen displays error banner when default FileProvider media launch fails`() {
         val evaluatedMessages =
             runBlocking {

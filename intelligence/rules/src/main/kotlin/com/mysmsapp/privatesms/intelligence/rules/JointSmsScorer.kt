@@ -22,6 +22,7 @@ import kotlin.math.abs
  * positive transactional anchors (with anchor locking against trailing EMI/T&C footers),
  * BFSI solicitation intent detection, -P phishing protection, and scoped user Move rules.
  */
+@Suppress("TooManyFunctions")
 class JointSmsScorer(
     private val rulePack: CompiledRulePack = RulePackLoader.loadDefault(),
     private val diagnosticLogger: DiagnosticLogger? = null,
@@ -126,6 +127,7 @@ class JointSmsScorer(
             scopedRulesBySender = scopedRulesBySender,
             singleMessageOverrides = singleMessageOverrides,
             includeTemplateHash = includeTemplateHash,
+            logger = diagnosticLogger,
         )
     }
 
@@ -136,20 +138,63 @@ class JointSmsScorer(
         includeTemplateHash: Boolean = true,
     ): List<ClassificationDecision> {
         if (messages.isEmpty()) return emptyList()
+        val logger = diagnosticLogger
+        val startNanos = if (logger != null) System.nanoTime() else 0L
         val scopedRulesBySender =
             if (scopedRules.isEmpty()) {
                 emptyMap()
             } else {
                 scopedRules.groupBy { it.normalizedSender.uppercase(Locale.ROOT) }
             }
-        return messages.map { sms ->
-            classifyInternal(
-                sms = sms,
-                scopedRulesBySender = scopedRulesBySender,
-                singleMessageOverrides = singleMessageOverrides,
-                includeTemplateHash = includeTemplateHash,
-            )
+        val decisions =
+            messages.map { sms ->
+                classifyInternal(
+                    sms = sms,
+                    scopedRulesBySender = scopedRulesBySender,
+                    singleMessageOverrides = singleMessageOverrides,
+                    includeTemplateHash = includeTemplateHash,
+                    logger = null,
+                )
+            }
+        if (logger != null) {
+            val perItemMicros = (System.nanoTime() - startNanos) / 1_000L / decisions.size
+            val tailStart = (decisions.size - logger.maxClassificationEntries).coerceAtLeast(0)
+            val tailDecisions = if (tailStart == 0) decisions else decisions.subList(tailStart, decisions.size)
+            logger.recordClassificationBatch(tailDecisions, perItemMicros)
         }
+        return decisions
+    }
+
+    /**
+     * Lightweight Passbook gate checking whether [sms] should be excluded from Passbook extraction
+     * (categorized as `PROMOTIONS` or `SPAM`, or flagged with a phishing banner) without computing
+     * template hashes, label sets, user overrides, or `WhyIsThisHereInfo`.
+     */
+    fun shouldExcludeFromPassbook(sms: IncomingSms): Boolean {
+        if (diagnosticLogger != null) {
+            val decision = classify(sms, includeTemplateHash = false)
+            return decision.category == SmsCategory.PROMOTIONS ||
+                decision.category == SmsCategory.SPAM ||
+                decision.phishingBanner != null
+        }
+        val header = TraiHeaderParser.parse(sms.sender)
+        val priorRule = rulePack.config.suffixPriors[header.suffix] ?: DEFAULT_PRIOR_RULE
+        if (priorRule.hardCapCategory == SmsCategory.PROMOTIONS) return true
+
+        val anchorEval = evaluatePositiveAnchor(sms.body, isPromotionalCapped = false, detectedLabels = null)
+        if (anchorEval.anchorLocked) return false
+
+        val contentEval =
+            evaluateNonAnchoredContent(
+                body = sms.body,
+                anchorLocked = false,
+                isPromotionalCapped = false,
+                detectedLabels = null,
+            )
+        val clampedTxScore = (priorRule.transactionPrior + anchorEval.txScoreDelta + contentEval.txScoreDelta).coerceIn(0.0, 1.0)
+        val clampedPromoScore = (priorRule.promotionPrior + contentEval.promoScoreDelta).coerceIn(0.0, 1.0)
+        val baselineCategory = resolveBaselineCategory(sms, header, clampedTxScore, clampedPromoScore)
+        return baselineCategory == SmsCategory.PROMOTIONS || baselineCategory == SmsCategory.SPAM
     }
 
     private fun classifyInternal(
@@ -157,8 +202,9 @@ class JointSmsScorer(
         scopedRulesBySender: Map<String, List<ScopedMoveRule>>,
         singleMessageOverrides: Map<String, SingleMessageOverride>,
         includeTemplateHash: Boolean,
+        logger: DiagnosticLogger?,
     ): ClassificationDecision {
-        val startNanos = System.nanoTime()
+        val startNanos = if (logger != null) System.nanoTime() else 0L
         val header = TraiHeaderParser.parse(sms.sender)
         val priorRule = rulePack.config.suffixPriors[header.suffix] ?: DEFAULT_PRIOR_RULE
         var cachedTemplateHash: String? = null
@@ -204,9 +250,9 @@ class JointSmsScorer(
             )
         val overrideEval = applyUserOverrides(state, scopedRulesBySender, singleMessageOverrides, getTemplateHash)
         val finalTemplateHash =
-            if (includeTemplateHash || diagnosticLogger != null) getTemplateHash() else cachedTemplateHash.orEmpty()
+            if (includeTemplateHash) getTemplateHash() else cachedTemplateHash.orEmpty()
         val decision = buildDecision(state, overrideEval, finalTemplateHash)
-        diagnosticLogger?.recordClassification(decision, (System.nanoTime() - startNanos) / 1_000L)
+        logger?.recordClassification(decision, (System.nanoTime() - startNanos) / 1_000L)
         return decision
     }
 
@@ -268,7 +314,7 @@ class JointSmsScorer(
     private fun evaluatePositiveAnchor(
         body: String,
         isPromotionalCapped: Boolean,
-        detectedLabels: MutableSet<MessageLabel>,
+        detectedLabels: MutableSet<MessageLabel>?,
     ): AnchorEvaluation {
         if (isPromotionalCapped) return AnchorEvaluation()
         val isConditionalOffer = rulePack.conditionalOfferExclusionRegex.containsMatchIn(body)
@@ -285,8 +331,8 @@ class JointSmsScorer(
             rulePack.failedTxnRegex.containsMatchIn(body) &&
                 matchedAnchor.rule.anchorType.isPassbookLedgerAnchor
         return if (isFailedTxn) {
-            detectedLabels.add(MessageLabel.BANKING)
-            detectedLabels.add(MessageLabel.SECURITY_ALERT)
+            detectedLabels?.add(MessageLabel.BANKING)
+            detectedLabels?.add(MessageLabel.SECURITY_ALERT)
             AnchorEvaluation(
                 verifiedAnchor = VerifiedAnchorType.SECURITY_ALERT,
                 anchorLocked = true,
@@ -295,7 +341,7 @@ class JointSmsScorer(
                 winningSummary = "Declined/Failed transaction alert (locked)",
             )
         } else {
-            detectedLabels.addAll(matchedAnchor.rule.labels)
+            detectedLabels?.addAll(matchedAnchor.rule.labels)
             AnchorEvaluation(
                 verifiedAnchor = matchedAnchor.rule.anchorType,
                 anchorLocked = true,
@@ -310,7 +356,7 @@ class JointSmsScorer(
         body: String,
         anchorLocked: Boolean,
         isPromotionalCapped: Boolean,
-        detectedLabels: MutableSet<MessageLabel>,
+        detectedLabels: MutableSet<MessageLabel>?,
     ): ContentEvaluation {
         if (anchorLocked) return ContentEvaluation()
 
@@ -320,7 +366,7 @@ class JointSmsScorer(
             for (m in matches) {
                 promoDelta += m.rule.promotionWeight
                 txDelta += m.rule.transactionPenalty
-                detectedLabels.addAll(m.rule.labels)
+                detectedLabels?.addAll(m.rule.labels)
             }
             val primary = matches.first().rule
             return ContentEvaluation(
@@ -347,7 +393,7 @@ class JointSmsScorer(
                     it.regex.containsMatchIn(body)
                 }
             if (matchedService != null) {
-                detectedLabels.addAll(matchedService.rule.labels)
+                detectedLabels?.addAll(matchedService.rule.labels)
                 return ContentEvaluation(
                     txScoreDelta = matchedService.rule.transactionWeight,
                     winningRuleId = matchedService.rule.id,

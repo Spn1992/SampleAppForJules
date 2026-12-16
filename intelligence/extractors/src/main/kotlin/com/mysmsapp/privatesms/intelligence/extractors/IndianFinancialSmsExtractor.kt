@@ -53,7 +53,9 @@ class IndianFinancialSmsExtractor {
         val lower = body.lowercase(Locale.ENGLISH)
 
         // Reject pure OTP messages and promotional discount spam
-        if (isPureOtpMessage(lower) || isPromotionalCopy(lower)) return null
+        if (isPureOtpMessage(lower)) return null
+        val hasDebitVerb = DEBIT_VERB_REGEX.containsMatchIn(lower)
+        if (isPromotionalCopy(lower, hasDebitVerb)) return null
 
         // Reject failed, declined, reversed, or timed-out transactions (SPEC.md Section 4.6)
         if (FAILED_TXN_REGEX.containsMatchIn(lower)) return null
@@ -61,7 +63,11 @@ class IndianFinancialSmsExtractor {
         val isMandateRegistration = isMandateRegistrationAlert(lower)
         val isUpcomingMandate = !isMandateRegistration && isUpcomingMandateAlert(lower)
         val isCardBillReceipt = !isMandateRegistration && !isUpcomingMandate && isCreditCardBillReceipt(lower)
-        val isCardBillDebit = !isMandateRegistration && !isUpcomingMandate && !isCardBillReceipt && isCreditCardBillDebit(lower)
+        val isCardBillDebit =
+            !isMandateRegistration &&
+                !isUpcomingMandate &&
+                !isCardBillReceipt &&
+                isCreditCardBillDebit(lower, hasDebitVerb)
         val isWalletLoad =
             !isMandateRegistration && !isUpcomingMandate && !isCardBillReceipt && !isCardBillDebit && isBankToWalletLoad(lower)
         val isRuPayCardUpi =
@@ -75,11 +81,11 @@ class IndianFinancialSmsExtractor {
         val accountKind =
             when {
                 isRuPayCardUpi || isCardBillReceipt -> AccountKind.RUPAY_CREDIT_CARD
-                isWalletSpendOnly(lower) && !isWalletLoad -> AccountKind.WALLET
+                !isWalletLoad && isWalletSpendOnly(lower) -> AccountKind.WALLET
                 else -> AccountKind.BANK_ACCOUNT
             }
 
-        val institution = resolveInstitution(header.principalCode, body, accountKind)
+        val institution = resolveInstitution(header.principalCode, lower, accountKind)
         val last4 = extractPrimaryLast4(body, accountKind) ?: defaultLast4ForAccountKind(accountKind)
         val counterpartyLast4 = if (isCardBillDebit) extractCounterpartyCardLast4(body, last4) else null
 
@@ -105,6 +111,7 @@ class IndianFinancialSmsExtractor {
         val rawMerchant =
             extractMerchant(
                 body = body,
+                lower = lower,
                 isMandateRegistration = isMandateRegistration,
                 isUpcomingMandate = isUpcomingMandate,
                 isCardBillDebit = isCardBillDebit,
@@ -155,7 +162,10 @@ class IndianFinancialSmsExtractor {
                 paymentRail = PaymentRail.WALLET
             }
             else -> {
-                val isCreditOnly = CREDIT_ONLY_REGEX.containsMatchIn(lower) && !DEBIT_VERB_REGEX.containsMatchIn(lower)
+                val hasCreditOnly = CREDIT_ONLY_REGEX.containsMatchIn(lower)
+                // Reject non-financial informational messages that lack any debit/credit/mandate signal
+                if (!hasDebitVerb && !hasCreditOnly) return null
+                val isCreditOnly = hasCreditOnly && !hasDebitVerb
                 state = FinancialTransactionState.POSTED_EXPENSE
                 mandateStatus = MandateLifecycleStatus.NONE
                 direction = if (isCreditOnly) TransactionDirection.CREDIT else TransactionDirection.DEBIT
@@ -169,14 +179,6 @@ class IndianFinancialSmsExtractor {
                         else -> PaymentRail.CARD
                     }
             }
-        }
-
-        // Reject non-financial informational messages that lack any debit/credit/mandate signal
-        if (state == FinancialTransactionState.POSTED_EXPENSE &&
-            !DEBIT_VERB_REGEX.containsMatchIn(lower) &&
-            !CREDIT_ONLY_REGEX.containsMatchIn(lower)
-        ) {
-            return null
         }
 
         val accountId = buildAccountId(institution, accountKind, last4)
@@ -194,7 +196,7 @@ class IndianFinancialSmsExtractor {
             when {
                 isCardBillDebit || isCardBillReceipt -> "SBI Card Bill Settlement"
                 isWalletLoad ->
-                    if (rawMerchant.lowercase(Locale.ENGLISH).contains("amazon")) {
+                    if (rawMerchant.contains("amazon", ignoreCase = true)) {
                         "Amazon Pay Wallet Load"
                     } else {
                         "Paytm Wallet Load"
@@ -236,9 +238,12 @@ class IndianFinancialSmsExtractor {
         return !hasSettledDebit
     }
 
-    private fun isPromotionalCopy(lower: String): Boolean =
+    private fun isPromotionalCopy(
+        lower: String,
+        hasDebitVerb: Boolean,
+    ): Boolean =
         PROMO_REGEX.containsMatchIn(lower) &&
-            !DEBIT_VERB_REGEX.containsMatchIn(lower) &&
+            !hasDebitVerb &&
             !lower.contains("mandate")
 
     private fun isMandateRegistrationAlert(lower: String): Boolean {
@@ -285,8 +290,11 @@ class IndianFinancialSmsExtractor {
         return mentionsCard && mentionsReceipt
     }
 
-    private fun isCreditCardBillDebit(lower: String): Boolean {
-        if (!DEBIT_VERB_REGEX.containsMatchIn(lower) && !lower.contains("paid") && !lower.contains("sent")) return false
+    private fun isCreditCardBillDebit(
+        lower: String,
+        hasDebitVerb: Boolean,
+    ): Boolean {
+        if (!hasDebitVerb && !lower.contains("paid") && !lower.contains("sent")) return false
         return ISSUER_CC_BILL_REGEX.containsMatchIn(lower)
     }
 
@@ -299,16 +307,15 @@ class IndianFinancialSmsExtractor {
                 lower.contains("phonepe wallet") ||
                 lower.contains("wallet")
         ) &&
-            !WALLET_LOAD_REGEX.containsMatchIn(lower) &&
             (lower.contains("paid") || lower.contains("debited") || lower.contains("spent"))
 
+    @Suppress("CyclomaticComplexMethod")
     private fun resolveInstitution(
         principalCode: String,
-        body: String,
+        lower: String,
         kind: AccountKind,
-    ): String {
-        val lower = body.lowercase(Locale.ENGLISH)
-        return when (kind) {
+    ): String =
+        when (kind) {
             AccountKind.RUPAY_CREDIT_CARD ->
                 when {
                     lower.contains("sbi") || principalCode.contains("SBI") -> "SBI RuPay Card"
@@ -336,7 +343,6 @@ class IndianFinancialSmsExtractor {
                     else -> "HDFC Bank"
                 }
         }
-    }
 
     private fun extractPrimaryLast4(
         body: String,
@@ -405,8 +411,12 @@ class IndianFinancialSmsExtractor {
         // Otherwise inspect all currency amounts excluding substrings inside Avl Bal / Avl Limit / Max Amount spans
         val excludedRanges =
             buildList {
-                AVL_BALANCE_REGEX.findAll(body).forEach { add(it.range) }
-                AVL_LIMIT_REGEX.findAll(body).forEach { add(it.range) }
+                if (balancePaise != null) {
+                    AVL_BALANCE_REGEX.findAll(body).forEach { add(it.range) }
+                }
+                if (limitPaise != null) {
+                    AVL_LIMIT_REGEX.findAll(body).forEach { add(it.range) }
+                }
                 MIN_DUE_REGEX.findAll(body).forEach { add(it.range) }
             }
 
@@ -419,7 +429,7 @@ class IndianFinancialSmsExtractor {
                 }
             }
         }
-        return maxCapPaise ?: balancePaise?.takeIf { false } ?: limitPaise?.takeIf { false }
+        return maxCapPaise
     }
 
     private fun parseRupeeStringToPaise(rawNumber: String): Long? {
@@ -450,7 +460,7 @@ class IndianFinancialSmsExtractor {
         val year =
             Instant
                 .ofEpochMilli(fallbackSmsTimestamp)
-                .atZone(ZoneId.of("Asia/Kolkata"))
+                .atZone(INDIA_ZONE)
                 .year
         SCHEDULED_DATE_REGEX.find(body)?.groupValues?.getOrNull(1)?.let { rawDate ->
             SmsDateFormatter.parseIndianDateToEpochMillis(rawDate, defaultYear = year)?.let { return it }
@@ -458,8 +468,10 @@ class IndianFinancialSmsExtractor {
         return null
     }
 
+    @Suppress("LongParameterList")
     private fun extractMerchant(
         body: String,
+        lower: String,
         isMandateRegistration: Boolean,
         isUpcomingMandate: Boolean,
         isCardBillDebit: Boolean,
@@ -468,7 +480,7 @@ class IndianFinancialSmsExtractor {
     ): String {
         if (isCardBillDebit || isCardBillReceipt) return "SBI Card Bill Settlement"
         if (isWalletLoad) {
-            return if (body.lowercase(Locale.ENGLISH).contains("amazon")) {
+            return if (lower.contains("amazon")) {
                 "Amazon Pay Wallet Load"
             } else {
                 "Paytm Wallet Load"
@@ -514,12 +526,14 @@ class IndianFinancialSmsExtractor {
         kind: AccountKind,
         last4: String,
     ): String {
-        val slug = institution.lowercase(Locale.ENGLISH).replace(Regex("[^a-z0-9]+"), "_")
+        val slug = institution.lowercase(Locale.ENGLISH).replace(ACCOUNT_ID_SLUG_REGEX, "_")
         return "${kind.name.lowercase(Locale.ENGLISH)}_${slug}_$last4"
     }
 
     companion object {
         private const val TWENTY_FOUR_HOURS_MS = 24L * 60L * 60L * 1000L
+        private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+        private val ACCOUNT_ID_SLUG_REGEX = Regex("[^a-z0-9]+")
 
         private val TRAI_HEADER_REGEX = Regex("^([A-Z]{2})-([A-Z0-9]{3,10})(?:-([PSTG]))?$")
         private val OTP_KEYWORD_REGEX = Regex("\\b(otp|one time password|verification code|login code)\\b")

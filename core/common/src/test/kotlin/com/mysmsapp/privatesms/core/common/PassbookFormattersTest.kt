@@ -1,10 +1,28 @@
 package com.mysmsapp.privatesms.core.common
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 
 class PassbookFormattersTest {
+    private val indiaZone = ZoneId.of("Asia/Kolkata")
+
+    private fun expectedIst9Am(
+        year: Int,
+        month: Int,
+        day: Int,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .atTime(9, 0)
+            .atZone(indiaZone)
+            .toInstant()
+            .toEpochMilli()
+
     @Test
     fun `areNormalizedEquivalent matches exact strings and 5-char substrings without re-normalizing`() {
         assertTrue(MerchantNormalizer.areNormalizedEquivalent("netflix", "netflix"))
@@ -19,5 +37,44 @@ class PassbookFormattersTest {
         assertTrue(MerchantNormalizer.areEquivalent("Netflix Entertainment Pvt Ltd", "netflix.com"))
         assertTrue(MerchantNormalizer.areEquivalent("CloudDrive Plus Pvt Ltd", "CloudDrive Services"))
         assertFalse(MerchantNormalizer.areEquivalent("Uber India", "UberEats India"))
+    }
+
+    @Test
+    fun `toDisplayTitle reuses whitespace splitting and preserves short uppercase acronyms`() {
+        assertEquals("Unknown Merchant", MerchantNormalizer.toDisplayTitle("   "))
+        assertEquals("ABC Coffee House", MerchantNormalizer.toDisplayTitle("  ABC   coffee\thouse "))
+        assertEquals("UPI Express Store", MerchantNormalizer.toDisplayTitle("UPI   EXPRESS   STORE"))
+    }
+
+    @Test
+    fun `parseIndianDateToEpochMillis parses all supported full and year-less formats at 09 00 IST`() {
+        val dec5 = expectedIst9Am(2026, 12, 5)
+        val dec10 = expectedIst9Am(2026, 12, 10)
+        val jan7 = expectedIst9Am(2025, 1, 7)
+
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("05-12-2026"))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("5-12-2026"))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("05/12/2026"))
+        assertEquals(jan7, SmsDateFormatter.parseIndianDateToEpochMillis("7/1/2025"))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("05-Dec-2026"))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("5-Dec-2026"))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("05 Dec 2026"))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("5 Dec, 2026"))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("2026-12-05"))
+
+        // Year-less mandate dates resolve with defaultYear
+        assertEquals(dec10, SmsDateFormatter.parseIndianDateToEpochMillis("10 Dec", defaultYear = 2026))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("5 Dec", defaultYear = 2026))
+        assertEquals(dec10, SmsDateFormatter.parseIndianDateToEpochMillis("10-Dec", defaultYear = 2026))
+        assertEquals(dec5, SmsDateFormatter.parseIndianDateToEpochMillis("5-Dec", defaultYear = 2026))
+    }
+
+    @Test
+    fun `parseIndianDateToEpochMillis returns null for blank or invalid dates`() {
+        assertNull(SmsDateFormatter.parseIndianDateToEpochMillis(""))
+        assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("   "))
+        assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("not-a-date"))
+        assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("32-12-2026"))
+        assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("10-Foo-2026"))
     }
 }
