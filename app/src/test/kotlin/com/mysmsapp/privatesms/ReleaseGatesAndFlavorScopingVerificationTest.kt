@@ -600,4 +600,39 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "ci.yml must set step-level timeout-minutes: 30 on reactivecircus/android-emulator-runner@v2",
         )
     }
+
+    @Test
+    fun `CI and release workflows install verified security scanners without raw curl downloads`() {
+        val rawCurlScannerRegex = Regex("""\bcurl\b[\s\S]{0,200}(gitleaks|osv-scanner)""", RegexOption.IGNORE_CASE)
+        val directScannerUrlRegex =
+            Regex("""github\.com/(gitleaks/gitleaks|google/osv-scanner)/releases/""", RegexOption.IGNORE_CASE)
+
+        listOf(".github/workflows/ci.yml", ".github/workflows/release.yml").forEach { path ->
+            val workflow = File(repoRoot, path).readText()
+            assertTrue(
+                workflow.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\""),
+                "$path must install security scanners via scripts/ci/install_security_scanners.sh",
+            )
+            assertTrue(
+                workflow.contains("./scripts/ci/install_security_scanners.sh --self-test"),
+                "$path must run ./scripts/ci/install_security_scanners.sh --self-test",
+            )
+            assertFalse(
+                rawCurlScannerRegex.containsMatchIn(workflow),
+                "$path must not download gitleaks or osv-scanner via raw curl",
+            )
+            assertFalse(
+                directScannerUrlRegex.containsMatchIn(workflow),
+                "$path must not embed direct gitleaks or osv-scanner release URLs",
+            )
+        }
+
+        val releaseJobs = File(repoRoot, ".github/workflows/release.yml").readText().substringAfter("\njobs:\n")
+        val verifyQuick = extractWorkflowJobBlock(releaseJobs, "verify-quick-and-version")
+        val verifyStaticAndSbom = extractWorkflowJobBlock(releaseJobs, "verify-static-and-sbom")
+        assertTrue(verifyQuick.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\""))
+        assertTrue(verifyQuick.contains("./scripts/ci/install_security_scanners.sh --self-test"))
+        assertTrue(verifyStaticAndSbom.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\""))
+        assertTrue(verifyStaticAndSbom.contains("\"\$RUNNER_TEMP/security-bin/osv-scanner\""))
+    }
 }
