@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
+@Suppress("LargeClass")
 class ReleaseGatesAndFlavorScopingVerificationTest {
     private val repoRoot: File by lazy {
         generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
@@ -275,6 +276,8 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(ci.contains("gitleaks"))
         assertTrue(ci.contains("--log-opts=\"HEAD\""))
         assertTrue(ci.contains("osv-scanner"))
+        assertTrue(ci.contains("./scripts/ci/verify_action_pins.sh"))
+        assertTrue(ci.contains("./scripts/ci/verify_action_pins.sh --self-test"))
 
         assertTrue(verifyScript.contains("--dependency-verification=strict"))
         assertTrue(verifyScript.contains("release-build"))
@@ -397,8 +400,11 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
         assertTrue(verifyQuick.contains("gitleaks"))
         assertTrue(verifyQuick.contains("./scripts/ci/verify_restricted_onboarding.sh --self-test"))
+        assertTrue(verifyQuick.contains("./scripts/ci/verify_action_pins.sh"))
+        assertTrue(verifyQuick.contains("./scripts/ci/verify_action_pins.sh --self-test"))
         assertTrue(verifyUnitTests.contains("./.github/actions/setup-android-gradle"))
         assertTrue(verifyUnitTests.contains("./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2"))
+        assertTrue(verifyUnitTests.contains("name: roborazzi-diffs"))
         assertTrue(verifyStaticAndSbom.contains("./.github/actions/setup-android-gradle"))
         assertTrue(verifyStaticAndSbom.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
         assertTrue(verifyStaticAndSbom.contains("osv-scanner"))
@@ -479,8 +485,20 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
         val concurrencySection = release.substringAfter("concurrency:").substringBefore("\njobs:\n")
         assertTrue(
+            concurrencySection.contains("group: release-\${{ inputs.tag || github.ref_name }}"),
+            "release.yml must key top-level concurrency.group on inputs.tag || github.ref_name",
+        )
+        assertTrue(
             concurrencySection.contains("cancel-in-progress: false"),
             "release.yml must keep concurrency.cancel-in-progress: false",
+        )
+        assertTrue(
+            publishRelease.contains("group: release-publish-\${{ needs.verify-quick-and-version.outputs.release_tag }}"),
+            "publish-release must serialize on release-publish-<release_tag> with a distinct prefix",
+        )
+        assertTrue(
+            publishRelease.substringAfter("concurrency:").substringBefore("permissions:").contains("cancel-in-progress: false"),
+            "publish-release concurrency must keep cancel-in-progress: false",
         )
 
         val releaseEnvRegex = Regex("""^    environment:\s*release\s*$""", RegexOption.MULTILINE)
@@ -638,5 +656,78 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verifyQuick.contains("./scripts/ci/install_security_scanners.sh --self-test"))
         assertTrue(verifyStaticAndSbom.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\""))
         assertTrue(verifyStaticAndSbom.contains("\"\$RUNNER_TEMP/security-bin/osv-scanner\""))
+    }
+
+    @Test
+    fun `Roborazzi checks run in verify_gradle_gates and instrumented matrix reuses upstream APKs`() {
+        val verifyScript = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
+        listOf(
+            ":feature:inbox:verifyRoborazziDebug",
+            ":feature:finance:verifyRoborazziDebug",
+            ":feature:settings:verifyRoborazziStandardDebug",
+        ).forEach { task ->
+            assertTrue(verifyScript.contains(task), "verify_gradle_gates.sh must include $task")
+        }
+
+        val ciJobs = File(repoRoot, ".github/workflows/ci.yml").readText().substringAfter("\njobs:\n")
+        val buildJob = extractWorkflowJobBlock(ciJobs, "build-and-sign-apks")
+        val unitTestsJob = extractWorkflowJobBlock(ciJobs, "unit-tests")
+        val matrixJob = extractWorkflowJobBlock(ciJobs, "instrumented-sideload-matrix")
+
+        assertFalse(
+            unitTestsJob.contains("./gradlew"),
+            "ci.yml unit-tests must delegate Roborazzi checks to verify_gradle_gates.sh",
+        )
+        assertTrue(
+            buildJob.contains("name: apk-offline-debug-androidTest"),
+            "build-and-sign-apks must upload apk-offline-debug-androidTest",
+        )
+        assertTrue(matrixJob.contains("name: apk-offline-debug"), "matrix job must download apk-offline-debug")
+        assertTrue(
+            matrixJob.contains("name: apk-offline-debug-androidTest"),
+            "matrix job must download apk-offline-debug-androidTest",
+        )
+        assertTrue(matrixJob.contains("--diagnostics-dir"), "matrix job must pass --diagnostics-dir")
+        assertTrue(
+            matrixJob.contains("name: instrumented-diagnostics-api-\${{ matrix.api-level }}"),
+            "matrix job must upload per-API diagnostics on failure",
+        )
+        assertFalse(matrixJob.contains("./gradlew"), "instrumented-sideload-matrix must not invoke ./gradlew")
+    }
+
+    @Test
+    fun `licensee removes stale Android SDK URL and CycloneDX 1_5 SBOMs include metadata, licenses, and hashes`() {
+        val appGradle = File(repoRoot, "app/build.gradle.kts").readText()
+        assertTrue(appGradle.contains("licensee {"), "app/build.gradle.kts must configure licensee")
+        assertFalse(
+            appGradle.contains("https://developer.android.com/studio/terms.html"),
+            "app/build.gradle.kts must not retain stale Android SDK license URL",
+        )
+
+        val rootGradle = File(repoRoot, "build.gradle.kts").readText()
+        assertTrue(rootGradle.contains("verificationMetadataFile.set("))
+        assertTrue(rootGradle.contains("SOURCE_DATE_EPOCH"))
+
+        listOf(
+            "app/build/reports/sbom/standardRelease.cdx.json" to "com.mysmsapp.privatesms",
+            "app/build/reports/sbom/offlineRelease.cdx.json" to "com.mysmsapp.privatesms.offline",
+        ).forEach { (relPath, expectedAppId) ->
+            val sbomFile = File(repoRoot, relPath)
+            if (sbomFile.isFile) {
+                val json = sbomFile.readText()
+                assertTrue(json.contains("\"bomFormat\": \"CycloneDX\""), "$relPath missing bomFormat")
+                assertTrue(json.contains("\"specVersion\": \"1.5\""), "$relPath missing specVersion 1.5")
+                assertTrue(json.contains("\"serialNumber\": \"urn:uuid:"), "$relPath missing serialNumber")
+                assertTrue(json.contains("\"metadata\":"), "$relPath missing metadata")
+                assertTrue(json.contains("\"timestamp\":"), "$relPath missing metadata.timestamp")
+                assertTrue(json.contains("\"group\": \"$expectedAppId\""), "$relPath missing flavor component $expectedAppId")
+                assertTrue(json.contains("\"id\": \"Apache-2.0\""), "$relPath missing SPDX Apache-2.0 license")
+                assertTrue(
+                    json.contains("\"url\": \"https://www.zetetic.net/sqlcipher/license/\""),
+                    "$relPath missing URL-mapped license",
+                )
+                assertTrue(json.contains("\"alg\": \"SHA-256\""), "$relPath missing SHA-256 hashes")
+            }
+        }
     }
 }

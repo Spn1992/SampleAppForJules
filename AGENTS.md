@@ -52,18 +52,18 @@ All changes in this repository must follow these rules:
    - Every Passbook row preserves `sourceSmsId` linking back to `All Messages`.
 
 ## 6. Build & Verification Commands
-- **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests, pushes to `main`, `master`, and `feat/calculator-spa-10429529913694183197`, daily nightly `schedule` runs (`17 3 * * *` UTC), and manual `workflow_dispatch` events. Pull requests run `build-and-verify` without waiting on emulators; tracked-branch pushes, nightly schedule runs, and `workflow_dispatch` automatically run `instrumented-sideload-matrix` across API levels 33, 34, and 35 after `build-and-verify`.
+- **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests, pushes to `main`, `master`, and `feat/calculator-spa-10429529913694183197`, daily nightly `schedule` runs (`17 3 * * *` UTC), and manual `workflow_dispatch` events. Pull requests run `build-and-verify` without waiting on emulators; tracked-branch pushes, nightly schedule runs, and `workflow_dispatch` automatically run `instrumented-sideload-matrix` across API levels 33, 34, and 35 after `build-and-verify`, reusing prebuilt `apk-offline-debug` and `apk-offline-debug-androidTest` artifacts from `build-and-sign-apks` without running `./gradlew` on emulator runners (local runs still assemble APKs via `./gradlew`).
 - **Gradle Configuration Cache**: `org.gradle.configuration-cache=true` is enabled by default in `gradle.properties`. Every new custom Gradle task MUST be implemented as a typed `DefaultTask` subclass with annotated input/output properties (`@InputFiles`, `@InputFile`, `@InputDirectory`, `@OutputFile`, `@Internal`) and injected `ExecOperations` rather than capturing `Project`/`subprojects`/`file(...)`/`projectDir` or invoking `ProcessBuilder` inside `doLast`.
 - Format and verify Kotlin (`.kt`) and Gradle Kotlin DSL (`.kts`) code style across all modules (enforced via `.editorconfig`, Spotless, and ktlint):
   ```bash
   ./gradlew spotlessApply
   ./gradlew --dependency-verification=strict spotlessCheck
   ```
-- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 27 modules, release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation):
+- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 27 modules, Roborazzi golden screenshot verification, release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation):
   ```bash
   ./scripts/ci/verify_gradle_gates.sh
   ```
-  - Use `--stage build|release-build|test|static` to run an individual stage (`--stage release-build` runs isolation checks, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs, matching `.github/workflows/release.yml`); any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
+  - Use `--stage build|release-build|test|static` to run an individual stage (`--stage test` runs both root `test` and Roborazzi golden screenshot verification; `--stage release-build` runs isolation checks, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs, matching `.github/workflows/release.yml`); any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
   - Additional CI/release security and signing tools (`gitleaks`, `apksigner`, and `osv-scanner`) run in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
 - Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
   ```bash
@@ -71,16 +71,22 @@ All changes in this repository must follow these rules:
   ```
 - Verify and update committed Roborazzi golden screenshots (`feature/{inbox,finance,settings}/src/test/screenshots/`):
   ```bash
-  # Verify committed golden baselines (runs in CI)
-  ./gradlew --dependency-verification=strict :feature:inbox:verifyRoborazziDebug :feature:finance:verifyRoborazziDebug :feature:settings:verifyRoborazziStandardDebug --max-workers=2
+  # Verify committed golden baselines (included in ./scripts/ci/verify_gradle_gates.sh --stage test)
+  ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
   # Re-record golden baselines after an intentional Compose UI change
   ./gradlew --dependency-verification=strict :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
   ```
-- Verify CI helper scripts (security scanner SHA-256 installer and restricted-settings orchestration):
+- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, and GitHub Actions commit-SHA pin verification):
   ```bash
   ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
+  ./scripts/ci/verify_action_pins.sh
+  ./scripts/ci/verify_action_pins.sh --self-test
+  ```
+- Refresh `gradle/verification-metadata.xml` SHA-256 checksums after updating dependencies in `gradle/libs.versions.toml` (or trigger `.github/workflows/refresh-gradle-verification.yml` via `workflow_dispatch` with the Dependabot `pr_number`):
+  ```bash
+  ./scripts/ci/refresh_verification_metadata.sh --max-workers=2
   ```
 - Run restricted-settings sideload onboarding instrumentation locally against an Android 13–15 emulator or device (`--flavor offline` targets `com.mysmsapp.privatesms.offline.debug`, `--flavor standard` targets `com.mysmsapp.privatesms.debug`; omitting `--flavor` defaults to `offline` and auto-falls back to `standard` when only `standardDebug` APKs exist):
   ```bash
@@ -92,7 +98,7 @@ All changes in this repository must follow these rules:
   ./gradlew --dependency-verification=strict :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest
   ./scripts/ci/verify_restricted_onboarding.sh --flavor standard --mode both
   ```
-- Install and run the tracked local pre-commit hook (configures `git config core.hooksPath .githooks` and runs `gitleaks`, `.github/` YAML validation, shell script syntax/self-tests, and fast strict Gradle static guardrails including Detekt and Spotless):
+- Install and run the tracked local pre-commit hook (configures `git config core.hooksPath .githooks` and runs `gitleaks`, `.github/` YAML and commit-SHA pin validation on staged snapshots, staged shell script syntax and `--self-test` suites, and fast strict Gradle static guardrails including Detekt and Spotless for Kotlin/Java/Gradle/Detekt/EditorConfig/version-catalog/verification-metadata/gradle.properties changes):
   ```bash
   ./gradlew installGitHooks
   ./.githooks/pre-commit

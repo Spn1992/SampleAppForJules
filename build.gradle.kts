@@ -8,17 +8,24 @@ import org.gradle.api.attributes.MultipleCandidatesDetails
 import org.gradle.api.attributes.Usage
 import org.gradle.api.attributes.java.TargetJvmEnvironment
 import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.testing.Test
 import org.gradle.process.ExecOperations
+import org.w3c.dom.Element
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import javax.inject.Inject
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
     base
@@ -704,6 +711,29 @@ abstract class GenerateReleaseCycloneDxSbomTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val offlineLicenseeReport: RegularFileProperty
 
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val verificationMetadataFile: RegularFileProperty
+
+    @get:Input
+    abstract val appName: Property<String>
+
+    @get:Input
+    abstract val applicationId: Property<String>
+
+    @get:Input
+    abstract val companyName: Property<String>
+
+    @get:Input
+    abstract val versionName: Property<String>
+
+    @get:Input
+    abstract val versionCode: Property<String>
+
+    @get:Input
+    @get:Optional
+    abstract val sourceDateEpoch: Property<String>
+
     @get:OutputFile
     abstract val standardSbomOutput: RegularFileProperty
 
@@ -713,14 +743,157 @@ abstract class GenerateReleaseCycloneDxSbomTask : DefaultTask() {
     @get:Internal
     abstract val rootDirectory: DirectoryProperty
 
+    private fun parseVerificationSha256Hashes(metadataXml: File): Map<String, String> {
+        if (!metadataXml.isFile) {
+            throw GradleException("Missing Gradle verification metadata file: $metadataXml")
+        }
+        val factory =
+            DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = false
+                isXIncludeAware = false
+                isExpandEntityReferences = false
+                setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                setFeature("http://xml.org/sax/features/external-general-entities", false)
+                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+            }
+        val document = factory.newDocumentBuilder().parse(metadataXml)
+        val components = document.getElementsByTagName("component")
+        val hashes = linkedMapOf<String, String>()
+        val sha256Regex = Regex("^[0-9a-fA-F]{64}$")
+
+        for (i in 0 until components.length) {
+            val componentEl = components.item(i) as? Element ?: continue
+            val group = componentEl.getAttribute("group").trim()
+            val name = componentEl.getAttribute("name").trim()
+            val version = componentEl.getAttribute("version").trim()
+            if (group.isEmpty() || name.isEmpty() || version.isEmpty()) continue
+
+            val preferredAar = "$name-$version.aar"
+            val preferredJar = "$name-$version.jar"
+            var preferredHash: String? = null
+            var fallbackHash: String? = null
+
+            val artifacts = componentEl.getElementsByTagName("artifact")
+            for (j in 0 until artifacts.length) {
+                val artifactEl = artifacts.item(j) as? Element ?: continue
+                val artifactName = artifactEl.getAttribute("name").trim()
+                val isBinary =
+                    (artifactName.endsWith(".aar") || artifactName.endsWith(".jar")) &&
+                        !artifactName.endsWith("-sources.jar") &&
+                        !artifactName.endsWith("-javadoc.jar")
+                if (!isBinary) continue
+
+                val shaNodes = artifactEl.getElementsByTagName("sha256")
+                val digest =
+                    (0 until shaNodes.length)
+                        .asSequence()
+                        .mapNotNull { (shaNodes.item(it) as? Element)?.getAttribute("value")?.trim() }
+                        .firstOrNull { sha256Regex.matches(it) }
+                        ?.lowercase()
+                        ?: continue
+
+                if (artifactName == preferredAar || artifactName == preferredJar) {
+                    preferredHash = digest
+                    break
+                } else if (fallbackHash == null) {
+                    fallbackHash = digest
+                }
+            }
+
+            val resolvedHash = preferredHash ?: fallbackHash
+            if (resolvedHash != null) {
+                hashes["$group:$name:$version"] = resolvedHash
+            }
+        }
+        return hashes
+    }
+
+    private fun buildLicenses(item: Map<String, Any?>): List<Map<String, Any>> {
+        val licenses = mutableListOf<Map<String, Any>>()
+
+        @Suppress("UNCHECKED_CAST")
+        val spdxLicenses = item["spdxLicenses"] as? List<Map<String, Any?>> ?: emptyList()
+        spdxLicenses.forEach { entry ->
+            val identifier = entry["identifier"]?.toString()?.trim().orEmpty()
+            val url = entry["url"]?.toString()?.trim().orEmpty()
+            if (identifier.isNotEmpty()) {
+                val licenseObj = linkedMapOf<String, Any>("id" to identifier)
+                if (url.isNotEmpty()) {
+                    licenseObj["url"] = url
+                }
+                licenses += mapOf("license" to licenseObj)
+            }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val unknownLicenses = item["unknownLicenses"] as? List<Map<String, Any?>> ?: emptyList()
+        unknownLicenses.forEach { entry ->
+            val rawName = entry["name"]?.toString()?.trim().orEmpty()
+            val url = entry["url"]?.toString()?.trim().orEmpty()
+            val resolvedName = rawName.ifEmpty { url }
+            if (resolvedName.isNotEmpty()) {
+                val licenseObj = linkedMapOf<String, Any>("name" to resolvedName)
+                if (url.isNotEmpty()) {
+                    licenseObj["url"] = url
+                }
+                licenses += mapOf("license" to licenseObj)
+            }
+        }
+
+        return licenses
+    }
+
+    private fun resolveTimestamp(): String {
+        val rawEpoch = sourceDateEpoch.orNull?.trim()
+        val instant =
+            if (!rawEpoch.isNullOrEmpty()) {
+                val epochSeconds =
+                    rawEpoch.toLongOrNull()
+                        ?: throw GradleException("Invalid SOURCE_DATE_EPOCH value '$rawEpoch': expected integer Unix seconds")
+                Instant.ofEpochSecond(epochSeconds)
+            } else {
+                Instant.now().truncatedTo(ChronoUnit.SECONDS)
+            }
+        return instant.toString()
+    }
+
     @TaskAction
     fun generate() {
         val rootDir = rootDirectory.get().asFile
+        val baseAppName = appName.get()
+        val baseApplicationId = applicationId.get()
+        val vendorName = companyName.get()
+        val appVersionName = versionName.get()
+        val appVersionCode = versionCode.get()
+        val timestamp = resolveTimestamp()
+        val sha256Hashes = parseVerificationSha256Hashes(verificationMetadataFile.get().asFile)
         val slurper = JsonSlurper()
+
+        data class FlavorSbomSpec(
+            val inputFile: File,
+            val outputFile: File,
+            val flavorApplicationId: String,
+            val flavorAppName: String,
+        )
+
         listOf(
-            standardLicenseeReport.get().asFile to standardSbomOutput.get().asFile,
-            offlineLicenseeReport.get().asFile to offlineSbomOutput.get().asFile,
-        ).forEach { (inFile, outFile) ->
+            FlavorSbomSpec(
+                inputFile = standardLicenseeReport.get().asFile,
+                outputFile = standardSbomOutput.get().asFile,
+                flavorApplicationId = baseApplicationId,
+                flavorAppName = baseAppName,
+            ),
+            FlavorSbomSpec(
+                inputFile = offlineLicenseeReport.get().asFile,
+                outputFile = offlineSbomOutput.get().asFile,
+                flavorApplicationId = "$baseApplicationId.offline",
+                flavorAppName = "$baseAppName (Offline)",
+            ),
+        ).forEach { spec ->
+            val inFile = spec.inputFile
+            val outFile = spec.outputFile
             if (!inFile.isFile) {
                 throw GradleException("Missing Licensee dependency inventory: $inFile")
             }
@@ -731,19 +904,70 @@ abstract class GenerateReleaseCycloneDxSbomTask : DefaultTask() {
                     val group = item["groupId"].toString()
                     val name = item["artifactId"].toString()
                     val version = item["version"].toString()
-                    mapOf(
-                        "type" to "library",
-                        "group" to group,
-                        "name" to name,
-                        "version" to version,
-                        "purl" to "pkg:maven/$group/$name@$version",
-                    )
+                    val component =
+                        linkedMapOf<String, Any>(
+                            "type" to "library",
+                            "group" to group,
+                            "name" to name,
+                            "version" to version,
+                            "purl" to "pkg:maven/$group/$name@$version",
+                        )
+                    val licenses = buildLicenses(item)
+                    if (licenses.isNotEmpty()) {
+                        component["licenses"] = licenses
+                    }
+                    val sha256 = sha256Hashes["$group:$name:$version"]
+                    if (sha256 != null) {
+                        component["hashes"] = listOf(mapOf("alg" to "SHA-256", "content" to sha256))
+                    }
+                    component
                 }
+
+            val serialSeed =
+                buildString {
+                    append("cyclonedx:1.5:")
+                    append(spec.flavorApplicationId)
+                    append(':')
+                    append(appVersionName)
+                    append('+')
+                    append(appVersionCode)
+                    components.forEach { comp ->
+                        append('|')
+                        append(comp["purl"])
+                        append(':')
+                        append(comp["hashes"] ?: "")
+                    }
+                }
+            val serialNumber = "urn:uuid:${UUID.nameUUIDFromBytes(serialSeed.toByteArray(StandardCharsets.UTF_8))}"
+
+            val metadata =
+                linkedMapOf<String, Any>(
+                    "timestamp" to timestamp,
+                    "tools" to
+                        listOf(
+                            linkedMapOf(
+                                "vendor" to vendorName,
+                                "name" to "GenerateReleaseCycloneDxSbomTask",
+                                "version" to appVersionName,
+                            ),
+                        ),
+                    "component" to
+                        linkedMapOf(
+                            "type" to "application",
+                            "group" to spec.flavorApplicationId,
+                            "name" to spec.flavorAppName,
+                            "version" to "$appVersionName+$appVersionCode",
+                            "purl" to "pkg:generic/${spec.flavorApplicationId}@$appVersionName",
+                        ),
+                )
+
             val sbom =
-                mapOf(
+                linkedMapOf<String, Any>(
                     "bomFormat" to "CycloneDX",
                     "specVersion" to "1.5",
+                    "serialNumber" to serialNumber,
                     "version" to 1,
+                    "metadata" to metadata,
                     "components" to components,
                 )
             outFile.parentFile.mkdirs()
@@ -759,6 +983,13 @@ val generateReleaseCycloneDxSbom by tasks.registering(GenerateReleaseCycloneDxSb
     dependsOn(":app:licensee")
     standardLicenseeReport.set(layout.projectDirectory.file("app/build/reports/licensee/androidStandardRelease/artifacts.json"))
     offlineLicenseeReport.set(layout.projectDirectory.file("app/build/reports/licensee/androidOfflineRelease/artifacts.json"))
+    verificationMetadataFile.set(layout.projectDirectory.file("gradle/verification-metadata.xml"))
+    appName.set(providers.gradleProperty("appName"))
+    applicationId.set(providers.gradleProperty("applicationId"))
+    companyName.set(providers.gradleProperty("companyName"))
+    versionName.set(providers.gradleProperty("versionName"))
+    versionCode.set(providers.gradleProperty("versionCode"))
+    sourceDateEpoch.set(providers.environmentVariable("SOURCE_DATE_EPOCH"))
     standardSbomOutput.set(layout.projectDirectory.file("app/build/reports/sbom/standardRelease.cdx.json"))
     offlineSbomOutput.set(layout.projectDirectory.file("app/build/reports/sbom/offlineRelease.cdx.json"))
     rootDirectory.set(layout.projectDirectory)
@@ -797,9 +1028,34 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
                 "PassbookColors",
             )
         val databaseAnnotationRegex = Regex("""@Database\s*\(""")
+        val databaseVersionRegex = Regex("""\bversion\s*=\s*(\d+)\b""")
         val exportSchemaFalseRegex = Regex("""exportSchema\s*=\s*false""")
         val destructiveMigrationRegex = Regex("""fallbackToDestructiveMigration\w*\s*\(""")
+        var declaredDatabaseVersion: Int? = null
         var checkedFiles = 0
+
+        fun extractDatabaseAnnotationVersion(sourceText: String): Int? {
+            val match = databaseAnnotationRegex.find(sourceText) ?: return null
+            val openParenIdx = match.range.last
+            var depth = 0
+            var closeParenIdx = -1
+            for (idx in openParenIdx until sourceText.length) {
+                when (sourceText[idx]) {
+                    '(' -> depth++
+                    ')' -> {
+                        depth--
+                        if (depth == 0) {
+                            closeParenIdx = idx
+                            break
+                        }
+                    }
+                }
+            }
+            if (closeParenIdx <= openParenIdx) return null
+            val annotationBody = sourceText.substring(openParenIdx + 1, closeParenIdx)
+            val versionMatch = databaseVersionRegex.find(annotationBody) ?: return null
+            return versionMatch.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+        }
 
         subprojectSourceDirs.files
             .sortedBy { it.invariantSeparatorsPath }
@@ -829,6 +1085,8 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
                                         databaseDeclarations += "$modulePath/$rel"
                                         if (modulePath != ":core:database" || !text.contains("class PrivateSmsDatabase")) {
                                             violations += "$modulePath/$rel: @Database must only be PrivateSmsDatabase in :core:database"
+                                        } else {
+                                            declaredDatabaseVersion = extractDatabaseAnnotationVersion(text)
                                         }
                                     }
                                     if (exportSchemaFalseRegex.containsMatchIn(text)) {
@@ -854,9 +1112,18 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
         }
 
         val schemaDir = schemaDirectory.get().asFile
-        listOf("1.json", "2.json").forEach { schemaFile ->
-            if (!schemaDir.resolve(schemaFile).isFile) {
-                violations += "Missing exported Room schema file: ${schemaDir.relativeTo(rootDir)}/$schemaFile"
+        val expectedVersion = declaredDatabaseVersion
+        if (expectedVersion == null) {
+            violations +=
+                "Unable to parse positive integer Room @Database(version = <N>) literal from PrivateSmsDatabase."
+        } else {
+            for (schemaVersion in 1..expectedVersion) {
+                val schemaFileName = "$schemaVersion.json"
+                val schemaFile = schemaDir.resolve(schemaFileName)
+                if (!schemaFile.isFile || schemaFile.length() == 0L) {
+                    violations +=
+                        "Missing or empty exported Room schema file: ${schemaDir.relativeTo(rootDir)}/$schemaFileName"
+                }
             }
         }
 
@@ -870,7 +1137,7 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
         val outFile = reportFile.get().asFile
         outFile.parentFile.mkdirs()
         outFile.writeText(
-            "Verified $checkedFiles Kotlin/Java source files and Room schemas with 0 architecture boundary violations.\n",
+            "Verified $checkedFiles Kotlin/Java source files and Room schemas 1.json..$expectedVersion.json with 0 architecture boundary violations.\n",
             StandardCharsets.UTF_8,
         )
     }
