@@ -96,6 +96,45 @@ class RemindersViewModel
             }
         }
 
+        fun onConfirmSuggestedReminder(reminderId: String) {
+            viewModelScope.launch {
+                coordinator.confirmSuggestedReminder(reminderId)
+            }
+        }
+
+        fun onDismissReminder(reminderId: String) {
+            viewModelScope.launch {
+                coordinator.dismissReminder(reminderId)
+            }
+        }
+
+        fun onSnoozeReminder(
+            reminderId: String,
+            snoozeDurationMillis: Long = DEFAULT_SNOOZE_DURATION_MILLIS,
+        ) {
+            viewModelScope.launch {
+                coordinator.snoozeReminder(reminderId, snoozeDurationMillis)
+            }
+        }
+
+        fun onEditReminder(
+            reminderId: String,
+            title: String,
+            reminderType: ReminderType,
+            triggerEpochMillis: Long,
+        ) {
+            val trimmedTitle = title.trim()
+            if (trimmedTitle.isEmpty()) return
+            viewModelScope.launch {
+                coordinator.updateReminder(
+                    reminderId = reminderId,
+                    title = trimmedTitle,
+                    reminderType = reminderType,
+                    eventEpochMillis = triggerEpochMillis,
+                )
+            }
+        }
+
         fun onRetryFailedSmsParts(scheduleUuid: String) {
             viewModelScope.launch {
                 radioDispatcher.retryFailedParts(scheduleUuid)
@@ -111,49 +150,15 @@ class RemindersViewModel
             canScheduleExactAlarms: Boolean,
             armedDirectBootCount: Int,
         ): RemindersUiState {
+            val suggestedCards =
+                reminders
+                    .filter { it.reminder.status == ReminderStatus.SUGGESTED.name }
+                    .map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = true) }
+
             val activeCards =
                 reminders
                     .filter { it.reminder.status == ReminderStatus.ACTIVE.name }
-                    .map { bundle ->
-                        val type =
-                            runCatching { ReminderType.valueOf(bundle.reminder.reminderType) }
-                                .getOrDefault(ReminderType.CUSTOM)
-                        val primarySchedule = bundle.schedules.minByOrNull { it.triggerEpochMillis }
-                        val hydrated = bundle.schedules.any { it.firedInDirectBoot }
-                        val triggerTime = primarySchedule?.triggerEpochMillis ?: bundle.reminder.eventEpochMillis
-                        val modeSuffix =
-                            when {
-                                hydrated -> "Hydrated after Direct Boot alert"
-                                !canScheduleExactAlarms || primarySchedule?.exactAlarmGranted == false ->
-                                    "Approximate window (±10 min)"
-                                else -> "Exact alarm"
-                            }
-                        val subtitleParts =
-                            buildList {
-                                bundle.reminder.providerName
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let { add(it) }
-                                bundle.reminder.referenceCode
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let { add("Ref $it") }
-                                bundle.reminder.amountPaise?.let { paise ->
-                                    add("₹${paise / 100}")
-                                }
-                            }
-                        ReminderCardUiModel(
-                            reminderId = bundle.reminder.reminderId,
-                            reminderType = type,
-                            title = bundle.reminder.title,
-                            subtitle =
-                                if (subtitleParts.isEmpty()) {
-                                    "Private local reminder"
-                                } else {
-                                    subtitleParts.joinToString(" · ")
-                                },
-                            scheduleSummary = "${ScheduleTimeFormatter.formatDateTime(triggerTime)} · $modeSuffix",
-                            hydratedFromDirectBoot = hydrated,
-                        )
-                    }
+                    .map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = false) }
 
             val attentionSms =
                 messages
@@ -192,8 +197,65 @@ class RemindersViewModel
                 isDirectBootReady = true,
                 armedDirectBootCount = armedDirectBootCount,
                 autoPayNotices = autoPayEntities.map { it.toDomain() },
+                suggestedReminders = suggestedCards,
                 activeReminders = activeCards,
                 needsAttentionMessages = attentionSms,
             )
         }
+
+        companion object {
+            const val DEFAULT_SNOOZE_DURATION_MILLIS = 3_600_000L
+        }
     }
+
+private fun mapReminderCard(
+    bundle: ReminderWithSchedules,
+    canScheduleExactAlarms: Boolean,
+    isSuggested: Boolean,
+): ReminderCardUiModel {
+    val reminder = bundle.reminder
+    val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
+    val primarySchedule = bundle.schedules.minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
+    val hydrated = bundle.schedules.any { it.firedInDirectBoot }
+    val triggerTime = primarySchedule?.snoozedUntilMillis ?: primarySchedule?.triggerEpochMillis ?: reminder.eventEpochMillis
+    val modeSuffix =
+        when {
+            isSuggested -> "Confirm to arm alert"
+            hydrated -> "Hydrated after Direct Boot alert"
+            !canScheduleExactAlarms || primarySchedule?.exactAlarmGranted == false -> "Approximate window (±10 min)"
+            else -> "Exact alarm"
+        }
+    return ReminderCardUiModel(
+        reminderId = reminder.reminderId,
+        reminderType = type,
+        title = reminder.title,
+        subtitle = buildReminderSubtitle(reminder.providerName, reminder.referenceCode, reminder.eventEpochMillis, isSuggested),
+        scheduleSummary = "${ScheduleTimeFormatter.formatDateTime(triggerTime)} · $modeSuffix",
+        hydratedFromDirectBoot = hydrated,
+        providerName = reminder.providerName,
+        amountPaise = reminder.amountPaise,
+        eventEpochMillis = reminder.eventEpochMillis,
+        referenceCode = reminder.referenceCode,
+        sourceMessageId = reminder.sourceMessageId,
+        smartAssistActions =
+            SmartAssistActionHelper.deriveActions(
+                reminderType = type,
+                title = reminder.title,
+                providerName = reminder.providerName,
+                referenceCode = reminder.referenceCode,
+            ),
+    )
+}
+
+private fun buildReminderSubtitle(
+    providerName: String?,
+    referenceCode: String?,
+    eventEpochMillis: Long,
+    isSuggested: Boolean,
+): String {
+    if (isSuggested) {
+        return "Detected from SMS · ${ScheduleTimeFormatter.formatDateTime(eventEpochMillis)} · Confirm to arm alert"
+    }
+    val parts = listOfNotNull(providerName?.takeIf { it.isNotBlank() }, referenceCode?.takeIf { it.isNotBlank() })
+    return if (parts.isEmpty()) "Private local reminder" else parts.joinToString(" · ")
+}

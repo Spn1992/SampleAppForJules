@@ -236,6 +236,51 @@ interface ReminderScheduleDao {
     }
 
     @Transaction
+    suspend fun upsertReminderWithSchedules(
+        reminder: ReminderEntity,
+        schedules: List<ReminderScheduleEntity>,
+    ) {
+        upsertReminder(reminder)
+        schedules.forEach { upsertSchedule(it) }
+    }
+
+    @Query("DELETE FROM reminder_schedules WHERE reminder_id = :reminderId")
+    suspend fun deleteSchedulesForReminder(reminderId: String)
+
+    @Query(
+        """
+        UPDATE reminder_schedules
+        SET snoozed_until_millis = :snoozedUntilMillis,
+            fired_at_epoch_millis = NULL,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id = :reminderId
+        """,
+    )
+    suspend fun snoozeReminderSchedules(
+        reminderId: String,
+        snoozedUntilMillis: Long,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE reminders
+        SET title = :title,
+            reminder_type = :reminderType,
+            event_epoch_millis = :eventEpochMillis,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id = :reminderId
+        """,
+    )
+    suspend fun updateReminderDetails(
+        reminderId: String,
+        title: String,
+        reminderType: String,
+        eventEpochMillis: Long,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Transaction
     @Query("SELECT * FROM reminders ORDER BY event_epoch_millis ASC")
     fun observeAllRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
 

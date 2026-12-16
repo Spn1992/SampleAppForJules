@@ -1,0 +1,99 @@
+package com.mysmsapp.privatesms.feature.reminders
+
+import android.content.Intent
+import android.os.Build
+import android.provider.CalendarContract
+import com.mysmsapp.privatesms.core.model.ReminderType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class SmartAssistActionHelperTest {
+    @Test
+    fun `derives official PNR Status and Book Cab actions for IRCTC train reminders`() {
+        val actions =
+            SmartAssistActionHelper.deriveActions(
+                reminderType = ReminderType.TRAVEL,
+                title = "Shatabdi Express 12009 · Mumbai Central",
+                providerName = "IRCTC",
+                referenceCode = "PNR 8421904412 · Coach C4 Seat 21",
+            )
+
+        assertEquals(listOf("PNR Status", "Book Cab"), actions.map { it.label })
+        assertEquals(SmartAssistActionHelper.URL_IRCTC_PNR_STATUS, actions[0].url)
+        assertEquals(SmartAssistActionHelper.URL_BOOK_CAB, actions[1].url)
+
+        val viewIntent = SmartAssistActionHelper.createViewUrlIntent(actions[0].url)
+        assertEquals(Intent.ACTION_VIEW, viewIntent.action)
+        assertEquals(SmartAssistActionHelper.URL_IRCTC_PNR_STATUS, viewIntent.dataString)
+    }
+
+    @Test
+    fun `derives Flight Status, Web Check-in, and Book Cab for IndiGo and Air India flights`() {
+        val indigoActions =
+            SmartAssistActionHelper.deriveActions(
+                reminderType = ReminderType.TRAVEL,
+                title = "IndiGo 6E-204 · BLR to DEL",
+                providerName = "IndiGo",
+                referenceCode = "PNR AB12CD",
+            )
+        assertEquals(listOf("Flight Status", "Web Check-in", "Book Cab"), indigoActions.map { it.label })
+        assertEquals(SmartAssistActionHelper.URL_INDIGO_FLIGHT_STATUS, indigoActions[0].url)
+        assertEquals(SmartAssistActionHelper.URL_INDIGO_WEB_CHECKIN, indigoActions[1].url)
+
+        val airIndiaActions =
+            SmartAssistActionHelper.deriveActions(
+                reminderType = ReminderType.TRAVEL,
+                title = "Air India AI-505 · BOM to DEL",
+                providerName = "Air India",
+                referenceCode = null,
+            )
+        assertEquals(SmartAssistActionHelper.URL_AIR_INDIA_FLIGHT_STATUS, airIndiaActions[0].url)
+        assertEquals(SmartAssistActionHelper.URL_AIR_INDIA_WEB_CHECKIN, airIndiaActions[1].url)
+    }
+
+    @Test
+    fun `creates plain-text Share Bill chooser intent with biller, amount, and due date`() {
+        val shareText =
+            SmartAssistActionHelper.formatShareBillText(
+                title = "BESCOM Electricity Bill",
+                providerName = "BESCOM",
+                amountPaise = 184_000L,
+                dueEpochMillis = 1_765_942_200_000L,
+                referenceCode = "CA 123456789",
+            )
+        assertTrue(shareText.contains("BESCOM Electricity Bill"))
+        assertTrue(shareText.contains("₹1,840"))
+        assertTrue(shareText.contains("Due:"))
+        assertTrue(shareText.contains("CA 123456789"))
+
+        val chooserIntent =
+            SmartAssistActionHelper.createShareBillIntent(
+                title = "BESCOM Electricity Bill",
+                providerName = "BESCOM",
+                amountPaise = 184_000L,
+                dueEpochMillis = 1_765_942_200_000L,
+            )
+        assertEquals(Intent.ACTION_CHOOSER, chooserIntent.action)
+    }
+
+    @Test
+    fun `creates permissionless Calendar insert intent`() {
+        val startMillis = 1_765_942_200_000L
+        val intent =
+            SmartAssistActionHelper.createAddToCalendarIntent(
+                title = "BESCOM Electricity Bill",
+                description = "Due tomorrow · Auto-extracted locally",
+                startEpochMillis = startMillis,
+            )
+        assertEquals(Intent.ACTION_INSERT, intent.action)
+        assertEquals(CalendarContract.Events.CONTENT_URI, intent.data)
+        assertEquals("BESCOM Electricity Bill", intent.getStringExtra(CalendarContract.Events.TITLE))
+        assertEquals(startMillis, intent.getLongExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, -1L))
+    }
+}

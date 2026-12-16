@@ -13,7 +13,7 @@ data class IntelligenceCapabilityFlags(
     val rbiAutoPayRemindersEnabled: Boolean = true,
     val promoPhishingHeaderAlertEnabled: Boolean = true,
     val otpStripEnabled: Boolean = false,
-    val nonAutoPayTravelAndBillRemindersEnabled: Boolean = false,
+    val nonAutoPayTravelAndBillRemindersEnabled: Boolean = true,
     val extendedScamShieldEnabled: Boolean = false,
 ) {
     val hasUpcomingGatedCapabilities: Boolean

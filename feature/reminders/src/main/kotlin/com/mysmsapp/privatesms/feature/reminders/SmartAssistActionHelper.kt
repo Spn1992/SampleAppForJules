@@ -1,0 +1,175 @@
+package com.mysmsapp.privatesms.feature.reminders
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.CalendarContract
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.ScheduleTimeFormatter
+import com.mysmsapp.privatesms.core.model.ReminderType
+import java.util.Locale
+
+data class SmartAssistAction(
+    val id: String,
+    val label: String,
+    val url: String,
+)
+
+/**
+ * Deterministic Smart Assist, Share Bill, and permissionless Calendar insert intent builder.
+ *
+ * Security & Offline Flavor Guardrails:
+ * - Strictly opens verified official websites/apps via standard Android `ACTION_VIEW` intents.
+ * - Zero scraping, zero private APIs, zero `INTERNET` permission required in the `offline` flavor.
+ * - `Add to calendar` uses `CalendarContract.Events.CONTENT_URI` insert intent with zero calendar permissions.
+ */
+object SmartAssistActionHelper {
+    const val URL_IRCTC_PNR_STATUS = "https://www.indianrail.gov.in/enquiry/PNR/PnrEnquiry.html"
+    const val URL_INDIGO_FLIGHT_STATUS = "https://www.goindigo.in/flight-status.html"
+    const val URL_INDIGO_WEB_CHECKIN = "https://www.goindigo.in/web-check-in.html"
+    const val URL_AIR_INDIA_FLIGHT_STATUS = "https://www.airindia.com/in/en/manage/flight-status.html"
+    const val URL_AIR_INDIA_WEB_CHECKIN = "https://www.airindia.com/in/en/manage/web-checkin.html"
+    const val URL_SPICEJET_FLIGHT_STATUS = "https://www.spicejet.com/"
+    const val URL_SPICEJET_WEB_CHECKIN = "https://www.spicejet.com/"
+    const val URL_AKASA_FLIGHT_STATUS = "https://www.akasaair.com/flight-status"
+    const val URL_AKASA_WEB_CHECKIN = "https://www.akasaair.com/check-in"
+    const val URL_GENERIC_FLIGHT_STATUS = "https://www.civilaviation.gov.in/"
+    const val URL_BOOK_CAB = "https://m.uber.com/"
+
+    fun deriveActions(
+        reminderType: ReminderType,
+        title: String,
+        providerName: String?,
+        referenceCode: String?,
+    ): List<SmartAssistAction> {
+        val combined =
+            listOfNotNull(title, providerName, referenceCode)
+                .joinToString(" ")
+                .lowercase(Locale.ROOT)
+
+        return when (reminderType) {
+            ReminderType.TRAVEL -> deriveTravelActions(combined)
+            ReminderType.APPOINTMENT ->
+                listOf(
+                    SmartAssistAction(
+                        id = "book_cab",
+                        label = "Book Cab",
+                        url = URL_BOOK_CAB,
+                    ),
+                )
+            ReminderType.BILL,
+            ReminderType.CUSTOM,
+            -> emptyList()
+        }
+    }
+
+    private fun deriveTravelActions(combinedLower: String): List<SmartAssistAction> {
+        if (TRAIN_KEYWORDS.any { combinedLower.contains(it) } || TRAIN_PNR_REGEX.containsMatchIn(combinedLower)) {
+            return listOf(
+                SmartAssistAction(id = "pnr_status", label = "PNR Status", url = URL_IRCTC_PNR_STATUS),
+                BOOK_CAB_ACTION,
+            )
+        }
+
+        if (FLIGHT_KEYWORDS.any { combinedLower.contains(it) }) {
+            val portal =
+                AIRLINE_PORTALS.firstOrNull { entry -> entry.tokens.any { combinedLower.contains(it) } }
+                    ?: DEFAULT_AIRLINE_PORTAL
+            return listOf(
+                SmartAssistAction(id = "flight_status", label = "Flight Status", url = portal.statusUrl),
+                SmartAssistAction(id = "web_checkin", label = "Web Check-in", url = portal.checkInUrl),
+                BOOK_CAB_ACTION,
+            )
+        }
+
+        return listOf(BOOK_CAB_ACTION)
+    }
+
+    private data class AirlinePortal(
+        val tokens: List<String>,
+        val statusUrl: String,
+        val checkInUrl: String,
+    )
+
+    private val BOOK_CAB_ACTION =
+        SmartAssistAction(id = "book_cab", label = "Book Cab", url = URL_BOOK_CAB)
+
+    private val TRAIN_KEYWORDS =
+        listOf("irctc", "train", "express", "shatabdi", "rajdhani", "vande bharat")
+
+    private val FLIGHT_KEYWORDS =
+        listOf("flight", "indigo", "6e-", "air india", "ai-", "vistara", "spicejet", "akasa")
+
+    private val DEFAULT_AIRLINE_PORTAL =
+        AirlinePortal(emptyList(), URL_GENERIC_FLIGHT_STATUS, URL_INDIGO_WEB_CHECKIN)
+
+    private val AIRLINE_PORTALS =
+        listOf(
+            AirlinePortal(listOf("indigo", "6e-"), URL_INDIGO_FLIGHT_STATUS, URL_INDIGO_WEB_CHECKIN),
+            AirlinePortal(listOf("air india", "ai-"), URL_AIR_INDIA_FLIGHT_STATUS, URL_AIR_INDIA_WEB_CHECKIN),
+            AirlinePortal(listOf("spicejet", "sg-"), URL_SPICEJET_FLIGHT_STATUS, URL_SPICEJET_WEB_CHECKIN),
+            AirlinePortal(listOf("akasa", "qp-"), URL_AKASA_FLIGHT_STATUS, URL_AKASA_WEB_CHECKIN),
+        )
+
+    fun createViewUrlIntent(url: String): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+
+    fun formatShareBillText(
+        title: String,
+        providerName: String?,
+        amountPaise: Long?,
+        dueEpochMillis: Long,
+        referenceCode: String? = null,
+    ): String {
+        val biller = providerName?.takeIf { it.isNotBlank() } ?: title
+        val amountText = amountPaise?.let { InrCurrencyFormatter.formatRupeesFromPaise(it) }
+        val dueDateText = ScheduleTimeFormatter.formatDateTime(dueEpochMillis)
+        return buildString {
+            append("Bill Reminder: ")
+            append(title)
+            if (!biller.equals(title, ignoreCase = true)) {
+                append(" ($biller)")
+            }
+            amountText?.let {
+                append("\nAmount: ")
+                append(it)
+            }
+            append("\nDue: ")
+            append(dueDateText)
+            referenceCode?.takeIf { it.isNotBlank() }?.let {
+                append("\nRef: ")
+                append(it)
+            }
+        }
+    }
+
+    fun createShareBillIntent(
+        title: String,
+        providerName: String?,
+        amountPaise: Long?,
+        dueEpochMillis: Long,
+        referenceCode: String? = null,
+    ): Intent {
+        val shareText = formatShareBillText(title, providerName, amountPaise, dueEpochMillis, referenceCode)
+        val sendIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+        return Intent.createChooser(sendIntent, "Share Bill")
+    }
+
+    fun createAddToCalendarIntent(
+        title: String,
+        description: String,
+        startEpochMillis: Long,
+    ): Intent =
+        Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, title)
+            putExtra(CalendarContract.Events.DESCRIPTION, description)
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startEpochMillis)
+            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, startEpochMillis + 3_600_000L)
+        }
+
+    private val TRAIN_PNR_REGEX = Regex("\\bpnr\\s*\\d{10}\\b")
+}

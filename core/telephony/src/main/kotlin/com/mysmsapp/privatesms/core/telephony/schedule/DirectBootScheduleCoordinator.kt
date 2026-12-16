@@ -188,7 +188,7 @@ object AlarmTriggerIntentFactory {
  * and are **never** dereferenced when `!userUnlockedChecker.isUserUnlocked()`.
  */
 @Singleton
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LargeClass")
 class DirectBootScheduleCoordinator(
     private val context: Context,
     private val directBootIndexStore: DirectBootTriggerIndexStore,
@@ -337,6 +337,253 @@ class DirectBootScheduleCoordinator(
                 reminderId = reminderId,
                 status = ReminderStatus.COMPLETED.name,
                 updatedAtEpochMillis = nowEpochMillis,
+            )
+        }
+        reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    /**
+     * Persists an extracted smart-card reminder as either [ReminderStatus.ACTIVE] (with multi-alert
+     * Direct Boot triggers armed) or [ReminderStatus.SUGGESTED] (saved without arming alarms until
+     * user confirmation). Existing reminders whose status has already been changed by the user are
+     * preserved idempotently.
+     */
+    @Suppress("LongParameterList")
+    suspend fun scheduleExtractedReminder(
+        reminderId: String,
+        sourceMessageId: Long?,
+        reminderType: ReminderType,
+        title: String,
+        providerName: String?,
+        eventEpochMillis: Long,
+        triggerEpochMillisList: List<Long>,
+        amountPaise: Long? = null,
+        referenceCode: String? = null,
+        status: ReminderStatus = ReminderStatus.ACTIVE,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) = withContext(ioDispatcher) {
+        if (!userUnlockedChecker.isUserUnlocked()) return@withContext
+        val canonicalReminderId = UUID.fromString(reminderId).toString().lowercase()
+        val reminderDao = reminderDaoProvider.get()
+        val existing = reminderDao.getReminderWithSchedules(canonicalReminderId)
+        if (existing != null &&
+            existing.reminder.status != ReminderStatus.SUGGESTED.name &&
+            status == ReminderStatus.SUGGESTED
+        ) {
+            return@withContext
+        }
+        if (existing != null &&
+            (existing.reminder.status == ReminderStatus.COMPLETED.name || existing.reminder.status == ReminderStatus.DISMISSED.name)
+        ) {
+            return@withContext
+        }
+
+        val exactAllowed = refreshExactAlarmCapabilityState()
+        val triggers = triggerEpochMillisList.distinct().sorted().ifEmpty { listOf(eventEpochMillis) }
+        val reminder =
+            ReminderEntity(
+                reminderId = canonicalReminderId,
+                sourceMessageId = sourceMessageId,
+                reminderType = reminderType.name,
+                title = title,
+                providerName = providerName,
+                eventEpochMillis = eventEpochMillis,
+                amountPaise = amountPaise,
+                referenceCode = referenceCode,
+                status = status.name,
+                createdAtEpochMillis = existing?.reminder?.createdAtEpochMillis ?: nowEpochMillis,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        val schedules = buildReminderSchedules(canonicalReminderId, triggers, exactAllowed, nowEpochMillis)
+        reminderDao.upsertReminderWithSchedules(reminder, schedules)
+
+        if (status == ReminderStatus.ACTIVE) {
+            armReminderSchedules(schedules, reminderType.toDirectBootItemType(), exactAllowed, nowEpochMillis)
+        }
+    }
+
+    private fun buildReminderSchedules(
+        canonicalReminderId: String,
+        triggers: List<Long>,
+        exactAllowed: Boolean,
+        nowEpochMillis: Long,
+    ): List<ReminderScheduleEntity> =
+        triggers.mapIndexed { index, triggerMillis ->
+            val deterministicScheduleId =
+                UUID
+                    .nameUUIDFromBytes("privatesms:rem-sched:$canonicalReminderId:$index".toByteArray())
+                    .toString()
+                    .lowercase()
+            ReminderScheduleEntity(
+                scheduleId = deterministicScheduleId,
+                reminderId = canonicalReminderId,
+                triggerEpochMillis = triggerMillis,
+                exactAlarmGranted = exactAllowed,
+                createdAtEpochMillis = nowEpochMillis,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        }
+
+    private fun armReminderSchedules(
+        schedules: List<ReminderScheduleEntity>,
+        itemType: DirectBootItemType,
+        exactAllowed: Boolean,
+        nowEpochMillis: Long,
+    ) {
+        var armedCount = _armedDirectBootCount.value
+        for (schedule in schedules) {
+            val entry =
+                DirectBootTriggerEntry(
+                    scheduleUuid = schedule.scheduleId,
+                    triggerEpochMillis = schedule.triggerEpochMillis,
+                    itemType = itemType,
+                )
+            armedCount = directBootIndexStore.upsertEntry(entry, nowEpochMillis)
+            armSingleTrigger(entry = entry, exactAllowed = exactAllowed, isUnlocked = true, nowEpochMillis = nowEpochMillis)
+        }
+        _armedDirectBootCount.value = armedCount
+    }
+
+    /**
+     * Promotes a [ReminderStatus.SUGGESTED] reminder to [ReminderStatus.ACTIVE] and reconciles
+     * Direct Boot triggers so its alarms are armed immediately.
+     */
+    suspend fun confirmSuggestedReminder(
+        reminderId: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        withContext(ioDispatcher) {
+            check(userUnlockedChecker.isUserUnlocked()) {
+                "Cannot confirm reminder before user unlock."
+            }
+            val reminderDao = reminderDaoProvider.get()
+            val bundle = reminderDao.getReminderWithSchedules(reminderId) ?: return@withContext
+            reminderDao.updateReminderStatus(
+                reminderId = reminderId,
+                status = ReminderStatus.ACTIVE.name,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+            if (bundle.schedules.isEmpty()) {
+                val exactAllowed = refreshExactAlarmCapabilityState()
+                val scheduleId =
+                    UUID
+                        .nameUUIDFromBytes("privatesms:rem-sched:${reminderId.lowercase()}:0".toByteArray())
+                        .toString()
+                        .lowercase()
+                reminderDao.upsertSchedule(
+                    ReminderScheduleEntity(
+                        scheduleId = scheduleId,
+                        reminderId = reminderId,
+                        triggerEpochMillis = bundle.reminder.eventEpochMillis,
+                        exactAlarmGranted = exactAllowed,
+                        createdAtEpochMillis = nowEpochMillis,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    ),
+                )
+            }
+        }
+        reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    /**
+     * Marks a reminder as [ReminderStatus.DISMISSED] and cleans up any armed Direct Boot alarms.
+     */
+    suspend fun dismissReminder(
+        reminderId: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        withContext(ioDispatcher) {
+            check(userUnlockedChecker.isUserUnlocked()) {
+                "Cannot dismiss reminder before user unlock."
+            }
+            reminderDaoProvider.get().updateReminderStatus(
+                reminderId = reminderId,
+                status = ReminderStatus.DISMISSED.name,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        }
+        reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    /**
+     * Snoozes an active reminder by [snoozeDurationMillis] and re-arms its Direct Boot trigger.
+     */
+    suspend fun snoozeReminder(
+        reminderId: String,
+        snoozeDurationMillis: Long,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        val snoozedUntil = nowEpochMillis + snoozeDurationMillis.coerceAtLeast(60_000L)
+        withContext(ioDispatcher) {
+            check(userUnlockedChecker.isUserUnlocked()) {
+                "Cannot snooze reminder before user unlock."
+            }
+            val reminderDao = reminderDaoProvider.get()
+            val bundle = reminderDao.getReminderWithSchedules(reminderId) ?: return@withContext
+            if (bundle.schedules.isEmpty()) {
+                val exactAllowed = refreshExactAlarmCapabilityState()
+                reminderDao.upsertSchedule(
+                    ReminderScheduleEntity(
+                        scheduleId = UUID.randomUUID().toString().lowercase(),
+                        reminderId = reminderId,
+                        triggerEpochMillis = snoozedUntil,
+                        exactAlarmGranted = exactAllowed,
+                        snoozedUntilMillis = snoozedUntil,
+                        createdAtEpochMillis = nowEpochMillis,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    ),
+                )
+            } else {
+                reminderDao.snoozeReminderSchedules(
+                    reminderId = reminderId,
+                    snoozedUntilMillis = snoozedUntil,
+                    updatedAtEpochMillis = nowEpochMillis,
+                )
+            }
+        }
+        reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    /**
+     * Updates a reminder's title, type, and event/trigger timestamp and reconciles its Direct Boot alarm.
+     */
+    suspend fun updateReminder(
+        reminderId: String,
+        title: String,
+        reminderType: ReminderType,
+        eventEpochMillis: Long,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isEmpty()) return
+        withContext(ioDispatcher) {
+            check(userUnlockedChecker.isUserUnlocked()) {
+                "Cannot update reminder before user unlock."
+            }
+            val reminderDao = reminderDaoProvider.get()
+            val exactAllowed = refreshExactAlarmCapabilityState()
+            reminderDao.updateReminderDetails(
+                reminderId = reminderId,
+                title = trimmedTitle,
+                reminderType = reminderType.name,
+                eventEpochMillis = eventEpochMillis,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+            reminderDao.deleteSchedulesForReminder(reminderId)
+            val scheduleId =
+                UUID
+                    .nameUUIDFromBytes("privatesms:rem-sched:${reminderId.lowercase()}:edit".toByteArray())
+                    .toString()
+                    .lowercase()
+            reminderDao.upsertSchedule(
+                ReminderScheduleEntity(
+                    scheduleId = scheduleId,
+                    reminderId = reminderId,
+                    triggerEpochMillis = eventEpochMillis,
+                    exactAlarmGranted = exactAllowed,
+                    createdAtEpochMillis = nowEpochMillis,
+                    updatedAtEpochMillis = nowEpochMillis,
+                ),
             )
         }
         reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
@@ -516,7 +763,7 @@ class DirectBootScheduleCoordinator(
     ) {
         val reminderDao = reminderDaoProvider.get()
         val ledgerDao = ledgerDaoProvider.get()
-        val radioDispatcher = radioDispatcherProvider.get()
+        val radioDispatcher by lazy { radioDispatcherProvider.get() }
 
         reminderDao.updatePendingExactAlarmFlag(
             exactAlarmGranted = exactAllowed,
