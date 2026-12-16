@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -538,6 +541,7 @@ private fun AddBlockRuleOverlay(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    BackHandler(onBack = onDismiss)
     val colors = MaterialTheme.colorScheme
     Box(
         modifier =
@@ -545,6 +549,8 @@ private fun AddBlockRuleOverlay(
                 .fillMaxSize()
                 .background(colors.onSurface.copy(alpha = 0.45f))
                 .clickable(onClick = onDismiss)
+                .imePadding()
+                .navigationBarsPadding()
                 .testTag("add_block_rule_overlay"),
         contentAlignment = Alignment.Center,
     ) {
@@ -555,7 +561,7 @@ private fun AddBlockRuleOverlay(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
                     .clickable(enabled = false, onClick = {})
                     .testTag("add_block_rule_card"),
         ) {
@@ -563,6 +569,7 @@ private fun AddBlockRuleOverlay(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -653,6 +660,7 @@ private fun Report1909ConfirmationOverlay(
     onConfirmSend: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    BackHandler(enabled = !isSubmitting, onBack = onDismiss)
     val colors = MaterialTheme.colorScheme
     Box(
         modifier =
@@ -660,6 +668,8 @@ private fun Report1909ConfirmationOverlay(
                 .fillMaxSize()
                 .background(colors.onSurface.copy(alpha = 0.45f))
                 .clickable(enabled = !isSubmitting, onClick = onDismiss)
+                .imePadding()
+                .navigationBarsPadding()
                 .testTag("report_1909_overlay"),
         contentAlignment = Alignment.Center,
     ) {
@@ -670,7 +680,7 @@ private fun Report1909ConfirmationOverlay(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
                     .clickable(enabled = false, onClick = {})
                     .testTag("report_1909_confirmation_card"),
         ) {
@@ -678,6 +688,7 @@ private fun Report1909ConfirmationOverlay(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {

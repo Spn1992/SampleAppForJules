@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,10 +59,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,7 +142,10 @@ object ComposeTestTags {
     const val CONFIRM_SCHEDULE_BUTTON = "compose_confirm_schedule_button"
     const val BACK_BUTTON = "compose_back_button"
     const val STATUS_BANNER = "compose_status_banner"
+    const val STATUS_RETRY_BUTTON = "compose_status_retry_button"
     const val ROLE_WARNING_BANNER = "compose_role_warning_banner"
+    const val REQUEST_ROLE_BUTTON = "compose_request_role_button"
+    const val SEND_LOADING_INDICATOR = "compose_send_loading_indicator"
     const val SIM_CHIP = "compose_sim_chip"
     const val SEGMENT_COUNTER = "compose_segment_counter"
     const val SIM_PERMISSION_DIALOG = "compose_sim_permission_dialog"
@@ -221,6 +223,11 @@ object SchedulePresetCalculator {
     ): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(displayFormatter)
 }
 
+enum class ComposeRetryAction {
+    SEND,
+    SCHEDULE,
+}
+
 data class ComposeUiState(
     val recipients: String = "",
     val body: String = "",
@@ -229,6 +236,8 @@ data class ComposeUiState(
     val isSmsRoleHeld: Boolean = true,
     val isSending: Boolean = false,
     val statusMessage: String? = null,
+    val isStatusError: Boolean = false,
+    val lastFailedAction: ComposeRetryAction? = null,
     val sentSuccessfully: Boolean = false,
     val scheduledSuccessfully: Boolean = false,
     val scheduledConfirmationMessage: String? = null,
@@ -447,6 +456,16 @@ class ComposeViewModel(
         }
     }
 
+    fun buildRequestSmsRoleIntent(): Intent = smsRoleController.createRequestSmsRoleIntent()
+
+    fun onRetryStatusAction() {
+        when (_uiState.value.lastFailedAction) {
+            ComposeRetryAction.SEND -> onSendClicked()
+            ComposeRetryAction.SCHEDULE -> onConfirmScheduleClicked()
+            null -> Unit
+        }
+    }
+
     fun applyDraft(
         recipients: String,
         body: String,
@@ -458,6 +477,8 @@ class ComposeViewModel(
                 sentSuccessfully = false,
                 scheduledSuccessfully = false,
                 statusMessage = null,
+                isStatusError = false,
+                lastFailedAction = null,
             )
         }
     }
@@ -467,6 +488,7 @@ class ComposeViewModel(
         val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
         val previouslyHadContactsPerm = _uiState.value.hasReadContactsPermission
         val hasContactsPerm = contactsResolver.hasReadContactsPermission()
+        val roleHeld = smsRoleController.isSmsRoleHeld()
         if (hasContactsPerm && !previouslyHadContactsPerm) {
             contactsResolver.clearCache()
         }
@@ -475,7 +497,7 @@ class ComposeViewModel(
             current
                 .withDualSimState(nextSimState)
                 .copy(
-                    isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
+                    isSmsRoleHeld = roleHeld,
                     hasReadContactsPermission = hasContactsPerm,
                     contactsPermissionDeniedOnce =
                         if (hasContactsPerm) false else current.contactsPermissionDeniedOnce,
@@ -511,7 +533,15 @@ class ComposeViewModel(
     }
 
     fun onRecipientsChanged(next: String) {
-        _uiState.update { it.copy(recipients = next, statusMessage = null, isDraftSaved = false) }
+        _uiState.update {
+            it.copy(
+                recipients = next,
+                statusMessage = null,
+                isStatusError = false,
+                lastFailedAction = null,
+                isDraftSaved = false,
+            )
+        }
         refreshContactSuggestions(next)
         scheduleDraftPersist()
     }
@@ -657,6 +687,8 @@ class ComposeViewModel(
                 body = next,
                 mmsBudget = current.mmsBudget?.withTextBody(next),
                 statusMessage = null,
+                isStatusError = false,
+                lastFailedAction = null,
                 isDraftSaved = false,
             )
         }
@@ -861,6 +893,8 @@ class ComposeViewModel(
                     isSmsRoleHeld = false,
                     showScheduleSheet = false,
                     statusMessage = "Set MySMSApp as your default SMS app to schedule messages.",
+                    isStatusError = true,
+                    lastFailedAction = null,
                 )
             }
             return
@@ -875,6 +909,8 @@ class ComposeViewModel(
                 it.copy(
                     showScheduleSheet = false,
                     statusMessage = "Scheduler is unavailable in this configuration.",
+                    isStatusError = true,
+                    lastFailedAction = null,
                 )
             }
             return
@@ -903,6 +939,8 @@ class ComposeViewModel(
                 showScheduleSheet = false,
                 scheduleValidationError = null,
                 statusMessage = null,
+                isStatusError = false,
+                lastFailedAction = null,
             )
         }
         viewModelScope.launch {
@@ -943,6 +981,8 @@ class ComposeViewModel(
                 it.copy(
                     isSmsRoleHeld = false,
                     statusMessage = "Set MySMSApp as your default SMS app to send messages.",
+                    isStatusError = true,
+                    lastFailedAction = null,
                 )
             }
             return
@@ -961,7 +1001,14 @@ class ComposeViewModel(
             return
         }
 
-        _uiState.update { it.copy(isSending = true, statusMessage = null) }
+        _uiState.update {
+            it.copy(
+                isSending = true,
+                statusMessage = null,
+                isStatusError = false,
+                lastFailedAction = null,
+            )
+        }
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
@@ -983,7 +1030,14 @@ class ComposeViewModel(
         recipientList: List<String>,
     ) {
         val coordinator = mmsTransportCoordinator ?: return
-        _uiState.update { it.copy(isSending = true, statusMessage = null) }
+        _uiState.update {
+            it.copy(
+                isSending = true,
+                statusMessage = null,
+                isStatusError = false,
+                lastFailedAction = null,
+            )
+        }
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
@@ -1076,12 +1130,16 @@ private object ComposeViewModelHelpers {
                 isDraftSaved = false,
                 scheduledConfirmationMessage = confirmation,
                 statusMessage = confirmation,
+                isStatusError = false,
+                lastFailedAction = null,
             )
         } else {
             current.copy(
                 isSending = false,
                 scheduledSuccessfully = false,
                 statusMessage = "Unable to schedule SMS. Please try again.",
+                isStatusError = true,
+                lastFailedAction = ComposeRetryAction.SCHEDULE,
             )
         }
 
@@ -1096,12 +1154,16 @@ private object ComposeViewModelHelpers {
                     sentSuccessfully = true,
                     isDraftSaved = false,
                     statusMessage = "Message queued in outbox for sending.",
+                    isStatusError = false,
+                    lastFailedAction = null,
                 )
             is OutboundSmsResult.Failed ->
                 current.copy(
                     isSending = false,
                     sentSuccessfully = false,
                     statusMessage = "Message failed to send. Saved in failed messages for retry.",
+                    isStatusError = true,
+                    lastFailedAction = ComposeRetryAction.SEND,
                 )
         }
 
@@ -1225,6 +1287,8 @@ private object ComposeViewModelHelpers {
                     isSending = false,
                     sentSuccessfully = false,
                     statusMessage = "Could not read selected attachment. Please pick the file again.",
+                    isStatusError = true,
+                    lastFailedAction = ComposeRetryAction.SEND,
                 )
             is MmsSubmissionResult.InFlight ->
                 current.copy(
@@ -1234,12 +1298,16 @@ private object ComposeViewModelHelpers {
                     pendingAttachments = emptyList(),
                     mmsBudget = null,
                     statusMessage = "MMS queued in outbox for sending.",
+                    isStatusError = false,
+                    lastFailedAction = null,
                 )
             is MmsSubmissionResult.Rejected ->
                 current.copy(
                     isSending = false,
                     sentSuccessfully = false,
                     statusMessage = result.error.userMessage,
+                    isStatusError = true,
+                    lastFailedAction = ComposeRetryAction.SEND,
                 )
         }
 }
@@ -1293,6 +1361,13 @@ fun ComposeRoute(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
             viewModel.onSimPermissionResult(granted)
+        }
+
+    val smsRoleLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) {
+            viewModel.refreshRoleState()
         }
 
     val pickContactLauncher =
@@ -1398,6 +1473,10 @@ fun ComposeRoute(
         onSelectSchedulePreset = viewModel::onSelectSchedulePreset,
         onAdjustCustomSchedule = viewModel::onAdjustCustomSchedule,
         onConfirmScheduleClick = viewModel::onConfirmScheduleClicked,
+        onRequestDefaultSmsRoleClick = {
+            runCatching { smsRoleLauncher.launch(viewModel.buildRequestSmsRoleIntent()) }
+        },
+        onRetryStatusActionClick = viewModel::onRetryStatusAction,
         onBackClick = onBackClick,
     )
 }
@@ -1497,6 +1576,8 @@ fun ComposeScreen(
     onSelectSchedulePreset: (SchedulePresetOption) -> Unit = {},
     onAdjustCustomSchedule: (Long, Long) -> Unit = { _, _ -> },
     onConfirmScheduleClick: () -> Unit = {},
+    onRequestDefaultSmsRoleClick: () -> Unit = {},
+    onRetryStatusActionClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     ComposeScreenDialogs(
@@ -1536,6 +1617,18 @@ fun ComposeScreen(
                         message = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
                         severity = AccessibleStatusBannerSeverity.Warning,
                         modifier = Modifier.testTag(ComposeTestTags.ROLE_WARNING_BANNER),
+                        progressContent = {
+                            OutlinedButton(
+                                onClick = onRequestDefaultSmsRoleClick,
+                                shape = CircleShape,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(ComposeTestTags.REQUEST_ROLE_BUTTON),
+                            ) {
+                                Text("Set as default SMS app")
+                            }
+                        },
                     )
                 }
 
@@ -1615,22 +1708,33 @@ fun ComposeScreen(
                 )
 
                 uiState.statusMessage?.let { message ->
-                    Surface(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(ComposeTestTags.STATUS_BANNER)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                    ) {
-                        Text(
-                            text = message,
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    AccessibleStatusBanner(
+                        message = message,
+                        severity =
+                            if (uiState.isStatusError) {
+                                AccessibleStatusBannerSeverity.Warning
+                            } else {
+                                AccessibleStatusBannerSeverity.Info
+                            },
+                        modifier = Modifier.testTag(ComposeTestTags.STATUS_BANNER),
+                        progressContent =
+                            if (uiState.isStatusError && uiState.lastFailedAction != null) {
+                                {
+                                    OutlinedButton(
+                                        onClick = onRetryStatusActionClick,
+                                        shape = CircleShape,
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag(ComposeTestTags.STATUS_RETRY_BUTTON),
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                    )
                 }
 
                 // Split action bar matching approved Stitch design (34e7f6de822e40c5b9563b23fd39ab4a)
@@ -1670,7 +1774,19 @@ fun ComposeScreen(
                                 .weight(1f)
                                 .testTag(ComposeTestTags.SEND_BUTTON),
                     ) {
-                        Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
+                        if (uiState.isSending) {
+                            CircularProgressIndicator(
+                                modifier =
+                                    Modifier
+                                        .padding(end = 8.dp)
+                                        .size(18.dp)
+                                        .testTag(ComposeTestTags.SEND_LOADING_INDICATOR),
+                                strokeWidth = 2.dp,
+                            )
+                            Text("Sending…")
+                        } else {
+                            Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
+                        }
                     }
                 }
 

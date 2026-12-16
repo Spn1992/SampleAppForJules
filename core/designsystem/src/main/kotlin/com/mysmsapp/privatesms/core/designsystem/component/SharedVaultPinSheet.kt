@@ -1,5 +1,9 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,12 +15,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Close
@@ -35,11 +42,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -110,6 +119,8 @@ fun SharedVaultPinSheet(
     modifier: Modifier = Modifier,
     isBiometricAvailable: Boolean = true,
     strings: SharedVaultPinSheetStrings = SharedVaultPinSheetStrings(),
+    scrollable: Boolean = true,
+    handleBackPress: Boolean = true,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     val initialMode = if (isPinConfigured) SharedVaultPinSheetMode.ENTER else SharedVaultPinSheetMode.CREATE
@@ -159,6 +170,12 @@ fun SharedVaultPinSheet(
     fun clearPendingCreateBuffer() {
         Arrays.fill(pendingCreateBuffer, '\u0000')
         pendingCreateLength = 0
+    }
+
+    SheetBackPressEffect(enabled = handleBackPress) {
+        clearCurrentBuffer()
+        clearPendingCreateBuffer()
+        onClose()
     }
 
     fun appendDigit(digit: Char) {
@@ -230,11 +247,19 @@ fun SharedVaultPinSheet(
                 .fillMaxWidth()
                 .testTag("vault_pin_sheet"),
     ) {
+        val contentModifier =
+            Modifier
+                .fillMaxWidth()
+                .let { base ->
+                    if (scrollable) {
+                        base.verticalScroll(rememberScrollState())
+                    } else {
+                        base
+                    }
+                }.navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 16.dp)
         Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+            modifier = contentModifier,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
@@ -514,3 +539,35 @@ private fun SharedPinKeypadDigitButton(
         )
     }
 }
+
+@Composable
+internal fun SheetBackPressEffect(
+    enabled: Boolean,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val currentOnBack by rememberUpdatedState(onBack)
+    DisposableEffect(context, enabled) {
+        val owner = context.findOnBackPressedDispatcherOwner()
+        if (!enabled || owner == null) {
+            return@DisposableEffect onDispose {}
+        }
+        val callback =
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    currentOnBack()
+                }
+            }
+        owner.onBackPressedDispatcher.addCallback(callback)
+        onDispose {
+            callback.remove()
+        }
+    }
+}
+
+private tailrec fun Context.findOnBackPressedDispatcherOwner(): OnBackPressedDispatcherOwner? =
+    when (this) {
+        is OnBackPressedDispatcherOwner -> this
+        is ContextWrapper -> baseContext.findOnBackPressedDispatcherOwner()
+        else -> null
+    }

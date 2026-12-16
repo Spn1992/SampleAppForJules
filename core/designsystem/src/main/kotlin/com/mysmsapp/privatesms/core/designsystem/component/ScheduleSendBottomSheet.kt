@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,12 +10,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
@@ -42,8 +46,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -196,7 +198,9 @@ fun ScheduleSendBottomSheet(
     onEditableBodyChanged: ((String) -> Unit)? = null,
     bodyLockedNote: String? = null,
     testTags: ScheduleSendSheetTestTags = ScheduleSendSheetTestTags.Default,
+    handleBackPress: Boolean = true,
 ) {
+    SheetBackPressEffect(enabled = handleBackPress, onBack = onCancelClick)
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier =
@@ -213,6 +217,8 @@ fun ScheduleSendBottomSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -273,7 +279,10 @@ fun ScheduleSendBottomSheet(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 ScheduleSendPresetRow(
                     icon = Icons.Outlined.Schedule,
                     label = laterTodayLabel,
@@ -515,11 +524,13 @@ private fun ScheduleSendPresetRow(
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
                 .testTag(testTag)
-                .semantics(mergeDescendants = true) {
-                    role = Role.RadioButton
-                    this.selected = selected
+                .selectable(
+                    selected = selected,
+                    onClick = onClick,
+                    role = Role.RadioButton,
+                ).semantics(mergeDescendants = true) {
                     contentDescription = description
-                }.clickable(onClick = onClick),
+                },
         shape = RoundedCornerShape(12.dp),
         color = backgroundColor,
     ) {

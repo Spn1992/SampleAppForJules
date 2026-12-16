@@ -148,4 +148,9 @@
     <string name="settings_smart_sorting_rename_dialog_title">Rename custom folder</string>
     <string name="settings_smart_sorting_rename_confirm">Save</string>
     <string name="settings_smart_sorting_rename_cancel">Cancel</string>
+
+    <string name="vault_detail_empty_title">No private messages in Vault</string>
+    <string name="vault_detail_empty_body">Conversations you move to Private Vault are stored encrypted on this device and hidden from the main inbox.</string>
+    <string name="bin_detail_empty_title">Recycle Bin is empty</string>
+    <string name="bin_detail_empty_body">Deleted messages stay in the Recycle Bin for 30 days so you can restore them before permanent removal.</string>
 </resources>

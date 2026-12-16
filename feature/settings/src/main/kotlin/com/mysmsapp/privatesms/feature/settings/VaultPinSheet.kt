@@ -29,6 +29,8 @@ fun VaultPinSheet(
     onConfigureNewPin: (CharArray) -> Unit,
     modifier: Modifier = Modifier,
     isBiometricAvailable: Boolean = true,
+    scrollable: Boolean = true,
+    handleBackPress: Boolean = true,
 ) {
     val titleEnter = stringResource(R.string.vault_pin_sheet_title_enter)
     val titleCreate = stringResource(R.string.vault_pin_sheet_title_create)
@@ -60,6 +62,8 @@ fun VaultPinSheet(
         onConfigureNewPin = onConfigureNewPin,
         modifier = modifier,
         isBiometricAvailable = isBiometricAvailable,
+        scrollable = scrollable,
+        handleBackPress = handleBackPress,
         strings =
             SharedVaultPinSheetStrings(
                 titleEnter = titleEnter,
