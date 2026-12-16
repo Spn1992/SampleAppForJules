@@ -470,7 +470,7 @@ class BackupRestoreUnlockAndOAuthTest {
                 advanceUntilIdle()
 
                 val shortChars = "short".toCharArray()
-                viewModel.onOpenPassphraseDialog(true)
+                viewModel.onPassphraseChangeAuthenticated()
                 viewModel.onSaveBackupPassphrase(shortChars)
                 assertNotNull(viewModel.uiState.value.passphraseError)
                 assertTrue(shortChars.all { it == '\u0000' })

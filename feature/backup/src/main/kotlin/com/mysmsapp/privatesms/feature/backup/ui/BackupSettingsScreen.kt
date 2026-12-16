@@ -131,6 +131,28 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.ceil
 
+private enum class PendingBackupAuthAction(
+    val promptTitle: String,
+    val promptSubtitle: String,
+    val actionDescription: String,
+) {
+    VIEW_RECOVERY_KEY(
+        promptTitle = "View recovery key",
+        promptSubtitle = "Authenticate to view your 256-bit backup recovery key",
+        actionDescription = "view the recovery key",
+    ),
+    CHANGE_PASSPHRASE(
+        promptTitle = "Change backup passphrase",
+        promptSubtitle = "Authenticate to set or change your encrypted backup passphrase",
+        actionDescription = "change the backup passphrase",
+    ),
+    UNLOCK_WITH_SAVED_KEY(
+        promptTitle = "Restore with saved key",
+        promptSubtitle = "Authenticate to unlock this archive with your saved device backup key",
+        actionDescription = "unlock with the saved backup key",
+    ),
+}
+
 @Suppress("CyclomaticComplexMethod")
 @Composable
 fun BackupSettingsRoute(
@@ -145,6 +167,7 @@ fun BackupSettingsRoute(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
+    var pendingAuthAction by remember { mutableStateOf<PendingBackupAuthAction?>(null) }
     var showRecoveryPinSheet by remember { mutableStateOf(false) }
     var isCreatingPinForRecovery by remember { mutableStateOf(false) }
     var offerPinSetupInBanner by remember { mutableStateOf(false) }
@@ -168,18 +191,19 @@ fun BackupSettingsRoute(
             !hasPinStorageReadError &&
             authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
 
-    // Clear any displayed recovery key immediately when backgrounding or leaving the screen,
-    // and check for completed or cancelled browser OAuth flows on resume.
+    // Clear any pending auth action, displayed recovery key, or passphrase dialog immediately
+    // when backgrounding or leaving the screen, and check for completed or cancelled OAuth on resume.
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_STOP -> {
+                        pendingAuthAction = null
                         showRecoveryPinSheet = false
                         isCreatingPinForRecovery = false
                         offerPinSetupInBanner = false
                         recoveryAuthError = null
-                        viewModel.onDismissRecoveryKeyDialog()
+                        viewModel.onRevokeBackupAuthState()
                     }
                     Lifecycle.Event.ON_RESUME -> {
                         viewModel.onBackupSettingsResumed()
@@ -190,7 +214,7 @@ fun BackupSettingsRoute(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.onDismissRecoveryKeyDialog()
+            viewModel.onRevokeBackupAuthState()
         }
     }
 
@@ -208,7 +232,35 @@ fun BackupSettingsRoute(
         }
     }
 
-    fun launchRecoveryKeyAuth() {
+    fun completeAuthenticatedAction(action: PendingBackupAuthAction) {
+        pendingAuthAction = null
+        showRecoveryPinSheet = false
+        isCreatingPinForRecovery = false
+        offerPinSetupInBanner = false
+        recoveryAuthError = null
+        when (action) {
+            PendingBackupAuthAction.VIEW_RECOVERY_KEY -> viewModel.onRecoveryKeyAuthenticated()
+            PendingBackupAuthAction.CHANGE_PASSPHRASE -> viewModel.onPassphraseChangeAuthenticated()
+            PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY -> viewModel.onSavedDeviceKeyRestoreAuthenticated()
+        }
+    }
+
+    fun reportAuthUnavailableWithoutPin(
+        action: PendingBackupAuthAction,
+        message: String,
+    ) {
+        offerPinSetupInBanner = canBootstrapInitialPin
+        recoveryAuthError = message
+        if (!canBootstrapInitialPin) {
+            pendingAuthAction = null
+        }
+        if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
+            viewModel.onSavedDeviceKeyAuthRejected(message)
+        }
+    }
+
+    fun launchBackupAuth(action: PendingBackupAuthAction) {
+        pendingAuthAction = action
         val activity = context.findHostActivity()
         if (activity == null) {
             if (isPinConfigured) {
@@ -217,13 +269,13 @@ fun BackupSettingsRoute(
                 recoveryAuthError = "Biometrics unavailable on this device. Use your Vault PIN."
                 showRecoveryPinSheet = true
             } else {
-                offerPinSetupInBanner = canBootstrapInitialPin
-                recoveryAuthError =
+                val message =
                     if (canBootstrapInitialPin) {
-                        "Biometric or device screen lock is unavailable. Set up a Vault PIN to view your recovery key."
+                        "Biometric or device screen lock is unavailable. Set up a Vault PIN to ${action.actionDescription}."
                     } else {
-                        "Biometric or device credential verification is required to view the recovery key."
+                        "Biometric or device credential verification is required to ${action.actionDescription}."
                     }
+                reportAuthUnavailableWithoutPin(action, message)
             }
             return
         }
@@ -231,20 +283,17 @@ fun BackupSettingsRoute(
             activity = activity,
             request =
                 VaultBiometricPromptRequest(
-                    title = "View recovery key",
-                    subtitle = "Authenticate to view your 256-bit backup recovery key",
+                    title = action.promptTitle,
+                    subtitle = action.promptSubtitle,
                     negativeButtonText = "Use Vault PIN",
                     allowDeviceCredentialFallback = true,
                 ),
             onResult = { result ->
+                if (pendingAuthAction != action) return@authenticate
                 when (result) {
                     VaultBiometricAuthResult.Succeeded -> {
                         authSessionManager.recordBiometricVerificationForAction()
-                        showRecoveryPinSheet = false
-                        isCreatingPinForRecovery = false
-                        offerPinSetupInBanner = false
-                        recoveryAuthError = null
-                        viewModel.onRecoveryKeyAuthenticated()
+                        completeAuthenticatedAction(action)
                     }
 
                     VaultBiometricAuthResult.Unavailable -> {
@@ -254,13 +303,14 @@ fun BackupSettingsRoute(
                             recoveryAuthError = "Biometrics unavailable. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
                         } else {
-                            offerPinSetupInBanner = canBootstrapInitialPin
-                            recoveryAuthError =
+                            val message =
                                 if (canBootstrapInitialPin) {
-                                    "Biometric or device lock verification is unavailable. Set up a Vault PIN to view your recovery key."
+                                    "Biometric or device lock verification is unavailable. " +
+                                        "Set up a Vault PIN to ${action.actionDescription}."
                                 } else {
                                     "Biometric or device lock verification is unavailable."
                                 }
+                            reportAuthUnavailableWithoutPin(action, message)
                         }
                     }
 
@@ -271,7 +321,12 @@ fun BackupSettingsRoute(
                             recoveryAuthError = "Biometric verification cancelled. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
                         } else {
-                            recoveryAuthError = "Biometric verification cancelled. Verify your identity to view the recovery key."
+                            pendingAuthAction = null
+                            val message = "Biometric verification cancelled. Verify your identity to ${action.actionDescription}."
+                            recoveryAuthError = message
+                            if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
+                                viewModel.onSavedDeviceKeyAuthRejected(message)
+                            }
                         }
                     }
 
@@ -282,7 +337,12 @@ fun BackupSettingsRoute(
                             recoveryAuthError = "Biometric verification failed. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
                         } else {
-                            recoveryAuthError = "Biometric verification failed. Verify your identity to view the recovery key."
+                            pendingAuthAction = null
+                            val message = "Biometric verification failed. Verify your identity to ${action.actionDescription}."
+                            recoveryAuthError = message
+                            if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
+                                viewModel.onSavedDeviceKeyAuthRejected(message)
+                            }
                         }
                     }
                 }
@@ -395,10 +455,10 @@ fun BackupSettingsRoute(
             onClickRetention = { viewModel.onOpenRetentionDialog(true) },
             onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
             onUpdateRetention = viewModel::onUpdateRetention,
-            onClickSetPassphrase = { viewModel.onOpenPassphraseDialog(true) },
+            onClickSetPassphrase = { launchBackupAuth(PendingBackupAuthAction.CHANGE_PASSPHRASE) },
             onDismissPassphraseDialog = { viewModel.onOpenPassphraseDialog(false) },
             onSavePassphrase = viewModel::onSaveBackupPassphrase,
-            onClickRecoveryKey = ::launchRecoveryKeyAuth,
+            onClickRecoveryKey = { launchBackupAuth(PendingBackupAuthAction.VIEW_RECOVERY_KEY) },
             onDismissRecoveryKeyDialog = viewModel::onDismissRecoveryKeyDialog,
             recoveryAuthError = if (showRecoveryPinSheet) null else recoveryAuthError,
             onSetupVaultPinForRecovery =
@@ -416,8 +476,13 @@ fun BackupSettingsRoute(
                 openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
             },
             onUnlockAndRestore = viewModel::onUnlockAndRestore,
-            onUnlockWithSavedDeviceKey = viewModel::onUnlockWithSavedDeviceKey,
-            onDismissRestoreUnlock = viewModel::onDismissRestoreUnlockDialog,
+            onUnlockWithSavedDeviceKey = { launchBackupAuth(PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) },
+            onDismissRestoreUnlock = {
+                if (pendingAuthAction == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
+                    pendingAuthAction = null
+                }
+                viewModel.onDismissRestoreUnlockDialog()
+            },
             onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
             onCancelRestoreConflict = viewModel::onCancelPendingRestore,
         )
@@ -446,16 +511,22 @@ fun BackupSettingsRoute(
                     isBusy = isVerifyingPin,
                     isBiometricAvailable = isBiometricAvailable,
                     onClose = {
+                        pendingAuthAction = null
                         showRecoveryPinSheet = false
                         isCreatingPinForRecovery = false
                         recoveryAuthError = null
                     },
-                    onRequestBiometricUnlock = ::launchRecoveryKeyAuth,
-                    onRequestDeviceLockRecovery = ::launchRecoveryKeyAuth,
+                    onRequestBiometricUnlock = {
+                        pendingAuthAction?.let(::launchBackupAuth)
+                    },
+                    onRequestDeviceLockRecovery = {
+                        pendingAuthAction?.let(::launchBackupAuth)
+                    },
                     onSubmitPinForUnlock = { pin ->
                         if (isVerifyingPin) {
                             SecretMemory.zeroize(pin)
                         } else {
+                            val targetAction = pendingAuthAction
                             isVerifyingPin = true
                             scope.launch(Dispatchers.Main.immediate) {
                                 try {
@@ -464,9 +535,12 @@ fun BackupSettingsRoute(
                                             authSessionManager.verifyPinForAction(pin)
                                         }
                                     if (matched) {
-                                        showRecoveryPinSheet = false
-                                        recoveryAuthError = null
-                                        viewModel.onRecoveryKeyAuthenticated()
+                                        if (targetAction != null && pendingAuthAction == targetAction) {
+                                            completeAuthenticatedAction(targetAction)
+                                        } else {
+                                            showRecoveryPinSheet = false
+                                            recoveryAuthError = null
+                                        }
                                     } else {
                                         val remMs = authSessionManager.remainingThrottleMillis()
                                         remainingThrottleSeconds =
@@ -488,6 +562,7 @@ fun BackupSettingsRoute(
                         if (isVerifyingPin || !isCreatingPinForRecovery) {
                             SecretMemory.zeroize(pin)
                         } else {
+                            val targetAction = pendingAuthAction
                             isVerifyingPin = true
                             scope.launch(Dispatchers.Main.immediate) {
                                 try {
@@ -502,11 +577,14 @@ fun BackupSettingsRoute(
                                         }
                                     if (configured.isSuccess) {
                                         authSessionManager.lockVaultSession()
-                                        showRecoveryPinSheet = false
-                                        isCreatingPinForRecovery = false
-                                        offerPinSetupInBanner = false
-                                        recoveryAuthError = null
-                                        viewModel.onRecoveryKeyAuthenticated()
+                                        if (targetAction != null && pendingAuthAction == targetAction) {
+                                            completeAuthenticatedAction(targetAction)
+                                        } else {
+                                            showRecoveryPinSheet = false
+                                            isCreatingPinForRecovery = false
+                                            offerPinSetupInBanner = false
+                                            recoveryAuthError = null
+                                        }
                                     } else {
                                         recoveryAuthError =
                                             "Verify with biometrics or device lock before setting a Vault PIN."

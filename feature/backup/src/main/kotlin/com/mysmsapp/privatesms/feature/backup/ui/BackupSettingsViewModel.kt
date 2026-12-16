@@ -97,6 +97,8 @@ class BackupSettingsViewModel
         @Volatile
         private var isExchangingOAuthCode: Boolean = false
 
+        private val authGate = BackupSensitiveActionAuthGate()
+
         init {
             loadCredentialsAsync()
         }
@@ -404,68 +406,42 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(showRetentionDialog = show) }
         }
 
+        fun onPassphraseChangeAuthenticated() {
+            authGate.authorizePassphraseChange()
+            _uiState.update { it.copy(showPassphraseDialog = true, passphraseError = null) }
+        }
+
         fun onOpenPassphraseDialog(show: Boolean) {
-            _uiState.update {
-                it.copy(
-                    showPassphraseDialog = show,
-                    passphraseError = null,
-                )
-            }
+            if (!show) authGate.revokePassphraseChange()
+            _uiState.update { it.applyPassphraseDialogToggle(show, authGate.isPassphraseChangeAuthorized) }
         }
 
         fun onSaveBackupPassphrase(passphrase: CharArray) {
-            if (passphrase.size < MIN_PASSPHRASE_LENGTH) {
+            val validationError = validatePassphraseSaveRequest(authGate.isPassphraseChangeAuthorized, passphrase.size)
+            if (validationError != null) {
                 SecretMemory.zeroize(passphrase)
-                _uiState.update {
-                    it.copy(
-                        passphraseError = "Passphrase must be at least $MIN_PASSPHRASE_LENGTH characters",
-                    )
-                }
+                _uiState.update { it.applyPassphraseValidationError(validationError) }
                 return
             }
             viewModelScope.launch {
-                try {
-                    withContext(effectiveIoDispatcher) {
-                        configRepository.updatePassphraseChars(passphrase)
-                    }
-                    _uiState.update {
-                        it.copy(
-                            showPassphraseDialog = false,
-                            passphraseError = null,
-                            statusMessage = "Backup passphrase updated for future encrypted archives",
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    _uiState.update {
-                        it.copy(
-                            passphraseError = e.message ?: "Failed to save backup passphrase",
-                        )
-                    }
-                } finally {
-                    SecretMemory.zeroize(passphrase)
-                }
+                val saveError = persistBackupPassphrase(configRepository, effectiveIoDispatcher, passphrase)
+                if (saveError == null) authGate.revokePassphraseChange()
+                _uiState.update { if (saveError == null) it.applyPassphraseSaved() else it.copy(passphraseError = saveError) }
             }
+        }
+
+        fun onRevokeBackupAuthState() {
+            authGate.revokeAll()
+            _uiState.update { it.clearSensitiveDialogs() }
         }
 
         fun onRecoveryKeyAuthenticated() {
             val key = configRepository.getPrintableRecoveryKey()
-            _uiState.update {
-                it.copy(
-                    printableRecoveryKey = key,
-                    showRecoveryKeyDialog = true,
-                )
-            }
+            _uiState.update { it.copy(printableRecoveryKey = key, showRecoveryKeyDialog = true) }
         }
 
         fun onDismissRecoveryKeyDialog() {
-            _uiState.update {
-                it.copy(
-                    showRecoveryKeyDialog = false,
-                    printableRecoveryKey = "",
-                )
-            }
+            _uiState.update { it.copy(showRecoveryKeyDialog = false, printableRecoveryKey = "") }
         }
 
         fun onRestoreArchiveUriSelected(
@@ -514,21 +490,34 @@ class BackupSettingsViewModel
 
         fun onDismissRestoreUnlockDialog() {
             if (_uiState.value.isRestoring) return
+            authGate.revokeSavedDeviceKeyRestore()
             _uiState.update { it.copy(pendingRestoreUnlock = null) }
+        }
+
+        fun onSavedDeviceKeyAuthRejected(message: String) {
+            authGate.revokeSavedDeviceKeyRestore()
+            _uiState.update { it.applySavedDeviceKeyAuthError(message) }
+        }
+
+        fun onSavedDeviceKeyRestoreAuthenticated() {
+            if (_uiState.value.pendingRestoreUnlock == null || _uiState.value.isRestoring) {
+                authGate.revokeSavedDeviceKeyRestore()
+                return
+            }
+            authGate.authorizeSavedDeviceKeyRestore()
+            onUnlockWithSavedDeviceKey()
         }
 
         fun onUnlockWithSavedDeviceKey() {
             val pendingUnlock = _uiState.value.pendingRestoreUnlock ?: return
             if (_uiState.value.isRestoring) return
-
-            _uiState.update {
-                it.copy(
-                    isRestoring = true,
-                    pendingRestoreUnlock = pendingUnlock.copy(errorMessage = null),
-                    statusMessage = null,
-                )
+            if (!authGate.consumeSavedDeviceKeyRestore()) {
+                _uiState.update { it.applySavedDeviceKeyAuthError(AUTH_REQUIRED_SAVED_KEY_ERROR) }
+                return
             }
-
+            _uiState.update {
+                it.copy(isRestoring = true, pendingRestoreUnlock = pendingUnlock.copy(errorMessage = null), statusMessage = null)
+            }
             viewModelScope.launch {
                 val savedCredential =
                     try {
@@ -692,6 +681,7 @@ class BackupSettingsViewModel
         }
 
         override fun onCleared() {
+            authGate.revokeAll()
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
             super.onCleared()
         }
@@ -699,9 +689,116 @@ class BackupSettingsViewModel
         companion object {
             const val MIN_PASSPHRASE_LENGTH = 8
             private const val TOKEN_EXPIRY_SKEW_MS = 60_000L
-
+            const val AUTH_REQUIRED_PASSPHRASE_ERROR = "Verify your identity before changing the backup passphrase."
+            const val AUTH_REQUIRED_SAVED_KEY_ERROR = "Verify your identity before unlocking with this device's saved backup key."
             const val CREDENTIAL_RECOVERY_NOTICE_TEXT =
                 "Local encryption credentials were reset after a Keystore or storage error. " +
                     "Save your new printable recovery key and reconnect Google Drive if cloud mirroring is enabled."
         }
     }
+
+private class BackupSensitiveActionAuthGate {
+    @Volatile
+    var isPassphraseChangeAuthorized: Boolean = false
+        private set
+
+    @Volatile
+    private var savedDeviceKeyRestoreAuthorized: Boolean = false
+
+    fun authorizePassphraseChange() {
+        isPassphraseChangeAuthorized = true
+    }
+
+    fun revokePassphraseChange() {
+        isPassphraseChangeAuthorized = false
+    }
+
+    fun authorizeSavedDeviceKeyRestore() {
+        savedDeviceKeyRestoreAuthorized = true
+    }
+
+    fun consumeSavedDeviceKeyRestore(): Boolean {
+        if (!savedDeviceKeyRestoreAuthorized) return false
+        savedDeviceKeyRestoreAuthorized = false
+        return true
+    }
+
+    fun revokeSavedDeviceKeyRestore() {
+        savedDeviceKeyRestoreAuthorized = false
+    }
+
+    fun revokeAll() {
+        isPassphraseChangeAuthorized = false
+        savedDeviceKeyRestoreAuthorized = false
+    }
+}
+
+private fun validatePassphraseSaveRequest(
+    isAuthorized: Boolean,
+    passphraseSize: Int,
+): String? =
+    when {
+        !isAuthorized -> BackupSettingsViewModel.AUTH_REQUIRED_PASSPHRASE_ERROR
+        passphraseSize < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
+            "Passphrase must be at least ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
+        else -> null
+    }
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun persistBackupPassphrase(
+    configRepository: BackupConfigRepository,
+    ioDispatcher: CoroutineDispatcher,
+    passphrase: CharArray,
+): String? =
+    try {
+        withContext(ioDispatcher) { configRepository.updatePassphraseChars(passphrase) }
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        e.message ?: "Failed to save backup passphrase"
+    } finally {
+        SecretMemory.zeroize(passphrase)
+    }
+
+private fun BackupSettingsUiState.applyPassphraseDialogToggle(
+    show: Boolean,
+    isAuthorized: Boolean,
+): BackupSettingsUiState =
+    when {
+        !show -> copy(showPassphraseDialog = false, passphraseError = null)
+        !isAuthorized ->
+            copy(
+                showPassphraseDialog = false,
+                passphraseError = BackupSettingsViewModel.AUTH_REQUIRED_PASSPHRASE_ERROR,
+                statusMessage = BackupSettingsViewModel.AUTH_REQUIRED_PASSPHRASE_ERROR,
+            )
+        else -> copy(showPassphraseDialog = true, passphraseError = null)
+    }
+
+private fun BackupSettingsUiState.applyPassphraseValidationError(error: String): BackupSettingsUiState =
+    copy(
+        passphraseError = error,
+        statusMessage = if (error == BackupSettingsViewModel.AUTH_REQUIRED_PASSPHRASE_ERROR) error else statusMessage,
+    )
+
+private fun BackupSettingsUiState.applyPassphraseSaved(): BackupSettingsUiState =
+    copy(
+        showPassphraseDialog = false,
+        passphraseError = null,
+        statusMessage = "Backup passphrase updated for future encrypted archives",
+    )
+
+private fun BackupSettingsUiState.clearSensitiveDialogs(): BackupSettingsUiState =
+    copy(
+        showRecoveryKeyDialog = false,
+        printableRecoveryKey = "",
+        showPassphraseDialog = false,
+        passphraseError = null,
+    )
+
+private fun BackupSettingsUiState.applySavedDeviceKeyAuthError(message: String): BackupSettingsUiState =
+    copy(
+        pendingRestoreUnlock = pendingRestoreUnlock?.copy(errorMessage = message),
+        statusMessage = message,
+    )
