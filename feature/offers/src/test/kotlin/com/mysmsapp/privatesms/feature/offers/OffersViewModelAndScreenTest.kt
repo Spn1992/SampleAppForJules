@@ -3,7 +3,9 @@ package com.mysmsapp.privatesms.feature.offers
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Insets
 import android.view.View
+import android.view.WindowInsets
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -14,8 +16,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -24,6 +29,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -32,6 +38,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -345,5 +352,226 @@ class OffersViewModelAndScreenTest {
             viewModel.uiState.value.visibleOffers
                 .none { it.offerId == "offer-zomato" },
         )
+    }
+
+    @Test
+    fun `offersTopBar applies status bar inset padding and keeps accessible back button`() {
+        val viewModel = createViewModel()
+        var capturedView: View? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                val state by viewModel.uiState.collectAsState()
+                capturedView = LocalView.current
+                OffersScreen(
+                    state = state,
+                    onBackClick = {},
+                    onQueryChange = viewModel::onQueryChange,
+                    onSelectFilter = viewModel::onSelectFilter,
+                    onSelectOffer = viewModel::onSelectOffer,
+                    onCopyCode = {},
+                    onMarkAsUsed = viewModel::markAsUsed,
+                    onMarkAsActive = viewModel::markAsActive,
+                    onDismissOffer = viewModel::dismissOffer,
+                    onOpenSourceSms = { _, _ -> },
+                    onDismissError = viewModel::clearError,
+                    onRetryError = viewModel::retryLastFailedMutation,
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isLoading }
+        composeRule.waitForIdle()
+
+        val backNode = composeRule.onNodeWithTag(OffersTestTags.BACK_BUTTON)
+        backNode.assertIsDisplayed()
+        backNode.assertWidthIsAtLeast(48.dp)
+        backNode.assertHeightIsAtLeast(48.dp)
+        val initialTop = backNode.getBoundsInRoot().top
+
+        composeRule.runOnUiThread {
+            val view = requireNotNull(capturedView)
+            val statusBarInsets =
+                WindowInsets
+                    .Builder()
+                    .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 72, 0, 0))
+                    .build()
+            view.dispatchApplyWindowInsets(statusBarInsets)
+        }
+        composeRule.waitForIdle()
+
+        val insetTop = backNode.getBoundsInRoot().top
+        assertTrue(
+            "Expected OffersTopBar back button top ($insetTop) to shift down from $initialTop",
+            insetTop - initialTop >= 20.dp,
+        )
+    }
+
+    @Test
+    fun `dismissing active offer shows undo snackbar and restores ACTIVE status`() {
+        val viewModel = createViewModel()
+        setOffersContent(viewModel)
+
+        openOfferSheetAndDismiss(viewModel, "offer-zomato")
+        composeRule.onNodeWithText("Offer dismissed").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.ACTIVE } &&
+                viewModel.uiState.value.visibleOffers
+                    .any { it.offerId == "offer-zomato" }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Zomato").assertIsDisplayed()
+    }
+
+    @Test
+    fun `dismissing used offer shows undo snackbar and restores USED status`() {
+        runBlocking {
+            database.extractedOfferDao().updateStatus("offer-myntra", ExtractedOfferStatus.USED, nowMillis)
+        }
+        val viewModel = createViewModel()
+        setOffersContent(viewModel)
+
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_USED).performClick()
+        composeRule.waitForIdle()
+        openOfferSheetAndDismiss(viewModel, "offer-myntra")
+
+        composeRule.onNodeWithText("Offer dismissed").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking { database.extractedOfferDao().getById("offer-myntra")?.status == ExtractedOfferStatus.USED } &&
+                viewModel.uiState.value.visibleOffers
+                    .any { it.offerId == "offer-myntra" }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Myntra").assertIsDisplayed()
+    }
+
+    @Test
+    fun `new snackbar replaces active dismiss undo snackbar without stale callback`() {
+        val viewModel = createViewModel()
+        setOffersContent(viewModel)
+
+        openOfferSheetAndDismiss(viewModel, "offer-zomato")
+        composeRule.onNodeWithText("Offer dismissed").assertIsDisplayed()
+
+        composeRule.onNodeWithTag(OffersTestTags.copyPill("offer-myntra")).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Copied MYNTRA20").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").assertDoesNotExist()
+        val persistedStatus = runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status }
+        assertEquals(ExtractedOfferStatus.DISMISSED, persistedStatus)
+    }
+
+    @Test
+    fun `failed status update emits reactive error banner with retry recovery and dismiss clearing`() {
+        val failingDao = FailingUpdateOfferDao(database.extractedOfferDao())
+        val viewModel = createViewModel(dao = failingDao)
+        setOffersContent(viewModel)
+
+        composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-myntra")).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessage == "Could not update offer status."
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertIsDisplayed()
+        val retryButton = composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).assertIsDisplayed()
+        val dismissButton = composeRule.onNodeWithTag(OffersTestTags.ERROR_DISMISS_BUTTON).assertIsDisplayed()
+        retryButton.assertHeightIsAtLeast(48.dp)
+        dismissButton.assertHeightIsAtLeast(48.dp)
+
+        // Retry succeeds and clears error banner
+        failingDao.shouldFailUpdate = false
+        retryButton.performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessage == null &&
+                runBlocking { database.extractedOfferDao().getById("offer-myntra")?.status == ExtractedOfferStatus.USED }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
+
+        // Subsequent failure can be cleared via Dismiss
+        failingDao.shouldFailUpdate = true
+        composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-zomato")).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessage != null
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_DISMISS_BUTTON).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessage == null
+        }
+        composeRule.waitForIdle()
+        assertNull(viewModel.uiState.value.errorMessage)
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
+    }
+
+    private fun createViewModel(dao: ExtractedOfferDao = database.extractedOfferDao()): OffersViewModel =
+        OffersViewModel(
+            extractedOfferDao = dao,
+            clockMillis = { nowMillis },
+        )
+
+    private fun setOffersContent(viewModel: OffersViewModel) {
+        composeRule.setContent {
+            MySmsTheme {
+                val state by viewModel.uiState.collectAsState()
+                OffersScreen(
+                    state = state,
+                    onBackClick = {},
+                    onQueryChange = viewModel::onQueryChange,
+                    onSelectFilter = viewModel::onSelectFilter,
+                    onSelectOffer = viewModel::onSelectOffer,
+                    onCopyCode = {},
+                    onMarkAsUsed = viewModel::markAsUsed,
+                    onMarkAsActive = viewModel::markAsActive,
+                    onDismissOffer = viewModel::dismissOffer,
+                    onOpenSourceSms = { _, _ -> },
+                    onDismissError = viewModel::clearError,
+                    onRetryError = viewModel::retryLastFailedMutation,
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isLoading }
+        composeRule.waitForIdle()
+    }
+
+    private fun openOfferSheetAndDismiss(
+        viewModel: OffersViewModel,
+        offerId: String,
+    ) {
+        composeRule.onNodeWithTag(OffersTestTags.couponCard(offerId)).performTouchInput {
+            click(Offset(width * 0.5f, height * 0.15f))
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.selectedOffer
+                ?.offerId == offerId
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offer_sheet_dismiss").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking { database.extractedOfferDao().getById(offerId)?.status == ExtractedOfferStatus.DISMISSED }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private class FailingUpdateOfferDao(
+        private val delegate: ExtractedOfferDao,
+    ) : ExtractedOfferDao by delegate {
+        var shouldFailUpdate: Boolean = true
+
+        override suspend fun updateStatus(
+            offerId: String,
+            status: String,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            if (shouldFailUpdate) {
+                throw IllegalStateException("Simulated database write error")
+            }
+            return delegate.updateStatus(offerId, status, updatedAtEpochMillis)
+        }
     }
 }

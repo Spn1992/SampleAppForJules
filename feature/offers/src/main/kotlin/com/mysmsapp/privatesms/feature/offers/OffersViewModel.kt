@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +52,7 @@ data class OffersUiState(
     val usedCount: Int = 0,
     val selectedOffer: OfferCardItem? = null,
     val errorMessage: String? = null,
+    val canRetryLastMutation: Boolean = false,
 )
 
 /**
@@ -73,35 +75,56 @@ class OffersViewModel(
         clockMillis = { System.currentTimeMillis() },
     )
 
+    private data class FailedStatusMutation(
+        val offerId: String,
+        val targetStatus: String,
+    )
+
+    private data class OffersErrorState(
+        val message: String,
+        val failedMutation: FailedStatusMutation? = null,
+    )
+
     private val queryFlow = MutableStateFlow("")
     private val selectedFilterFlow = MutableStateFlow(OfferFilterTab.ALL_ACTIVE)
     private val selectedOfferIdFlow = MutableStateFlow<String?>(null)
     private val clockTickFlow = MutableStateFlow(clockMillis())
-    private val errorFlow = MutableStateFlow<String?>(null)
+    private val errorFlow = MutableStateFlow<OffersErrorState?>(null)
+
+    private val filterInputsFlow =
+        combine(
+            queryFlow,
+            selectedFilterFlow,
+            selectedOfferIdFlow,
+            clockTickFlow,
+            errorFlow,
+        ) { query, selectedFilter, selectedOfferId, nowMillis, errorState ->
+            OffersFilterInputs(
+                query = query,
+                selectedFilter = selectedFilter,
+                selectedOfferId = selectedOfferId,
+                nowMillis = nowMillis,
+                errorMessage = errorState?.message,
+                canRetryLastMutation = errorState?.failedMutation != null,
+            )
+        }
 
     val uiState: StateFlow<OffersUiState> =
         combine(
             extractedOfferDao
                 .observeAllOffers()
                 .catch {
-                    errorFlow.value = "Unable to load saved offers right now."
+                    errorFlow.value =
+                        OffersErrorState(
+                            message = "Unable to load saved offers right now.",
+                        )
                     emit(emptyList())
                 },
-            queryFlow,
-            selectedFilterFlow,
-            selectedOfferIdFlow,
-            clockTickFlow,
-        ) { entities, query, selectedFilter, selectedOfferId, nowMillis ->
+            filterInputsFlow,
+        ) { entities, inputs ->
             OffersUiStateMapper.map(
                 entities = entities,
-                inputs =
-                    OffersFilterInputs(
-                        query = query,
-                        selectedFilter = selectedFilter,
-                        selectedOfferId = selectedOfferId,
-                        nowMillis = nowMillis,
-                        errorMessage = errorFlow.value,
-                    ),
+                inputs = inputs,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -141,6 +164,15 @@ class OffersViewModel(
         updateOfferStatus(offerId, ExtractedOfferStatus.DISMISSED)
     }
 
+    fun clearError() {
+        errorFlow.value = null
+    }
+
+    fun retryLastFailedMutation() {
+        val pending = errorFlow.value?.failedMutation ?: return
+        updateOfferStatus(pending.offerId, pending.targetStatus)
+    }
+
     private fun updateOfferStatus(
         offerId: String,
         targetStatus: String,
@@ -152,8 +184,19 @@ class OffersViewModel(
                     status = targetStatus,
                     updatedAtEpochMillis = clockMillis(),
                 )
-            }.onFailure {
-                errorFlow.value = "Could not update offer status."
+            }.onSuccess {
+                errorFlow.value = null
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                errorFlow.value =
+                    OffersErrorState(
+                        message = "Could not update offer status.",
+                        failedMutation =
+                            FailedStatusMutation(
+                                offerId = offerId,
+                                targetStatus = targetStatus,
+                            ),
+                    )
             }
         }
     }
