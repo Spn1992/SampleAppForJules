@@ -48,6 +48,7 @@ data class VaultPinRecord(
     val failedAttempts: Int = 0,
     val throttledUntilMillis: Long = 0L,
     val appLockEnabled: Boolean = false,
+    val inactivityTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
 ) {
     val isPinConfigured: Boolean
         get() = !saltBase64.isNullOrBlank() && !pinHashBase64.isNullOrBlank()

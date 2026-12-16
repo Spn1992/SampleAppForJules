@@ -361,15 +361,17 @@ private fun FinancePassbookLifecycleEffects(
     LaunchedEffect(isFinanceUnlocked, isFinanceLockEnabled, financeAuthSessionManager) {
         while (isFinanceUnlocked && isFinanceLockEnabled) {
             financeAuthSessionManager.checkAutoLockOnTimeout()
-            if (!financeAuthSessionManager.isFinanceUnlocked.value) break
             delay(1_000L)
         }
     }
 
-    LaunchedEffect(isFinanceUnlocked) {
-        if (!isFinanceUnlocked && passbookAuthMode == PassbookAuthMode.RECOVER_PIN) {
+    var wasFinanceUnlocked by remember { mutableStateOf(isFinanceUnlocked) }
+    LaunchedEffect(isFinanceUnlocked, isFinanceLockEnabled) {
+        val transitionedToLocked = isFinanceLockEnabled && wasFinanceUnlocked && !isFinanceUnlocked
+        if (transitionedToLocked || (!isFinanceUnlocked && passbookAuthMode == PassbookAuthMode.RECOVER_PIN)) {
             onClearAuthOverlay()
         }
+        wasFinanceUnlocked = isFinanceUnlocked
     }
 
     LaunchedEffect(financeThrottledUntilMillis, financeAuthSessionManager) {

@@ -1,7 +1,5 @@
 package com.mysmsapp.privatesms
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
@@ -118,14 +116,20 @@ import androidx.compose.ui.unit.dp
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -152,6 +156,7 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -205,7 +210,6 @@ import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingViewModel
 import com.mysmsapp.privatesms.feature.reminders.RemindersDestination
 import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
-import com.mysmsapp.privatesms.feature.reminders.RemindersViewModel
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
@@ -219,6 +223,7 @@ import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -378,6 +383,9 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
+    @Volatile
+    private var isVaultRouteActive: Boolean = false
+
     @Inject
     lateinit var scopedInboxRepository: Lazy<ScopedInboxRepository>
 
@@ -469,6 +477,35 @@ class MainActivity : FragmentActivity() {
                 val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
                 val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
                 val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
+                val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+                val activityLifecycleOwner = LocalLifecycleOwner.current
+
+                // Check whole-app, Vault, and Finance inactivity timeouts on ON_RESUME.
+                DisposableEffect(activityLifecycleOwner, authSessionManager) {
+                    val observer =
+                        LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                authSessionManager.checkAutoLockOnTimeout()
+                                financeAuthSessionManager.get().checkAutoLockOnTimeout()
+                            }
+                        }
+                    activityLifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        activityLifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                // Foreground 1-second inactivity poller hoisted above NavHost while app lock or Vault is unlocked.
+                LaunchedEffect(isAppLockEnabled, isAppUnlocked, isVaultUnlocked, authSessionManager) {
+                    while ((isAppLockEnabled && isAppUnlocked) || isVaultUnlocked) {
+                        authSessionManager.checkAutoLockOnTimeout()
+                        val stillActive =
+                            (authSessionManager.isAppLockEnabled.value && authSessionManager.isAppUnlocked.value) ||
+                                authSessionManager.isUnlocked.value
+                        if (!stillActive) break
+                        delay(1_000L)
+                    }
+                }
 
                 // Keep FLAG_SECURE active during hydration and whenever whole-app lock is enabled so
                 // TaskSnapshotController cannot capture unredacted Recents thumbnails before lock state loads.
@@ -494,6 +531,20 @@ class MainActivity : FragmentActivity() {
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
                     var activeSection by rememberSaveable { mutableStateOf(PrimarySectionTab.MESSAGES) }
                     val isAppLocked = isAppLockEnabled && !isAppUnlocked
+
+                    fun selectHubSection(nextSection: PrimarySectionTab) {
+                        if (activeSection == PrimarySectionTab.FINANCE &&
+                            nextSection != PrimarySectionTab.FINANCE
+                        ) {
+                            financeAuthSessionManager.get().lockSession()
+                        }
+                        activeSection = nextSection
+                    }
+
+                    fun navigateToHub(section: PrimarySectionTab) {
+                        selectHubSection(section)
+                        navController.navigateToInboxHub()
+                    }
 
                     fun showTrashUndoSnackbar(movedIds: List<Long>) {
                         preLockScope.launch {
@@ -762,14 +813,7 @@ class MainActivity : FragmentActivity() {
                                         rightSwipeAction = swipePrefs.rightSwipeAction,
                                         snackbarHostState = inboxSnackbarHostState,
                                         activeSection = activeSection,
-                                        onSelectSection = { nextSection ->
-                                            if (activeSection == PrimarySectionTab.FINANCE &&
-                                                nextSection != PrimarySectionTab.FINANCE
-                                            ) {
-                                                financeAuthSessionManager.get().lockSession()
-                                            }
-                                            activeSection = nextSection
-                                        },
+                                        onSelectSection = ::selectHubSection,
                                         highlightedSmsId = highlightedSmsId,
                                         onHighlightSms = { highlightedSmsId = it },
                                         capabilities = capabilities,
@@ -822,9 +866,15 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         onOpenRemindersClick = {
-                                            navController.navigate(AppRoutes.REMINDERS) {
-                                                launchSingleTop = true
-                                            }
+                                            navigateToHub(PrimarySectionTab.REMINDERS)
+                                        },
+                                        onCopyRecentOtp = { otpItem ->
+                                            SensitiveClipboardCopier.copyOtp(
+                                                context = this@MainActivity,
+                                                otpCode = otpItem.code,
+                                            )
+                                            inboxUndoAction = null
+                                            inboxStatusBanner = "Code copied"
                                         },
                                         onOpenOffersClick = {
                                             navController.navigate(AppRoutes.OFFERS) {
@@ -1137,6 +1187,15 @@ class MainActivity : FragmentActivity() {
                                         wasAppLocked = isAppLocked
                                     }
 
+                                    val hasOtpInConversation =
+                                        remember(conversationState.messages) {
+                                            conversationState.messages.any { item ->
+                                                MessageLabel.OTP in item.decision.labels ||
+                                                    OtpCodeExtractor.isOtpMessage(item.sms.body)
+                                            }
+                                        }
+                                    FlagSecureScreenEffect(enabled = hasOtpInConversation)
+
                                     ConversationMoveRuleScreen(
                                         state = conversationState,
                                         onBackClick = { navController.popBackStack() },
@@ -1205,16 +1264,29 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
                                         onCopyOtp = { otpCode ->
-                                            val clipboard = getSystemService(ClipboardManager::class.java)
-                                            clipboard?.setPrimaryClip(ClipData.newPlainText("OTP", otpCode))
+                                            SensitiveClipboardCopier.copyOtp(
+                                                context = this@MainActivity,
+                                                otpCode = otpCode,
+                                            )
                                             conversationViewModel.dismissSheet()
-                                            conversationViewModel.showActionFeedback("OTP copied to clipboard.")
+                                            conversationViewModel.showActionFeedback("Code copied")
                                         },
                                         onCopyMessage = { messageBody ->
-                                            val clipboard = getSystemService(ClipboardManager::class.java)
-                                            clipboard?.setPrimaryClip(ClipData.newPlainText("Message", messageBody))
+                                            val isOtp =
+                                                conversationState.selectedItem?.let { selected ->
+                                                    MessageLabel.OTP in selected.decision.labels
+                                                } == true ||
+                                                    OtpCodeExtractor.isOtpMessage(messageBody)
+                                            SensitiveClipboardCopier.copyText(
+                                                context = this@MainActivity,
+                                                label = "Message",
+                                                text = messageBody,
+                                                isSensitive = isOtp,
+                                            )
                                             conversationViewModel.dismissSheet()
-                                            conversationViewModel.showActionFeedback("Message copied to clipboard.")
+                                            conversationViewModel.showActionFeedback(
+                                                if (isOtp) "Code copied" else "Message copied to clipboard.",
+                                            )
                                         },
                                         onOpenMoveAndSetRuleFromActions = conversationViewModel::openMoveAndSetRuleFromActions,
                                         onBlockSender = {
@@ -1353,49 +1425,6 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(AppRoutes.REMINDERS) {
-                                    val vm: RemindersViewModel = hiltViewModel()
-                                    RemindersRoute(
-                                        viewModel = vm,
-                                        onBackClick = { navController.popBackStack() },
-                                        onOpenSchedulerClick = { navController.navigate(AppRoutes.SCHEDULER) },
-                                        onOpenSchedulerForSchedule = { scheduleUuid ->
-                                            navController.navigate(AppRoutes.schedulerRoute(scheduleUuid))
-                                        },
-                                        capabilities = capabilities,
-                                        onOpenSourceSms = { smsId ->
-                                            activeSection = PrimarySectionTab.MESSAGES
-                                            highlightedSmsId = smsId
-                                            navController.navigate(AppRoutes.INBOX) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onNavigateBottomTab = { tab ->
-                                            when (tab) {
-                                                PrimaryBottomNavTab.MESSAGES -> {
-                                                    activeSection = PrimarySectionTab.MESSAGES
-                                                    navController.navigate(AppRoutes.INBOX) {
-                                                        launchSingleTop = true
-                                                    }
-                                                }
-                                                PrimaryBottomNavTab.FINANCE -> {
-                                                    activeSection = PrimarySectionTab.FINANCE
-                                                    navController.navigate(AppRoutes.INBOX) {
-                                                        launchSingleTop = true
-                                                    }
-                                                }
-                                                PrimaryBottomNavTab.SEARCH -> {
-                                                    activeSection = PrimarySectionTab.SEARCH
-                                                    navController.navigate(AppRoutes.INBOX) {
-                                                        launchSingleTop = true
-                                                    }
-                                                }
-                                                PrimaryBottomNavTab.REMINDERS -> Unit
-                                            }
-                                        },
-                                    )
-                                }
-
                                 composable(
                                     route = AppRoutes.SCHEDULER_PATTERN,
                                     arguments =
@@ -1426,40 +1455,17 @@ class MainActivity : FragmentActivity() {
                                             )
                                         },
                                         initialSelectedScheduleUuid = selectedScheduleUuid,
-                                        onNavigateBottomTab = { tab ->
-                                            when (tab) {
-                                                PrimaryBottomNavTab.MESSAGES -> {
-                                                    activeSection = PrimarySectionTab.MESSAGES
-                                                    navController.navigate(AppRoutes.INBOX) {
-                                                        launchSingleTop = true
-                                                    }
-                                                }
-                                                PrimaryBottomNavTab.FINANCE -> {
-                                                    activeSection = PrimarySectionTab.FINANCE
-                                                    navController.navigate(AppRoutes.INBOX) {
-                                                        launchSingleTop = true
-                                                    }
-                                                }
-                                                PrimaryBottomNavTab.SEARCH -> {
-                                                    activeSection = PrimarySectionTab.SEARCH
-                                                    navController.navigate(AppRoutes.INBOX) {
-                                                        launchSingleTop = true
-                                                    }
-                                                }
-                                                PrimaryBottomNavTab.REMINDERS ->
-                                                    navController.navigate(AppRoutes.REMINDERS) {
-                                                        launchSingleTop = true
-                                                    }
-                                            }
-                                        },
+                                        showBottomNavBar = false,
                                     )
                                 }
 
                                 composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
                                     val authSessionManager = remember { vaultAuthSessionManager.get() }
                                     DisposableEffect(authSessionManager) {
+                                        isVaultRouteActive = true
                                         authSessionManager.lockVaultSession()
                                         onDispose {
+                                            isVaultRouteActive = false
                                             authSessionManager.lockVaultSession()
                                         }
                                     }
@@ -1629,6 +1635,7 @@ class MainActivity : FragmentActivity() {
                                                                 activePendingLock.onLocked()
                                                             }
                                                         }
+                                                        vaultAuthSessionManager.get().lockVaultSession()
                                                     } else {
                                                         preLockPinError =
                                                             "Authenticate with biometrics or device lock before " +
@@ -1661,7 +1668,11 @@ class MainActivity : FragmentActivity() {
     override fun onUserInteraction() {
         super.onUserInteraction()
         if (::vaultAuthSessionManager.isInitialized) {
-            vaultAuthSessionManager.get().onAppUserInteraction()
+            val authManager = vaultAuthSessionManager.get()
+            authManager.onAppUserInteraction()
+            if (isVaultRouteActive) {
+                authManager.onVaultUserInteraction()
+            }
         }
         if (::financeAuthSessionManager.isInitialized) {
             financeAuthSessionManager.get().onUserInteraction()
@@ -2096,6 +2107,7 @@ internal fun MainWorkspaceShell(
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
+    onCopyRecentOtp: (RecentOtpItem) -> Unit = {},
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -2148,6 +2160,7 @@ internal fun MainWorkspaceShell(
                             onMoveThreadsToCategory = onMoveThreadsToCategory,
                             retryingMmsThreadKeys = retryingMmsThreadKeys,
                             onRetryMmsClick = onRetryMmsClick,
+                            onCopyRecentOtp = onCopyRecentOtp,
                             onOpenGuidedOffboarding = {
                                 onOpenVaultAndRecycleBinClick?.invoke()
                             },
@@ -2161,7 +2174,6 @@ internal fun MainWorkspaceShell(
                 PrimarySectionTab.REMINDERS ->
                     RemindersRoute(
                         viewModel = hiltViewModel(),
-                        onBackClick = null,
                         onOpenSchedulerClick = onOpenSchedulerClick,
                         onOpenSchedulerForSchedule = onOpenSchedulerForSchedule,
                         capabilities = capabilities,
@@ -2169,7 +2181,6 @@ internal fun MainWorkspaceShell(
                             onHighlightSms(smsId)
                             onSelectSection(PrimarySectionTab.MESSAGES)
                         },
-                        showBottomNavBar = false,
                     )
 
                 PrimarySectionTab.SEARCH -> {
@@ -2245,12 +2256,35 @@ fun InboxHomeScreen(
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
     onOpenGuidedOffboarding: () -> Unit = { onOpenVaultAndRecycleBinClick?.invoke() },
     onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
+    onCopyRecentOtp: ((RecentOtpItem) -> Unit)? = null,
+    nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     modifier: Modifier = Modifier,
 ) {
+    val inboxContext = LocalContext.current
     var selectedTab by remember { mutableStateOf(InboxFilterTab.ALL_MESSAGES) }
     var unreadOnly by remember { mutableStateOf(false) }
     var selectedThreadKeys by remember { mutableStateOf(setOf<String>()) }
     var moveToSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
+    var localOtpCopiedBanner by remember { mutableStateOf<String?>(null) }
+    var recentOtpNowMs by remember(nowEpochMsProvider) { mutableStateOf(nowEpochMsProvider()) }
+
+    LaunchedEffect(threads, capabilities.otpStripEnabled, nowEpochMsProvider) {
+        recentOtpNowMs = nowEpochMsProvider()
+        while (capabilities.otpStripEnabled && deriveRecentOtpItems(threads, recentOtpNowMs).isNotEmpty()) {
+            delay(30_000L)
+            recentOtpNowMs = nowEpochMsProvider()
+        }
+    }
+
+    val recentOtpItems =
+        remember(threads, recentOtpNowMs, capabilities.otpStripEnabled) {
+            if (capabilities.otpStripEnabled) {
+                deriveRecentOtpItems(threads = threads, nowEpochMs = recentOtpNowMs)
+            } else {
+                emptyList()
+            }
+        }
+    val effectiveStatusBanner = statusBannerMessage ?: localOtpCopiedBanner
 
     val tabMatchingUnreadCount =
         remember(threads, selectedTab) {
@@ -2610,7 +2644,7 @@ fun InboxHomeScreen(
                 }
             }
 
-            if (!statusBannerMessage.isNullOrBlank()) {
+            if (!effectiveStatusBanner.isNullOrBlank()) {
                 Surface(
                     modifier =
                         Modifier
@@ -2630,7 +2664,7 @@ fun InboxHomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = statusBannerMessage,
+                            text = effectiveStatusBanner,
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.weight(1f),
@@ -2639,7 +2673,7 @@ fun InboxHomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (onUndoStatusBanner != null) {
+                            if (onUndoStatusBanner != null && !statusBannerMessage.isNullOrBlank()) {
                                 TextButton(
                                     onClick = onUndoStatusBanner,
                                     modifier =
@@ -2655,7 +2689,10 @@ fun InboxHomeScreen(
                                 }
                             }
                             TextButton(
-                                onClick = onDismissStatusBanner,
+                                onClick = {
+                                    localOtpCopiedBanner = null
+                                    onDismissStatusBanner()
+                                },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
                                 Text(
@@ -2704,6 +2741,27 @@ fun InboxHomeScreen(
                         onOpenSchedulerClick = onOpenSchedulerClick,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
+                }
+
+                if (recentOtpItems.isNotEmpty()) {
+                    item(key = "recent_otps_strip") {
+                        RecentOtpsStrip(
+                            items = recentOtpItems,
+                            nowEpochMs = recentOtpNowMs,
+                            onCopyOtp = { otpItem ->
+                                if (onCopyRecentOtp != null) {
+                                    onCopyRecentOtp(otpItem)
+                                } else {
+                                    SensitiveClipboardCopier.copyOtp(
+                                        context = inboxContext,
+                                        otpCode = otpItem.code,
+                                    )
+                                    localOtpCopiedBanner = "Code copied"
+                                }
+                            },
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
                 }
 
                 if (selectedTab == InboxFilterTab.PROMOTIONS) {
@@ -2970,8 +3028,8 @@ private fun InboxCapabilityNoticeCard(modifier: Modifier = Modifier) {
             )
             Text(
                 text =
-                    "OTP strip, travel reminders, and extended scam shield are coming in a future update. " +
-                        "Only TRAI sorting, Passbook, and AutoPay reminders are active now.",
+                    "Extended scam shield is coming in a future update. " +
+                        "TRAI sorting, Recent OTPs, Passbook, and Smart Reminders are active now.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -3536,5 +3594,12 @@ private fun avatarPaletteFor(index: Int): Pair<Color, Color> {
         1 -> extended.avatarTealContainer to extended.onAvatarTealContainer
         2 -> scheme.surfaceContainerHigh to scheme.onSurfaceVariant
         else -> extended.avatarCoralContainer to extended.onAvatarCoralContainer
+    }
+}
+
+internal fun NavController.navigateToInboxHub() {
+    navigate(AppRoutes.INBOX) {
+        popUpTo(AppRoutes.INBOX) { inclusive = false }
+        launchSingleTop = true
     }
 }

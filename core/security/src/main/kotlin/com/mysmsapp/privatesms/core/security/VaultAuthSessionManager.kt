@@ -21,7 +21,7 @@ import javax.inject.Singleton
 class VaultAuthSessionManager(
     private val pinStore: VaultPinStore = InMemoryVaultPinStore(),
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
-    private val inactivityTimeoutMillis: Long = DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
+    inactivityTimeoutMillis: Long = DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
     private val pbkdf2Iterations: Int = DEFAULT_PBKDF2_ITERATIONS,
     ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
 ) {
@@ -36,10 +36,13 @@ class VaultAuthSessionManager(
         ioDispatcher = Dispatchers.IO,
     )
 
+    private val defaultInactivityTimeoutMillis: Long = inactivityTimeoutMillis
     private var lastVaultActivityMillis: Long = 0L
     private var lastAppActivityMillis: Long = 0L
     private var persistedAppLockEnabled: Boolean = false
+    private var persistedInactivityTimeoutMillis: Long = inactivityTimeoutMillis
     private var appLockMutatedBeforeHydration: Boolean = false
+    private var timeoutMutatedBeforeHydration: Boolean = false
     private var sessionUnlockedBeforeHydration: Boolean = false
     private var pinConfigurationAuthorized: Boolean = false
 
@@ -54,6 +57,9 @@ class VaultAuthSessionManager(
 
     private val _isAppUnlocked = MutableStateFlow(false)
     val isAppUnlocked: StateFlow<Boolean> = _isAppUnlocked.asStateFlow()
+
+    private val _inactivityTimeoutMillis = MutableStateFlow(inactivityTimeoutMillis)
+    val inactivityTimeoutMillis: StateFlow<Long> = _inactivityTimeoutMillis.asStateFlow()
 
     private val sessionCore =
         PinAuthSessionCore(
@@ -88,6 +94,18 @@ class VaultAuthSessionManager(
                 sessionUnlockedBeforeHydration = true
             }
             _isAppUnlocked.value = true
+        }
+    }
+
+    fun setInactivityTimeoutMillis(timeoutMillis: Long) {
+        require(timeoutMillis in SUPPORTED_INACTIVITY_TIMEOUTS_MILLIS) {
+            "Unsupported inactivity timeout preset: $timeoutMillis ms."
+        }
+        sessionCore.mutateDomainAndEnqueueWrite {
+            persistedInactivityTimeoutMillis = timeoutMillis
+            if (!sessionCore.isHydratedOnceLocked) {
+                timeoutMutatedBeforeHydration = true
+            }
         }
     }
 
@@ -232,7 +250,7 @@ class VaultAuthSessionManager(
         sessionCore.withStateLock {
             val now = clockMillis()
             if (_isUnlocked.value) {
-                if (now - lastVaultActivityMillis > inactivityTimeoutMillis) {
+                if (now - lastVaultActivityMillis > persistedInactivityTimeoutMillis) {
                     _isUnlocked.value = false
                 } else {
                     lastVaultActivityMillis = now
@@ -245,7 +263,7 @@ class VaultAuthSessionManager(
         sessionCore.withStateLock {
             val now = clockMillis()
             if (_isAppUnlocked.value && persistedAppLockEnabled) {
-                if (now - lastAppActivityMillis > inactivityTimeoutMillis) {
+                if (now - lastAppActivityMillis > persistedInactivityTimeoutMillis) {
                     _isAppUnlocked.value = false
                 } else {
                     lastAppActivityMillis = now
@@ -260,14 +278,14 @@ class VaultAuthSessionManager(
         sessionCore.withStateLock {
             val now = clockMillis()
             if (_isUnlocked.value) {
-                if (now - lastVaultActivityMillis > inactivityTimeoutMillis) {
+                if (now - lastVaultActivityMillis > persistedInactivityTimeoutMillis) {
                     _isUnlocked.value = false
                 } else {
                     lastVaultActivityMillis = now
                 }
             }
             if (_isAppUnlocked.value) {
-                if (now - lastAppActivityMillis > inactivityTimeoutMillis) {
+                if (now - lastAppActivityMillis > persistedInactivityTimeoutMillis) {
                     _isAppUnlocked.value = false
                 } else {
                     lastAppActivityMillis = now
@@ -279,7 +297,7 @@ class VaultAuthSessionManager(
     fun checkVaultAutoLockOnTimeout() {
         sessionCore.withStateLock {
             val now = clockMillis()
-            if (_isUnlocked.value && now - lastVaultActivityMillis >= inactivityTimeoutMillis) {
+            if (_isUnlocked.value && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
                 _isUnlocked.value = false
             }
         }
@@ -288,7 +306,10 @@ class VaultAuthSessionManager(
     fun checkAppLockAutoLockOnTimeout() {
         sessionCore.withStateLock {
             val now = clockMillis()
-            if (_isAppUnlocked.value && persistedAppLockEnabled && now - lastAppActivityMillis >= inactivityTimeoutMillis) {
+            if (_isAppUnlocked.value &&
+                persistedAppLockEnabled &&
+                now - lastAppActivityMillis >= persistedInactivityTimeoutMillis
+            ) {
                 _isAppUnlocked.value = false
             }
         }
@@ -297,10 +318,10 @@ class VaultAuthSessionManager(
     fun checkAutoLockOnTimeout() {
         sessionCore.withStateLock {
             val now = clockMillis()
-            if (_isUnlocked.value && now - lastVaultActivityMillis >= inactivityTimeoutMillis) {
+            if (_isUnlocked.value && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
                 _isUnlocked.value = false
             }
-            if (_isAppUnlocked.value && now - lastAppActivityMillis >= inactivityTimeoutMillis) {
+            if (_isAppUnlocked.value && now - lastAppActivityMillis >= persistedInactivityTimeoutMillis) {
                 _isAppUnlocked.value = false
             }
         }
@@ -336,6 +357,7 @@ class VaultAuthSessionManager(
                 failedAttempts = snapshot.failedAttempts,
                 throttledUntilMillis = snapshot.throttledUntilMillis,
                 appLockEnabled = persistedAppLockEnabled,
+                inactivityTimeoutMillis = persistedInactivityTimeoutMillis,
             )
 
         override fun onHydratedFailureLocked() {
@@ -352,6 +374,16 @@ class VaultAuthSessionManager(
             if (!appLockMutatedBeforeHydration) {
                 persistedAppLockEnabled = record.appLockEnabled
             }
+            if (!timeoutMutatedBeforeHydration) {
+                val keepCustomDefault =
+                    defaultInactivityTimeoutMillis != DEFAULT_INACTIVITY_TIMEOUT_MILLIS &&
+                        record.inactivityTimeoutMillis == DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+                if (!keepCustomDefault) {
+                    persistedInactivityTimeoutMillis =
+                        record.inactivityTimeoutMillis.takeIf { it in SUPPORTED_INACTIVITY_TIMEOUTS_MILLIS }
+                            ?: DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+                }
+            }
             if (!sessionUnlockedBeforeHydration) {
                 _isAppUnlocked.value = false
             }
@@ -364,6 +396,7 @@ class VaultAuthSessionManager(
 
         override fun onStatePublishedLocked(hasReadError: Boolean) {
             _isAppLockEnabled.value = persistedAppLockEnabled
+            _inactivityTimeoutMillis.value = persistedInactivityTimeoutMillis
         }
     }
 
@@ -376,7 +409,18 @@ class VaultAuthSessionManager(
     companion object {
         const val MIN_PIN_LENGTH = PinAuthSessionCore.MIN_PIN_LENGTH
         const val MAX_PIN_LENGTH = PinAuthSessionCore.MAX_PIN_LENGTH
+        const val INACTIVITY_TIMEOUT_1_MIN_MILLIS = 1L * 60L * 1000L
         const val DEFAULT_INACTIVITY_TIMEOUT_MILLIS = PinAuthSessionCore.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+        const val INACTIVITY_TIMEOUT_5_MIN_MILLIS = DEFAULT_INACTIVITY_TIMEOUT_MILLIS
+        const val INACTIVITY_TIMEOUT_15_MIN_MILLIS = 15L * 60L * 1000L
+        const val INACTIVITY_TIMEOUT_30_MIN_MILLIS = 30L * 60L * 1000L
+        val SUPPORTED_INACTIVITY_TIMEOUTS_MILLIS: List<Long> =
+            listOf(
+                INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+                INACTIVITY_TIMEOUT_5_MIN_MILLIS,
+                INACTIVITY_TIMEOUT_15_MIN_MILLIS,
+                INACTIVITY_TIMEOUT_30_MIN_MILLIS,
+            )
         const val DEFAULT_PBKDF2_ITERATIONS = PinAuthSessionCore.DEFAULT_PBKDF2_ITERATIONS
     }
 }

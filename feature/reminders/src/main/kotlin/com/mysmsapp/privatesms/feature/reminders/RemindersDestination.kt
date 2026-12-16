@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Alarm
@@ -73,10 +72,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
-import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
@@ -226,13 +223,10 @@ data class RemindersUiState(
 @Composable
 fun RemindersRoute(
     viewModel: RemindersViewModel,
-    onBackClick: (() -> Unit)? = null,
     onOpenSchedulerClick: () -> Unit = {},
     onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
-    onNavigateBottomTab: (PrimaryBottomNavTab) -> Unit = {},
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenSourceSms: (String) -> Unit = {},
-    showBottomNavBar: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -240,7 +234,6 @@ fun RemindersRoute(
 
     RemindersScreen(
         state = state,
-        onBackClick = onBackClick,
         onOpenSchedulerClick = onOpenSchedulerClick,
         onAllowExactTimingClick = {
             runCatching { context.startActivity(viewModel.createRequestExactAlarmIntent()) }
@@ -278,8 +271,6 @@ fun RemindersRoute(
         onOpenSourceSms = onOpenSourceSms,
         onCreateReminder = viewModel::onCreateReminder,
         capabilities = capabilities,
-        onSelectBottomTab = onNavigateBottomTab,
-        showBottomNavBar = showBottomNavBar,
         modifier = modifier,
     )
 }
@@ -287,7 +278,6 @@ fun RemindersRoute(
 @Composable
 fun RemindersScreen(
     state: RemindersUiState,
-    onBackClick: (() -> Unit)? = null,
     onOpenSchedulerClick: () -> Unit = {},
     onAllowExactTimingClick: () -> Unit = {},
     onMarkReminderCompletedClick: (String) -> Unit = {},
@@ -304,8 +294,6 @@ fun RemindersScreen(
     onCreateReminder: (String, ReminderType, Long, String?) -> Unit = { _, _, _, _ -> },
     @Suppress("UNUSED_PARAMETER")
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
-    onSelectBottomTab: (PrimaryBottomNavTab) -> Unit = {},
-    showBottomNavBar: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -347,17 +335,8 @@ fun RemindersScreen(
             },
             topBar = {
                 RemindersTopBar(
-                    onBackClick = onBackClick,
                     onOpenSchedulerClick = onOpenSchedulerClick,
                 )
-            },
-            bottomBar = {
-                if (showBottomNavBar) {
-                    MySmsBottomNavBar(
-                        selectedTab = PrimaryBottomNavTab.REMINDERS,
-                        onSelectTab = onSelectBottomTab,
-                    )
-                }
             },
         ) { innerPadding ->
             LazyColumn(
@@ -506,10 +485,7 @@ fun RemindersScreen(
 }
 
 @Composable
-private fun RemindersTopBar(
-    onBackClick: (() -> Unit)?,
-    onOpenSchedulerClick: () -> Unit,
-) {
+private fun RemindersTopBar(onOpenSchedulerClick: () -> Unit) {
     Row(
         modifier =
             Modifier
@@ -523,21 +499,6 @@ private fun RemindersTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (onBackClick != null) {
-                IconButton(
-                    onClick = onBackClick,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("reminders_back_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
             Text(
                 text = "Reminders",
                 style =
@@ -550,7 +511,7 @@ private fun RemindersTopBar(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier =
                     Modifier
-                        .padding(start = if (onBackClick == null) 4.dp else 0.dp)
+                        .padding(start = 4.dp)
                         .semantics { heading() },
             )
         }
