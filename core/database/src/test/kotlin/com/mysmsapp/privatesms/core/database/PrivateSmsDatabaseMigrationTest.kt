@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -34,6 +35,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class PrivateSmsDatabaseMigrationTest {
     private val dbName = "migration_v1_to_v3_test.db"
 
@@ -787,4 +789,398 @@ class PrivateSmsDatabaseMigrationTest {
                 context.deleteDatabase(v6DbName)
             }
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_9_10 preserves v3 and v9 rows across all indexed tables and passes foreign_key_check`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+
+            for (startVersion in listOf(3, 9)) {
+                val testDbName = "migration_v${startVersion}_to_v10_test.db"
+                context.deleteDatabase(testDbName)
+                val dbFile = context.getDatabasePath(testDbName)
+                dbFile.parentFile?.mkdirs()
+
+                val factory = FrameworkSQLiteOpenHelperFactory()
+                val helper =
+                    factory.create(
+                        SupportSQLiteOpenHelper.Configuration
+                            .builder(context)
+                            .name(testDbName)
+                            .callback(
+                                object : SupportSQLiteOpenHelper.Callback(startVersion) {
+                                    override fun onCreate(db: SupportSQLiteDatabase) {
+                                        DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                        DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                        if (startVersion >= 9) {
+                                            DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                            DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                            DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                            DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                            DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                            DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                        }
+                                        seedPreV10Rows(db)
+                                    }
+
+                                    override fun onUpgrade(
+                                        db: SupportSQLiteDatabase,
+                                        oldVersion: Int,
+                                        newVersion: Int,
+                                    ) = Unit
+                                },
+                            ).build(),
+                    )
+                helper.writableDatabase.close()
+                helper.close()
+
+                val migratedDb =
+                    Room
+                        .databaseBuilder(context, PrivateSmsDatabase::class.java, testDbName)
+                        .addMigrations(*DatabaseMigrations.allMigrations)
+                        .allowMainThreadQueries()
+                        .setQueryExecutor(Runnable::run)
+                        .setTransactionExecutor(Runnable::run)
+                        .build()
+                try {
+                    val sqliteDb = migratedDb.openHelper.readableDatabase
+
+                    // Verify PRAGMA foreign_key_check returns zero violations
+                    sqliteDb.query("PRAGMA foreign_key_check").use { cursor ->
+                        assertFalse(
+                            "Expected zero foreign_key_check violations after v$startVersion -> v10 migration",
+                            cursor.moveToFirst(),
+                        )
+                    }
+
+                    // Verify superseded index was dropped and all new indexes exist
+                    val existingIndexes = queryAllIndexNames(sqliteDb)
+                    assertFalse(existingIndexes.contains("index_message_meta_storage_state"))
+                    assertTrue(existingIndexes.contains("index_message_meta_storage_state_timestamp_millis"))
+                    assertTrue(existingIndexes.contains("index_message_meta_timestamp_millis"))
+                    assertTrue(existingIndexes.contains("index_sms_message_meta_timestampEpochMillis"))
+                    assertTrue(existingIndexes.contains("index_sms_message_meta_senderAddress_timestampEpochMillis"))
+                    assertTrue(existingIndexes.contains("idx_rem_sched_fired_reminder"))
+                    assertTrue(
+                        existingIndexes.contains(
+                            "index_classification_audit_records_visibleInAllMessages_evaluatedAtEpochMs",
+                        ),
+                    )
+
+                    // Verify message_meta rows survived intact
+                    val allMetas = migratedDb.vaultTrashDao().getAllMessageMetas()
+                    assertEquals(2, allMetas.size)
+                    assertEquals(2_000L, allMetas[0].timestampMillis)
+                    assertEquals(1_000L, allMetas[1].timestampMillis)
+
+                    // Verify sms_message_meta rows survived with case-insensitive COLLATE NOCASE lookup
+                    val senderMessages = migratedDb.passbookDao().observeMessagesBySender("ad-hdfcbk-t").first()
+                    assertEquals(2, senderMessages.size)
+                    assertEquals(listOf("sms-pre-1", "sms-pre-2"), senderMessages.map { it.smsId })
+
+                    // Verify financial_transactions RESTRICT FK child rows survived intact
+                    val txns = migratedDb.passbookDao().getTransactionsSnapshot()
+                    assertEquals(1, txns.size)
+                    assertEquals("txn-pre-1", txns.single().id)
+                    assertEquals("sms-pre-1", txns.single().sourceSmsId)
+
+                    // Verify reminder_schedules rows survived intact
+                    val pendingSchedules = migratedDb.reminderScheduleDao().getPendingActiveSchedules()
+                    assertEquals(1, pendingSchedules.size)
+                    assertEquals("sched-pre-pending", pendingSchedules.single().scheduleId)
+
+                    // Verify classification_audit_records rows survived intact
+                    val reachable = migratedDb.classificationAuditDao().getAllReachableInAllMessages()
+                    assertEquals(1, reachable.size)
+                    assertEquals("sms-pre-1", reachable.single().messageId)
+                } finally {
+                    migratedDb.close()
+                    context.deleteDatabase(testDbName)
+                }
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `EXPLAIN QUERY PLAN on migrated v10 database uses targeted composite indexes with zero full table scans`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val planDbName = "explain_query_plan_v10_test.db"
+            context.deleteDatabase(planDbName)
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(planDbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(9) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                    DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                    DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                    seedPreV10Rows(db)
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, planDbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val sqliteDb = migratedDb.openHelper.readableDatabase
+
+                // 1. VaultTrashDao.observeMessagesByState / getMessagesByState
+                val byStatePlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "SELECT * FROM message_meta WHERE storage_state = 'PROVIDER_BACKED' ORDER BY timestamp_millis DESC",
+                    )
+                assertTrue(
+                    "Expected composite index search for observeMessagesByState, got: $byStatePlan",
+                    byStatePlan.contains(
+                        "SEARCH message_meta USING INDEX index_message_meta_storage_state_timestamp_millis (storage_state=?)",
+                    ),
+                )
+                assertFalse(
+                    "Unexpected temp B-tree sort for observeMessagesByState: $byStatePlan",
+                    byStatePlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+
+                // 2. VaultTrashDao.getAllMessageMetas
+                val allMetasPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "SELECT * FROM message_meta ORDER BY timestamp_millis DESC",
+                    )
+                assertTrue(
+                    "Expected index scan for getAllMessageMetas, got: $allMetasPlan",
+                    allMetasPlan.contains("SCAN message_meta USING INDEX index_message_meta_timestamp_millis"),
+                )
+                assertFalse(
+                    "Unexpected temp B-tree sort for getAllMessageMetas: $allMetasPlan",
+                    allMetasPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+
+                // 3. VaultTrashDao.observeAllHiddenMessages
+                val hiddenPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "SELECT * FROM message_meta WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED') ORDER BY timestamp_millis DESC",
+                    )
+                assertTrue(
+                    "Expected index search on storage_state for observeAllHiddenMessages, got: $hiddenPlan",
+                    hiddenPlan.contains("SEARCH message_meta USING INDEX ") &&
+                        hiddenPlan.contains("(storage_state=?)"),
+                )
+                assertFalse(
+                    "Unexpected full table scan for observeAllHiddenMessages: $hiddenPlan",
+                    Regex("""\bSCAN message_meta\b(?! USING)""").containsMatchIn(hiddenPlan),
+                )
+
+                // 4. PassbookDao.observeMessagesBySender
+                val senderPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "SELECT * FROM sms_message_meta WHERE senderAddress = 'AD-HDFCBK-T' COLLATE NOCASE ORDER BY timestampEpochMillis ASC",
+                    )
+                assertTrue(
+                    "Expected composite index search for observeMessagesBySender, got: $senderPlan",
+                    senderPlan.contains(
+                        "SEARCH sms_message_meta USING INDEX index_sms_message_meta_senderAddress_timestampEpochMillis (senderAddress=?)",
+                    ),
+                )
+                assertFalse(
+                    "Unexpected full table scan for observeMessagesBySender: $senderPlan",
+                    Regex("""\bSCAN sms_message_meta\b(?! USING)""").containsMatchIn(senderPlan),
+                )
+                assertFalse(
+                    "Unexpected temp B-tree sort for observeMessagesBySender: $senderPlan",
+                    senderPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+
+                // 5. ClassificationAuditDao.getAllReachableInAllMessages
+                val reachablePlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "SELECT * FROM classification_audit_records WHERE visibleInAllMessages = 1 ORDER BY evaluatedAtEpochMs DESC",
+                    )
+                assertTrue(
+                    "Expected composite index search for getAllReachableInAllMessages, got: $reachablePlan",
+                    reachablePlan.contains(
+                        "SEARCH classification_audit_records USING INDEX index_classification_audit_records_visibleInAllMessages_evaluatedAtEpochMs (visibleInAllMessages=?)",
+                    ),
+                )
+                assertFalse(
+                    "Unexpected full table scan for getAllReachableInAllMessages: $reachablePlan",
+                    Regex("""\bSCAN classification_audit_records\b(?! USING)""").containsMatchIn(reachablePlan),
+                )
+                assertFalse(
+                    "Unexpected temp B-tree sort for getAllReachableInAllMessages: $reachablePlan",
+                    reachablePlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+
+                // 6. ReminderScheduleDao.getPendingActiveSchedules
+                val pendingSchedulesPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT rs.* FROM reminder_schedules rs
+                        INNER JOIN reminders r ON r.reminder_id = rs.reminder_id
+                        WHERE r.status = 'ACTIVE' AND rs.fired_at_epoch_millis IS NULL
+                        ORDER BY COALESCE(rs.snoozed_until_millis, rs.trigger_epoch_millis) ASC
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected idx_rem_sched_fired_reminder search for getPendingActiveSchedules, got: $pendingSchedulesPlan",
+                    Regex(
+                        """SEARCH (?:reminder_schedules AS )?rs USING INDEX idx_rem_sched_fired_reminder \(fired_at_epoch_millis=\?\)""",
+                    ).containsMatchIn(pendingSchedulesPlan),
+                )
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(planDbName)
+            }
+        }
+
+    private fun seedPreV10Rows(db: SupportSQLiteDatabase) {
+        seedPreV10MessagesAndPassbook(db)
+        seedPreV10RemindersAndAudit(db)
+    }
+
+    private fun seedPreV10MessagesAndPassbook(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            INSERT INTO `message_meta` (
+                `thread_id`, `address`, `protocol`, `provider_message_id`, `storage_state`,
+                `origin_before_trash`, `timestamp_millis`, `is_read`, `display_title`,
+                `preview_summary`, `attachment_count`, `mms_photo_count`, `trashed_at_millis`,
+                `purge_eligible_at_millis`, `created_at_millis`, `updated_at_millis`
+            ) VALUES
+                (10, 'AD-HDFCBK-T', 'SMS', 101, 'PROVIDER_BACKED', NULL, 1000, 1, 'HDFC', 'Debited 100', 0, 0, NULL, NULL, 1000, 1000),
+                (11, '+919820144120', 'SMS', NULL, 'VAULT_OWNED', NULL, 2000, 1, 'Private', 'Secret', 0, 0, NULL, NULL, 2000, 2000)
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            INSERT INTO `sms_message_meta` (
+                `smsId`, `senderAddress`, `previewBody`, `timestampEpochMillis`,
+                `simSlot`, `category`, `createdAt`, `updatedAt`
+            ) VALUES
+                ('sms-pre-1', 'AD-HDFCBK-T', 'INR 450 debited', 1000, 0, 'Transactions', 1000, 1000),
+                ('sms-pre-2', 'ad-hdfcbk-t', 'INR 900 debited', 2000, 0, 'Transactions', 2000, 2000)
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            INSERT INTO `financial_transactions` (
+                `id`, `sourceSmsId`, `pairedSourceSmsId`, `accountId`, `counterpartyAccountId`,
+                `institution`, `accountKind`, `last4`, `counterpartyLast4`, `state`,
+                `mandateStatus`, `supersededByTransactionId`, `matchedMandateId`, `umnOrMandateRef`,
+                `rrn`, `merchantRaw`, `merchantNormalized`, `merchantDisplayName`, `amountPaise`,
+                `maxMandateCapPaise`, `scheduledDebitEpochMillis`, `occurredAtEpochMillis`,
+                `paymentRail`, `direction`, `reportedBalanceAfterPaise`, `availableLimitAfterPaise`,
+                `confidence`, `userOverridden`, `createdAt`, `updatedAt`
+            ) VALUES (
+                'txn-pre-1', 'sms-pre-1', NULL, 'bank_hdfc_1234', NULL,
+                'HDFC Bank', 'BANK_ACCOUNT', '1234', NULL, 'POSTED_EXPENSE',
+                'NONE', NULL, NULL, NULL,
+                NULL, 'SWIGGY', 'swiggy', 'Swiggy', 45000,
+                NULL, NULL, 1000,
+                'UPI', 'DEBIT', NULL, NULL,
+                0.95, 0, 1000, 1000
+            )
+            """.trimIndent(),
+        )
+    }
+
+    private fun seedPreV10RemindersAndAudit(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            INSERT INTO `reminders` (
+                `reminder_id`, `source_message_id`, `reminder_type`, `title`, `provider_name`,
+                `event_epoch_millis`, `amount_paise`, `reference_code`, `status`,
+                `recurrence_rule`, `created_at_epoch_millis`, `updated_at_epoch_millis`
+            ) VALUES (
+                'rem-pre-1', 101, 'BILL', 'Electricity Bill', 'BESCOM',
+                1765030000000, 245000, 'ref-1', 'ACTIVE',
+                NULL, 1765000000000, 1765000000000
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            INSERT INTO `reminder_schedules` (
+                `schedule_id`, `reminder_id`, `trigger_epoch_millis`, `exact_alarm_granted`,
+                `fired_at_epoch_millis`, `fired_in_direct_boot`, `snoozed_until_millis`,
+                `created_at_epoch_millis`, `updated_at_epoch_millis`
+            ) VALUES
+                ('sched-pre-pending', 'rem-pre-1', 1765020000000, 1, NULL, 0, NULL, 1765000000000, 1765000000000),
+                ('sched-pre-fired', 'rem-pre-1', 1765010000000, 1, 1765010001000, 0, NULL, 1765000000000, 1765000000000)
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            INSERT INTO `classification_audit_records` (
+                `messageId`, `category`, `customFolderName`, `labelsCsv`, `transactionScore`,
+                `promotionScore`, `confidence`, `traiSuffix`, `traiPriorWeight`, `winningRuleId`,
+                `rulePackVersion`, `normalizedTemplateHash`, `phishingFlagged`, `passbookEligible`,
+                `visibleInAllMessages`, `evaluatedAtEpochMs`
+            ) VALUES
+                ('sms-pre-1', 'Transactions', NULL, 'DEBIT', 0.9, 0.1, 0.95, 'T', 1.0, 'rule-1', 'v1', 'hash-1', 0, 1, 1, 2000),
+                ('sms-pre-hidden', 'Personal', NULL, '', 0.1, 0.1, 0.8, '', 0.0, 'rule-2', 'v1', 'hash-2', 0, 0, 0, 3000)
+            """.trimIndent(),
+        )
+    }
+
+    private fun queryAllIndexNames(db: SupportSQLiteDatabase): Set<String> {
+        val names = mutableSetOf<String>()
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index'").use { cursor ->
+            while (cursor.moveToNext()) {
+                names += cursor.getString(0)
+            }
+        }
+        return names
+    }
+
+    private fun explainQueryPlan(
+        db: SupportSQLiteDatabase,
+        sql: String,
+    ): String {
+        val details = mutableListOf<String>()
+        db.query("EXPLAIN QUERY PLAN $sql").use { cursor ->
+            val detailCol = cursor.getColumnIndex("detail")
+            val index = if (detailCol >= 0) detailCol else cursor.columnCount - 1
+            while (cursor.moveToNext()) {
+                details +=
+                    cursor
+                        .getString(index)
+                        .replace("SEARCH TABLE ", "SEARCH ")
+                        .replace("SCAN TABLE ", "SCAN ")
+            }
+        }
+        return details.joinToString(separator = " | ")
+    }
 }

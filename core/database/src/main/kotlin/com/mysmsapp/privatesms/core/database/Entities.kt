@@ -136,6 +136,7 @@ data class SingleMessageOverrideEntity(
     indices = [
         Index(value = ["category"]),
         Index(value = ["normalizedTemplateHash"]),
+        Index(value = ["visibleInAllMessages", "evaluatedAtEpochMs"]),
     ],
 )
 data class ClassificationAuditEntity(

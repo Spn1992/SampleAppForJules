@@ -850,6 +850,102 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v9 -> v10 migration adding composite/sort indexes for hot inbox, vault,
+     * recycle bin, passbook sender, reminder schedule, and classification audit queries, and
+     * rebuilding `sms_message_meta` with `COLLATE NOCASE` on `senderAddress` while preserving
+     * all rows and `financial_transactions` `RESTRICT` foreign keys.
+     */
+    val MIGRATION_9_10: Migration =
+        object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Rebuild sms_message_meta with COLLATE NOCASE on senderAddress without
+                // violating financial_transactions(sourceSmsId) ON DELETE RESTRICT.
+                db.execSQL("DROP TABLE IF EXISTS `_tmp_financial_transactions_v9_backup`")
+                db.execSQL("DROP TABLE IF EXISTS `sms_message_meta_new`")
+                db.execSQL(
+                    "CREATE TABLE `_tmp_financial_transactions_v9_backup` AS SELECT * FROM `financial_transactions`",
+                )
+                db.execSQL("DELETE FROM `financial_transactions`")
+                db.execSQL(
+                    """
+                    CREATE TABLE `sms_message_meta_new` (
+                        `smsId` TEXT NOT NULL,
+                        `senderAddress` TEXT NOT NULL COLLATE NOCASE,
+                        `previewBody` TEXT NOT NULL,
+                        `timestampEpochMillis` INTEGER NOT NULL,
+                        `simSlot` INTEGER NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`smsId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `sms_message_meta_new` (
+                        `smsId`,
+                        `senderAddress`,
+                        `previewBody`,
+                        `timestampEpochMillis`,
+                        `simSlot`,
+                        `category`,
+                        `createdAt`,
+                        `updatedAt`
+                    )
+                    SELECT
+                        `smsId`,
+                        `senderAddress`,
+                        `previewBody`,
+                        `timestampEpochMillis`,
+                        `simSlot`,
+                        `category`,
+                        `createdAt`,
+                        `updatedAt`
+                    FROM `sms_message_meta`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `sms_message_meta`")
+                db.execSQL("ALTER TABLE `sms_message_meta_new` RENAME TO `sms_message_meta`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sms_message_meta_timestampEpochMillis` " +
+                        "ON `sms_message_meta` (`timestampEpochMillis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sms_message_meta_senderAddress_timestampEpochMillis` " +
+                        "ON `sms_message_meta` (`senderAddress`, `timestampEpochMillis`)",
+                )
+                db.execSQL(
+                    "INSERT INTO `financial_transactions` SELECT * FROM `_tmp_financial_transactions_v9_backup`",
+                )
+                db.execSQL("DROP TABLE `_tmp_financial_transactions_v9_backup`")
+
+                // 2. Replace single-column message_meta(storage_state) index with composite and sort indexes.
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_timestamp_millis` " +
+                        "ON `message_meta` (`storage_state`, `timestamp_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_timestamp_millis` " +
+                        "ON `message_meta` (`timestamp_millis`)",
+                )
+                db.execSQL("DROP INDEX IF EXISTS `index_message_meta_storage_state`")
+
+                // 3. Add composite index for pending unfired reminder schedules.
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_sched_fired_reminder` " +
+                        "ON `reminder_schedules` (`fired_at_epoch_millis`, `reminder_id`)",
+                )
+
+                // 4. Add composite index for reachable classification audit records ordered by evaluatedAtEpochMs.
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_visibleInAllMessages_evaluatedAtEpochMs` " +
+                        "ON `classification_audit_records` (`visibleInAllMessages`, `evaluatedAtEpochMs`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -860,6 +956,7 @@ object DatabaseMigrations {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
+            MIGRATION_9_10,
         )
 }
 
@@ -893,7 +990,7 @@ object DatabaseMigrations {
         ThreadTriageStateEntity::class,
         InboxThreadSummaryEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

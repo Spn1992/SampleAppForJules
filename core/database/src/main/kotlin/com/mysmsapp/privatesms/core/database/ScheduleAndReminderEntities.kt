@@ -63,6 +63,7 @@ data class ReminderEntity(
     indices = [
         Index(value = ["reminder_id"], name = "idx_rem_sched_reminder"),
         Index(value = ["trigger_epoch_millis"], name = "idx_rem_sched_trigger"),
+        Index(value = ["fired_at_epoch_millis", "reminder_id"], name = "idx_rem_sched_fired_reminder"),
     ],
 )
 data class ReminderScheduleEntity(

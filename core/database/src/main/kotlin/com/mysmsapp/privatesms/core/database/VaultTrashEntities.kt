@@ -42,7 +42,8 @@ class DatabaseTypeConverters {
 @Entity(
     tableName = "message_meta",
     indices = [
-        Index(value = ["storage_state"]),
+        Index(value = ["storage_state", "timestamp_millis"]),
+        Index(value = ["timestamp_millis"]),
         Index(value = ["thread_id", "storage_state"]),
         Index(value = ["protocol", "provider_message_id"]),
         Index(value = ["purge_eligible_at_millis"]),
