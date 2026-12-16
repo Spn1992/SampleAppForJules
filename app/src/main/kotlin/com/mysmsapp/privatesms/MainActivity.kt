@@ -131,6 +131,7 @@ import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferences
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
@@ -166,6 +167,7 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
@@ -1291,9 +1293,18 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 composable(AppRoutes.APP_LOCK) {
+                                    val hiddenMessages by
+                                        remember {
+                                            privateSmsDatabase
+                                                .get()
+                                                .vaultTrashDao()
+                                                .observeAllHiddenMessages()
+                                        }.collectAsStateWithLifecycle(initialValue = null)
                                     AppLockRoute(
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
+                                        hasExistingProtectedVaultItems =
+                                            hiddenMessages.hasExistingProtectedVaultItems(),
                                         onBackClick = { navController.popBackStack() },
                                     )
                                 }
@@ -1432,20 +1443,35 @@ class MainActivity : FragmentActivity() {
 
                                 composable(AppRoutes.BACKUP) {
                                     val vm: BackupSettingsViewModel = hiltViewModel()
+                                    val hiddenMessages by
+                                        remember {
+                                            privateSmsDatabase
+                                                .get()
+                                                .vaultTrashDao()
+                                                .observeAllHiddenMessages()
+                                        }.collectAsStateWithLifecycle(initialValue = null)
                                     BackupSettingsRoute(
                                         viewModel = vm,
                                         onNavigateBack = { navController.popBackStack() },
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
+                                        hasExistingProtectedVaultItems =
+                                            hiddenMessages.hasExistingProtectedVaultItems(),
                                     )
                                 }
                             }
 
                             val activePendingLock = pendingVaultLockAction
                             if (activePendingLock != null) {
+                                val isBiometricAvailableForPreLock =
+                                    vaultBiometricAuthenticator.checkAvailability(
+                                        context = this@MainActivity,
+                                        allowDeviceCredentialFallback = true,
+                                    ) == VaultBiometricAvailability.AVAILABLE
                                 PreLockVaultPinGateOverlay(
                                     errorMessage = preLockPinError,
                                     isBusy = isConfiguringPreLockPin,
+                                    isBiometricAvailable = isBiometricAvailableForPreLock,
                                     onDismiss = {
                                         vaultAuthSessionManager.get().revokePinConfigurationAuthorization()
                                         pendingVaultLockAction = null
@@ -1462,13 +1488,32 @@ class MainActivity : FragmentActivity() {
                                                     allowDeviceCredentialFallback = true,
                                                 ),
                                             onResult = { result ->
-                                                if (result == VaultBiometricAuthResult.Succeeded) {
-                                                    vaultAuthSessionManager
-                                                        .get()
-                                                        .recordBiometricVerificationForAction(
-                                                            allowPinConfiguration = true,
-                                                        )
-                                                    preLockPinError = null
+                                                when (result) {
+                                                    VaultBiometricAuthResult.Succeeded -> {
+                                                        vaultAuthSessionManager
+                                                            .get()
+                                                            .recordBiometricVerificationForAction(
+                                                                allowPinConfiguration = true,
+                                                            )
+                                                        preLockPinError = null
+                                                    }
+
+                                                    VaultBiometricAuthResult.Unavailable -> {
+                                                        preLockPinError =
+                                                            "Biometrics or device screen lock are unavailable on this device."
+                                                    }
+
+                                                    VaultBiometricAuthResult.Cancelled -> {
+                                                        preLockPinError =
+                                                            "Biometric verification cancelled. Verify your identity to continue."
+                                                    }
+
+                                                    is VaultBiometricAuthResult.Failed -> {
+                                                        preLockPinError =
+                                                            result.message.ifBlank {
+                                                                "Biometric verification failed. Try again."
+                                                            }
+                                                    }
                                                 }
                                             },
                                         )
@@ -1480,14 +1525,26 @@ class MainActivity : FragmentActivity() {
                                             isConfiguringPreLockPin = true
                                             preLockScope.launch {
                                                 try {
+                                                    val hasExistingProtectedVaultItems =
+                                                        withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                privateSmsDatabase
+                                                                    .get()
+                                                                    .vaultTrashDao()
+                                                                    .hasExistingProtectedVaultItems()
+                                                            }.getOrDefault(true)
+                                                        }
                                                     val configured =
                                                         withContext(Dispatchers.Default) {
                                                             runCatching {
-                                                                vaultAuthSessionManager.get().configureVaultPin(pin = pin)
+                                                                vaultAuthSessionManager.get().configureVaultPin(
+                                                                    pin = pin,
+                                                                    hasExistingProtectedVaultItems =
+                                                                    hasExistingProtectedVaultItems,
+                                                                )
                                                             }
                                                         }
                                                     if (configured.isSuccess) {
-                                                        vaultAuthSessionManager.get().lockVaultSession()
                                                         pendingVaultLockAction = null
                                                         preLockPinError = null
                                                         when (activePendingLock) {
@@ -1811,6 +1868,7 @@ internal fun PreLockVaultPinGateOverlay(
     onDismiss: () -> Unit,
     onRequestBiometricUnlock: () -> Unit,
     onConfirmNewPin: (CharArray) -> Unit,
+    isBiometricAvailable: Boolean = true,
 ) {
     FlagSecureScreenEffect(enabled = true)
     Box(
@@ -1833,6 +1891,7 @@ internal fun PreLockVaultPinGateOverlay(
             remainingThrottleSeconds = 0L,
             errorMessage = errorMessage,
             isBusy = isBusy,
+            isBiometricAvailable = isBiometricAvailable,
             onClose = onDismiss,
             onRequestBiometricUnlock = onRequestBiometricUnlock,
             onRequestDeviceLockRecovery = onRequestBiometricUnlock,

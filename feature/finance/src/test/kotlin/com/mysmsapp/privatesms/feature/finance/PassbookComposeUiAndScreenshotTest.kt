@@ -71,6 +71,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.feature.reminders.RemindersScreen
+import com.mysmsapp.privatesms.feature.reminders.RemindersUiState
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import kotlinx.coroutines.delay
@@ -589,8 +590,9 @@ class PassbookComposeUiAndScreenshotTest {
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         RemindersScreen(
-                            reminders = uiState.summary.syncedReminders,
+                            state = RemindersUiState(autoPayNotices = uiState.summary.syncedReminders),
                             onOpenSourceSms = {},
+                            showBottomNavBar = false,
                         )
                     }
                     PreviewBottomBar(activeTab = "Reminders")
@@ -598,7 +600,8 @@ class PassbookComposeUiAndScreenshotTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Smart Reminders").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Reminders")[0].assertIsDisplayed()
+        composeRule.onNodeWithText("RBI AutoPay Notices", substring = true).assertIsDisplayed()
         composeRule.saveScreenshot("/tmp/passbook_reminders_sync.png")
     }
 

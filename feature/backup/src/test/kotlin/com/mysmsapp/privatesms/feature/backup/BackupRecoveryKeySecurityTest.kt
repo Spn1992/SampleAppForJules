@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -298,5 +299,182 @@ class BackupRecoveryKeySecurityTest {
 
         assertFalse(viewModel.uiState.value.showRecoveryKeyDialog)
         composeRule.onNodeWithTag("recovery_auth_error_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("backup_setup_vault_pin_btn").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun createRecoveryTestViewModel(dirName: String): BackupSettingsViewModel {
+        val safDir = tempFolder.newFolder(dirName)
+        val syncthingUri = "content://com.nutomic.syncthingandroid.documents/tree/Documents%2FSMSBackups"
+        val safGateway =
+            DirectoryBackedSafTreeGateway(safDir).apply {
+                grantPersistablePermission(syncthingUri)
+            }
+        val logger = PrivacySafeLogger()
+        val repo =
+            FakeBackupConfigRepository(
+                safFolderConfig =
+                    SafFolderConfig(
+                        treeUri = syncthingUri,
+                        displayPath = "Documents/SMSBackups",
+                        providerType = SafProviderType.SYNCTHING,
+                        hasPersistedReadWritePermission = true,
+                    ),
+                driveSyncStatus =
+                    DriveSyncStatus(
+                        enabled = false,
+                        scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                        publishingMode = OAuthPublishingMode.TESTING,
+                    ),
+            )
+        return BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator =
+                BackupOrchestrator(
+                    configRepository = repo,
+                    safStorage = SafBackupStorage(safGateway, logger),
+                    driveSyncClient = DriveSyncClientFactory.create(logger),
+                    logger = logger,
+                    argon2Config =
+                        Argon2idConfig(
+                            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+                            iterations = Argon2idConfig.MIN_ITERATIONS,
+                            parallelism = 1,
+                        ),
+                ),
+            restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+            options =
+                com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
+                    isDriveSupportedOverride = true,
+                ),
+        )
+    }
+
+    @Test
+    fun recoveryKey_allowsInlineVaultPinBootstrapWhenBiometricsUnavailable() {
+        val viewModel = createRecoveryTestViewModel("recovery_bootstrap_saf")
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val unavailableBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(VaultBiometricAuthResult.Unavailable)
+                }
+            }
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsRoute(
+                    viewModel = viewModel,
+                    authSessionManager = authSession,
+                    biometricAuthenticator = unavailableBiometric,
+                    hasExistingProtectedVaultItems = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("backup_setup_vault_pin_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_pin_no_screen_lock_notice").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_key_biometric").fetchSemanticsNodes().size)
+
+        repeat(2) {
+            listOf('3', '5', '7', '9').forEach { digit ->
+                composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+            }
+            composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+            composeRule.waitForIdle()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            authSession.isPinConfigured.value && viewModel.uiState.value.showRecoveryKeyDialog
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(authSession.isPinConfigured.value)
+        assertTrue(viewModel.uiState.value.showRecoveryKeyDialog)
+        assertTrue(
+            viewModel.uiState.value.printableRecoveryKey
+                .isNotEmpty(),
+        )
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+    }
+
+    @Test
+    fun recoveryKey_reactsToAuthStateHydrationAndAppLockEnabledStateFlows() {
+        val viewModel = createRecoveryTestViewModel("recovery_reactivity_saf")
+        val hydrationDispatcher = StandardTestDispatcher()
+        val authSession =
+            VaultAuthSessionManager(
+                pbkdf2Iterations = 10_000,
+                ioDispatcher = hydrationDispatcher,
+            )
+        val unavailableBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(VaultBiometricAuthResult.Unavailable)
+                }
+            }
+
+        assertFalse(authSession.isAuthStateHydrated.value)
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsRoute(
+                    viewModel = viewModel,
+                    authSessionManager = authSession,
+                    biometricAuthenticator = unavailableBiometric,
+                    hasExistingProtectedVaultItems = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Before hydration completes, initial PIN bootstrap must fail closed (button hidden)
+        composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recovery_auth_error_banner").performScrollTo().assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("backup_setup_vault_pin_btn").fetchSemanticsNodes().size)
+
+        // 2. Once hydration finishes, BackupSettingsRoute recomposes and offers initial PIN bootstrap
+        hydrationDispatcher.scheduler.advanceUntilIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            authSession.isAuthStateHydrated.value
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("backup_setup_vault_pin_btn").performScrollTo().assertIsDisplayed()
+
+        // 3. When whole-app lock is enabled, BackupSettingsRoute recomposes and revokes initial PIN bootstrap
+        authSession.setAppLockEnabled(true)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            composeRule.onAllNodesWithTag("backup_setup_vault_pin_btn").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("backup_setup_vault_pin_btn").fetchSemanticsNodes().size)
     }
 }

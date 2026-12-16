@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceSt
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -43,6 +44,7 @@ data class SettingsUiState(
     val rightSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_RIGHT,
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val dynamicColor: Boolean = false,
+    val distributionFlavor: DistributionFlavor = DistributionFlavor.OFFLINE,
 )
 
 sealed interface SettingsEffect {
@@ -59,7 +61,7 @@ class SettingsViewModel private constructor(
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val themePreferenceStore: ThemePreferenceStore,
     private val swipeGesturePreferencesStore: SwipeGesturePreferencesStore?,
-    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
+    private val distributionFlavor: DistributionFlavor,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -74,7 +76,7 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = themePreferenceStore,
         swipeGesturePreferencesStore = swipeGesturePreferencesStore,
-        internalMarker = Unit,
+        distributionFlavor = defaultDistributionFlavor(),
     )
 
     constructor(
@@ -88,7 +90,7 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = themePreferenceStore,
         swipeGesturePreferencesStore = null,
-        internalMarker = Unit,
+        distributionFlavor = defaultDistributionFlavor(),
     )
 
     constructor(
@@ -102,20 +104,21 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = InMemoryThemePreferenceStore(),
         swipeGesturePreferencesStore = swipeGesturePreferencesStore,
-        internalMarker = Unit,
+        distributionFlavor = defaultDistributionFlavor(),
     )
 
     constructor(
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
+        distributionFlavor: DistributionFlavor = defaultDistributionFlavor(),
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = InMemoryThemePreferenceStore(),
         swipeGesturePreferencesStore = null,
-        internalMarker = Unit,
+        distributionFlavor = distributionFlavor,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -136,6 +139,7 @@ class SettingsViewModel private constructor(
                 sortingState = backgroundInboxSorter.sortingState.value,
                 themePreference = initialTheme.themePreference,
                 dynamicColor = initialTheme.dynamicColor,
+                distributionFlavor = distributionFlavor,
             ),
         )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -345,4 +349,13 @@ class SettingsViewModel private constructor(
     fun buildRequestSmsRoleIntent() = smsRoleController.createRequestSmsRoleIntent()
 
     fun buildAppInfoSettingsIntent() = smsRoleController.createAppInfoSettingsIntent()
+
+    private companion object {
+        fun defaultDistributionFlavor(): DistributionFlavor =
+            if (BuildConfig.OFFLINE_ONLY) {
+                DistributionFlavor.OFFLINE
+            } else {
+                DistributionFlavor.STANDARD
+            }
+    }
 }

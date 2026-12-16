@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.security
 
+import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.util.concurrent.atomic.AtomicInteger
@@ -177,5 +179,168 @@ class SecurityInternalHelpersTest {
                 allowJvmFallback = true,
             )
         }
+    }
+
+    @Test
+    fun `PinAuthSessionCore zeroizes newly generated salt and input PIN on write failure`() {
+        var persisted = FinancePinRecord()
+        var failWrites = false
+        val capturedSalts = mutableListOf<ByteArray>()
+        var nextSaltByte: Byte = 1
+
+        val core =
+            PinAuthSessionCore(
+                adapter =
+                    object : PinSessionAdapter<FinancePinRecord> {
+                        override fun readRecord(): FinancePinRecord = persisted
+
+                        override fun writeRecord(record: FinancePinRecord) {
+                            if (failWrites) {
+                                throw IOException("Simulated write failure")
+                            }
+                            persisted = record
+                        }
+
+                        override fun extractSnapshot(record: FinancePinRecord): PinCredentialSnapshot =
+                            PinCredentialSnapshot(
+                                saltBase64 = record.saltBase64,
+                                pinHashBase64 = record.pinHashBase64,
+                                pbkdf2Iterations = record.pbkdf2Iterations,
+                                failedAttempts = record.failedAttempts,
+                                throttledUntilMillis = record.throttledUntilMillis,
+                            )
+
+                        override fun buildRecord(snapshot: PinCredentialSnapshot): FinancePinRecord =
+                            FinancePinRecord(
+                                financeLockEnabled = true,
+                                saltBase64 = snapshot.saltBase64,
+                                pinHashBase64 = snapshot.pinHashBase64,
+                                pbkdf2Iterations = snapshot.pbkdf2Iterations,
+                                failedAttempts = snapshot.failedAttempts,
+                                throttledUntilMillis = snapshot.throttledUntilMillis,
+                            )
+
+                        override fun onHydratedFailureLocked() = Unit
+
+                        override fun onHydratedRecordLocked(
+                            record: FinancePinRecord,
+                            hasReadError: Boolean,
+                        ) = Unit
+
+                        override fun hasPersistedCredentialLocked(
+                            hasReadError: Boolean,
+                            hasPinMaterial: Boolean,
+                        ): Boolean = hasPinMaterial
+
+                        override fun onStatePublishedLocked(hasReadError: Boolean) = Unit
+                    },
+                clockMillis = { 1_000L },
+                pbkdf2Iterations = 10_000,
+                ioDispatcher = Dispatchers.Unconfined,
+                saltGenerator = {
+                    val value = nextSaltByte++
+                    ByteArray(16) { value }.also { capturedSalts.add(it) }
+                },
+            )
+
+        core.configurePin(
+            pin = "1234".toCharArray(),
+            domainLabel = "Test PIN",
+            requireAuthorizedLocked = {},
+        )
+        assertEquals(1, capturedSalts.size)
+        assertTrue(capturedSalts[0].all { it == 1.toByte() })
+
+        failWrites = true
+        val failedPin = "5678".toCharArray()
+        assertThrows(IOException::class.java) {
+            core.configurePin(
+                pin = failedPin,
+                domainLabel = "Test PIN",
+                requireAuthorizedLocked = {},
+            )
+        }
+        assertEquals(2, capturedSalts.size)
+        assertTrue(failedPin.all { it == '\u0000' })
+        // Newly generated salt must be zeroized on rollback while previous salt remains intact
+        assertTrue(capturedSalts[1].all { it == 0.toByte() })
+        assertTrue(capturedSalts[0].all { it == 1.toByte() })
+
+        failWrites = false
+        assertTrue(core.verifyPin("1234".toCharArray()) { _, _ -> })
+    }
+
+    @Test
+    fun `configureVaultPin rolls back in-memory credentials and zeroizes input PIN on write failure`() {
+        val delegate = InMemoryVaultPinStore()
+        var failWrites = false
+        val flakeyStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = delegate.policy
+
+                override fun read(): VaultPinRecord = delegate.read()
+
+                override fun write(record: VaultPinRecord) {
+                    if (failWrites) {
+                        throw IOException("Simulated disk full during Vault PIN write")
+                    }
+                    delegate.write(record)
+                }
+
+                override fun clear() = delegate.clear()
+            }
+
+        val session =
+            VaultAuthSessionManager(
+                pinStore = flakeyStore,
+                pbkdf2Iterations = 10_000,
+            )
+        session.unlockVaultWithBiometricSuccess()
+        session.configureVaultPin("1234".toCharArray())
+        val recordBeforeFailure = delegate.read()
+
+        failWrites = true
+        val newPinAttempt = "5678".toCharArray()
+        assertThrows(IOException::class.java) {
+            session.configureVaultPin(newPinAttempt)
+        }
+        assertTrue(newPinAttempt.all { it == '\u0000' })
+        assertEquals(recordBeforeFailure, delegate.read())
+
+        failWrites = false
+        session.lockSession()
+        assertFalse(session.unlockVaultWithPin("5678".toCharArray()))
+        session.unlockVaultWithBiometricSuccess()
+        session.lockSession()
+        assertTrue(session.unlockVaultWithPin("1234".toCharArray()))
+    }
+
+    @Test
+    fun `KeystoreVaultPinStore ignores legacy financeLockEnabled field in existing encrypted state`() {
+        val wrappingKey = testWrappingKey()
+        val keysetStore =
+            WrappedTinkAeadKeysetStore(
+                keysetFile = File(tempDir, KeystoreVaultPinStore.WRAPPED_KEYSET_FILE_NAME),
+                wrappingKeyProvider = { wrappingKey },
+            )
+        val aead = keysetStore.getOrCreateAead()
+        val legacyJson =
+            """{"saltBase64":"AQIDBAUGBwgJCgsMDQ4PEA==","pinHashBase64":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=","pbkdf2Iterations":10000,"failedAttempts":1,"throttledUntilMillis":42000,"financeLockEnabled":true,"appLockEnabled":true}"""
+        val ciphertext =
+            aead.encrypt(
+                legacyJson.toByteArray(StandardCharsets.UTF_8),
+                "privatesms_vault_pin_state_v1".toByteArray(StandardCharsets.UTF_8),
+            )
+        writeBytesAtomically(File(tempDir, KeystoreVaultPinStore.ENCRYPTED_STATE_FILE_NAME), ciphertext)
+
+        val record =
+            KeystoreVaultPinStore(
+                noBackupDir = tempDir,
+                wrappingKeyProvider = { wrappingKey },
+            ).read()
+        assertTrue(record.isPinConfigured)
+        assertTrue(record.appLockEnabled)
+        assertEquals(1, record.failedAttempts)
+        assertEquals(42_000L, record.throttledUntilMillis)
     }
 }

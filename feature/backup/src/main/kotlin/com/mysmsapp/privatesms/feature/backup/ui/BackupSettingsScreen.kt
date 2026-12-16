@@ -68,7 +68,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +120,7 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
@@ -131,12 +131,14 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.ceil
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 fun BackupSettingsRoute(
     viewModel: BackupSettingsViewModel,
     onNavigateBack: () -> Unit = {},
     authSessionManager: VaultAuthSessionManager = remember { VaultAuthSessionManager() },
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
+    hasExistingProtectedVaultItems: Boolean = false,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
@@ -144,11 +146,27 @@ fun BackupSettingsRoute(
     val scope = rememberCoroutineScope()
 
     var showRecoveryPinSheet by remember { mutableStateOf(false) }
+    var isCreatingPinForRecovery by remember { mutableStateOf(false) }
+    var offerPinSetupInBanner by remember { mutableStateOf(false) }
     var recoveryAuthError by remember { mutableStateOf<String?>(null) }
     var isVerifyingPin by remember { mutableStateOf(false) }
-    val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
-    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
+    val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+    val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+    val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
+    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
     var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
+    val isBiometricAvailable =
+        biometricAuthenticator.checkAvailability(
+            context = context,
+            allowDeviceCredentialFallback = true,
+        ) == VaultBiometricAvailability.AVAILABLE
+    val canBootstrapInitialPin =
+        isAuthStateHydrated &&
+            !isAppLockEnabled &&
+            !isPinConfigured &&
+            !hasPinStorageReadError &&
+            authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
 
     // Clear any displayed recovery key immediately when backgrounding or leaving the screen,
     // and check for completed or cancelled browser OAuth flows on resume.
@@ -158,6 +176,8 @@ fun BackupSettingsRoute(
                 when (event) {
                     Lifecycle.Event.ON_STOP -> {
                         showRecoveryPinSheet = false
+                        isCreatingPinForRecovery = false
+                        offerPinSetupInBanner = false
                         recoveryAuthError = null
                         viewModel.onDismissRecoveryKeyDialog()
                     }
@@ -192,10 +212,18 @@ fun BackupSettingsRoute(
         val activity = context.findHostActivity()
         if (activity == null) {
             if (isPinConfigured) {
+                isCreatingPinForRecovery = false
+                offerPinSetupInBanner = false
                 recoveryAuthError = "Biometrics unavailable on this device. Use your Vault PIN."
                 showRecoveryPinSheet = true
             } else {
-                recoveryAuthError = "Biometric or device credential verification is required to view the recovery key."
+                offerPinSetupInBanner = canBootstrapInitialPin
+                recoveryAuthError =
+                    if (canBootstrapInitialPin) {
+                        "Biometric or device screen lock is unavailable. Set up a Vault PIN to view your recovery key."
+                    } else {
+                        "Biometric or device credential verification is required to view the recovery key."
+                    }
             }
             return
         }
@@ -213,21 +241,33 @@ fun BackupSettingsRoute(
                     VaultBiometricAuthResult.Succeeded -> {
                         authSessionManager.recordBiometricVerificationForAction()
                         showRecoveryPinSheet = false
+                        isCreatingPinForRecovery = false
+                        offerPinSetupInBanner = false
                         recoveryAuthError = null
                         viewModel.onRecoveryKeyAuthenticated()
                     }
 
                     VaultBiometricAuthResult.Unavailable -> {
                         if (isPinConfigured) {
+                            isCreatingPinForRecovery = false
+                            offerPinSetupInBanner = false
                             recoveryAuthError = "Biometrics unavailable. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
                         } else {
-                            recoveryAuthError = "Biometric or device lock verification is unavailable."
+                            offerPinSetupInBanner = canBootstrapInitialPin
+                            recoveryAuthError =
+                                if (canBootstrapInitialPin) {
+                                    "Biometric or device lock verification is unavailable. Set up a Vault PIN to view your recovery key."
+                                } else {
+                                    "Biometric or device lock verification is unavailable."
+                                }
                         }
                     }
 
                     VaultBiometricAuthResult.Cancelled -> {
+                        offerPinSetupInBanner = false
                         if (isPinConfigured) {
+                            isCreatingPinForRecovery = false
                             recoveryAuthError = "Biometric verification cancelled. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
                         } else {
@@ -236,7 +276,9 @@ fun BackupSettingsRoute(
                     }
 
                     is VaultBiometricAuthResult.Failed -> {
+                        offerPinSetupInBanner = false
                         if (isPinConfigured) {
+                            isCreatingPinForRecovery = false
                             recoveryAuthError = "Biometric verification failed. Enter your Vault PIN to continue."
                             showRecoveryPinSheet = true
                         } else {
@@ -359,6 +401,17 @@ fun BackupSettingsRoute(
             onClickRecoveryKey = ::launchRecoveryKeyAuth,
             onDismissRecoveryKeyDialog = viewModel::onDismissRecoveryKeyDialog,
             recoveryAuthError = if (showRecoveryPinSheet) null else recoveryAuthError,
+            onSetupVaultPinForRecovery =
+                if (offerPinSetupInBanner && canBootstrapInitialPin) {
+                    {
+                        isCreatingPinForRecovery = true
+                        offerPinSetupInBanner = false
+                        recoveryAuthError = null
+                        showRecoveryPinSheet = true
+                    }
+                } else {
+                    null
+                },
             onClickRestoreFile = {
                 openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
             },
@@ -387,12 +440,14 @@ fun BackupSettingsRoute(
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 SharedVaultPinSheet(
-                    isPinConfigured = true,
-                    remainingThrottleSeconds = remainingThrottleSeconds,
+                    isPinConfigured = !isCreatingPinForRecovery,
+                    remainingThrottleSeconds = if (isCreatingPinForRecovery) 0L else remainingThrottleSeconds,
                     errorMessage = recoveryAuthError,
                     isBusy = isVerifyingPin,
+                    isBiometricAvailable = isBiometricAvailable,
                     onClose = {
                         showRecoveryPinSheet = false
+                        isCreatingPinForRecovery = false
                         recoveryAuthError = null
                     },
                     onRequestBiometricUnlock = ::launchRecoveryKeyAuth,
@@ -429,7 +484,40 @@ fun BackupSettingsRoute(
                             }
                         }
                     },
-                    onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
+                    onConfigureNewPin = { pin ->
+                        if (isVerifyingPin || !isCreatingPinForRecovery) {
+                            SecretMemory.zeroize(pin)
+                        } else {
+                            isVerifyingPin = true
+                            scope.launch(Dispatchers.Main.immediate) {
+                                try {
+                                    val configured =
+                                        withContext(Dispatchers.Default) {
+                                            runCatching {
+                                                authSessionManager.configureVaultPin(
+                                                    pin = pin,
+                                                    hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
+                                                )
+                                            }
+                                        }
+                                    if (configured.isSuccess) {
+                                        authSessionManager.lockVaultSession()
+                                        showRecoveryPinSheet = false
+                                        isCreatingPinForRecovery = false
+                                        offerPinSetupInBanner = false
+                                        recoveryAuthError = null
+                                        viewModel.onRecoveryKeyAuthenticated()
+                                    } else {
+                                        recoveryAuthError =
+                                            "Verify with biometrics or device lock before setting a Vault PIN."
+                                    }
+                                } finally {
+                                    SecretMemory.zeroize(pin)
+                                    isVerifyingPin = false
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             }
@@ -444,6 +532,7 @@ private tailrec fun Context.findHostActivity(): Activity? =
         else -> null
     }
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 fun BackupSettingsScreen(
     state: BackupSettingsUiState,
@@ -468,6 +557,7 @@ fun BackupSettingsScreen(
     onClickRecoveryKey: () -> Unit = {},
     onDismissRecoveryKeyDialog: () -> Unit = {},
     recoveryAuthError: String? = null,
+    onSetupVaultPinForRecovery: (() -> Unit)? = null,
     onClickRestoreFile: () -> Unit = {},
     onUnlockAndRestore: (BackupUnlockCredential) -> Unit = {},
     onUnlockWithSavedDeviceKey: () -> Unit = {},
@@ -532,12 +622,43 @@ fun BackupSettingsScreen(
                                 .semantics { liveRegion = LiveRegionMode.Polite }
                                 .testTag("recovery_auth_error_banner"),
                     ) {
-                        Text(
-                            text = recoveryAuthError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = recoveryAuthError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            if (onSetupVaultPinForRecovery != null) {
+                                OutlinedButton(
+                                    onClick = onSetupVaultPinForRecovery,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
+                                    colors =
+                                        ButtonDefaults.outlinedButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        ),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("backup_setup_vault_pin_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Set up Vault PIN",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

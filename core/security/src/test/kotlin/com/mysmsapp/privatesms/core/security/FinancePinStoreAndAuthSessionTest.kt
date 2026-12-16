@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -373,6 +374,85 @@ class FinancePinStoreAndAuthSessionTest {
                 executor.shutdownNow()
             }
         }
+
+    @Test
+    fun `configureFinancePin persists before mutating memory and rolls back on write failure`() {
+        val delegate = InMemoryFinancePinStore()
+        var failWrites = false
+        val flakeyStore =
+            object : FinancePinStore {
+                override val policy: FinancePinKeyPolicy = delegate.policy
+
+                override fun read(): FinancePinRecord = delegate.read()
+
+                override fun write(record: FinancePinRecord) {
+                    if (failWrites) {
+                        throw IOException("Simulated disk write failure")
+                    }
+                    delegate.write(record)
+                }
+
+                override fun clear() = delegate.clear()
+            }
+
+        val session =
+            FinanceAuthSessionManager(
+                pinStore = flakeyStore,
+                pbkdf2Iterations = 10_000,
+            )
+        session.configureFinancePin("1234".toCharArray())
+        session.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+        val recordBeforeFailure = delegate.read()
+
+        // Failing PIN update must throw, zeroize input PIN, and preserve previous PIN in memory
+        failWrites = true
+        val newPinAttempt = "9876".toCharArray()
+        assertThrows(IOException::class.java) {
+            session.configureFinancePin(newPinAttempt)
+        }
+        assertTrue(newPinAttempt.all { it == '\u0000' })
+        assertEquals(recordBeforeFailure, delegate.read())
+
+        failWrites = false
+        session.lockSession()
+        assertFalse(session.unlockWithPin("9876".toCharArray()))
+        session.unlockWithBiometricSuccess()
+        session.lockSession()
+        assertTrue(session.unlockWithPin("1234".toCharArray()))
+    }
+
+    @Test
+    fun `configureFinancePin keeps read error active when recovery write fails`() {
+        val failingStore =
+            object : FinancePinStore {
+                override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy()
+
+                override fun read(): FinancePinRecord = throw GeneralSecurityException("Corrupted keystore state")
+
+                override fun write(record: FinancePinRecord): Unit = throw IOException("Storage still unavailable")
+
+                override fun clear() = Unit
+            }
+
+        val session =
+            FinanceAuthSessionManager(
+                pinStore = failingStore,
+                pbkdf2Iterations = 10_000,
+            )
+        assertTrue(session.hasPinStorageReadError.value)
+        session.unlockWithBiometricSuccess()
+
+        val recoveryPin = "5678".toCharArray()
+        assertThrows(IOException::class.java) {
+            session.configureFinancePin(recoveryPin)
+        }
+        assertTrue(recoveryPin.all { it == '\u0000' })
+        assertTrue(session.hasPinStorageReadError.value)
+        assertTrue(session.isPinConfigured.value)
+        assertTrue(session.isFinanceLockEnabled.value)
+        session.lockSession()
+        assertFalse(session.unlockWithPin("5678".toCharArray()))
+    }
 }
 
 private class ThreadRecordingDelayedFinancePinStore(

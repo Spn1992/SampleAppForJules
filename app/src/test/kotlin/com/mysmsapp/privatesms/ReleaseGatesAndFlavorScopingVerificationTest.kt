@@ -453,4 +453,136 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(publishRelease.contains("id-token: write"))
         assertTrue(publishRelease.contains("attestations: write"))
     }
+
+    @Test
+    fun `release workflow enforces release environment and guarded manual dispatch`() {
+        val release = File(repoRoot, ".github/workflows/release.yml").readText()
+        val jobsSection = release.substringAfter("\njobs:\n")
+        val verifyQuick = extractWorkflowJobBlock(jobsSection, "verify-quick-and-version")
+        val signAndPackage = extractWorkflowJobBlock(jobsSection, "sign-and-package")
+        val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
+
+        val concurrencySection = release.substringAfter("concurrency:").substringBefore("\njobs:\n")
+        assertTrue(
+            concurrencySection.contains("cancel-in-progress: false"),
+            "release.yml must keep concurrency.cancel-in-progress: false",
+        )
+
+        val releaseEnvRegex = Regex("""^    environment:\s*release\s*$""", RegexOption.MULTILINE)
+        assertTrue(
+            releaseEnvRegex.containsMatchIn(signAndPackage),
+            "sign-and-package must declare environment: release",
+        )
+        assertTrue(
+            releaseEnvRegex.containsMatchIn(publishRelease),
+            "publish-release must declare environment: release",
+        )
+
+        assertTrue(
+            verifyQuick.contains("github.event.repository.default_branch"),
+            "validate-version must read github.event.repository.default_branch for workflow_dispatch policy",
+        )
+        assertTrue(
+            verifyQuick.contains("workflow_dispatch"),
+            "validate-version must enforce ref guardrails for workflow_dispatch",
+        )
+        assertTrue(
+            verifyQuick.contains("git rev-parse"),
+            "validate-version must reject workflow_dispatch tags pointing to a different commit",
+        )
+    }
+
+    @Test
+    fun `release workflow publishes idempotently via draft upload before attestation and draft promotion`() {
+        val release = File(repoRoot, ".github/workflows/release.yml").readText()
+        val jobsSection = release.substringAfter("\njobs:\n")
+        val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
+
+        val viewIdx = publishRelease.indexOf("gh release view \"\$RELEASE_TAG\" --json isDraft")
+        val createDraftIdx = publishRelease.indexOf("gh release create")
+        val clobberUploadIdx = publishRelease.indexOf("gh release upload")
+        val attestIdx = publishRelease.indexOf("actions/attest-build-provenance@v2")
+        val promoteIdx = publishRelease.indexOf("gh release edit \"\$RELEASE_TAG\" --draft=false")
+
+        assertTrue(viewIdx >= 0, "publish-release must inspect existing release via gh release view --json isDraft")
+        assertTrue(attestIdx >= 0, "publish-release must run actions/attest-build-provenance@v2")
+        assertTrue(viewIdx < attestIdx, "gh release view check must run before actions/attest-build-provenance@v2")
+        assertTrue(
+            publishRelease.substring(viewIdx, attestIdx).contains("--draft"),
+            "publish-release must create missing releases as drafts (--draft) before attestation",
+        )
+        assertTrue(
+            createDraftIdx in (viewIdx + 1) until attestIdx,
+            "gh release create --draft must run after gh release view and before attestation",
+        )
+        assertTrue(
+            clobberUploadIdx in (viewIdx + 1) until attestIdx,
+            "gh release upload must run before attestation for draft retries",
+        )
+        assertTrue(
+            publishRelease.substring(clobberUploadIdx, attestIdx).contains("--clobber"),
+            "publish-release must re-upload draft assets with --clobber",
+        )
+        assertTrue(
+            promoteIdx > attestIdx,
+            "publish-release must promote the draft via gh release edit --draft=false after attestation",
+        )
+    }
+
+    @Test
+    fun `every GitHub Actions workflow job sets a positive timeout-minutes of 90 or less`() {
+        val workflowsDir = File(repoRoot, ".github/workflows")
+        val workflowFiles =
+            workflowsDir
+                .listFiles { file -> file.isFile && (file.extension == "yml" || file.extension == "yaml") }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        assertTrue(workflowFiles.isNotEmpty(), "Expected at least one workflow file under .github/workflows")
+
+        val jobHeaderRegex = Regex("""^  ([A-Za-z0-9_-]+):\s*$""")
+        val topLevelKeyRegex = Regex("""^[A-Za-z0-9_-]+:""")
+        val jobTimeoutRegex = Regex("""^    timeout-minutes:\s*(\d+)\s*(?:#.*)?$""")
+
+        workflowFiles.forEach { workflowFile ->
+            val lines = workflowFile.readLines()
+            val jobsStartIndex = lines.indexOfFirst { it.trimEnd() == "jobs:" }
+            assertTrue(jobsStartIndex >= 0, "${workflowFile.name} must define a top-level jobs: section")
+
+            val jobs = linkedMapOf<String, MutableList<String>>()
+            var currentJob: String? = null
+            for (line in lines.drop(jobsStartIndex + 1)) {
+                if (topLevelKeyRegex.containsMatchIn(line)) {
+                    break
+                }
+                val jobMatch = jobHeaderRegex.matchEntire(line)
+                if (jobMatch != null) {
+                    currentJob = jobMatch.groupValues[1]
+                    jobs[currentJob] = mutableListOf()
+                } else if (currentJob != null) {
+                    jobs.getValue(currentJob).add(line)
+                }
+            }
+
+            assertTrue(jobs.isNotEmpty(), "${workflowFile.name} must define at least one job")
+            jobs.forEach { (jobName, jobLines) ->
+                val timeoutMatch = jobLines.firstNotNullOfOrNull { jobTimeoutRegex.matchEntire(it) }
+                assertTrue(
+                    timeoutMatch != null,
+                    "${workflowFile.name} job '$jobName' must set job-level timeout-minutes",
+                )
+                val timeoutMinutes = timeoutMatch!!.groupValues[1].toInt()
+                assertTrue(
+                    timeoutMinutes in 1..90,
+                    "${workflowFile.name} job '$jobName' timeout-minutes ($timeoutMinutes) must be in 1..90",
+                )
+            }
+        }
+
+        val ci = File(workflowsDir, "ci.yml").readText()
+        assertTrue(
+            Regex("""timeout-minutes:\s*30\s*\n\s+uses:\s*reactivecircus/android-emulator-runner@v2""")
+                .containsMatchIn(ci),
+            "ci.yml must set step-level timeout-minutes: 30 on reactivecircus/android-emulator-runner@v2",
+        )
+    }
 }

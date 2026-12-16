@@ -51,6 +51,7 @@
     <string name="vault_pin_sheet_title_confirm">Confirm Vault PIN</string>
     <string name="vault_pin_sheet_subtitle_create">Choose a 4 to 8 digit PIN to unlock Private Vault when biometrics are unavailable.</string>
     <string name="vault_pin_sheet_subtitle_confirm">Re-enter your new Vault PIN to confirm.</string>
+    <string name="vault_pin_no_screen_lock_notice">No device screen lock detected. Remember this PIN, because forgotten-PIN recovery requires a device screen lock.</string>
     <string name="vault_pin_sheet_close_cd">Close PIN sheet</string>
     <string name="vault_pin_dots_cd">PIN entry: %1$d of %2$d digits entered</string>
     <string name="vault_pin_key_biometric_cd">Use biometrics</string>
@@ -71,6 +72,7 @@
     <string name="vault_biometric_prompt_negative">Use Vault PIN</string>
     <string name="vault_biometric_cancelled">Biometric verification cancelled. Try again or use your Vault PIN.</string>
     <string name="vault_biometric_unavailable">Biometrics unavailable on this device. Use your Vault PIN.</string>
+    <string name="vault_biometric_unavailable_no_pin">Biometrics or device screen lock are unavailable. Enable a device screen lock in Android Settings to unlock Private Vault.</string>
     <string name="vault_biometric_failed">Biometric verification failed. Try again or use your Vault PIN.</string>
 
     <string name="offboarding_locked_vault_thread_title">Locked Private Vault conversation</string>
@@ -108,4 +110,6 @@
     <string name="settings_dynamic_color_title">Dynamic colour</string>
     <string name="settings_dynamic_color_subtitle">Match wallpaper colours on Android 12+</string>
     <string name="settings_dynamic_color_switch_cd">Dynamic colour</string>
+    <string name="settings_summary_network_access_offline">Network access: Disabled (offline-only build)</string>
+    <string name="settings_summary_network_access_standard">Network access: Backup only (optional encrypted Google Drive sync)</string>
 </resources>

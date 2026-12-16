@@ -285,3 +285,13 @@ interface VaultTrashDao {
         }
     }
 }
+
+fun MessageMetaEntity.isProtectedVaultItem(): Boolean =
+    storageState == MessageStorageState.VAULT_OWNED ||
+        (storageState == MessageStorageState.TRASH_OWNED && originBeforeTrash == MessageStorageState.VAULT_OWNED)
+
+fun List<MessageMetaEntity>?.hasExistingProtectedVaultItems(): Boolean = this == null || any { it.isProtectedVaultItem() }
+
+suspend fun VaultTrashDao.hasExistingProtectedVaultItems(): Boolean =
+    getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
+        getMessagesByState(MessageStorageState.TRASH_OWNED).any { it.isProtectedVaultItem() }

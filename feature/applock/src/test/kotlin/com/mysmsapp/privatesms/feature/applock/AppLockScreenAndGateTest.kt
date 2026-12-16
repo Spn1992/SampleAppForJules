@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -419,5 +420,109 @@ class AppLockScreenAndGateTest {
         composeRule.waitForIdle()
         assertFalse(composeRule.activity.isFinishing)
         composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+    }
+
+    private fun createUnavailableBiometric(onAuthenticate: () -> Unit = {}): VaultBiometricAuthenticator =
+        object : VaultBiometricAuthenticator {
+            override fun checkAvailability(
+                context: Context,
+                allowDeviceCredentialFallback: Boolean,
+            ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
+
+            override fun authenticate(
+                activity: Activity,
+                request: VaultBiometricPromptRequest,
+                onResult: (VaultBiometricAuthResult) -> Unit,
+            ) {
+                onAuthenticate()
+                onResult(VaultBiometricAuthResult.Unavailable)
+            }
+        }
+
+    @Test
+    fun appLockRoute_allowsInitialPinBootstrapWithoutBiometricsAndRemovesPassbookCopy() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        var biometricPromptCount = 0
+        val unavailableBiometric = createUnavailableBiometric { biometricPromptCount += 1 }
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockRoute(
+                    authSessionManager = authSession,
+                    biometricAuthenticator = unavailableBiometric,
+                    onBackClick = {},
+                    hasExistingProtectedVaultItems = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithText("Passbook", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag(AppLockTestTags.SETUP_PIN_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, biometricPromptCount)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_pin_no_screen_lock_notice").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_key_biometric").fetchSemanticsNodes().size)
+
+        repeat(2) {
+            listOf('4', '2', '4', '2').forEach { digit ->
+                composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+            }
+            composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+            composeRule.waitForIdle()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.isPinConfigured.value }
+
+        assertTrue(authSession.isPinConfigured.value)
+        composeRule.onNodeWithText("Vault PIN saved for App Lock and Private Vault.").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Passbook", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isAppLockEnabled.value)
+    }
+
+    @Test
+    fun appLockRoute_blocksInitialPinBootstrapWhenProtectedVaultItemsExistAndBiometricsUnavailable() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val unavailableBiometric =
+            object : VaultBiometricAuthenticator {
+                override fun checkAvailability(
+                    context: Context,
+                    allowDeviceCredentialFallback: Boolean,
+                ): VaultBiometricAvailability = VaultBiometricAvailability.NONE_ENROLLED
+
+                override fun authenticate(
+                    activity: Activity,
+                    request: VaultBiometricPromptRequest,
+                    onResult: (VaultBiometricAuthResult) -> Unit,
+                ) {
+                    onResult(VaultBiometricAuthResult.Unavailable)
+                }
+            }
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockRoute(
+                    authSessionManager = authSession,
+                    biometricAuthenticator = unavailableBiometric,
+                    onBackClick = {},
+                    hasExistingProtectedVaultItems = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AppLockTestTags.SETUP_PIN_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_sheet").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(AppLockTestTags.FEEDBACK_BANNER).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Private Vault already contains protected messages", substring = true)
+            .assertIsDisplayed()
     }
 }

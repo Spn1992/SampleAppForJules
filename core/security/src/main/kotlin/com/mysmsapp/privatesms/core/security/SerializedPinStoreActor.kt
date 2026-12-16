@@ -32,6 +32,7 @@ internal class SerializedPinStoreActor<T : Any>(
     private val _isHydrated = MutableStateFlow(false)
     val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
 
+    private val ioLock = Any()
     private val persistedGeneration = MutableStateFlow(0L)
 
     init {
@@ -53,6 +54,14 @@ internal class SerializedPinStoreActor<T : Any>(
         writeChannel.trySend(Unit)
     }
 
+    fun <R> withSerializedWriteLock(block: () -> R): R = synchronized(ioLock) { block() }
+
+    fun markPersistedUpTo(generation: Long) {
+        if (generation > persistedGeneration.value) {
+            persistedGeneration.value = generation
+        }
+    }
+
     suspend fun awaitHydration() {
         hydrationComplete.await()
     }
@@ -65,10 +74,12 @@ internal class SerializedPinStoreActor<T : Any>(
 
     private fun drainPendingWrites() {
         while (true) {
-            val next = nextSnapshotToPersist(persistedGeneration.value) ?: return
-            val (targetGeneration, snapshot) = next
-            runCatching { writeToStore(snapshot) }
-            persistedGeneration.value = targetGeneration
+            synchronized(ioLock) {
+                val next = nextSnapshotToPersist(persistedGeneration.value) ?: return
+                val (targetGeneration, snapshot) = next
+                runCatching { writeToStore(snapshot) }
+                markPersistedUpTo(targetGeneration)
+            }
         }
     }
 }

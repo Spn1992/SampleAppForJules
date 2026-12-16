@@ -151,23 +151,24 @@ class RemindersScreenComposeAndScreenshotTest {
     }
 
     @Test
-    fun smartRemindersScreen_exposesHeadingSemanticsOnTitleOnly() {
+    fun remindersScreen_exposesHeadingSemanticsOnTitleOnly() {
         composeRule.setContent {
             MySmsTheme {
                 RemindersScreen(
-                    reminders = emptyList(),
+                    state = RemindersUiState(),
                     onOpenSourceSms = {},
+                    showBottomNavBar = false,
                 )
             }
         }
         composeRule.waitForIdle()
 
         composeRule
-            .onNodeWithText("Smart Reminders")
+            .onNodeWithText("Reminders")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
-            .onNodeWithText("Synced offline from 24h RBI AutoPay pre-debit notices")
+            .onNodeWithText("No upcoming reminders")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }

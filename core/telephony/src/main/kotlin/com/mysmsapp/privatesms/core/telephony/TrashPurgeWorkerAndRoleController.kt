@@ -1,9 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
-import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import android.provider.Telephony
 import androidx.work.Constraints
@@ -199,12 +197,11 @@ class DefaultSmsRoleController(
         val pkg = context.packageName
         val defaultPkg = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
         val holdsRole =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val roleManager = context.getSystemService(RoleManager::class.java)
-                roleManager?.isRoleHeld(RoleManager.ROLE_SMS) ?: (defaultPkg == pkg)
-            } else {
-                defaultPkg == pkg
-            }
+            SmsRolePlatformHelper.isSmsRoleHeld(
+                context = context,
+                policy = SmsRolePlatformHelper.RoleHeldPolicy.FALLBACK_TO_DEFAULT_PACKAGE_WHEN_UNAVAILABLE,
+                defaultSmsPackageProvider = { defaultPkg },
+            )
         return DefaultSmsRoleSnapshot(
             isDefaultSmsApp = holdsRole,
             currentDefaultPackage = defaultPkg,
@@ -225,15 +222,9 @@ class DefaultSmsRoleController(
      * Builds the system `ROLE_SMS` / `ACTION_CHANGE_DEFAULT` intent to request becoming
      * the default SMS app (`SPEC.md` Section 4.1).
      */
-    fun createBecomeDefaultSmsAppIntent(): Intent {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val roleManager = context.getSystemService(RoleManager::class.java)
-            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS)) {
-                return roleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)
-            }
-        }
-        return Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).apply {
-            putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, context.packageName)
-        }
-    }
+    fun createBecomeDefaultSmsAppIntent(): Intent =
+        SmsRolePlatformHelper.createRequestSmsRoleIntent(
+            context = context,
+            policy = SmsRolePlatformHelper.RequestRoleIntentPolicy.FALLBACK_TO_ACTION_CHANGE_DEFAULT,
+        )
 }

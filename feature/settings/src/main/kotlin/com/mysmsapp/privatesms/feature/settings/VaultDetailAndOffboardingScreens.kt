@@ -73,6 +73,7 @@ fun DefaultSmsOffboardingScreen(
     isVaultUnlocked: Boolean = !inventory.isVaultBiometricLocked,
     isPinConfigured: Boolean = false,
     hasPinStorageReadError: Boolean = false,
+    isBiometricAvailable: Boolean = true,
     showPinSheet: Boolean = false,
     remainingThrottleSeconds: Long = 0L,
     authFeedbackMessage: String? = null,
@@ -156,6 +157,7 @@ fun DefaultSmsOffboardingScreen(
                         remainingThrottleSeconds = remainingThrottleSeconds,
                         errorMessage = authFeedbackMessage,
                         isBusy = isVerifyingPin,
+                        isBiometricAvailable = isBiometricAvailable,
                         onClose = onClosePinSheet,
                         onRequestBiometricUnlock = onRequestBiometricUnlock,
                         onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
@@ -224,6 +226,8 @@ fun PrivateVaultManagementScreen(
     onMoveVaultMessageToTrash: (Long) -> Unit,
     isPinConfigured: Boolean = false,
     hasPinStorageReadError: Boolean = false,
+    canBootstrapInitialPin: Boolean = false,
+    isBiometricAvailable: Boolean = true,
     showPinSheet: Boolean = false,
     remainingThrottleSeconds: Long = 0L,
     authFeedbackMessage: String? = null,
@@ -256,6 +260,8 @@ fun PrivateVaultManagementScreen(
             LockedPrivateVaultContent(
                 isPinConfigured = isPinConfigured,
                 hasPinStorageReadError = hasPinStorageReadError,
+                canBootstrapInitialPin = canBootstrapInitialPin,
+                isBiometricAvailable = isBiometricAvailable,
                 showPinSheet = showPinSheet,
                 remainingThrottleSeconds = remainingThrottleSeconds,
                 authFeedbackMessage = authFeedbackMessage,
@@ -286,6 +292,7 @@ fun PrivateVaultManagementScreen(
                     remainingThrottleSeconds = remainingThrottleSeconds,
                     errorMessage = authFeedbackMessage,
                     isBusy = isVerifyingPin,
+                    isBiometricAvailable = isBiometricAvailable,
                     onClose = onClosePinSheet,
                     onRequestBiometricUnlock = onRequestBiometricUnlock,
                     onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
@@ -379,6 +386,8 @@ fun PrivateVaultManagementScreen(
 private fun LockedPrivateVaultContent(
     isPinConfigured: Boolean,
     hasPinStorageReadError: Boolean,
+    canBootstrapInitialPin: Boolean,
+    isBiometricAvailable: Boolean,
     showPinSheet: Boolean,
     remainingThrottleSeconds: Long,
     authFeedbackMessage: String?,
@@ -440,8 +449,9 @@ private fun LockedPrivateVaultContent(
                 } else {
                     null
                 }
-            val canShowLockedEnterPinSheet = showPinSheet && isPinConfigured && !hasPinStorageReadError
-            if (!effectiveLockedFeedback.isNullOrBlank() && !canShowLockedEnterPinSheet) {
+            val canShowLockedPinSheet =
+                showPinSheet && !hasPinStorageReadError && (isPinConfigured || canBootstrapInitialPin)
+            if (!effectiveLockedFeedback.isNullOrBlank() && !canShowLockedPinSheet) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -481,7 +491,7 @@ private fun LockedPrivateVaultContent(
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
-            if (!canShowLockedEnterPinSheet) {
+            if (!canShowLockedPinSheet) {
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onOpenPinSheet,
@@ -507,12 +517,13 @@ private fun LockedPrivateVaultContent(
             }
         }
 
-        if (showPinSheet && isPinConfigured && !hasPinStorageReadError) {
+        if (shouldShowLockedVaultPinSheet(showPinSheet, hasPinStorageReadError, isPinConfigured, canBootstrapInitialPin)) {
             VaultPinSheet(
-                isPinConfigured = true,
+                isPinConfigured = isPinConfigured,
                 remainingThrottleSeconds = remainingThrottleSeconds,
                 errorMessage = authFeedbackMessage,
                 isBusy = isVerifyingPin,
+                isBiometricAvailable = isBiometricAvailable,
                 onClose = onClosePinSheet,
                 onRequestBiometricUnlock = onRequestBiometricUnlock,
                 onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
@@ -523,11 +534,22 @@ private fun LockedPrivateVaultContent(
     }
 }
 
+private fun shouldShowLockedVaultPinSheet(
+    showPinSheet: Boolean,
+    hasPinStorageReadError: Boolean,
+    isPinConfigured: Boolean,
+    canBootstrapInitialPin: Boolean,
+): Boolean {
+    if (!showPinSheet || hasPinStorageReadError) return false
+    return isPinConfigured || canBootstrapInitialPin
+}
+
 /**
  * Recycle Bin review screen (`TRASH_OWNED`) enforcing `FLAG_SECURE`, hiding Vault-originated
  * trashed messages behind a locked summary card while Vault is locked (matching Stitch mockup
  * `28a9a9a62b844cd19e8e3637d507f017`), and allowing restoration of visible items.
  */
+@Suppress("CyclomaticComplexMethod")
 @Composable
 fun RecycleBinReviewScreen(
     trashedMessages: List<MessageMetaRecord>,
@@ -539,6 +561,7 @@ fun RecycleBinReviewScreen(
     isVaultUnlocked: Boolean = true,
     lockedVaultTrashCount: Int = 0,
     isPinConfigured: Boolean = false,
+    isBiometricAvailable: Boolean = true,
     showPinSheet: Boolean = false,
     remainingThrottleSeconds: Long = 0L,
     authFeedbackMessage: String? = null,
@@ -719,6 +742,7 @@ fun RecycleBinReviewScreen(
                     remainingThrottleSeconds = remainingThrottleSeconds,
                     errorMessage = authFeedbackMessage,
                     isBusy = isVerifyingPin,
+                    isBiometricAvailable = isBiometricAvailable,
                     onClose = onClosePinSheet,
                     onRequestBiometricUnlock = onRequestBiometricUnlock,
                     onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,

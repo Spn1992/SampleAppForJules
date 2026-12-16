@@ -127,4 +127,61 @@ class PreLockVaultPinGateTest {
         assertTrue(authSession.isPinConfigured.value)
         assertEquals(1, lockedCount)
     }
+
+    @Test
+    fun preLockGate_allowsInitialBootstrapWithoutBiometricsAndHidesDeadBiometricKey() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        var lockedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                var showPreLockGate by remember { mutableStateOf(true) }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (showPreLockGate) {
+                        PreLockVaultPinGateOverlay(
+                            errorMessage = null,
+                            isBusy = false,
+                            isBiometricAvailable = false,
+                            onDismiss = { showPreLockGate = false },
+                            onRequestBiometricUnlock = {},
+                            onConfirmNewPin = { pin ->
+                                authSession.configureVaultPin(
+                                    pin = pin,
+                                    hasExistingProtectedVaultItems = false,
+                                )
+                                showPreLockGate = false
+                                lockedCount += 1
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_pin_no_screen_lock_notice").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule
+                .onAllNodesWithText("Use biometrics", substring = true)
+                .fetchSemanticsNodes()
+                .size,
+        )
+
+        listOf('4', '5', '6', '7').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        listOf('4', '5', '6', '7').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(authSession.isPinConfigured.value)
+        assertTrue(authSession.isUnlocked.value)
+        assertTrue(authSession.isAppUnlocked.value)
+        assertEquals(1, lockedCount)
+    }
 }
