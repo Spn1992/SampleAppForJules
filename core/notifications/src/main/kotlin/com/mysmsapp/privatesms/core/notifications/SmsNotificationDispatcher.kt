@@ -1138,6 +1138,9 @@ class AndroidSmsNotificationDispatcher private constructor(
                 NotificationChannelRouter.CHANNEL_OTP,
                 NotificationChannelRouter.CHANNEL_PROMOTIONS,
                 NotificationChannelRouter.CHANNEL_FAILED,
+                ScheduleNotificationHelper.CHANNEL_REMINDERS,
+                ScheduleNotificationHelper.CHANNEL_BILLS,
+                ScheduleNotificationHelper.CHANNEL_SCHEDULED_MESSAGES,
             )
     }
 }

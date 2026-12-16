@@ -491,8 +491,10 @@ class MainActivity : FragmentActivity() {
                 val authSessionManager = remember { vaultAuthSessionManager.get() }
                 val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
                 val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+                val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
                 val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+                val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
                 val activityLifecycleOwner = LocalLifecycleOwner.current
 
                 // Check whole-app, Vault, and Finance inactivity timeouts on ON_RESUME.
@@ -511,20 +513,23 @@ class MainActivity : FragmentActivity() {
                 }
 
                 // Foreground 1-second inactivity poller hoisted above NavHost while app lock or Vault is unlocked.
-                LaunchedEffect(isAppLockEnabled, isAppUnlocked, isVaultUnlocked, authSessionManager) {
-                    while ((isAppLockEnabled && isAppUnlocked) || isVaultUnlocked) {
+                LaunchedEffect(isAppLockRequired, isAppUnlocked, isVaultUnlocked, authSessionManager) {
+                    while ((isAppLockRequired && isAppUnlocked) || isVaultUnlocked) {
                         authSessionManager.checkAutoLockOnTimeout()
                         val stillActive =
-                            (authSessionManager.isAppLockEnabled.value && authSessionManager.isAppUnlocked.value) ||
+                            (
+                                (authSessionManager.isAppLockEnabled.value || authSessionManager.hasPinStorageReadError.value) &&
+                                    authSessionManager.isAppUnlocked.value
+                            ) ||
                                 authSessionManager.isUnlocked.value
                         if (!stillActive) break
                         delay(1_000L)
                     }
                 }
 
-                // Keep FLAG_SECURE active during hydration and whenever whole-app lock is enabled so
-                // TaskSnapshotController cannot capture unredacted Recents thumbnails before lock state loads.
-                FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockEnabled)
+                // Keep FLAG_SECURE active during hydration, whenever whole-app lock is enabled, or on PIN storage
+                // read error so TaskSnapshotController cannot capture unredacted Recents thumbnails.
+                FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockRequired)
 
                 // Hold NavHost creation until OnboardingCompletionState leaves Loading and auth state hydrates
                 if (onboardingState == OnboardingCompletionState.Loading || !isAuthStateHydrated) {
@@ -545,7 +550,7 @@ class MainActivity : FragmentActivity() {
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
                     var activeSection by rememberSaveable { mutableStateOf(PrimarySectionTab.MESSAGES) }
-                    val isAppLocked = isAppLockEnabled && !isAppUnlocked
+                    val isAppLocked = isAppLockRequired && !isAppUnlocked
 
                     fun selectHubSection(nextSection: PrimarySectionTab) {
                         if (activeSection == PrimarySectionTab.FINANCE &&
