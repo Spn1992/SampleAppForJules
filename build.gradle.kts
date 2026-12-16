@@ -9,6 +9,8 @@ import org.gradle.api.attributes.Usage
 import org.gradle.api.attributes.java.TargetJvmEnvironment
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.testing.Test
+import org.gradle.process.ExecOperations
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -16,6 +18,7 @@ import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import javax.inject.Inject
 
 plugins {
     base
@@ -561,12 +564,20 @@ val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask
     reportFile.set(layout.buildDirectory.file("reports/native-alignment/16kb-alignment-report.txt"))
 }
 
-val verifyLoggingGuardrails by tasks.registering {
-    group = "verification"
-    description =
-        "Verifies production sources do not use raw android.util.Log outside :core:logging, stdout/stderr prints, or sensitive printableCode/body logging."
+@CacheableTask
+abstract class VerifyLoggingGuardrailsTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceFiles: ConfigurableFileCollection
 
-    doLast {
+    @get:Internal
+    abstract val rootDirectory: DirectoryProperty
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
         val rawLogCallRegex = Regex("""\bLog\s*\.\s*(?:v|d|i|w|e|wtf|println|getStackTraceString)\s*\(""")
         val printlnCallRegex = Regex("""(?<![.\w])println\s*\(|System\.(?:out|err)\.print(?:ln)?\s*\(|\.printStackTrace\s*\(""")
         val printableCodeInterpRegex = Regex("""\$\{?[^}\n]*\bprintableCode\b""")
@@ -575,51 +586,63 @@ val verifyLoggingGuardrails by tasks.registering {
                 """(?i)\b(?:[A-Za-z0-9_]*log(?:ger)?|Log|println|print)\s*(?:\.\s*(?:v|d|i|w|e|wtf|info|warn|error|debug|verbose|record\w*))?\s*\([^;{}]{0,400}?(?:\bprintableCode\b|\.\s*body\b|\bsmsBody\b|\bmmsBody\b|\brawBody\b|\bmessageBody\b)""",
             )
 
+        val rootDir = rootDirectory.get().asFile
         val violations = mutableListOf<String>()
+        var checkedCount = 0
 
-        subprojects.forEach { sub ->
-            val srcRoot = sub.file("src")
-            if (srcRoot.exists()) {
-                srcRoot
-                    .walkTopDown()
-                    .filter { it.isFile }
-                    .forEach { sourceFile ->
-                        val rel = sourceFile.relativeTo(sub.projectDir).invariantSeparatorsPath
-                        val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
+        sourceFiles.files
+            .asSequence()
+            .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
+            .sortedBy { it.invariantSeparatorsPath }
+            .forEach { sourceFile ->
+                val relFromRoot = sourceFile.relativeTo(rootDir).invariantSeparatorsPath
+                val srcMarkerIndex = relFromRoot.indexOf("/src/")
+                val modulePath =
+                    if (srcMarkerIndex > 0) {
+                        ":" + relFromRoot.substring(0, srcMarkerIndex).replace('/', ':')
+                    } else {
+                        ":"
+                    }
+                val rel =
+                    if (srcMarkerIndex >= 0) {
+                        relFromRoot.substring(srcMarkerIndex + 1)
+                    } else {
+                        relFromRoot
+                    }
+                val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
 
-                        if (!isTestSource && (sourceFile.extension == "kt" || sourceFile.extension == "java")) {
-                            val codeOnly =
-                                sourceFile
-                                    .readText()
-                                    .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
-                                    .lines()
-                                    .filterNot { it.trimStart().startsWith("//") }
-                                    .joinToString("\n")
+                if (!isTestSource) {
+                    checkedCount++
+                    val codeOnly =
+                        sourceFile
+                            .readText()
+                            .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+                            .lines()
+                            .filterNot { it.trimStart().startsWith("//") }
+                            .joinToString("\n")
 
-                            if (sub.path != ":core:logging") {
-                                if (codeOnly.contains("import android.util.Log") ||
-                                    codeOnly.contains("android.util.Log.") ||
-                                    rawLogCallRegex.containsMatchIn(codeOnly)
-                                ) {
-                                    violations += "${sub.path}/$rel uses raw android.util.Log outside :core:logging"
-                                }
-                            }
-
-                            if (printlnCallRegex.containsMatchIn(codeOnly)) {
-                                violations += "${sub.path}/$rel uses forbidden stdout/stderr println or printStackTrace in production code"
-                            }
-
-                            if (printableCodeInterpRegex.containsMatchIn(codeOnly)) {
-                                violations += "${sub.path}/$rel interpolates RecoveryKey.printableCode into a String"
-                            }
-
-                            if (sensitiveLogArgRegex.containsMatchIn(codeOnly)) {
-                                violations += "${sub.path}/$rel logs sensitive printableCode or message body content"
-                            }
+                    if (modulePath != ":core:logging") {
+                        if (codeOnly.contains("import android.util.Log") ||
+                            codeOnly.contains("android.util.Log.") ||
+                            rawLogCallRegex.containsMatchIn(codeOnly)
+                        ) {
+                            violations += "$modulePath/$rel uses raw android.util.Log outside :core:logging"
                         }
                     }
+
+                    if (printlnCallRegex.containsMatchIn(codeOnly)) {
+                        violations += "$modulePath/$rel uses forbidden stdout/stderr println or printStackTrace in production code"
+                    }
+
+                    if (printableCodeInterpRegex.containsMatchIn(codeOnly)) {
+                        violations += "$modulePath/$rel interpolates RecoveryKey.printableCode into a String"
+                    }
+
+                    if (sensitiveLogArgRegex.containsMatchIn(codeOnly)) {
+                        violations += "$modulePath/$rel logs sensitive printableCode or message body content"
+                    }
+                }
             }
-        }
 
         if (violations.isNotEmpty()) {
             throw GradleException(
@@ -627,7 +650,30 @@ val verifyLoggingGuardrails by tasks.registering {
                     violations.joinToString(separator = "\n") { " - $it" },
             )
         }
+
+        val outFile = reportFile.get().asFile
+        outFile.parentFile.mkdirs()
+        outFile.writeText(
+            "Verified $checkedCount production Kotlin/Java source files with 0 logging/PII violations.\n",
+            StandardCharsets.UTF_8,
+        )
     }
+}
+
+val verifyLoggingGuardrails by tasks.registering(VerifyLoggingGuardrailsTask::class) {
+    group = "verification"
+    description =
+        "Verifies production sources do not use raw android.util.Log outside :core:logging, stdout/stderr prints, or sensitive printableCode/body logging."
+    sourceFiles.from(
+        subprojects.map { sub ->
+            sub.fileTree("src") {
+                include("**/*.kt", "**/*.java")
+                exclude("test/**", "test*/**", "androidTest/**", "androidTest*/**")
+            }
+        },
+    )
+    rootDirectory.set(layout.projectDirectory)
+    reportFile.set(layout.buildDirectory.file("reports/guardrails/logging-guardrails-report.txt"))
 }
 
 val verifyNetworkIsolation by tasks.registering {
@@ -648,24 +694,32 @@ val verifyOfflineManifestNoInternet by tasks.registering {
     dependsOn("verifyManifestPermissionsAndIsolation")
 }
 
-val generateReleaseCycloneDxSbom by tasks.registering {
-    group = "verification"
-    description = "Generates CycloneDX 1.5 SBOM files for standardRelease and offlineRelease runtime dependency graphs."
-    dependsOn(":app:licensee")
+@CacheableTask
+abstract class GenerateReleaseCycloneDxSbomTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val standardLicenseeReport: RegularFileProperty
 
-    val standardInput = file("app/build/reports/licensee/androidStandardRelease/artifacts.json")
-    val offlineInput = file("app/build/reports/licensee/androidOfflineRelease/artifacts.json")
-    val standardOutput = file("app/build/reports/sbom/standardRelease.cdx.json")
-    val offlineOutput = file("app/build/reports/sbom/offlineRelease.cdx.json")
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val offlineLicenseeReport: RegularFileProperty
 
-    inputs.files(standardInput, offlineInput)
-    outputs.files(standardOutput, offlineOutput)
+    @get:OutputFile
+    abstract val standardSbomOutput: RegularFileProperty
 
-    doLast {
+    @get:OutputFile
+    abstract val offlineSbomOutput: RegularFileProperty
+
+    @get:Internal
+    abstract val rootDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val rootDir = rootDirectory.get().asFile
         val slurper = JsonSlurper()
         listOf(
-            standardInput to standardOutput,
-            offlineInput to offlineOutput,
+            standardLicenseeReport.get().asFile to standardSbomOutput.get().asFile,
+            offlineLicenseeReport.get().asFile to offlineSbomOutput.get().asFile,
         ).forEach { (inFile, outFile) ->
             if (!inFile.isFile) {
                 throw GradleException("Missing Licensee dependency inventory: $inFile")
@@ -694,80 +748,115 @@ val generateReleaseCycloneDxSbom by tasks.registering {
                 )
             outFile.parentFile.mkdirs()
             outFile.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(sbom)) + "\n")
-            logger.lifecycle("Generated CycloneDX 1.5 SBOM (${components.size} runtime components): ${outFile.relativeTo(projectDir)}")
+            logger.lifecycle("Generated CycloneDX 1.5 SBOM (${components.size} runtime components): ${outFile.relativeTo(rootDir)}")
         }
     }
 }
 
-val verifyArchitectureBoundaries by tasks.registering {
+val generateReleaseCycloneDxSbom by tasks.registering(GenerateReleaseCycloneDxSbomTask::class) {
     group = "verification"
-    description =
-        "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
+    description = "Generates CycloneDX 1.5 SBOM files for standardRelease and offlineRelease runtime dependency graphs."
+    dependsOn(":app:licensee")
+    standardLicenseeReport.set(layout.projectDirectory.file("app/build/reports/licensee/androidStandardRelease/artifacts.json"))
+    offlineLicenseeReport.set(layout.projectDirectory.file("app/build/reports/licensee/androidOfflineRelease/artifacts.json"))
+    standardSbomOutput.set(layout.projectDirectory.file("app/build/reports/sbom/standardRelease.cdx.json"))
+    offlineSbomOutput.set(layout.projectDirectory.file("app/build/reports/sbom/offlineRelease.cdx.json"))
+    rootDirectory.set(layout.projectDirectory)
+}
 
-    doLast {
+@CacheableTask
+abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val subprojectSourceDirs: ConfigurableFileCollection
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val schemaDirectory: DirectoryProperty
+
+    @get:Internal
+    abstract val rootDirectory: DirectoryProperty
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val rootDir = rootDirectory.get().asFile
         val violations = mutableListOf<String>()
         val databaseDeclarations = mutableListOf<String>()
+        val forbiddenLegacySymbols =
+            listOf(
+                "SmsAppDatabase",
+                "SqlCipherKeyManager",
+                "PassbookEntryEntity",
+                "PassbookExtractor",
+                "RedactingPrivacySafeLogger",
+                "RupeeVaultTheme",
+                "PrivateSmsTheme",
+                "PassbookColors",
+            )
+        val databaseAnnotationRegex = Regex("""@Database\s*\(""")
+        val exportSchemaFalseRegex = Regex("""exportSchema\s*=\s*false""")
+        val destructiveMigrationRegex = Regex("""fallbackToDestructiveMigration\w*\s*\(""")
+        var checkedFiles = 0
 
-        subprojects.forEach { sub ->
-            val srcRoot = sub.file("src")
-            if (srcRoot.exists()) {
-                srcRoot.walkTopDown().forEach { entry ->
-                    val rel = entry.relativeTo(sub.projectDir).invariantSeparatorsPath
-                    if (entry.isDirectory && entry.name == "rupeevault") {
-                        violations += "${sub.path}/$rel: forbidden legacy 'rupeevault' source directory"
-                    }
-                    if (entry.isFile && (entry.extension == "kt" || entry.extension == "java")) {
-                        val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
-                        val text = entry.readText()
+        subprojectSourceDirs.files
+            .sortedBy { it.invariantSeparatorsPath }
+            .forEach { srcRoot ->
+                if (srcRoot.exists()) {
+                    val subProjectDir = srcRoot.parentFile
+                    val modulePath = ":" + subProjectDir.relativeTo(rootDir).invariantSeparatorsPath.replace('/', ':')
+                    srcRoot
+                        .walkTopDown()
+                        .sortedBy { it.invariantSeparatorsPath }
+                        .forEach { entry ->
+                            val rel = entry.relativeTo(subProjectDir).invariantSeparatorsPath
+                            if (entry.isDirectory && entry.name == "rupeevault") {
+                                violations += "$modulePath/$rel: forbidden legacy 'rupeevault' source directory"
+                            }
+                            if (entry.isFile && (entry.extension == "kt" || entry.extension == "java")) {
+                                checkedFiles++
+                                val isTestSource = rel.startsWith("src/test") || rel.startsWith("src/androidTest")
+                                val text = entry.readText()
 
-                        if (text.contains("com.rupeevault")) {
-                            violations += "${sub.path}/$rel: contains forbidden 'com.rupeevault' reference"
-                        }
+                                if (text.contains("com.rupeevault")) {
+                                    violations += "$modulePath/$rel: contains forbidden 'com.rupeevault' reference"
+                                }
 
-                        if (!isTestSource) {
-                            if (Regex("""@Database\s*\(""").containsMatchIn(text)) {
-                                databaseDeclarations += "${sub.path}/$rel"
-                                if (sub.path != ":core:database" || !text.contains("class PrivateSmsDatabase")) {
-                                    violations += "${sub.path}/$rel: @Database must only be PrivateSmsDatabase in :core:database"
+                                if (!isTestSource) {
+                                    if (databaseAnnotationRegex.containsMatchIn(text)) {
+                                        databaseDeclarations += "$modulePath/$rel"
+                                        if (modulePath != ":core:database" || !text.contains("class PrivateSmsDatabase")) {
+                                            violations += "$modulePath/$rel: @Database must only be PrivateSmsDatabase in :core:database"
+                                        }
+                                    }
+                                    if (exportSchemaFalseRegex.containsMatchIn(text)) {
+                                        violations += "$modulePath/$rel: exportSchema = false is forbidden"
+                                    }
+                                    if (destructiveMigrationRegex.containsMatchIn(text)) {
+                                        violations += "$modulePath/$rel: fallbackToDestructiveMigration is strictly forbidden"
+                                    }
+                                    forbiddenLegacySymbols.forEach { symbol ->
+                                        if (text.contains(symbol)) {
+                                            violations += "$modulePath/$rel: references retired legacy symbol '$symbol'"
+                                        }
+                                    }
                                 }
                             }
-                            if (Regex("""exportSchema\s*=\s*false""").containsMatchIn(text)) {
-                                violations += "${sub.path}/$rel: exportSchema = false is forbidden"
-                            }
-                            if (Regex("""fallbackToDestructiveMigration\w*\s*\(""").containsMatchIn(text)) {
-                                violations += "${sub.path}/$rel: fallbackToDestructiveMigration is strictly forbidden"
-                            }
-                            val forbiddenLegacySymbols =
-                                listOf(
-                                    "SmsAppDatabase",
-                                    "SqlCipherKeyManager",
-                                    "PassbookEntryEntity",
-                                    "PassbookExtractor",
-                                    "RedactingPrivacySafeLogger",
-                                    "RupeeVaultTheme",
-                                    "PrivateSmsTheme",
-                                    "PassbookColors",
-                                )
-                            forbiddenLegacySymbols.forEach { symbol ->
-                                if (text.contains(symbol)) {
-                                    violations += "${sub.path}/$rel: references retired legacy symbol '$symbol'"
-                                }
-                            }
                         }
-                    }
                 }
             }
-        }
 
         if (databaseDeclarations.size != 1) {
             violations +=
                 "Expected exactly 1 Room @Database declaration across all modules, found ${databaseDeclarations.size}: $databaseDeclarations"
         }
 
-        val schemaDir = file("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase")
+        val schemaDir = schemaDirectory.get().asFile
         listOf("1.json", "2.json").forEach { schemaFile ->
             if (!schemaDir.resolve(schemaFile).isFile) {
-                violations += "Missing exported Room schema file: ${schemaDir.relativeTo(projectDir)}/$schemaFile"
+                violations += "Missing exported Room schema file: ${schemaDir.relativeTo(rootDir)}/$schemaFile"
             }
         }
 
@@ -777,51 +866,83 @@ val verifyArchitectureBoundaries by tasks.registering {
                     violations.joinToString(separator = "\n") { " - $it" },
             )
         }
+
+        val outFile = reportFile.get().asFile
+        outFile.parentFile.mkdirs()
+        outFile.writeText(
+            "Verified $checkedFiles Kotlin/Java source files and Room schemas with 0 architecture boundary violations.\n",
+            StandardCharsets.UTF_8,
+        )
     }
 }
 
-val installGitHooks by tasks.registering {
-    group = "setup"
-    description = "Configures local Git core.hooksPath to .githooks and verifies .githooks/pre-commit is executable."
+val verifyArchitectureBoundaries by tasks.registering(VerifyArchitectureBoundariesTask::class) {
+    group = "verification"
+    description =
+        "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
+    subprojectSourceDirs.from(subprojects.map { it.file("src") }.filter { it.exists() })
+    schemaDirectory.set(layout.projectDirectory.dir("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase"))
+    rootDirectory.set(layout.projectDirectory)
+    reportFile.set(layout.buildDirectory.file("reports/guardrails/architecture-boundaries-report.txt"))
+}
 
-    val repoRoot = rootDir
-    val preCommitHook = file(".githooks/pre-commit")
+abstract class InstallGitHooksTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val preCommitHookFile: RegularFileProperty
 
-    doLast {
+    @get:Internal
+    abstract val repoRootDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun install() {
+        val repoRoot = repoRootDirectory.get().asFile
+        val preCommitHook = preCommitHookFile.get().asFile
+        val relativeHookPath = preCommitHook.relativeTo(repoRoot)
+
         if (!preCommitHook.isFile) {
-            throw GradleException("Missing pre-commit hook script: ${preCommitHook.relativeTo(repoRoot)}")
+            throw GradleException("Missing pre-commit hook script: $relativeHookPath")
         }
 
         if (!preCommitHook.canExecute() && !preCommitHook.setExecutable(true, false)) {
-            throw GradleException("Failed to set executable permissions on ${preCommitHook.relativeTo(repoRoot)}")
+            throw GradleException("Failed to set executable permissions on $relativeHookPath")
         }
 
         if (!preCommitHook.canExecute()) {
-            throw GradleException("${preCommitHook.relativeTo(repoRoot)} is not executable")
+            throw GradleException("$relativeHookPath is not executable")
         }
 
-        val process =
-            ProcessBuilder("git", "config", "core.hooksPath", ".githooks")
-                .directory(repoRoot)
-                .redirectErrorStream(true)
-                .start()
-        val output =
-            process.inputStream
-                .bufferedReader()
-                .readText()
-                .trim()
-        val exitCode = process.waitFor()
-        if (exitCode != 0) {
+        val outputStream = ByteArrayOutputStream()
+        val execResult =
+            execOperations.exec {
+                workingDir = repoRoot
+                commandLine("git", "config", "core.hooksPath", ".githooks")
+                isIgnoreExitValue = true
+                standardOutput = outputStream
+                errorOutput = outputStream
+            }
+        val output = outputStream.toString(StandardCharsets.UTF_8).trim()
+        if (execResult.exitValue != 0) {
             throw GradleException(
-                "Failed to configure git core.hooksPath to .githooks (exit $exitCode)" +
+                "Failed to configure git core.hooksPath to .githooks (exit ${execResult.exitValue})" +
                     if (output.isNotEmpty()) ": $output" else "",
             )
         }
 
         logger.lifecycle(
-            "Installed Git hooks: git config core.hooksPath=.githooks (${preCommitHook.relativeTo(repoRoot)} is executable)",
+            "Installed Git hooks: git config core.hooksPath=.githooks ($relativeHookPath is executable)",
         )
     }
+}
+
+val installGitHooks by tasks.registering(InstallGitHooksTask::class) {
+    group = "setup"
+    description = "Configures local Git core.hooksPath to .githooks and verifies .githooks/pre-commit is executable."
+    preCommitHookFile.set(layout.projectDirectory.file(".githooks/pre-commit"))
+    repoRootDirectory.set(layout.projectDirectory)
 }
 
 tasks.named("check") {

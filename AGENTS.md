@@ -53,6 +53,7 @@ All changes in this repository must follow these rules:
 
 ## 6. Build & Verification Commands
 - **Authoritative CI Gate**: `.github/workflows/ci.yml` (`Android CI`) is the sole automated CI workflow for pull requests, pushes to `main`, `master`, and `feat/calculator-spa-10429529913694183197`, and manual `workflow_dispatch` events.
+- **Gradle Configuration Cache**: `org.gradle.configuration-cache=true` is enabled by default in `gradle.properties`. Every new custom Gradle task MUST be implemented as a typed `DefaultTask` subclass with annotated input/output properties (`@InputFiles`, `@InputFile`, `@InputDirectory`, `@OutputFile`, `@Internal`) and injected `ExecOperations` rather than capturing `Project`/`subprojects`/`file(...)`/`projectDir` or invoking `ProcessBuilder` inside `doLast`.
 - Format and verify Kotlin (`.kt`) and Gradle Kotlin DSL (`.kts`) code style across all modules (enforced via `.editorconfig`, Spotless, and ktlint):
   ```bash
   ./gradlew spotlessApply
