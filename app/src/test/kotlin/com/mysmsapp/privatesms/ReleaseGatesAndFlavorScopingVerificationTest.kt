@@ -21,7 +21,46 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     }
 
     @Test
-    fun `distribution flavors are scoped strictly to app, feature-backup, and feature-settings leaving 22 Android libraries unflavored`() {
+    fun `distribution flavors are scoped strictly to app, feature-backup, and feature-settings leaving 21 Android libraries unflavored`() {
+        assertConventionPluginFlavorDefaults()
+
+        val pureJvmModules = setOf(":domain", ":core:model")
+        val flavoredModules = setOf(":app", ":feature:backup", ":feature:settings")
+        val allModules =
+            Regex(""""(:[a-z0-9:_-]+)"""")
+                .findAll(File(repoRoot, "settings.gradle.kts").readText())
+                .map { it.groupValues[1] }
+                .distinct()
+                .toList()
+
+        assertEquals(26, allModules.size)
+        val unflavoredAndroidLibraries = allModules.filter { it !in pureJvmModules && it !in flavoredModules }
+        assertEquals(21, unflavoredAndroidLibraries.size)
+
+        unflavoredAndroidLibraries.forEach { modulePath ->
+            val buildFile = File(repoRoot, "${modulePath.removePrefix(":").replace(":", "/")}/build.gradle.kts")
+            val content = buildFile.readText()
+            assertFalse(
+                content.contains("configureDistributionFlavors"),
+                "Flavor-agnostic library $modulePath must not opt into distribution flavors",
+            )
+            assertFalse(
+                content.contains("productFlavors"),
+                "Flavor-agnostic library $modulePath must not declare productFlavors",
+            )
+        }
+
+        listOf("feature/backup/build.gradle.kts", "feature/settings/build.gradle.kts").forEach { rel ->
+            val content = File(repoRoot, rel).readText()
+            assertTrue(content.contains("configureDistributionFlavors()"), "$rel must call configureDistributionFlavors()")
+        }
+
+        // Bounded 256m heap guardrails preserved on core:security and feature:backup
+        assertTrue(File(repoRoot, "core/security/build.gradle.kts").readText().contains("maxHeapSize = \"256m\""))
+        assertTrue(File(repoRoot, "feature/backup/build.gradle.kts").readText().contains("maxHeapSize = \"256m\""))
+    }
+
+    private fun assertConventionPluginFlavorDefaults() {
         val kotlinAndroid =
             File(
                 repoRoot,
@@ -70,41 +109,6 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             composePlugin.contains("add(\"testImplementation\", libs.findLibrary(\"androidx-compose-ui-test-manifest\").get())"),
             "AndroidComposeConventionPlugin must provide ui-test-manifest in testImplementation for release unit tests",
         )
-
-        val pureJvmModules = setOf(":domain", ":core:model")
-        val flavoredModules = setOf(":app", ":feature:backup", ":feature:settings")
-        val allModules =
-            Regex(""""(:[a-z0-9:_-]+)"""")
-                .findAll(File(repoRoot, "settings.gradle.kts").readText())
-                .map { it.groupValues[1] }
-                .distinct()
-                .toList()
-
-        assertEquals(27, allModules.size)
-        val unflavoredAndroidLibraries = allModules.filter { it !in pureJvmModules && it !in flavoredModules }
-        assertEquals(22, unflavoredAndroidLibraries.size)
-
-        unflavoredAndroidLibraries.forEach { modulePath ->
-            val buildFile = File(repoRoot, "${modulePath.removePrefix(":").replace(":", "/")}/build.gradle.kts")
-            val content = buildFile.readText()
-            assertFalse(
-                content.contains("configureDistributionFlavors"),
-                "Flavor-agnostic library $modulePath must not opt into distribution flavors",
-            )
-            assertFalse(
-                content.contains("productFlavors"),
-                "Flavor-agnostic library $modulePath must not declare productFlavors",
-            )
-        }
-
-        listOf("feature/backup/build.gradle.kts", "feature/settings/build.gradle.kts").forEach { rel ->
-            val content = File(repoRoot, rel).readText()
-            assertTrue(content.contains("configureDistributionFlavors()"), "$rel must call configureDistributionFlavors()")
-        }
-
-        // Bounded 256m heap guardrails preserved on core:security and feature:backup
-        assertTrue(File(repoRoot, "core/security/build.gradle.kts").readText().contains("maxHeapSize = \"256m\""))
-        assertTrue(File(repoRoot, "feature/backup/build.gradle.kts").readText().contains("maxHeapSize = \"256m\""))
     }
 
     @Test
