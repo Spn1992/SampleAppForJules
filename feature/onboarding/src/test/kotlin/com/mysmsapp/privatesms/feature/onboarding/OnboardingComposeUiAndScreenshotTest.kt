@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.onboarding
 
+import android.content.Context
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
@@ -10,6 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockGuideTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -26,8 +31,11 @@ import com.mysmsapp.privatesms.core.model.OemSkin
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -38,7 +46,21 @@ import java.util.concurrent.atomic.AtomicInteger
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class OnboardingComposeUiAndScreenshotTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val componentActivityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
@@ -87,12 +109,15 @@ class OnboardingComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
 
         // Verify Stitch design elements & copy
-        composeRule.onNodeWithText("Step 4 of 7").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 3").assertIsDisplayed()
         composeRule.onNodeWithText("Offline & Private").assertIsDisplayed()
         composeRule.onNodeWithText("Unlock default SMS access").assertIsDisplayed()
-        composeRule.onNodeWithText("1. Triggered SMS role prompt").assertIsDisplayed()
-        composeRule.onNodeWithText("2. Allow restricted settings").assertIsDisplayed()
-        composeRule.onNodeWithText("3. Set MySMSApp as default SMS").assertIsDisplayed()
+        composeRule.onNodeWithText("Triggered SMS role prompt").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Allow restricted settings").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("Set MySMSApp as default SMS").assertIsDisplayed()
+        composeRule.onNodeWithText("1. Triggered SMS role prompt").assertDoesNotExist()
+        composeRule.onNodeWithText("2. Allow restricted settings").assertDoesNotExist()
+        composeRule.onNodeWithText("3. Set MySMSApp as default SMS").assertDoesNotExist()
         composeRule.onNodeWithTag(UnlockGuideTestTags.APP_INFO_DIAGRAM).assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Go back").assertIsDisplayed()
 
@@ -153,7 +178,10 @@ class OnboardingComposeUiAndScreenshotTest {
         // Capture screenshot 3: Explanation screen
         uiState = uiState.copy(step = OnboardingStep.EXPLANATION)
         composeRule.waitForIdle()
-        saveDecorScreenshot("onboarding_step3_role_explanation.png")
+        composeRule.onNodeWithText("Step 1 of 3").assertIsDisplayed()
+        composeRule.onNodeWithText("Extra unlock step needed (Android 14)").assertIsDisplayed()
+        composeRule.onNodeWithText("Sideloaded APK detected (Android 34)").assertDoesNotExist()
+        saveDecorScreenshot("onboarding_step1_role_explanation.png")
 
         // Capture screenshot 4: Notifications screen after ROLE_SMS grant
         uiState =
@@ -163,7 +191,8 @@ class OnboardingComposeUiAndScreenshotTest {
                 requiresRuntimeNotificationPrompt = true,
             )
         composeRule.waitForIdle()
-        saveDecorScreenshot("onboarding_step5_notifications.png")
+        composeRule.onNodeWithText("Step 3 of 3").assertIsDisplayed()
+        saveDecorScreenshot("onboarding_step3_notifications.png")
     }
 
     private fun saveDecorScreenshot(fileName: String) {

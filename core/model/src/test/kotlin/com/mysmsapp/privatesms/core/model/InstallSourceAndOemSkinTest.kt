@@ -64,4 +64,32 @@ class InstallSourceAndOemSkinTest {
         assertEquals(OemSkin.ONEPLUS, OemSkin.fromDeviceManufacturer("OPPO", "realme"))
         assertEquals(OemSkin.VIVO, OemSkin.fromDeviceManufacturer("vivo", "iQOO"))
     }
+
+    @Test
+    fun `androidVersionLabel maps API 33 through 36 and higher values to plain Android version labels`() {
+        assertEquals(
+            "Android 13",
+            InstallSourceClassification.fromApi33InstallSource(sdkInt = 33, rawPackageSource = 4).androidVersionLabel,
+        )
+        assertEquals(
+            "Android 14",
+            InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 4).androidVersionLabel,
+        )
+        assertEquals(
+            "Android 15",
+            InstallSourceClassification.fromApi33InstallSource(sdkInt = 35, rawPackageSource = 4).androidVersionLabel,
+        )
+        assertEquals(
+            "Android 16",
+            InstallSourceClassification.fromApi33InstallSource(sdkInt = 36, rawPackageSource = 4).androidVersionLabel,
+        )
+        assertEquals(
+            "Android 13+",
+            InstallSourceClassification.fromApi33InstallSource(sdkInt = 37, rawPackageSource = 4).androidVersionLabel,
+        )
+        assertEquals(
+            "Android",
+            InstallSourceClassification.preAndroid13(sdkInt = 32).androidVersionLabel,
+        )
+    }
 }
