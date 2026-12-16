@@ -13,8 +13,10 @@ import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.CompletedBackupSummary
 import com.mysmsapp.privatesms.feature.backup.ExtractedManifestBlobs
+import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
 import com.mysmsapp.privatesms.feature.backup.SafDocumentBackupStore
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
+import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -92,7 +94,7 @@ interface SafTreeGateway {
     fun readArchive(
         treeUri: String,
         fileUriOrName: String,
-    ): ByteArray = openArchiveInputStream(treeUri, fileUriOrName).use { it.readBytes() }
+    ): ByteArray = openArchiveInputStream(treeUri, fileUriOrName).use { it.readBytesBounded(MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES) }
 
     fun listArchives(treeUri: String): List<SafArchiveEntry>
 
@@ -968,7 +970,7 @@ class SafBackupStorage(
                     extractStreamingManifestBlobsPreferSlot2(treeUri, archive.uriString, pushback, passphrase, recoveryKey)
                 read == 8 && PsmsbakArchiveCodec.hasLegacyMagic(prefix) -> {
                     // Legacy PSMSBAK1 archives carry no sidecar blobs; verify readability before continuing.
-                    val bytes = pushback.readBytes()
+                    val bytes = pushback.readBytesBounded(MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES)
                     PsmsbakArchiveCodec.decryptAndVerify(
                         archiveBytes = bytes,
                         credential = CoreBackupUnlockCredential.Passphrase(passphrase),
