@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,8 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -224,6 +227,7 @@ class MmsAttachmentComponentsTest {
                 }
             }
             composeRule.waitForIdle()
+            awaitNodeWithTagAndContentDescription("decoded_thumbnail", "Decoded photo")
 
             composeRule
                 .onNodeWithTag("fallback_thumbnail")
@@ -237,6 +241,19 @@ class MmsAttachmentComponentsTest {
                 .assertContentDescriptionEquals("Decoded photo")
         } finally {
             tempFile.delete()
+        }
+    }
+
+    private fun awaitNodeWithTagAndContentDescription(
+        tag: String,
+        contentDescription: String,
+    ) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule
+                .onAllNodes(hasTestTag(tag) and hasContentDescription(contentDescription))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         }
     }
 

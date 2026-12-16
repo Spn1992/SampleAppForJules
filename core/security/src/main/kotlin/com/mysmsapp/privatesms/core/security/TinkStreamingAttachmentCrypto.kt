@@ -270,6 +270,32 @@ class TinkStreamingAttachmentCrypto(
         return totalWritten
     }
 
+    /**
+     * Opens a streaming decrypting [InputStream] over a stored `.tink` attachment without
+     * materializing decrypted plaintext in memory or writing temporary plaintext files to disk.
+     */
+    @Throws(AttachmentCryptoException::class)
+    fun openDecryptingInputStream(metadata: EncryptedAttachmentMetadata): InputStream {
+        val ciphertextFile = resolveAttachmentFile(metadata.relativeFilePath)
+        if (!ciphertextFile.exists()) {
+            throw AttachmentCryptoException("Encrypted attachment file missing: ${metadata.relativeFilePath}")
+        }
+        val streamingAead = getOrCreateStreamingAead()
+        val aadBytes = metadata.associatedData.encodeToByteArray()
+        val fis =
+            try {
+                FileInputStream(ciphertextFile)
+            } catch (e: IOException) {
+                throw AttachmentCryptoException("Unable to open encrypted attachment: ${metadata.relativeFilePath}", e)
+            }
+        return try {
+            streamingAead.newDecryptingStream(fis, aadBytes)
+        } catch (e: Exception) {
+            runCatching { fis.close() }
+            throw AttachmentCryptoException("Failed to open StreamingAead decrypting stream for ${metadata.relativeFilePath}.", e)
+        }
+    }
+
     fun deleteCiphertextAttachment(relativeFilePath: String): Boolean {
         val target = resolveAttachmentFile(relativeFilePath)
         return !target.exists() || target.delete()

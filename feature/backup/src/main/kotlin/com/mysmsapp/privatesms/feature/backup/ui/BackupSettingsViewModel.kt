@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -59,6 +60,7 @@ class BackupSettingsViewModel
         private val restoreStagingDirectoryProvider: RestoreStagingDirectoryProvider = RestoreStagingDirectoryProvider { null },
         private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
         private val options: BackupSettingsViewModelOptions = BackupSettingsViewModelOptions(),
+        private val safStorage: SafBackupStorage? = null,
     ) : ViewModel() {
         @Inject
         @Suppress("LongParameterList")
@@ -71,6 +73,7 @@ class BackupSettingsViewModel
             restoreStagingDirectoryProvider: RestoreStagingDirectoryProvider,
             scheduleApplier: BackupScheduleApplier,
             dispatcherProvider: DispatcherProvider,
+            safStorage: SafBackupStorage,
         ) : this(
             configRepository = configRepository,
             orchestrator = orchestrator,
@@ -83,6 +86,7 @@ class BackupSettingsViewModel
                 BackupSettingsViewModelOptions(
                     onScheduleUpdated = { schedule: BackupScheduleConfig -> scheduleApplier.apply(schedule) },
                 ),
+            safStorage = safStorage,
         )
 
         private val onScheduleUpdated get() = options.onScheduleUpdated
@@ -448,22 +452,26 @@ class BackupSettingsViewModel
             uriString: String,
             displayName: String? = null,
             sizeBytes: Long? = null,
+            blobTreeUri: String? = null,
         ) {
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
-            val resolvedName = resolveArchiveDisplayName(uriString, displayName)
-            _uiState.update {
-                it.copy(
-                    pendingRestoreConfirmation = null,
-                    pendingRestoreUnlock =
-                        PendingRestoreUnlock(
-                            archiveUriString = uriString,
-                            archiveBytes = null,
-                            displayName = resolvedName,
-                            archiveSizeBytes = sizeBytes,
-                            errorMessage = null,
-                        ),
-                    statusMessage = null,
-                )
+            _uiState.update { it.withSelectedArchiveUri(uriString, displayName, sizeBytes, blobTreeUri) }
+        }
+
+        fun onRestoreFromSafFolderSelected(treeUri: String) {
+            val storage =
+                safStorage ?: return _uiState.update { it.copy(statusMessage = "SAF backup folder storage is not configured") }
+            viewModelScope.launch {
+                loadLatestSafFolderArchive(storage, treeUri, effectiveIoDispatcher)
+                    .onSuccess { latest ->
+                        if (latest == null) {
+                            _uiState.update { it.copy(statusMessage = "No .psmsbak archives found in selected backup folder") }
+                        } else {
+                            onRestoreArchiveUriSelected(latest.uriString, latest.name, latest.sizeBytes, blobTreeUri = treeUri)
+                        }
+                    }.onFailure { error ->
+                        _uiState.update { it.copy(statusMessage = error.message ?: "Unable to read selected backup folder") }
+                    }
             }
         }
 
@@ -472,20 +480,7 @@ class BackupSettingsViewModel
             displayName: String = "archive.psmsbak",
         ) {
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
-            _uiState.update {
-                it.copy(
-                    pendingRestoreConfirmation = null,
-                    pendingRestoreUnlock =
-                        PendingRestoreUnlock(
-                            archiveUriString = null,
-                            archiveBytes = archiveBytes,
-                            displayName = displayName,
-                            archiveSizeBytes = archiveBytes.size.toLong(),
-                            errorMessage = null,
-                        ),
-                    statusMessage = null,
-                )
-            }
+            _uiState.update { it.withSelectedArchiveBytes(archiveBytes, displayName) }
         }
 
         fun onDismissRestoreUnlockDialog() {
@@ -583,6 +578,7 @@ class BackupSettingsViewModel
                         credential = credential,
                         policy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
                         clearUnlockPrompt = true,
+                        blobTreeUri = pendingUnlock.blobTreeUri,
                     ),
                 onFailure = { error ->
                     val message = error.message ?: "Archive verification failed"
@@ -635,6 +631,7 @@ class BackupSettingsViewModel
                                 policy = policy,
                                 expectedPlaintextSha256Hex = pending.verifiedPayloadSha256,
                                 clearUnlockPrompt = false,
+                                blobTreeUri = pending.blobTreeUri,
                             ),
                         onFailure = { error ->
                             val message = error.message ?: "Restore failed"
@@ -665,6 +662,7 @@ class BackupSettingsViewModel
                                 credential = request.credential,
                                 outcome = outcome,
                                 clearUnlockPrompt = request.clearUnlockPrompt,
+                                blobTreeUri = request.blobTreeUri,
                             )
                         keep = shouldKeep
                         updated
@@ -672,6 +670,8 @@ class BackupSettingsViewModel
                     keep
                 },
                 onFailure = onFailure,
+                safStorage = safStorage,
+                configuredSafTreeUri = configRepository.getSafFolderConfig()?.treeUri,
             )
         }
 

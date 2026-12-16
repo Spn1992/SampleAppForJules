@@ -6,6 +6,8 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
+import com.mysmsapp.privatesms.feature.backup.restore.SafSidecarBlobSource
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -19,6 +21,7 @@ internal data class StreamingRestoreRequest(
     val policy: ConflictResolutionPolicy,
     val expectedPlaintextSha256Hex: String? = null,
     val clearUnlockPrompt: Boolean = true,
+    val blobTreeUri: String? = null,
 )
 
 internal fun zeroizeBackupCredential(credential: BackupUnlockCredential?) {
@@ -64,13 +67,19 @@ internal suspend fun loadSavedDeviceUnlockCredential(
 internal fun buildArchiveStreamOpener(
     archiveSource: RestoreArchiveSource,
     streamOpener: BackupArchiveStreamOpener,
+    safStorage: SafBackupStorage? = null,
+    blobTreeUri: String? = null,
 ): () -> InputStream =
     when (archiveSource) {
         is RestoreArchiveSource.InMemoryBytes -> {
             { ByteArrayInputStream(archiveSource.bytes) }
         }
         is RestoreArchiveSource.DocumentUri -> {
-            { streamOpener.openInputStream(archiveSource.uriString) }
+            if (safStorage != null && !blobTreeUri.isNullOrBlank()) {
+                { safStorage.openBackupStream(blobTreeUri, archiveSource.uriString) }
+            } else {
+                { streamOpener.openInputStream(archiveSource.uriString) }
+            }
         }
     }
 
@@ -138,17 +147,40 @@ internal suspend fun executeStreamingRestore(
     ioDispatcher: CoroutineDispatcher,
     onApplyOutcome: (RestoreArchiveSource, RestoreOutcome) -> Boolean,
     onFailure: (Exception) -> Unit,
+    safStorage: SafBackupStorage? = null,
+    configuredSafTreeUri: String? = null,
 ) {
     var keepCredentialForConflict = false
     try {
         val resolvedSource = request.archiveSource ?: throw java.io.IOException("No archive source available")
-        val openStream = buildArchiveStreamOpener(resolvedSource, archiveStreamOpener)
+        val resolvedBlobTreeUri =
+            resolveEffectiveBlobTreeUri(
+                explicitTreeUri = request.blobTreeUri,
+                archiveSource = resolvedSource,
+                safStorage = safStorage,
+                configuredSafTreeUri = configuredSafTreeUri,
+                ioDispatcher = ioDispatcher,
+            )
+        val openStream =
+            buildArchiveStreamOpener(
+                archiveSource = resolvedSource,
+                streamOpener = archiveStreamOpener,
+                safStorage = safStorage,
+                blobTreeUri = resolvedBlobTreeUri,
+            )
+        val blobSource =
+            if (safStorage != null && !resolvedBlobTreeUri.isNullOrBlank()) {
+                SafSidecarBlobSource(safStorage = safStorage, treeUri = resolvedBlobTreeUri)
+            } else {
+                null
+            }
         val outcome =
             withContext(ioDispatcher) {
                 restoreManager.restoreFromArchiveStream(
                     openArchiveStream = openStream,
                     credential = request.credential,
                     conflictPolicy = request.policy,
+                    blobSource = blobSource,
                     stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
                     expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
                 )
@@ -165,12 +197,14 @@ internal suspend fun executeStreamingRestore(
     }
 }
 
+@Suppress("LongParameterList")
 internal fun applyRestoreOutcomeState(
     current: BackupSettingsUiState,
     archiveSource: RestoreArchiveSource,
     credential: BackupUnlockCredential,
     outcome: RestoreOutcome,
     clearUnlockPrompt: Boolean = true,
+    blobTreeUri: String? = null,
 ): Pair<BackupSettingsUiState, Boolean> =
     when (outcome) {
         is RestoreOutcome.Completed ->
@@ -179,9 +213,7 @@ internal fun applyRestoreOutcomeState(
                 pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
                 pendingRestoreConfirmation = null,
                 lastRestoreSummary = outcome.summary,
-                statusMessage =
-                    "Restored ${outcome.summary.messagesInserted} messages " +
-                        "(${outcome.summary.duplicatesSkipped} duplicates skipped)",
+                statusMessage = formatRestoreCompletedStatus(outcome.summary),
             ) to false
 
         is RestoreOutcome.ConfirmationRequired ->
@@ -196,6 +228,7 @@ internal fun applyRestoreOutcomeState(
                         totalArchiveMessages = outcome.totalArchiveMessages,
                         credential = credential,
                         restoreSession = outcome.pendingSession,
+                        blobTreeUri = blobTreeUri,
                     ),
             ) to (outcome.pendingSession == null)
 

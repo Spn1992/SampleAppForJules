@@ -7,6 +7,10 @@ import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -65,6 +69,30 @@ sealed interface NdjsonArchiveRecord {
     @SerialName("blob")
     data class BlobRef(
         val record: SidecarBlobReference,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("vault_trash_sms")
+    data class VaultTrashSms(
+        val record: VaultTrashSmsRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("vault_trash_mms")
+    data class VaultTrashMms(
+        val record: VaultTrashMmsRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("vaulted_thread")
+    data class VaultedThread(
+        val record: VaultedThreadRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("suppression_tombstone")
+    data class SuppressionTombstone(
+        val record: SuppressionTombstoneRecord,
     ) : NdjsonArchiveRecord
 }
 
@@ -162,6 +190,18 @@ object BackupArchiveNdjsonCodec {
                     blobRefs[normalizedSha] = record.record.copy(sha256Hex = normalizedSha)
                 }
                 is NdjsonArchiveRecord.Mms -> {
+                    for (part in record.record.parts) {
+                        val sha =
+                            part.blobSha256
+                                ?.trim()
+                                ?.lowercase()
+                                ?.takeIf { it.isNotEmpty() }
+                        if (sha != null) {
+                            referencedShas.add(sha)
+                        }
+                    }
+                }
+                is NdjsonArchiveRecord.VaultTrashMms -> {
                     for (part in record.record.parts) {
                         val sha =
                             part.blobSha256

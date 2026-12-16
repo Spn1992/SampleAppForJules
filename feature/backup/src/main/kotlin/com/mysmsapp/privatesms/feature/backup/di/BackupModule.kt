@@ -7,7 +7,9 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClientFactory
@@ -48,11 +50,15 @@ object BackupModule {
         @ApplicationContext context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
         dispatcherProvider: DispatcherProvider,
+        providerGateway: TelephonyProviderGateway,
+        attachmentCrypto: TinkStreamingAttachmentCrypto,
     ): BackupPayloadProvider =
         DeviceBackupPayloadProvider(
             context = context,
             databaseProvider = databaseProvider,
             dispatcherProvider = dispatcherProvider,
+            providerGateway = providerGateway,
+            attachmentCrypto = attachmentCrypto,
         )
 
     @Provides
@@ -150,6 +156,8 @@ object BackupModule {
         logger: PrivacySafeLogger,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
         dispatcherProvider: DispatcherProvider,
+        providerGateway: TelephonyProviderGateway,
+        attachmentCrypto: TinkStreamingAttachmentCrypto,
     ): SmsRestoreStore =
         PersistentSmsRestoreStore(
             context = context,
@@ -158,6 +166,8 @@ object BackupModule {
             logger = logger,
             scheduleCoordinatorProvider = scheduleCoordinatorProvider,
             dispatcherProvider = dispatcherProvider,
+            providerGateway = providerGateway,
+            attachmentCrypto = attachmentCrypto,
         )
 
     @Provides

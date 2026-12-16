@@ -14,6 +14,8 @@ import com.mysmsapp.privatesms.core.model.ReminderScheduleRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.telephony.CloseableSequence
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal object BackupDeviceDataReader {
     private val SMS_PROJECTION =
@@ -30,93 +32,183 @@ internal object BackupDeviceDataReader {
             Telephony.Sms.LOCKED,
         )
 
-    fun readTelephonySmsMessages(contentResolver: ContentResolver): List<SmsMessageRecord> {
-        val cursor =
-            try {
-                contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    SMS_PROJECTION,
-                    null,
-                    null,
-                    "${Telephony.Sms.DATE} ASC",
-                )
-            } catch (_: IllegalArgumentException) {
-                contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    null,
-                    null,
-                    null,
-                    null,
-                )
-            } ?: return emptyList()
+    fun openTelephonySmsStream(contentResolver: ContentResolver): CloseableSequence<SmsMessageRecord> =
+        CursorBackedSmsRecordStream(
+            cursor = querySmsCursor(contentResolver),
+            readRow = ::readSmsRow,
+        )
 
-        val results = ArrayList<SmsMessageRecord>()
-        cursor.use { c ->
-            while (c.moveToNext()) {
-                val id = c.getLongOrNull(Telephony.Sms._ID)
-                val address = c.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
-                val body = c.getStringOrEmpty(Telephony.Sms.BODY)
-                val date = c.getLongOrDefault(Telephony.Sms.DATE, 0L)
-                val dateSent = c.getLongOrDefault(Telephony.Sms.DATE_SENT, 0L)
-                val effectiveDate = if (date > 0L) date else dateSent
-                val messageType = c.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
-                val isIncoming =
-                    messageType != Telephony.Sms.MESSAGE_TYPE_SENT &&
-                        messageType != Telephony.Sms.MESSAGE_TYPE_OUTBOX &&
-                        messageType != Telephony.Sms.MESSAGE_TYPE_QUEUED &&
-                        messageType != Telephony.Sms.MESSAGE_TYPE_FAILED &&
-                        messageType != Telephony.Sms.MESSAGE_TYPE_DRAFT
-                val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, 1)
-                val locked = c.getIntOrDefault(Telephony.Sms.LOCKED, 0) != 0
-                val isRead = c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
-                val isSeen = c.getIntOrDefault(Telephony.Sms.SEEN, 1) != 0
+    fun readTelephonySmsMessages(contentResolver: ContentResolver): List<SmsMessageRecord> =
+        openTelephonySmsStream(contentResolver).use { it.asSequence().toList() }
 
-                results +=
-                    SmsMessageRecord(
-                        address = address,
-                        timestampEpochMs = effectiveDate,
-                        body = body,
-                        isIncoming = isIncoming,
-                        simSlot = if (subId >= 0) subId else 1,
-                        isStarred = locked,
-                        providerMessageId = id,
-                        smsType = messageType,
-                        isRead = isRead,
-                        isSeen = isSeen,
-                    )
-            }
+    private fun querySmsCursor(contentResolver: ContentResolver): Cursor? =
+        try {
+            contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                SMS_PROJECTION,
+                null,
+                null,
+                "${Telephony.Sms.DATE} ASC",
+            )
+        } catch (_: IllegalArgumentException) {
+            contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                null,
+                null,
+                null,
+                null,
+            )
         }
-        return results
+
+    private data class SmsCursorColumns(
+        val idCol: Int,
+        val addressCol: Int,
+        val bodyCol: Int,
+        val dateCol: Int,
+        val dateSentCol: Int,
+        val typeCol: Int,
+        val subIdCol: Int,
+        val lockedCol: Int,
+        val readCol: Int,
+        val seenCol: Int,
+    ) {
+        companion object {
+            fun from(c: Cursor): SmsCursorColumns =
+                SmsCursorColumns(
+                    idCol = c.getColumnIndex(Telephony.Sms._ID),
+                    addressCol = c.getColumnIndex(Telephony.Sms.ADDRESS),
+                    bodyCol = c.getColumnIndex(Telephony.Sms.BODY),
+                    dateCol = c.getColumnIndex(Telephony.Sms.DATE),
+                    dateSentCol = c.getColumnIndex(Telephony.Sms.DATE_SENT),
+                    typeCol = c.getColumnIndex(Telephony.Sms.TYPE),
+                    subIdCol = c.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID),
+                    lockedCol = c.getColumnIndex(Telephony.Sms.LOCKED),
+                    readCol = c.getColumnIndex(Telephony.Sms.READ),
+                    seenCol = c.getColumnIndex(Telephony.Sms.SEEN),
+                )
+        }
     }
 
-    private fun Cursor.getStringOrEmpty(column: String): String {
-        val idx = getColumnIndex(column)
+    private fun readSmsRow(
+        c: Cursor,
+        cols: SmsCursorColumns,
+    ): SmsMessageRecord {
+        val id = c.getLongOrNull(cols.idCol)
+        val address = c.getStringOrEmpty(cols.addressCol).trim()
+        val body = c.getStringOrEmpty(cols.bodyCol)
+        val date = c.getLongOrDefault(cols.dateCol, 0L)
+        val dateSent = c.getLongOrDefault(cols.dateSentCol, 0L)
+        val effectiveDate = if (date > 0L) date else dateSent
+        val messageType = c.getIntOrDefault(cols.typeCol, Telephony.Sms.MESSAGE_TYPE_INBOX)
+        val isIncoming =
+            messageType != Telephony.Sms.MESSAGE_TYPE_SENT &&
+                messageType != Telephony.Sms.MESSAGE_TYPE_OUTBOX &&
+                messageType != Telephony.Sms.MESSAGE_TYPE_QUEUED &&
+                messageType != Telephony.Sms.MESSAGE_TYPE_FAILED &&
+                messageType != Telephony.Sms.MESSAGE_TYPE_DRAFT
+        val subId = c.getIntOrDefault(cols.subIdCol, 1)
+        val locked = c.getIntOrDefault(cols.lockedCol, 0) != 0
+        val isRead = c.getIntOrDefault(cols.readCol, 1) != 0
+        val isSeen = c.getIntOrDefault(cols.seenCol, 1) != 0
+
+        return SmsMessageRecord(
+            address = address,
+            timestampEpochMs = effectiveDate,
+            body = body,
+            isIncoming = isIncoming,
+            simSlot = if (subId >= 0) subId else 1,
+            isStarred = locked,
+            providerMessageId = id,
+            smsType = messageType,
+            isRead = isRead,
+            isSeen = isSeen,
+        )
+    }
+
+    private fun Cursor.getStringOrEmpty(idx: Int): String {
         if (idx < 0 || isNull(idx)) return ""
         return getString(idx).orEmpty()
     }
 
     private fun Cursor.getLongOrDefault(
-        column: String,
+        idx: Int,
         default: Long,
     ): Long {
-        val idx = getColumnIndex(column)
         if (idx < 0 || isNull(idx)) return default
         return getLong(idx)
     }
 
-    private fun Cursor.getLongOrNull(column: String): Long? {
-        val idx = getColumnIndex(column)
+    private fun Cursor.getLongOrNull(idx: Int): Long? {
         if (idx < 0 || isNull(idx)) return null
         return getLong(idx)
     }
 
     private fun Cursor.getIntOrDefault(
-        column: String,
+        idx: Int,
         default: Int,
     ): Int {
-        val idx = getColumnIndex(column)
         if (idx < 0 || isNull(idx)) return default
         return getInt(idx)
+    }
+
+    private class CursorBackedSmsRecordStream(
+        private val cursor: Cursor?,
+        private val readRow: (Cursor, SmsCursorColumns) -> SmsMessageRecord,
+    ) : CloseableSequence<SmsMessageRecord> {
+        private val closed = AtomicBoolean(false)
+
+        override fun asSequence(): Sequence<SmsMessageRecord> =
+            if (cursor == null) {
+                emptySequence()
+            } else {
+                Sequence { SmsCursorIterator(cursor, SmsCursorColumns.from(cursor)) }
+            }
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                cursor?.let { c -> runCatching { if (!c.isClosed) c.close() } }
+            }
+        }
+
+        private inner class SmsCursorIterator(
+            private val c: Cursor,
+            private val cols: SmsCursorColumns,
+        ) : Iterator<SmsMessageRecord> {
+            private var nextItem: SmsMessageRecord? = null
+            private var computed = false
+
+            private fun advance() {
+                computed = true
+                nextItem = null
+                if (closed.get() || c.isClosed) return
+                var stepSucceeded = false
+                try {
+                    if (c.moveToNext()) {
+                        nextItem = readRow(c, cols)
+                    } else {
+                        close()
+                    }
+                    stepSucceeded = true
+                } finally {
+                    if (!stepSucceeded) {
+                        close()
+                    }
+                }
+            }
+
+            override fun hasNext(): Boolean {
+                if (!computed) advance()
+                return nextItem != null
+            }
+
+            override fun next(): SmsMessageRecord {
+                if (!computed) advance()
+                val item = nextItem ?: throw NoSuchElementException()
+                nextItem = null
+                computed = false
+                return item
+            }
+        }
     }
 }
 

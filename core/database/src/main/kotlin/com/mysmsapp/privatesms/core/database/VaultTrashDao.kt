@@ -58,6 +58,20 @@ interface VaultTrashDao {
     @Query(
         """
         SELECT * FROM message_meta
+        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND message_meta_id > :afterMessageMetaId
+        ORDER BY message_meta_id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getHiddenMessageMetasPage(
+        afterMessageMetaId: Long,
+        limit: Int,
+    ): List<MessageMetaEntity>
+
+    @Query(
+        """
+        SELECT * FROM message_meta
         WHERE storage_state = 'TRASH_OWNED'
           AND purge_eligible_at_millis IS NOT NULL
           AND purge_eligible_at_millis <= :cutoffMillis
@@ -283,6 +297,36 @@ interface VaultTrashDao {
                 ),
             )
         }
+    }
+
+    @Transaction
+    suspend fun insertRestoredVaultTrashSms(
+        meta: MessageMetaEntity,
+        smsEnvelope: ArchivedSmsEnvelopeEntity,
+    ): Long {
+        val insertedMetaId = insertMessageMeta(meta.copy(messageMetaId = 0L, providerMessageId = null))
+        upsertArchivedSms(smsEnvelope.copy(messageMetaId = insertedMetaId))
+        deleteFtsEntry(insertedMetaId)
+        return insertedMetaId
+    }
+
+    @Transaction
+    suspend fun insertRestoredVaultTrashMms(
+        meta: MessageMetaEntity,
+        pdu: ArchivedMmsPduEntity,
+        addrs: List<ArchivedMmsAddrEntity>,
+        parts: List<ArchivedMmsPartEntity>,
+    ): Long {
+        val insertedMetaId = insertMessageMeta(meta.copy(messageMetaId = 0L, providerMessageId = null))
+        upsertArchivedMmsPdu(pdu.copy(messageMetaId = insertedMetaId))
+        if (addrs.isNotEmpty()) {
+            insertArchivedMmsAddrs(addrs.map { it.copy(archivedAddrId = 0L, messageMetaId = insertedMetaId) })
+        }
+        if (parts.isNotEmpty()) {
+            insertArchivedMmsParts(parts.map { it.copy(archivedPartId = 0L, messageMetaId = insertedMetaId) })
+        }
+        deleteFtsEntry(insertedMetaId)
+        return insertedMetaId
     }
 }
 

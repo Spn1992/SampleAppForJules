@@ -11,7 +11,10 @@ import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
+import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
@@ -26,10 +29,14 @@ fun interface BackupPayloadProvider {
     suspend fun collectPayload(nowEpochMs: Long): BackupPayload
 }
 
+fun interface StreamingBackupSourceProvider {
+    suspend fun openStreamingSource(nowEpochMs: Long): StreamingBackupDataSource
+}
+
 /**
- * Production [BackupPayloadProvider] that reads SMS rows from [Telephony.Sms] and
- * sender rules, classification metadata, and finance passbook records from the
- * SQLCipher-encrypted [PrivateSmsDatabase].
+ * Production [BackupPayloadProvider] and [StreamingBackupSourceProvider] that streams SMS/MMS rows
+ * from `TelephonyProvider` and Vault, Trash, sender rules, classification metadata, reminders, and
+ * finance passbook records from the SQLCipher-encrypted [PrivateSmsDatabase].
  */
 @Singleton
 class DeviceBackupPayloadProvider
@@ -38,7 +45,10 @@ class DeviceBackupPayloadProvider
         @ApplicationContext private val context: Context,
         private val databaseProvider: Provider<PrivateSmsDatabase>,
         private val dispatcherProvider: DispatcherProvider,
-    ) : BackupPayloadProvider {
+        private val providerGateway: TelephonyProviderGateway? = null,
+        private val attachmentCrypto: TinkStreamingAttachmentCrypto? = null,
+    ) : BackupPayloadProvider,
+        StreamingBackupSourceProvider {
         constructor(
             context: Context,
             databaseProvider: Provider<PrivateSmsDatabase>,
@@ -46,16 +56,25 @@ class DeviceBackupPayloadProvider
             context = context,
             databaseProvider = databaseProvider,
             dispatcherProvider = DefaultDispatcherProvider(),
+            providerGateway = null,
+            attachmentCrypto = null,
         )
+
+        override suspend fun openStreamingSource(nowEpochMs: Long): StreamingBackupDataSource =
+            withContext(dispatcherProvider.io) {
+                requireReadSmsPermission()
+                StreamingDeviceBackupDataSource(
+                    context = context,
+                    database = databaseProvider.get(),
+                    providerGateway = providerGateway,
+                    attachmentCrypto = attachmentCrypto,
+                    createdAtEpochMs = nowEpochMs,
+                )
+            }
 
         override suspend fun collectPayload(nowEpochMs: Long): BackupPayload =
             withContext(dispatcherProvider.io) {
-                if (!hasReadSmsPermission()) {
-                    throw SecurityException(
-                        "SMS read permission (READ_SMS) is required to back up messages. " +
-                            "Grant SMS permission or set MySMSApp as the default SMS app and try again.",
-                    )
-                }
+                requireReadSmsPermission()
 
                 val dbData = loadDbBackupSnapshot(databaseProvider.get())
                 val messages =
@@ -100,6 +119,15 @@ class DeviceBackupPayloadProvider
                     .getAllReachableInAllMessages()
                     .associateBy { it.messageId }
             return DbBackupSnapshot(rules, reminders, finance, audits)
+        }
+
+        private fun requireReadSmsPermission() {
+            if (!hasReadSmsPermission()) {
+                throw SecurityException(
+                    "SMS read permission (READ_SMS) is required to back up messages. " +
+                        "Grant SMS permission or set MySMSApp as the default SMS app and try again.",
+                )
+            }
         }
 
         private fun hasReadSmsPermission(): Boolean =
