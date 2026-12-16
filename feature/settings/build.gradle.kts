@@ -7,7 +7,21 @@ plugins {
 
 android {
     namespace = "com.mysmsapp.privatesms.feature.settings"
+
+    buildFeatures {
+        buildConfig = true
+    }
+
     configureDistributionFlavors()
+
+    productFlavors {
+        named("standard") {
+            buildConfigField("boolean", "OFFLINE_ONLY", "false")
+        }
+        named("offline") {
+            buildConfigField("boolean", "OFFLINE_ONLY", "true")
+        }
+    }
 }
 
 dependencies {
