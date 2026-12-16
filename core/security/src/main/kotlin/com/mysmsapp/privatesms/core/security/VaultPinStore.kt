@@ -47,7 +47,6 @@ data class VaultPinRecord(
     val pbkdf2Iterations: Int = VaultAuthSessionManager.DEFAULT_PBKDF2_ITERATIONS,
     val failedAttempts: Int = 0,
     val throttledUntilMillis: Long = 0L,
-    val financeLockEnabled: Boolean = false,
     val appLockEnabled: Boolean = false,
 ) {
     val isPinConfigured: Boolean
