@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -66,6 +67,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.io.FileOutputStream
 
@@ -222,12 +224,19 @@ class MmsMediaViewerAndRetryTest {
         composeRule.onNodeWithTag("mms_photo_viewer_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("mms_photo_viewer_close").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         composeRule.onNodeWithTag("mms_photo_viewer_share").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
-        composeRule.waitUntil(timeoutMillis = 3_000L) {
-            runCatching {
-                composeRule.onNodeWithTag("mms_photo_viewer_image").assertIsDisplayed()
-                true
-            }.getOrDefault(false)
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            ShadowLooper.idleMainLooper()
+            val loaded =
+                composeRule
+                    .onAllNodes(hasTestTag("mms_photo_viewer_image"), useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            if (!loaded) {
+                Thread.sleep(15)
+            }
+            loaded
         }
+        composeRule.onNodeWithTag("mms_photo_viewer_image").assertIsDisplayed()
         capturePrScreenshot("/tmp/mms_photo_viewer_lightbox.png")
 
         // Tap Share inside lightbox -> triggers SHARE action

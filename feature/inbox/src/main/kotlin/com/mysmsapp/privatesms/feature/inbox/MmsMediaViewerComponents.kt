@@ -100,7 +100,9 @@ internal fun MmsPhotoViewerDialog(
                     maxDimensionPx = MAX_LIGHTBOX_DIMENSION_PX,
                 )
             }
-        value = if (decoded != null) PhotoLoadState.Loaded(decoded) else PhotoLoadState.Failed
+        withContext(Dispatchers.Main.immediate) {
+            value = if (decoded != null) PhotoLoadState.Loaded(decoded) else PhotoLoadState.Failed
+        }
     }
 
     var scale by remember(part.partUri) { mutableFloatStateOf(1f) }
