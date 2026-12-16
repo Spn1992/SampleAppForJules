@@ -335,4 +335,122 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             )
         }
     }
+
+    private fun extractWorkflowJobBlock(
+        jobsSection: String,
+        jobName: String,
+    ): String {
+        val header = "  $jobName:\n"
+        assertTrue(jobsSection.contains(header), "release.yml must define job '$jobName'")
+        val afterHeader = jobsSection.substringAfter(header)
+        val nextJobMatch = Regex("""\n  [a-z0-9-]+:\n""").find(afterHeader)
+        return if (nextJobMatch != null) afterHeader.substring(0, nextJobMatch.range.first) else afterHeader
+    }
+
+    @Test
+    fun `release workflow isolates signing secrets to sign-and-package without GITHUB_ENV writes`() {
+        val release = File(repoRoot, ".github/workflows/release.yml").readText()
+        val jobsSection = release.substringAfter("\njobs:\n")
+
+        val topLevelPermissions = release.substringAfter("permissions:").substringBefore("concurrency:")
+        assertTrue(topLevelPermissions.contains("contents: read"))
+        assertFalse(topLevelPermissions.contains("contents: write"))
+        assertFalse(topLevelPermissions.contains("id-token: write"))
+        assertFalse(topLevelPermissions.contains("attestations: write"))
+
+        assertFalse(
+            release.contains("GITHUB_ENV"),
+            ".github/workflows/release.yml must never write signing variables to GITHUB_ENV",
+        )
+        assertFalse(
+            Regex("""ORG_GRADLE_PROJECT_RELEASE_[^\n]*>>\s*"?${'$'}GITHUB_ENV"?""").containsMatchIn(release),
+            ".github/workflows/release.yml must never export ORG_GRADLE_PROJECT_RELEASE_* to GITHUB_ENV",
+        )
+        assertFalse(
+            jobsSection.contains("  build-and-verify:\n"),
+            ".github/workflows/release.yml must replace monolithic build-and-verify with isolated jobs",
+        )
+
+        val verifyQuick = extractWorkflowJobBlock(jobsSection, "verify-quick-and-version")
+        val verifyUnitTests = extractWorkflowJobBlock(jobsSection, "verify-unit-tests")
+        val verifyStaticAndSbom = extractWorkflowJobBlock(jobsSection, "verify-static-and-sbom")
+        val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
+
+        mapOf(
+            "verify-quick-and-version" to verifyQuick,
+            "verify-unit-tests" to verifyUnitTests,
+            "verify-static-and-sbom" to verifyStaticAndSbom,
+            "publish-release" to publishRelease,
+        ).forEach { (jobName, jobBody) ->
+            assertFalse(
+                jobBody.contains("secrets.RELEASE_"),
+                "Unprivileged job '$jobName' must not reference secrets.RELEASE_*",
+            )
+            assertFalse(
+                jobBody.contains("ORG_GRADLE_PROJECT_RELEASE_"),
+                "Job '$jobName' must not reference ORG_GRADLE_PROJECT_RELEASE_*",
+            )
+        }
+
+        assertTrue(verifyQuick.contains("gitleaks"))
+        assertTrue(verifyQuick.contains("./scripts/ci/verify_restricted_onboarding.sh --self-test"))
+        assertTrue(verifyUnitTests.contains("./.github/actions/setup-android-gradle"))
+        assertTrue(verifyUnitTests.contains("--dependency-verification=strict"))
+        assertTrue(verifyStaticAndSbom.contains("generateReleaseCycloneDxSbom"))
+        assertTrue(verifyStaticAndSbom.contains("osv-scanner"))
+        assertTrue(verifyStaticAndSbom.contains("name: release-sboms"))
+    }
+
+    @Test
+    fun `release workflow shreds keystore in sign-and-package and wires split outputs to publish-release`() {
+        val release = File(repoRoot, ".github/workflows/release.yml").readText()
+        val jobsSection = release.substringAfter("\njobs:\n")
+        val signAndPackage = extractWorkflowJobBlock(jobsSection, "sign-and-package")
+        val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
+
+        val signNeeds = signAndPackage.substringAfter("needs:").substringBefore("runs-on:")
+        listOf("verify-quick-and-version", "verify-unit-tests", "verify-static-and-sbom").forEach { dep ->
+            assertTrue(signNeeds.contains(dep), "sign-and-package must depend on '$dep'")
+        }
+
+        listOf(
+            "secrets.RELEASE_KEYSTORE_BASE64",
+            "secrets.RELEASE_STORE_PASSWORD",
+            "secrets.RELEASE_KEY_ALIAS",
+            "secrets.RELEASE_KEY_PASSWORD",
+        ).forEach { secretRef ->
+            assertTrue(signAndPackage.contains(secretRef), "sign-and-package must bind $secretRef")
+        }
+        assertFalse(
+            signAndPackage.contains("keytool -genkeypair"),
+            "release.yml must never fall back to generating an ephemeral keystore",
+        )
+
+        assertTrue(signAndPackage.contains("trap "), "Assembly step must register a bash trap for keystore cleanup")
+        assertTrue(signAndPackage.contains("if: always()"), "sign-and-package must include an if: always() cleanup step")
+        assertTrue(signAndPackage.contains("shred -u"), "Keystore cleanup must overwrite and delete with shred -u")
+        assertTrue(signAndPackage.contains("rm -f"), "Keystore cleanup must include rm -f fallback")
+        assertTrue(signAndPackage.contains("privatesms-release.jks"))
+
+        val cleanupIdx = signAndPackage.indexOf("if: always()")
+        val verifyApksIdx = signAndPackage.indexOf("id: verify-apks")
+        assertTrue(cleanupIdx in 0 until verifyApksIdx, "if: always() keystore cleanup must run before verify-apks")
+        assertFalse(
+            signAndPackage.substring(cleanupIdx).contains("secrets.RELEASE_"),
+            "Steps after keystore cleanup in sign-and-package must not receive signing secrets",
+        )
+        assertTrue(signAndPackage.contains("name: release-sboms"))
+        assertTrue(signAndPackage.contains("name: release-bundle"))
+
+        val publishNeeds = publishRelease.substringAfter("needs:").substringBefore("runs-on:")
+        assertTrue(publishNeeds.contains("verify-quick-and-version"))
+        assertTrue(publishNeeds.contains("sign-and-package"))
+        assertTrue(publishRelease.contains("needs.verify-quick-and-version.outputs.release_tag"))
+        assertTrue(publishRelease.contains("needs.verify-quick-and-version.outputs.version_name"))
+        assertTrue(publishRelease.contains("needs.sign-and-package.outputs.cert_sha256_colon"))
+        assertTrue(publishRelease.contains("needs.sign-and-package.outputs.cert_sha256_hex"))
+        assertTrue(publishRelease.contains("contents: write"))
+        assertTrue(publishRelease.contains("id-token: write"))
+        assertTrue(publishRelease.contains("attestations: write"))
+    }
 }
