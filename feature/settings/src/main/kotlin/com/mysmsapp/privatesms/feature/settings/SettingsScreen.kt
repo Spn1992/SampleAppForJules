@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.OemSkin
 
@@ -83,6 +84,7 @@ object SettingsTestTags {
     const val SETTINGS_SWIPE_GESTURES_CARD = "settings_swipe_gestures_card"
     const val SETTINGS_APPEARANCE_CARD = "settings_appearance_card"
     const val SETTINGS_DYNAMIC_COLOR_SWITCH = "settings_dynamic_color_switch"
+    const val SETTINGS_NETWORK_ACCESS_SUMMARY = "settings_network_access_summary"
 
     fun leftSwipeOption(action: InboxSwipeAction): String = "settings_left_swipe_${action.name.lowercase()}"
 
@@ -533,8 +535,16 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val networkAccessSummary =
+                        when (uiState.distributionFlavor) {
+                            DistributionFlavor.OFFLINE ->
+                                stringResource(R.string.settings_summary_network_access_offline)
+                            DistributionFlavor.STANDARD ->
+                                stringResource(R.string.settings_summary_network_access_standard)
+                        }
                     Text(
-                        text = "Network access: Disabled (offline-only build)",
+                        text = networkAccessSummary,
+                        modifier = Modifier.testTag(SettingsTestTags.SETTINGS_NETWORK_ACCESS_SUMMARY),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

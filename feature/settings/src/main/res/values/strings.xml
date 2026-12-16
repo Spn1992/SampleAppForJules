@@ -109,4 +109,6 @@
     <string name="settings_dynamic_color_title">Dynamic colour</string>
     <string name="settings_dynamic_color_subtitle">Match wallpaper colours on Android 12+</string>
     <string name="settings_dynamic_color_switch_cd">Dynamic colour</string>
+    <string name="settings_summary_network_access_offline">Network access: Disabled (offline-only build)</string>
+    <string name="settings_summary_network_access_standard">Network access: Backup only (optional encrypted Google Drive sync)</string>
 </resources>
