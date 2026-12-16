@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
+import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -270,38 +271,62 @@ object EmptyTelephonyInboxThreadLoader : TelephonyInboxThreadLoader {
 
 @Singleton
 @Suppress("LongParameterList")
-class ContentResolverTelephonyInboxThreadLoader(
+class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val context: Context,
     private val accessGuard: TelephonyAccessGuard,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val scorer: JointSmsScorer = JointSmsScorer(),
-    private val batchIngestor: TelephonySmsBatchIngestor = NoOpTelephonySmsBatchIngestor,
-    private val batchSize: Int = DEFAULT_BATCH_SIZE,
-    private val watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
-    private val threadTriageStateDao: ThreadTriageStateDao? = null,
-    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
-    private val inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val scorer: JointSmsScorer,
+    private val batchIngestorLazy: Lazy<TelephonySmsBatchIngestor>,
+    private val batchSize: Int,
+    private val watermarkStore: TelephonySyncWatermarkStore,
+    private val threadTriageStateDaoLazy: Lazy<ThreadTriageStateDao?>,
+    private val contactsResolver: ContactsResolver,
+    private val inboxThreadSummaryDaoLazy: Lazy<InboxThreadSummaryDao?>,
 ) : TelephonyInboxThreadLoader {
+    constructor(
+        context: Context,
+        accessGuard: TelephonyAccessGuard,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scorer: JointSmsScorer = JointSmsScorer(),
+        batchIngestor: TelephonySmsBatchIngestor = NoOpTelephonySmsBatchIngestor,
+        batchSize: Int = DEFAULT_BATCH_SIZE,
+        watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
+        threadTriageStateDao: ThreadTriageStateDao? = null,
+        contactsResolver: ContactsResolver = EmptyContactsResolver,
+        inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
+    ) : this(
+        context = context,
+        accessGuard = accessGuard,
+        ioDispatcher = ioDispatcher,
+        scorer = scorer,
+        batchIngestorLazy = Lazy { batchIngestor },
+        batchSize = batchSize,
+        watermarkStore = watermarkStore,
+        threadTriageStateDaoLazy = Lazy { threadTriageStateDao },
+        contactsResolver = contactsResolver,
+        inboxThreadSummaryDaoLazy = Lazy { inboxThreadSummaryDao },
+    )
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
         accessGuard: TelephonyAccessGuard,
-        batchIngestor: TelephonySmsBatchIngestor,
+        batchIngestor: Lazy<TelephonySmsBatchIngestor>,
         watermarkStore: TelephonySyncWatermarkStore,
-        threadTriageStateDao: ThreadTriageStateDao,
+        threadTriageStateDao: Lazy<ThreadTriageStateDao>,
         contactsResolver: ContactsResolver,
-        inboxThreadSummaryDao: InboxThreadSummaryDao,
+        inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
         ioDispatcher = Dispatchers.IO,
         scorer = JointSmsScorer(),
-        batchIngestor = batchIngestor,
+        batchIngestorLazy = batchIngestor,
         batchSize = DEFAULT_BATCH_SIZE,
         watermarkStore = watermarkStore,
-        threadTriageStateDao = threadTriageStateDao,
+        threadTriageStateDaoLazy = Lazy { threadTriageStateDao.get() },
         contactsResolver = contactsResolver,
-        inboxThreadSummaryDao = inboxThreadSummaryDao,
+        inboxThreadSummaryDaoLazy = Lazy { inboxThreadSummaryDao.get() },
     )
 
     private val threadCacheLock = Any()
@@ -399,7 +424,6 @@ class ContentResolverTelephonyInboxThreadLoader(
     }
 
     override suspend fun persistPendingUnreadUpdates() {
-        val dao = inboxThreadSummaryDao ?: return
         val nowMs = System.currentTimeMillis()
         val updates =
             synchronized(threadCacheLock) {
@@ -414,13 +438,16 @@ class ContentResolverTelephonyInboxThreadLoader(
                 }
             }
         if (updates.isEmpty()) return
-        runCatching {
-            for ((threadKey, unreadCount) in updates) {
-                dao.updateUnreadCount(
-                    threadKey = threadKey,
-                    unreadCount = unreadCount,
-                    updatedAtEpochMs = nowMs,
-                )
+        withContext(ioDispatcher) {
+            val dao = inboxThreadSummaryDaoLazy.get() ?: return@withContext
+            runCatching {
+                for ((threadKey, unreadCount) in updates) {
+                    dao.updateUnreadCount(
+                        threadKey = threadKey,
+                        unreadCount = unreadCount,
+                        updatedAtEpochMs = nowMs,
+                    )
+                }
             }
         }
     }
@@ -514,7 +541,7 @@ class ContentResolverTelephonyInboxThreadLoader(
             }
 
             val prunedCount =
-                batchIngestor.reconcileDeletedTelephonyIds(
+                batchIngestorLazy.get().reconcileDeletedTelephonyIds(
                     pageSize = effectivePageSize,
                     findPresentIds = { chunk -> queryPresentTelephonyIds(chunk) },
                 )
@@ -543,7 +570,7 @@ class ContentResolverTelephonyInboxThreadLoader(
             )
 
             if (ingestedOrModifiedCount > 0 || prunedCount > 0) {
-                batchIngestor.finalizePassbookSnapshot()
+                batchIngestorLazy.get().finalizePassbookSnapshot()
             }
 
             val unreadChangedKeys = refreshUnreadCountsFromProvider()
@@ -557,7 +584,11 @@ class ContentResolverTelephonyInboxThreadLoader(
 
             val triageByThreadKey =
                 runCatching {
-                    threadTriageStateDao?.getAll()?.associateBy { it.threadKey }.orEmpty()
+                    threadTriageStateDaoLazy
+                        .get()
+                        ?.getAll()
+                        ?.associateBy { it.threadKey }
+                        .orEmpty()
                 }.getOrDefault(emptyMap())
             cachedTriageByThreadKey = triageByThreadKey
 
@@ -571,7 +602,7 @@ class ContentResolverTelephonyInboxThreadLoader(
     )
 
     private suspend fun hydratePersistedSummariesIfNeeded(): HydrationState {
-        val dao = inboxThreadSummaryDao
+        val dao = inboxThreadSummaryDaoLazy.get()
         val hasWatermark = watermarkStore.getLastSmsId() > 0L || watermarkStore.getLastMmsId() > 0L
         if (dao == null) {
             return HydrationState(wasFullScan = !hasWatermark, hydratedFromDb = false, maxPersistedUpdatedAtMs = 0L)
@@ -623,7 +654,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         nowMs: Long,
         dirtyThreadKeys: MutableSet<String>,
     ) {
-        val currentToken = runCatching { batchIngestor.getRulesRevisionToken() }.getOrNull()
+        val currentToken = runCatching { batchIngestorLazy.get().getRulesRevisionToken() }.getOrNull()
         val previousToken = lastAppliedRulesToken
         val rulesChangedInProcess = previousToken != null && currentToken != previousToken
         val rulesNewerThanPersisted =
@@ -651,7 +682,7 @@ class ContentResolverTelephonyInboxThreadLoader(
             }
         for (chunk in threadSnapshots.chunked(pageSize.coerceAtLeast(1))) {
             val ingestedChunk = chunk.map { (_, msg) -> toIngestedMessage(msg, nowMs) }
-            val decisions = batchIngestor.evaluateBatchWithPersistedRules(ingestedChunk)
+            val decisions = batchIngestorLazy.get().evaluateBatchWithPersistedRules(ingestedChunk)
             if (decisions.isEmpty()) continue
             applyReEvaluatedDecisions(chunk, decisions, dirtyThreadKeys)
         }
@@ -679,7 +710,7 @@ class ContentResolverTelephonyInboxThreadLoader(
         dirtyThreadKeys: Set<String>,
         nowMs: Long,
     ) {
-        val dao = inboxThreadSummaryDao ?: return
+        val dao = inboxThreadSummaryDaoLazy.get() ?: return
         if (replaceAll) {
             val allEntities =
                 synchronized(threadCacheLock) {
@@ -713,9 +744,9 @@ class ContentResolverTelephonyInboxThreadLoader(
         val persistedDecisions =
             when {
                 ingestIntoStore && uncachedIngested.isNotEmpty() ->
-                    batchIngestor.ingestBatch(uncachedIngested)
+                    batchIngestorLazy.get().ingestBatch(uncachedIngested)
                 evaluateWithPersistedRules && uncachedIngested.isNotEmpty() ->
-                    batchIngestor.evaluateBatchWithPersistedRules(uncachedIngested)
+                    batchIngestorLazy.get().evaluateBatchWithPersistedRules(uncachedIngested)
                 else -> emptyMap()
             }
 

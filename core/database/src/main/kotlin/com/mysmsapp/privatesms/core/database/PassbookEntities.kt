@@ -140,6 +140,8 @@ data class FinancialAccountEntity(
     ],
     indices = [
         Index(value = ["sourceSmsId"]),
+        Index(value = ["pairedSourceSmsId"]),
+        Index(value = ["accountId"]),
         Index(value = ["state", "mandateStatus"]),
         Index(value = ["last4", "merchantNormalized", "amountPaise"]),
         Index(value = ["rrn"]),
@@ -234,7 +236,10 @@ data class UserTransactionOverrideEntity(
 
 @Entity(
     tableName = "smart_reminders",
-    indices = [Index(value = ["linkedTransactionId"], unique = true)],
+    indices = [
+        Index(value = ["linkedTransactionId"], unique = true),
+        Index(value = ["sourceSmsId"]),
+    ],
 )
 data class SmartReminderEntity(
     @PrimaryKey val reminderId: String,

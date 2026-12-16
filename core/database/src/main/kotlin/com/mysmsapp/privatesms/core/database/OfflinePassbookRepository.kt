@@ -105,7 +105,7 @@ class OfflinePassbookRepository
                     val missingIds = telephonyIds.filter { it !in presentIds }
                     if (missingIds.isNotEmpty()) {
                         financialPruned += dao.countMessagesByIdsAndCategory(missingIds, financialCategory)
-                        totalPruned += dao.deleteMessagesAndDerivedByIds(missingIds)
+                        totalPruned += dao.deleteMessagesAndDerivedWithoutOrphanCleanup(missingIds)
                         prunedIds.addAll(missingIds)
                     }
                 }
@@ -114,6 +114,7 @@ class OfflinePassbookRepository
             }
 
             if (totalPruned > 0) {
+                dao.deleteOrphanedAccounts()
                 logger.info(
                     "passbook_telephony_pruned",
                     mapOf("prunedCount" to totalPruned.toString()),
@@ -176,14 +177,16 @@ class OfflinePassbookRepository
             summary: MonthlyPassbookSummary,
             nowMillis: Long = System.currentTimeMillis(),
             clearExistingDerived: Boolean = true,
+            pruneHiddenSuppressed: Boolean = true,
         ) {
             val (accountEntities, txnEntities, reminderEntities) = mapDerivedEntities(summary, nowMillis)
-            dao.replaceDerivedSnapshot(
+            dao.syncDerivedSnapshot(
                 messages = emptyList(),
                 accounts = accountEntities,
                 transactions = txnEntities,
                 reminders = reminderEntities,
                 clearExistingDerived = clearExistingDerived,
+                pruneHiddenSuppressed = pruneHiddenSuppressed,
             )
             logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
         }

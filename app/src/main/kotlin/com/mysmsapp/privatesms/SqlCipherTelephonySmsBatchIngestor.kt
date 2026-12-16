@@ -245,6 +245,7 @@ class SqlCipherTelephonySmsBatchIngestor(
             summary = summary,
             nowMillis = nowMs,
             clearExistingDerived = true,
+            pruneHiddenSuppressed = false,
         )
     }
 

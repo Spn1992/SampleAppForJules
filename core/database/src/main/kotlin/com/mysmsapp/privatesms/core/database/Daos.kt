@@ -164,9 +164,9 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT m.* FROM sms_message_meta AS m
-        INNER JOIN classification_audit_records AS a
-            ON a.messageId = m.smsId
+        SELECT m.* FROM classification_audit_records AS a
+        CROSS JOIN sms_message_meta AS m
+            ON m.smsId = a.messageId
         WHERE a.passbookEligible = 1
           AND a.phishingFlagged = 0
         ORDER BY m.timestampEpochMillis DESC
@@ -198,34 +198,76 @@ interface PassbookDao {
         category: String,
     ): Int
 
+    @Query("DELETE FROM smart_reminders WHERE sourceSmsId IN (:smsIds)")
+    suspend fun deleteRemindersByDirectSourceSmsIds(smsIds: List<String>): Int
+
     @Query(
         """
         DELETE FROM smart_reminders
-        WHERE sourceSmsId IN (:smsIds)
-           OR linkedTransactionId IN (
-               SELECT id FROM financial_transactions
-               WHERE sourceSmsId IN (:smsIds) OR pairedSourceSmsId IN (:smsIds)
-           )
+        WHERE linkedTransactionId IN (
+            SELECT id FROM financial_transactions WHERE sourceSmsId IN (:smsIds)
+        )
         """,
     )
-    suspend fun deleteRemindersBySourceSmsIds(smsIds: List<String>): Int
+    suspend fun deleteRemindersByTransactionSourceSmsIds(smsIds: List<String>): Int
+
+    @Query(
+        """
+        DELETE FROM smart_reminders
+        WHERE linkedTransactionId IN (
+            SELECT id FROM financial_transactions WHERE pairedSourceSmsId IN (:smsIds)
+        )
+        """,
+    )
+    suspend fun deleteRemindersByTransactionPairedSourceSmsIds(smsIds: List<String>): Int
+
+    @Transaction
+    suspend fun deleteRemindersBySourceSmsIds(smsIds: List<String>): Int {
+        if (smsIds.isEmpty()) return 0
+        return deleteRemindersByDirectSourceSmsIds(smsIds) +
+            deleteRemindersByTransactionSourceSmsIds(smsIds) +
+            deleteRemindersByTransactionPairedSourceSmsIds(smsIds)
+    }
 
     @Query(
         """
         DELETE FROM user_transaction_overrides
         WHERE transactionId IN (
-            SELECT id FROM financial_transactions
-            WHERE sourceSmsId IN (:smsIds) OR pairedSourceSmsId IN (:smsIds)
+            SELECT id FROM financial_transactions WHERE sourceSmsId IN (:smsIds)
         )
         """,
     )
-    suspend fun deleteUserOverridesBySourceSmsIds(smsIds: List<String>): Int
+    suspend fun deleteUserOverridesByPrimarySourceSmsIds(smsIds: List<String>): Int
 
-    @Query("DELETE FROM financial_transactions WHERE sourceSmsId IN (:smsIds) OR pairedSourceSmsId IN (:smsIds)")
-    suspend fun deleteTransactionsBySourceSmsIds(smsIds: List<String>): Int
+    @Query(
+        """
+        DELETE FROM user_transaction_overrides
+        WHERE transactionId IN (
+            SELECT id FROM financial_transactions WHERE pairedSourceSmsId IN (:smsIds)
+        )
+        """,
+    )
+    suspend fun deleteUserOverridesByPairedSourceSmsIds(smsIds: List<String>): Int
+
+    @Transaction
+    suspend fun deleteUserOverridesBySourceSmsIds(smsIds: List<String>): Int {
+        if (smsIds.isEmpty()) return 0
+        return deleteUserOverridesByPrimarySourceSmsIds(smsIds) +
+            deleteUserOverridesByPairedSourceSmsIds(smsIds)
+    }
 
     @Query("DELETE FROM financial_transactions WHERE sourceSmsId IN (:smsIds)")
     suspend fun deleteTransactionsByPrimarySourceSmsIds(smsIds: List<String>): Int
+
+    @Query("DELETE FROM financial_transactions WHERE pairedSourceSmsId IN (:smsIds)")
+    suspend fun deleteTransactionsByPairedSourceSmsIds(smsIds: List<String>): Int
+
+    @Transaction
+    suspend fun deleteTransactionsBySourceSmsIds(smsIds: List<String>): Int {
+        if (smsIds.isEmpty()) return 0
+        return deleteTransactionsByPrimarySourceSmsIds(smsIds) +
+            deleteTransactionsByPairedSourceSmsIds(smsIds)
+    }
 
     @Query("DELETE FROM extracted_offers WHERE source_sms_id IN (:smsIds)")
     suspend fun deleteExtractedOffersBySourceSmsIds(smsIds: List<String>): Int
@@ -263,10 +305,22 @@ interface PassbookDao {
     @Query(
         """
         DELETE FROM financial_accounts
-        WHERE accountId NOT IN (SELECT DISTINCT accountId FROM financial_transactions)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM financial_transactions AS t
+            WHERE t.accountId = financial_accounts.accountId
+        )
         """,
     )
     suspend fun deleteOrphanedAccounts(): Int
+
+    @Query("DELETE FROM smart_reminders WHERE reminderId IN (:reminderIds)")
+    suspend fun deleteRemindersByIds(reminderIds: List<String>): Int
+
+    @Query("DELETE FROM financial_transactions WHERE id IN (:transactionIds)")
+    suspend fun deleteTransactionsByIds(transactionIds: List<String>): Int
+
+    @Query("DELETE FROM financial_accounts WHERE accountId IN (:accountIds)")
+    suspend fun deleteAccountsByIds(accountIds: List<String>): Int
 
     @Query("DELETE FROM smart_reminders")
     suspend fun clearReminders(): Int
@@ -337,6 +391,20 @@ interface PassbookDao {
     suspend fun countReminders(): Int
 
     @Transaction
+    suspend fun deleteMessagesAndDerivedWithoutOrphanCleanup(smsIds: List<String>): Int {
+        if (smsIds.isEmpty()) return 0
+        var deletedMessages = 0
+        for (chunk in smsIds.distinct().chunked(DELETE_CHUNK_SIZE)) {
+            deleteExtractedOffersBySourceSmsIds(chunk)
+            deleteRemindersBySourceSmsIds(chunk)
+            deleteUserOverridesBySourceSmsIds(chunk)
+            deleteTransactionsBySourceSmsIds(chunk)
+            deletedMessages += deleteSmsMessagesByIds(chunk)
+        }
+        return deletedMessages
+    }
+
+    @Transaction
     suspend fun deleteMessagesAndDerivedByIds(smsIds: List<String>): Int {
         if (smsIds.isEmpty()) return 0
         var deletedMessages = 0
@@ -361,14 +429,21 @@ interface PassbookDao {
     }
 
     @Transaction
-    suspend fun replaceDerivedSnapshot(
+    @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
+    suspend fun syncDerivedSnapshot(
         messages: List<SmsMessageMetaEntity>,
         accounts: List<FinancialAccountEntity>,
         transactions: List<FinancialTransactionEntity>,
         reminders: List<SmartReminderEntity>,
         clearExistingDerived: Boolean = false,
+        pruneHiddenSuppressed: Boolean = true,
     ) {
-        val suppressedIds = getAllSuppressedPassbookSmsIds().toSet()
+        val suppressedIds =
+            if (pruneHiddenSuppressed) {
+                getAllSuppressedPassbookSmsIds().toSet()
+            } else {
+                emptySet()
+            }
         if (suppressedIds.isNotEmpty()) {
             pruneHiddenSuppressedMessages()
         }
@@ -404,24 +479,115 @@ interface PassbookDao {
         if (filteredMessages.isNotEmpty()) {
             upsertSmsMessages(filteredMessages)
         }
-        if (clearExistingDerived) {
-            clearReminders()
-            clearTransactions()
-            clearAccounts()
+        if (!clearExistingDerived) {
+            if (filteredAccounts.isNotEmpty()) {
+                upsertAccounts(filteredAccounts)
+            }
+            if (filteredTransactions.isNotEmpty()) {
+                upsertTransactions(filteredTransactions)
+            }
+            if (filteredReminders.isNotEmpty()) {
+                upsertReminders(filteredReminders)
+            }
+            return
         }
-        if (filteredAccounts.isNotEmpty()) {
-            upsertAccounts(filteredAccounts)
+
+        val existingRemindersById = getRemindersSnapshot().associateBy { it.reminderId }
+        val existingTransactionsById = getTransactionsSnapshot().associateBy { it.id }
+        val existingAccountsById = getAccountsSnapshot().associateBy { it.accountId }
+
+        val targetRemindersById = filteredReminders.associateBy { it.reminderId }
+        val targetTransactionsById = filteredTransactions.associateBy { it.id }
+        val targetAccountsById = filteredAccounts.associateBy { it.accountId }
+
+        val removedReminderIds = existingRemindersById.keys.filter { it !in targetRemindersById }
+        val removedTransactionIds = existingTransactionsById.keys.filter { it !in targetTransactionsById }
+        val removedAccountIds = existingAccountsById.keys.filter { it !in targetAccountsById }
+
+        for (chunk in removedReminderIds.chunked(DELETE_CHUNK_SIZE)) {
+            deleteRemindersByIds(chunk)
         }
-        if (filteredTransactions.isNotEmpty()) {
-            upsertTransactions(filteredTransactions)
+        for (chunk in removedTransactionIds.chunked(DELETE_CHUNK_SIZE)) {
+            deleteTransactionsByIds(chunk)
         }
-        if (filteredReminders.isNotEmpty()) {
-            upsertReminders(filteredReminders)
+        for (chunk in removedAccountIds.chunked(DELETE_CHUNK_SIZE)) {
+            deleteAccountsByIds(chunk)
         }
+
+        val changedAccounts =
+            filteredAccounts.mapNotNull { candidate ->
+                val existing = existingAccountsById[candidate.accountId]
+                when {
+                    existing == null -> candidate
+                    !sameAccountBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
+                    else -> null
+                }
+            }
+        val changedTransactions =
+            filteredTransactions.mapNotNull { candidate ->
+                val existing = existingTransactionsById[candidate.id]
+                when {
+                    existing == null -> candidate
+                    !sameTransactionBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
+                    else -> null
+                }
+            }
+        val changedReminders =
+            filteredReminders.mapNotNull { candidate ->
+                val existing = existingRemindersById[candidate.reminderId]
+                when {
+                    existing == null -> candidate
+                    !sameReminderBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
+                    else -> null
+                }
+            }
+
+        if (changedAccounts.isNotEmpty()) {
+            upsertAccounts(changedAccounts)
+        }
+        if (changedTransactions.isNotEmpty()) {
+            upsertTransactions(changedTransactions)
+        }
+        if (changedReminders.isNotEmpty()) {
+            upsertReminders(changedReminders)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceDerivedSnapshot(
+        messages: List<SmsMessageMetaEntity>,
+        accounts: List<FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>,
+        clearExistingDerived: Boolean = false,
+    ) {
+        syncDerivedSnapshot(
+            messages = messages,
+            accounts = accounts,
+            transactions = transactions,
+            reminders = reminders,
+            clearExistingDerived = clearExistingDerived,
+            pruneHiddenSuppressed = true,
+        )
     }
 
     companion object {
         private const val DELETE_CHUNK_SIZE = 250
+
+        private fun sameAccountBusinessFields(
+            existing: FinancialAccountEntity,
+            candidate: FinancialAccountEntity,
+        ): Boolean = existing.copy(createdAt = 0L, updatedAt = 0L) == candidate.copy(createdAt = 0L, updatedAt = 0L)
+
+        private fun sameTransactionBusinessFields(
+            existing: FinancialTransactionEntity,
+            candidate: FinancialTransactionEntity,
+        ): Boolean = existing.copy(createdAt = 0L, updatedAt = 0L) == candidate.copy(createdAt = 0L, updatedAt = 0L)
+
+        private fun sameReminderBusinessFields(
+            existing: SmartReminderEntity,
+            candidate: SmartReminderEntity,
+        ): Boolean = existing.copy(createdAt = 0L, updatedAt = 0L) == candidate.copy(createdAt = 0L, updatedAt = 0L)
     }
 }
 

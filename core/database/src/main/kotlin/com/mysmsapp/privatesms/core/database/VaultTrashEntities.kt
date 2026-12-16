@@ -552,6 +552,7 @@ data class ArchivedMmsPartEntity(
     indices = [
         Index(value = ["message_meta_id"], unique = true),
         Index(value = ["protocol", "suppressed_provider_id"]),
+        Index(value = ["ownership_state", "protocol", "suppressed_provider_id"]),
         Index(value = ["suppressed_provider_uri"]),
         Index(value = ["envelope_fingerprint"]),
     ],

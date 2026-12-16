@@ -1029,6 +1029,40 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v12 -> v13 migration adding 5 targeted Passbook & suppression indexes:
+     * - `classification_audit_records(passbookEligible, phishingFlagged, messageId)`
+     * - `financial_transactions(pairedSourceSmsId)`
+     * - `financial_transactions(accountId)`
+     * - `smart_reminders(sourceSmsId)`
+     * - `suppression_tombstone(ownership_state, protocol, suppressed_provider_id)`
+     */
+    val MIGRATION_12_13: Migration =
+        object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_passbookEligible_phishingFlagged_messageId` " +
+                        "ON `classification_audit_records` (`passbookEligible`, `phishingFlagged`, `messageId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_financial_transactions_pairedSourceSmsId` " +
+                        "ON `financial_transactions` (`pairedSourceSmsId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_financial_transactions_accountId` " +
+                        "ON `financial_transactions` (`accountId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_smart_reminders_sourceSmsId` " +
+                        "ON `smart_reminders` (`sourceSmsId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id` " +
+                        "ON `suppression_tombstone` (`ownership_state`, `protocol`, `suppressed_provider_id`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1042,6 +1076,7 @@ object DatabaseMigrations {
             MIGRATION_9_10,
             MIGRATION_10_11,
             MIGRATION_11_12,
+            MIGRATION_12_13,
         )
 }
 
@@ -1076,7 +1111,7 @@ object DatabaseMigrations {
         InboxThreadSummaryEntity::class,
         ExtractedOfferEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

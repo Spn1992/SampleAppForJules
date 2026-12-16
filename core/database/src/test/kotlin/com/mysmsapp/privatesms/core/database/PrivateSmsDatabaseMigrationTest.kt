@@ -1171,6 +1171,277 @@ class PrivateSmsDatabaseMigrationTest {
             }
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `migrates populated v12 database to v13 with MIGRATION_12_13 preserving all rows and creating all 5 indexes`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v12DbName = "migration_v12_to_v13_test.db"
+            context.deleteDatabase(v12DbName)
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v12DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(12) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                    DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                    DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                    DatabaseMigrations.MIGRATION_9_10.migrate(db)
+                                    DatabaseMigrations.MIGRATION_10_11.migrate(db)
+                                    DatabaseMigrations.MIGRATION_11_12.migrate(db)
+                                    seedPreV10Rows(db)
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `financial_accounts` (
+                                            `accountId`, `institution`, `displayName`, `accountKind`, `last4`,
+                                            `reportedBalancePaise`, `availableCreditLimitPaise`, `cycleUpiSpendPaise`,
+                                            `lastSmsTimestampMillis`, `lastSmsId`, `createdAt`, `updatedAt`
+                                        ) VALUES (
+                                            'bank_hdfc_1234', 'HDFC Bank', 'HDFC Bank ··1234', 'BANK_ACCOUNT', '1234',
+                                            500000, NULL, 0, 1000, 'sms-pre-1', 1000, 1000
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `smart_reminders` (
+                                            `reminderId`, `sourceSmsId`, `linkedTransactionId`, `title`, `provider`,
+                                            `amountPaise`, `dueAtEpochMillis`, `umnOrMandateRef`, `accountLast4`,
+                                            `state`, `createdAt`, `updatedAt`
+                                        ) VALUES (
+                                            'rem-v12-1', 'sms-pre-1', 'txn-pre-1', 'AutoPay Swiggy', 'Swiggy',
+                                            45000, 2000, 'UMN123', '1234', 'OPEN', 1000, 1000
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `suppression_tombstone` (
+                                            `message_meta_id`, `protocol`, `suppressed_provider_id`,
+                                            `suppressed_provider_uri`, `envelope_fingerprint`, `ownership_state`,
+                                            `created_at_millis`
+                                        ) VALUES (
+                                            2, 'SMS', 999, 'content://sms/999', 'fp-999', 'VAULT_OWNED', 2000
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v12DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+
+            try {
+                // Verify all v12 rows survived migration intact
+                assertEquals(2, migratedDb.passbookDao().countMessages())
+                assertEquals(1, migratedDb.passbookDao().countAccounts())
+                assertEquals(1, migratedDb.passbookDao().countTransactions())
+                assertEquals(1, migratedDb.passbookDao().countReminders())
+                assertEquals(listOf("sms:999"), migratedDb.passbookDao().getAllSuppressedPassbookSmsIds())
+                assertEquals(listOf("sms-pre-1"), migratedDb.passbookDao().getFinancialEligibleMessagesSnapshot().map { it.smsId })
+
+                // Verify sqlite_master contains all 5 new v13 indexes
+                val indexNames = queryAllIndexNames(migratedDb.openHelper.readableDatabase)
+                val expectedV13Indexes =
+                    listOf(
+                        "index_classification_audit_records_passbookEligible_phishingFlagged_messageId",
+                        "index_financial_transactions_pairedSourceSmsId",
+                        "index_financial_transactions_accountId",
+                        "index_smart_reminders_sourceSmsId",
+                        "index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id",
+                    )
+                for (expected in expectedV13Indexes) {
+                    assertTrue("Missing expected v13 index $expected in sqlite_master", expected in indexNames)
+                }
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v12DbName)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `EXPLAIN QUERY PLAN on schema v13 verifies index seeks across all 7 PassbookDao queries`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val sqliteDb = db.openHelper.writableDatabase
+                seedPreV10Rows(sqliteDb)
+                sqliteDb.execSQL(
+                    """
+                    INSERT INTO `financial_accounts` (
+                        `accountId`, `institution`, `displayName`, `accountKind`, `last4`,
+                        `reportedBalancePaise`, `availableCreditLimitPaise`, `cycleUpiSpendPaise`,
+                        `lastSmsTimestampMillis`, `lastSmsId`, `createdAt`, `updatedAt`
+                    ) VALUES (
+                        'bank_hdfc_1234', 'HDFC Bank', 'HDFC Bank ··1234', 'BANK_ACCOUNT', '1234',
+                        500000, NULL, 0, 1000, 'sms-pre-1', 1000, 1000
+                    )
+                    """.trimIndent(),
+                )
+
+                // 1. getFinancialEligibleMessagesSnapshot
+                val eligiblePlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT m.* FROM classification_audit_records AS a
+                        CROSS JOIN sms_message_meta AS m ON m.smsId = a.messageId
+                        WHERE a.passbookEligible = 1 AND a.phishingFlagged = 0
+                        ORDER BY m.timestampEpochMillis DESC
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected covering index seek on classification_audit_records, got: $eligiblePlan",
+                    eligiblePlan.contains("index_classification_audit_records_passbookEligible_phishingFlagged_messageId"),
+                )
+                assertFalse("Must not full-scan sms_message_meta, got: $eligiblePlan", eligiblePlan.contains("SCAN sms_message_meta"))
+
+                // 2. deleteRemindersByDirectSourceSmsIds
+                val remDirectPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "DELETE FROM smart_reminders WHERE sourceSmsId IN ('sms-pre-1')",
+                    )
+                assertTrue(
+                    "Expected index_smart_reminders_sourceSmsId seek, got: $remDirectPlan",
+                    remDirectPlan.contains("index_smart_reminders_sourceSmsId"),
+                )
+
+                // 3. deleteRemindersByTransactionSourceSmsIds & PairedSourceSmsIds
+                val remTxnPrimaryPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "DELETE FROM smart_reminders WHERE linkedTransactionId IN (SELECT id FROM financial_transactions WHERE sourceSmsId IN ('sms-pre-1'))",
+                    )
+                assertFalse(
+                    "Must not SCAN financial_transactions, got: $remTxnPrimaryPlan",
+                    remTxnPrimaryPlan.contains("SCAN financial_transactions"),
+                )
+                val remTxnPairedPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "DELETE FROM smart_reminders WHERE linkedTransactionId IN (SELECT id FROM financial_transactions WHERE pairedSourceSmsId IN ('sms-pre-1'))",
+                    )
+                assertTrue(
+                    "Expected index_financial_transactions_pairedSourceSmsId seek, got: $remTxnPairedPlan",
+                    remTxnPairedPlan.contains("index_financial_transactions_pairedSourceSmsId"),
+                )
+                assertFalse(
+                    "Must not SCAN financial_transactions, got: $remTxnPairedPlan",
+                    remTxnPairedPlan.contains("SCAN financial_transactions"),
+                )
+
+                // 4. deleteUserOverridesByPrimarySourceSmsIds & PairedSourceSmsIds
+                val ovPrimaryPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "DELETE FROM user_transaction_overrides WHERE transactionId IN (SELECT id FROM financial_transactions WHERE sourceSmsId IN ('sms-pre-1'))",
+                    )
+                assertFalse(
+                    "Must not SCAN financial_transactions, got: $ovPrimaryPlan",
+                    ovPrimaryPlan.contains("SCAN financial_transactions"),
+                )
+                val ovPairedPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "DELETE FROM user_transaction_overrides WHERE transactionId IN (SELECT id FROM financial_transactions WHERE pairedSourceSmsId IN ('sms-pre-1'))",
+                    )
+                assertTrue(
+                    "Expected index_financial_transactions_pairedSourceSmsId seek, got: $ovPairedPlan",
+                    ovPairedPlan.contains("index_financial_transactions_pairedSourceSmsId"),
+                )
+
+                // 5. deleteTransactionsByPrimarySourceSmsIds & PairedSourceSmsIds
+                val txnPrimaryPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "DELETE FROM financial_transactions WHERE sourceSmsId IN ('sms-pre-1')",
+                    )
+                assertTrue(
+                    "Expected index_financial_transactions_sourceSmsId seek, got: $txnPrimaryPlan",
+                    txnPrimaryPlan.contains("index_financial_transactions_sourceSmsId"),
+                )
+                val txnPairedPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "DELETE FROM financial_transactions WHERE pairedSourceSmsId IN ('sms-pre-1')",
+                    )
+                assertTrue(
+                    "Expected index_financial_transactions_pairedSourceSmsId seek, got: $txnPairedPlan",
+                    txnPairedPlan.contains("index_financial_transactions_pairedSourceSmsId"),
+                )
+
+                // 6. getAllSuppressedPassbookSmsIds & getHiddenSuppressedSmsIds
+                val suppressedPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT CASE protocol WHEN 'SMS' THEN 'sms:' || suppressed_provider_id WHEN 'MMS' THEN 'mms:' || suppressed_provider_id END
+                        FROM suppression_tombstone
+                        WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected covering index seek on suppression_tombstone, got: $suppressedPlan",
+                    suppressedPlan.contains("index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id"),
+                )
+                assertFalse(
+                    "Must not SCAN suppression_tombstone, got: $suppressedPlan",
+                    suppressedPlan.contains("SCAN suppression_tombstone"),
+                )
+
+                // 7. deleteOrphanedAccounts
+                val orphanPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        DELETE FROM financial_accounts
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM financial_transactions AS t
+                            WHERE t.accountId = financial_accounts.accountId
+                        )
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected index_financial_transactions_accountId probe, got: $orphanPlan",
+                    orphanPlan.contains("index_financial_transactions_accountId"),
+                )
+                assertFalse("Must not USE TEMP B-TREE FOR DISTINCT, got: $orphanPlan", orphanPlan.contains("USE TEMP B-TREE FOR DISTINCT"))
+                assertFalse("Must not SCAN financial_transactions, got: $orphanPlan", orphanPlan.contains("SCAN financial_transactions"))
+            } finally {
+                db.close()
+            }
+        }
+
     private fun seedPreV10Rows(db: SupportSQLiteDatabase) {
         seedPreV10MessagesAndPassbook(db)
         seedPreV10RemindersAndAudit(db)

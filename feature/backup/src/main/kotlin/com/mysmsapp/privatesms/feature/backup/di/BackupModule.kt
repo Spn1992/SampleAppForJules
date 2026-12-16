@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
+import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -185,7 +186,8 @@ object BackupModule {
 
     @Provides
     @Singleton
-    fun provideBackupWorkerFactory(orchestrator: BackupOrchestrator): BackupWorkerFactory = BackupWorkerFactory(orchestrator = orchestrator)
+    fun provideBackupWorkerFactory(orchestrator: Lazy<BackupOrchestrator>): BackupWorkerFactory =
+        BackupWorkerFactory(orchestrator = orchestrator)
 
     @Provides
     @Singleton
