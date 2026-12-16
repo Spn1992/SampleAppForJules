@@ -394,6 +394,7 @@ class MainActivity : FragmentActivity() {
     private val newIntentListener =
         Consumer<Intent> { incoming ->
             extractComposeDraftFromActivityIntent(incoming)?.let { draft ->
+                clearComposeExtras(incoming)
                 pendingComposeDraft.value = draft
             }
             extractConversationDeepLinkFromActivityIntent(incoming)?.let { deepLink ->
@@ -518,22 +519,40 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                    LaunchedEffect(composeDraft) {
+                    LaunchedEffect(composeDraft, onboardingState, isAppLocked) {
+                        if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                            return@LaunchedEffect
+                        }
                         val draft = composeDraft ?: return@LaunchedEffect
                         pendingComposeDraft.value = null
                         clearComposeExtras(intent)
+                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                            navController.navigate(AppRoutes.INBOX) {
+                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            }
+                        }
                         navController.navigate(
                             ComposeDestination.createRoute(
                                 recipients = draft.recipients,
                                 body = draft.body,
                             ),
-                        )
+                        ) {
+                            launchSingleTop = true
+                        }
                     }
 
-                    LaunchedEffect(conversationDeepLink) {
+                    LaunchedEffect(conversationDeepLink, onboardingState, isAppLocked) {
+                        if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                            return@LaunchedEffect
+                        }
                         val target = conversationDeepLink ?: return@LaunchedEffect
                         pendingConversationDeepLink.value = null
                         clearConversationDeepLinkExtras(intent)
+                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                            navController.navigate(AppRoutes.INBOX) {
+                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                            }
+                        }
                         navController.navigate(
                             AppRoutes.conversationRoute(
                                 senderAddress = target.senderAddress,
@@ -577,8 +596,10 @@ class MainActivity : FragmentActivity() {
                                     OnboardingRoute(
                                         viewModel = vm,
                                         onOnboardingCompleted = {
-                                            navController.navigate(AppRoutes.INBOX) {
-                                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                                navController.navigate(AppRoutes.INBOX) {
+                                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                                }
                                             }
                                         },
                                     )
@@ -1090,7 +1111,16 @@ class MainActivity : FragmentActivity() {
                                             senderAddress = senderAddress,
                                             threadId = threadId,
                                             highlightedMessageId = highlightSmsId,
+                                            allowMarkAsRead = !isAppLocked,
                                         )
+                                    }
+
+                                    var wasAppLocked by remember { mutableStateOf(isAppLocked) }
+                                    LaunchedEffect(isAppLocked, senderAddress, threadId) {
+                                        if (wasAppLocked && !isAppLocked) {
+                                            conversationViewModel.markBoundThreadAsRead()
+                                        }
+                                        wasAppLocked = isAppLocked
                                     }
 
                                     ConversationMoveRuleScreen(

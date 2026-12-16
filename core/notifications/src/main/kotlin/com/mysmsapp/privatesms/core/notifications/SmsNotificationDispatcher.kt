@@ -62,6 +62,12 @@ interface SmsNotificationDispatcher {
         recipient: String,
     )
 
+    fun notifyFailedMessage(
+        messageUri: Uri?,
+        recipient: String,
+        threadId: Long?,
+    ) = notifyFailedMessage(messageUri, recipient)
+
     fun appendInlineReply(
         notificationId: Int,
         sender: String,
@@ -444,6 +450,16 @@ class AndroidSmsNotificationDispatcher private constructor(
     override fun notifyFailedMessage(
         messageUri: Uri?,
         recipient: String,
+    ) = notifyFailedMessage(
+        messageUri = messageUri,
+        recipient = recipient,
+        threadId = null,
+    )
+
+    override fun notifyFailedMessage(
+        messageUri: Uri?,
+        recipient: String,
+        threadId: Long?,
     ) {
         ensureChannelsRegistered()
         if (!canPostNotifications()) return
@@ -471,7 +487,11 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setPublicVersion(publicRedacted)
                 .setAutoCancel(true)
                 .apply {
-                    buildLaunchPendingIntent(requestCode = notificationIdFor(messageUri, "failed"))?.let {
+                    buildLaunchPendingIntent(
+                        requestCode = notificationIdFor(messageUri, "failed"),
+                        sender = if (isLocked) null else recipient.takeIf { it.isNotBlank() },
+                        threadId = if (isLocked) null else threadId,
+                    )?.let {
                         setContentIntent(it)
                     }
                 }.build()
