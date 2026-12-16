@@ -9,26 +9,15 @@ import android.net.Uri
 import android.os.IBinder
 import android.provider.Telephony
 import android.telephony.TelephonyManager
-import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
-import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
-import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
-import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
-import com.mysmsapp.privatesms.core.security.VaultPinRecord
-import com.mysmsapp.privatesms.core.security.VaultPinStore
-import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
-import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
-import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
-import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThreadLoader
-import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
-import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
-import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -82,69 +71,35 @@ internal object TelephonyCustodyDependencyResolver {
                 mmsTransportCoordinator = ep.mmsTransportCoordinator(),
             )
         }
-        val onboardingStore = DataStoreOnboardingStateStore(appContext)
-        val roleController = AndroidSmsRoleController(appContext)
-        val guard = TelephonyAccessGuard(onboardingStore, roleController)
-        val counter = ContentResolverTelephonyInboxCounter(appContext, guard)
-        val threadLoader = ContentResolverTelephonyInboxThreadLoader(appContext, guard)
-        val sorter: BackgroundInboxSorter =
-            DefaultBackgroundInboxSorter(
-                onboardingStateStore = onboardingStore,
-                smsRoleController = roleController,
-                accessGuard = guard,
-                inboxCounter = counter,
-                threadLoader = threadLoader,
-            )
-        val authSessionManager =
-            runCatching {
-                VaultAuthSessionManager(KeystoreVaultPinStore(appContext))
-            }.getOrElse {
-                VaultAuthSessionManager(
-                    object : VaultPinStore {
-                        override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
-
-                        override fun read(): VaultPinRecord = VaultPinRecord(appLockEnabled = true)
-
-                        override fun write(record: VaultPinRecord) = Unit
-
-                        override fun clear() = Unit
-                    },
-                )
-            }
-        val notifications =
-            AndroidSmsNotificationDispatcher(
-                context = appContext,
-                vaultAuthSessionManager = authSessionManager,
-            )
-        val transport = AndroidSmsTransportGateway(appContext)
+        val fallback = TelephonyReceiverFallbackFactory.create(appContext)
         val mobileDataChecker = SystemMobileDataAvailabilityChecker(appContext)
         return ResolvedTelephonyCustodyDependencies(
-            accessGuard = guard,
+            accessGuard = fallback.accessGuard,
             inboundSmsHandler =
                 InboundSmsPersistenceHandler(
                     context = appContext,
-                    notificationDispatcher = notifications,
-                    backgroundInboxSorter = sorter,
+                    notificationDispatcher = fallback.notificationDispatcher,
+                    backgroundInboxSorter = fallback.backgroundInboxSorter,
                 ),
             inboundMmsHandler =
                 InboundMmsPersistenceHandler(
                     context = appContext,
-                    smsTransportGateway = transport,
+                    smsTransportGateway = fallback.smsTransportGateway,
                     mobileDataChecker = mobileDataChecker,
-                    notificationDispatcher = notifications,
-                    backgroundInboxSorter = sorter,
+                    notificationDispatcher = fallback.notificationDispatcher,
+                    backgroundInboxSorter = fallback.backgroundInboxSorter,
                 ),
             outboundSmsHandler =
                 OutboundSmsCustodyHandler(
                     context = appContext,
-                    smsTransportGateway = transport,
-                    notificationDispatcher = notifications,
+                    smsTransportGateway = fallback.smsTransportGateway,
+                    notificationDispatcher = fallback.notificationDispatcher,
                     providerStore =
-                        com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore(
+                        TelephonySmsProviderStore(
                             context = appContext,
-                            backgroundInboxSorter = sorter,
+                            backgroundInboxSorter = fallback.backgroundInboxSorter,
                         ),
-                    smsRoleController = roleController,
+                    smsRoleController = fallback.smsRoleController,
                 ),
         )
     }
