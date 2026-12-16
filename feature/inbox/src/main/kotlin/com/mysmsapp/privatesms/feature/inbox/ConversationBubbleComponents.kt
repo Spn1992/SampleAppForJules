@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -240,7 +241,7 @@ private fun IncomingOtpCopyChip(
         modifier =
             Modifier
                 .heightIn(min = 48.dp)
-                .clickable(onClick = onClick)
+                .clickable(role = Role.Button, onClick = onClick)
                 .testTag("copy_otp_chip_$messageId")
                 .semantics { liveRegion = LiveRegionMode.Polite },
     ) {

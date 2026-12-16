@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -21,11 +22,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -627,6 +631,31 @@ fun BackupSettingsScreen(
                     )
                 }
 
+                if (!recoveryAuthError.isNullOrBlank()) {
+                    RecoveryAuthErrorBanner(
+                        recoveryAuthError = recoveryAuthError,
+                        onSetupVaultPinForRecovery = onSetupVaultPinForRecovery,
+                    )
+                }
+
+                if (state.statusMessage != null) {
+                    val isErrorStatus = isBackupStatusErrorMessage(state.statusMessage, state)
+                    AccessibleStatusBanner(
+                        message = state.statusMessage,
+                        severity =
+                            if (isErrorStatus) {
+                                AccessibleStatusBannerSeverity.Warning
+                            } else {
+                                AccessibleStatusBannerSeverity.Info
+                            },
+                        leadingIcon = if (isErrorStatus) Icons.Filled.Warning else null,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 4.dp)
+                                .testTag("status_feedback_text"),
+                    )
+                }
+
                 PrimarySafBackupCard(
                     state = state,
                     onBackUpNow = onBackUpNow,
@@ -654,68 +683,6 @@ fun BackupSettingsScreen(
                 val restoreSummary = state.lastRestoreSummary
                 if (restoreSummary != null) {
                     RestoreSummaryCard(summary = restoreSummary)
-                }
-
-                if (!recoveryAuthError.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag("recovery_auth_error_banner"),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = recoveryAuthError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                            if (onSetupVaultPinForRecovery != null) {
-                                OutlinedButton(
-                                    onClick = onSetupVaultPinForRecovery,
-                                    shape = CircleShape,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
-                                    colors =
-                                        ButtonDefaults.outlinedButtonColors(
-                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                        ),
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("backup_setup_vault_pin_btn"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Lock,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Set up Vault PIN",
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (state.statusMessage != null) {
-                    AccessibleStatusBanner(
-                        message = state.statusMessage,
-                        severity = AccessibleStatusBannerSeverity.Info,
-                        modifier =
-                            Modifier
-                                .padding(horizontal = 4.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag("status_feedback_text"),
-                    )
                 }
             }
         }
@@ -1595,6 +1562,11 @@ private fun RestoreUnlockBottomSheet(
         secretInput = ""
         onDismiss()
     }
+    BackHandler(enabled = true) {
+        if (!isRestoring) {
+            dismissAndClear()
+        }
+    }
 
     Box(
         modifier =
@@ -1617,6 +1589,7 @@ private fun RestoreUnlockBottomSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1628,6 +1601,7 @@ private fun RestoreUnlockBottomSheet(
                     Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
                         .padding(horizontal = 24.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -1754,7 +1728,8 @@ private fun RestoreUnlockModeToggle(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(3.dp),
+                    .padding(3.dp)
+                    .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             UnlockModeSegmentButton(
@@ -2217,7 +2192,12 @@ private fun UnlockModeSegmentButton(
             modifier
                 .heightIn(min = 48.dp)
                 .clip(CircleShape)
-                .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
+                .selectable(
+                    selected = selected,
+                    enabled = enabled,
+                    role = Role.Tab,
+                    onClick = onClick,
+                ),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -2242,6 +2222,100 @@ private fun UnlockModeSegmentButton(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
             )
+        }
+    }
+}
+
+private val BACKUP_STATUS_ERROR_TOKENS =
+    listOf(
+        "failed",
+        "error",
+        "unable",
+        "could not",
+        "not configured",
+        "mismatch",
+        "expired",
+        "revoked",
+        "no .psmsbak",
+        "no web browser",
+        "cancelled",
+        "rejected",
+        "invalid",
+        "denied",
+        "corrupt",
+        "missing",
+        "unavailable",
+        "authenticate",
+        "wrong",
+        "incorrect",
+        "timeout",
+    )
+
+internal fun isBackupStatusErrorMessage(
+    message: String,
+    state: BackupSettingsUiState,
+): Boolean {
+    if (message.isBlank()) return false
+    val matchesKnownErrorField =
+        message == state.passphraseError ||
+            message == state.driveArchivePickerError ||
+            message == state.pendingRestoreUnlock?.errorMessage ||
+            message == state.driveBannerAlert?.message
+    if (matchesKnownErrorField) return true
+    val lower = message.lowercase(Locale.ROOT)
+    return BACKUP_STATUS_ERROR_TOKENS.any { token -> lower.contains(token) }
+}
+
+@Composable
+private fun RecoveryAuthErrorBanner(
+    recoveryAuthError: String,
+    onSetupVaultPinForRecovery: (() -> Unit)?,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("recovery_auth_error_banner"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = recoveryAuthError,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            if (onSetupVaultPinForRecovery != null) {
+                OutlinedButton(
+                    onClick = onSetupVaultPinForRecovery,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
+                    colors =
+                        ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("backup_setup_vault_pin_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Set up Vault PIN",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
         }
     }
 }

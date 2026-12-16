@@ -752,7 +752,10 @@ class PassbookComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("txn_row_SMS-11").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("txn_row_SMS-11"))
+        composeRule.onNodeWithTag("txn_row_SMS-11").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
 

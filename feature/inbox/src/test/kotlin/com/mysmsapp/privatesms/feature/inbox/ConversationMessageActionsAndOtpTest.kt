@@ -10,6 +10,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -174,7 +178,10 @@ class ConversationMessageActionsAndOtpTest {
     }
 
     private fun assertOtpCopySetsSensitiveClipboard() {
-        composeRule.onNodeWithTag("copy_otp_chip_msg-otp-yesterday").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("copy_otp_chip_msg-otp-yesterday")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         composeRule.onNodeWithText("Copy 482916").performClick()
         composeRule.waitForIdle()
 

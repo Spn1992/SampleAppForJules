@@ -1,18 +1,31 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
+import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
+import com.mysmsapp.privatesms.feature.backup.ui.isBackupStatusErrorMessage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -62,5 +75,135 @@ class BackupSettingsSemanticsTest {
             .onNodeWithTag("radio_drive_appdata_hidden")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsNotSelected()
+    }
+
+    @Test
+    fun restoreUnlockModeToggle_exposesTabRoleAndSelectedStateInsideSelectableGroup() {
+        val state =
+            BackupSettingsUiState(
+                isDriveSupportedInFlavor = false,
+                pendingRestoreUnlock = PendingRestoreUnlock(displayName = "messages-2026.psmsbak"),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val selectableGroups =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup),
+                ).fetchSemanticsNodes()
+        assertTrue("Unlock mode toggle must expose a SelectableGroup", selectableGroups.isNotEmpty())
+
+        composeRule
+            .onNodeWithTag("unlock_mode_passphrase")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag("unlock_mode_recovery_key")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            .assertIsNotSelected()
+
+        composeRule.onNodeWithTag("unlock_mode_recovery_key").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("unlock_mode_recovery_key").assertIsSelected()
+        composeRule.onNodeWithTag("unlock_mode_passphrase").assertIsNotSelected()
+    }
+
+    @Test
+    fun restoreUnlockBottomSheet_dismissesOnSystemBackOnlyWhenNotRestoring() {
+        val dispatcherOwner = TestBackDispatcherOwner()
+        var dismissCount = 0
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dispatcherOwner) {
+                MySmsTheme {
+                    BackupSettingsScreen(
+                        state =
+                            BackupSettingsUiState(
+                                isRestoring = false,
+                                pendingRestoreUnlock = PendingRestoreUnlock(displayName = "archive.psmsbak"),
+                            ),
+                        onDismissRestoreUnlock = { dismissCount++ },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnUiThread {
+            dispatcherOwner.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, dismissCount)
+    }
+
+    @Test
+    fun restoreUnlockBottomSheet_ignoresSystemBackWhileRestoring() {
+        val dispatcherOwner = TestBackDispatcherOwner()
+        var dismissCount = 0
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dispatcherOwner) {
+                MySmsTheme {
+                    BackupSettingsScreen(
+                        state =
+                            BackupSettingsUiState(
+                                isRestoring = true,
+                                pendingRestoreUnlock = PendingRestoreUnlock(displayName = "archive.psmsbak"),
+                            ),
+                        onDismissRestoreUnlock = { dismissCount++ },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnUiThread {
+            dispatcherOwner.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, dismissCount)
+    }
+
+    @Test
+    fun backupErrorStatus_classifiedAsErrorAndDisplayedProminentlyAtTop() {
+        val errorState =
+            BackupSettingsUiState(
+                statusMessage = "Backup failed: storage full",
+            )
+        val okState =
+            BackupSettingsUiState(
+                statusMessage = "Encrypted backup complete (24 messages)",
+            )
+
+        assertTrue(isBackupStatusErrorMessage("Backup failed: storage full", errorState))
+        assertFalse(isBackupStatusErrorMessage("Encrypted backup complete (24 messages)", okState))
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(state = errorState)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Error banner is visible near the top of the screen without scrolling
+        composeRule.onNodeWithTag("status_feedback_text").assertIsDisplayed()
+    }
+
+    private class TestBackDispatcherOwner :
+        OnBackPressedDispatcherOwner,
+        LifecycleOwner {
+        private val registry =
+            LifecycleRegistry(this).apply {
+                currentState = Lifecycle.State.RESUMED
+            }
+        override val lifecycle: Lifecycle = registry
+        override val onBackPressedDispatcher = OnBackPressedDispatcher()
     }
 }
