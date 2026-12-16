@@ -35,7 +35,6 @@ okhttp = "4.12.0"
 playServicesAuth = "21.3.0"
 javaxInject = "1"
 
-junit = "4.13.2"
 junit4 = "4.13.2"
 junit5 = "6.1.3"
 junitPlatform = "6.1.3"
@@ -93,9 +92,7 @@ androidx-sqlite-framework = { group = "androidx.sqlite", name = "sqlite-framewor
 sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version.ref = "sqlcipher" }
 
 google-tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
-tink-android = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
 argon2kt = { group = "com.lambdapioneer.argon2kt", name = "argon2kt", version.ref = "argon2kt" }
-bouncycastle-prov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
 bouncycastle-bcprov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
 litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
@@ -108,7 +105,6 @@ play-services-auth = { group = "com.google.android.gms", name = "play-services-a
 
 javax-inject = { group = "javax.inject", name = "javax.inject", version.ref = "javaxInject" }
 
-junit = { group = "junit", name = "junit", version.ref = "junit" }
 junit4 = { group = "junit", name = "junit", version.ref = "junit4" }
 junit-bom = { group = "org.junit", name = "junit-bom", version.ref = "junit5" }
 junit-jupiter = { group = "org.junit.jupiter", name = "junit-jupiter", version.ref = "junit5" }
@@ -125,9 +121,7 @@ roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi
 roborazzi-junit-rule = { group = "io.github.takahirom.roborazzi", name = "roborazzi-junit-rule", version.ref = "roborazzi" }
 org-json = { group = "org.json", name = "json", version.ref = "json" }
 androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
-androidx-test-core-ktx = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit-ktx", version.ref = "androidxTestExtJunit" }
-androidx-test-ext-junit-ktx = { module = "androidx.test.ext:junit-ktx", version.ref = "androidxTestExtJunit" }
 androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 

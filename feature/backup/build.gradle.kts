@@ -71,7 +71,6 @@ dependencies {
 
     testImplementation(project(":core:notifications"))
     testImplementation(libs.androidx.test.core)
-    testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.work.testing)
     testImplementation(libs.kotlinx.coroutines.test)
