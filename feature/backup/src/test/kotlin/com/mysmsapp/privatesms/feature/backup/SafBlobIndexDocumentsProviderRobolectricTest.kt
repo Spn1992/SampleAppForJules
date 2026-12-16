@@ -1,0 +1,753 @@
+package com.mysmsapp.privatesms.feature.backup
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.database.CursorWrapper
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.BackupPayload
+import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
+import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.core.model.DriveSyncStatus
+import com.mysmsapp.privatesms.core.model.MmsAddressRecord
+import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.model.SafProviderType
+import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.security.Argon2idConfig
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
+import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
+import com.mysmsapp.privatesms.feature.backup.restore.SafSidecarBlobSource
+import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.InputStream
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.minutes
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SafBlobIndexDocumentsProviderRobolectricTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var context: Context
+    private lateinit var provider: CountingSafDocumentsProvider
+    private lateinit var treeUri: Uri
+    private lateinit var treeUriString: String
+
+    private val fastArgon2 =
+        Argon2idConfig(
+            memoryKiB = Argon2idConfig.MIN_MEMORY_KIB,
+            iterations = Argon2idConfig.MIN_ITERATIONS,
+            parallelism = 1,
+        )
+
+    @Before
+    fun setUp() {
+        val baseContext: Context = ApplicationProvider.getApplicationContext()
+        context =
+            object : ContextWrapper(baseContext) {
+                override fun checkCallingOrSelfUriPermission(
+                    uri: Uri,
+                    modeFlags: Int,
+                ): Int {
+                    val wantRead = (modeFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+                    val wantWrite = (modeFlags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0
+                    val granted =
+                        contentResolver.persistedUriPermissions.any { perm ->
+                            perm.uri.authority == uri.authority &&
+                                (!wantRead || perm.isReadPermission) &&
+                                (!wantWrite || perm.isWritePermission)
+                        }
+                    return if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
+                }
+            }
+        provider = Robolectric.setupContentProvider(CountingSafDocumentsProvider::class.java, TEST_AUTHORITY)
+        provider.rootDir = tempFolder.newFolder("saf_provider_root")
+        treeUri = DocumentsContract.buildTreeDocumentUri(TEST_AUTHORITY, ROOT_DOC_ID)
+        treeUriString = treeUri.toString()
+        context.contentResolver.takePersistableUriPermission(
+            treeUri,
+            SafBackupFolderManager.PERSISTABLE_RW_FLAGS,
+        )
+    }
+
+    @Test
+    fun fiveHundredBlobs_incrementalBackupGcDriveMirrorAndRestore_usesLinearSingleQuery() =
+        runTest(timeout = 5.minutes) {
+            val logger = PrivacySafeLogger()
+            val safStorage = SafBackupStorage(AndroidDocumentFileTreeGateway(context), logger)
+            val passphrase = "scoped-blob-index-passphrase!".toCharArray()
+            val recoveryKey = RecoveryKey.generate().printableCode
+            val retainedCount = 495
+            val orphanCount = 5
+            val payloads = (0..retainedCount).associateWith { idx -> "mms-payload-$idx-${idx * 31}".toByteArray() }
+
+            seedInitialBlobsAndOrphans(safStorage, logger, passphrase, recoveryKey, payloads, retainedCount, orphanCount)
+            assertEquals(500, safStorage.listBlobs(treeUriString).size)
+
+            val fakeDrive = CountingDriveSyncClient()
+            val incrementalOrchestrator =
+                createOrchestrator(
+                    safStorage = safStorage,
+                    logger = logger,
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    driveEnabled = true,
+                    driveClient = fakeDrive,
+                    source = createStreamingSource(payloads, 0..retainedCount),
+                )
+
+            provider.resetCounters()
+            val incReport = incrementalOrchestrator.runBackupNow(nowEpochMs = 1_770_000_100_000L)
+            val backupQueries = provider.blobsChildQueryCount.get()
+            val backupRowsScanned = provider.blobsChildRowsScanned.get()
+            val backupProjection = provider.lastBlobsProjection
+
+            assertEquals(retainedCount, incReport.existingBlobsSkipped)
+            assertEquals(1, incReport.newBlobsEncrypted)
+            assertEquals(orphanCount, incReport.safResult.prunedBlobCount)
+            assertTrue(incReport.driveMirrored)
+            assertEquals(retainedCount + 1, incReport.driveBlobsUploaded)
+            assertEquals(EXPECTED_PROJECTION, backupProjection)
+            assertTrue("Regression: backup blobs/ queries=$backupQueries exceeded 2", backupQueries <= 2)
+            assertEquals("Expected single blobs/ child query during backup", 1, backupQueries)
+            assertEquals("Expected O(B) scanned rows during backup", 500, backupRowsScanned)
+
+            val restoreStore = InMemorySmsRestoreStore()
+            val restoreManager = BackupRestoreManager(restoreStore, logger)
+            val archiveUri = incReport.safResult.writtenEntry.uriString
+
+            provider.resetCounters()
+            val outcome =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(treeUriString, archiveUri) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                    blobSource = SafSidecarBlobSource(safStorage, treeUriString),
+                )
+            val restoreQueries = provider.blobsChildQueryCount.get()
+            val restoreRowsScanned = provider.blobsChildRowsScanned.get()
+
+            assertTrue(outcome is RestoreOutcome.Completed)
+            val summary = (outcome as RestoreOutcome.Completed).summary
+            assertEquals(retainedCount + 1, summary.attachmentsRestored)
+            assertEquals(0, summary.missingAttachments)
+            val sampleSha = PartPayloadHasher.hashBytes(payloads.getValue(0)).sha256Hex
+            assertArrayEquals(payloads.getValue(0), restoreStore.restoredAttachmentBytes(sampleSha))
+            assertEquals(EXPECTED_PROJECTION, provider.lastBlobsProjection)
+            assertTrue("Regression: restore blobs/ queries=$restoreQueries exceeded 2", restoreQueries <= 2)
+            assertEquals("Expected single blobs/ child query during restore", 1, restoreQueries)
+            assertEquals("Expected O(B) scanned rows during restore", retainedCount + 1, restoreRowsScanned)
+        }
+
+    @Test
+    fun midRunExternalDeletion_openAndDeleteRefreshIndexOnceBeforeReportingMissing() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val shaA = PartPayloadHasher.hashBytes("blob-a".toByteArray()).sha256Hex
+        val shaB = PartPayloadHasher.hashBytes("blob-b".toByteArray()).sha256Hex
+        gateway.writeBlobStream(treeUriString, shaA) { it.write("cipher-a".toByteArray()) }
+        gateway.writeBlobStream(treeUriString, shaB) { it.write("cipher-b".toByteArray()) }
+
+        val index = gateway.openBlobIndex(treeUriString)
+        assertTrue(index.contains(shaA))
+        assertTrue(index.contains(shaB))
+
+        // Externally delete blob A on disk after index creation
+        val blobsDir = File(provider.rootDir, SidecarBlobCipher.BLOBS_SUBFOLDER_NAME)
+        assertTrue(File(blobsDir, SidecarBlobCipher.blobFileName(shaA)).delete())
+
+        provider.resetCounters()
+        assertThrows(FileNotFoundException::class.java) {
+            index.openInputStream(shaA).use { it.readBytes() }
+        }
+        assertEquals(1, provider.blobsChildQueryCount.get())
+        assertFalse(index.contains(shaA))
+
+        // Externally delete blob B on disk before deleteBlob
+        assertTrue(File(blobsDir, SidecarBlobCipher.blobFileName(shaB)).delete())
+        provider.resetCounters()
+        assertFalse(index.deleteBlob(shaB))
+        assertEquals(1, provider.blobsChildQueryCount.get())
+        assertFalse(index.contains(shaB))
+    }
+
+    @Test
+    fun midRunSecurityException_openInputStreamRefreshesIndexOnceAndRecovers() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val sha = PartPayloadHasher.hashBytes("blob-sec".toByteArray()).sha256Hex
+        val expectedBytes = "encrypted-bytes-sec".toByteArray()
+        gateway.writeBlobStream(treeUriString, sha) { it.write(expectedBytes) }
+
+        val index = gateway.openBlobIndex(treeUriString)
+        provider.resetCounters()
+        provider.failNextOpenWithSecurityException.set(true)
+
+        val actual = index.openInputStream(sha).use { it.readBytes() }
+        assertArrayEquals(expectedBytes, actual)
+        assertEquals(1, provider.blobsChildQueryCount.get())
+    }
+
+    @Test
+    fun writeBlobStream_withoutPersistedWritePermission_throwsSecurityExceptionAndDoesNotCreateBlobsDir() {
+        context.contentResolver.releasePersistableUriPermission(
+            treeUri,
+            SafBackupFolderManager.PERSISTABLE_RW_FLAGS,
+        )
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val index = gateway.openBlobIndex(treeUriString)
+        val sha = PartPayloadHasher.hashBytes("blocked-blob".toByteArray()).sha256Hex
+
+        assertThrows(SecurityException::class.java) {
+            index.writeBlobStream(sha) { it.write("nope".toByteArray()) }
+        }
+        assertFalse(File(provider.rootDir, SidecarBlobCipher.BLOBS_SUBFOLDER_NAME).exists())
+    }
+
+    @Test
+    fun writeAndDeleteOnScopedIndex_updatesInMemoryMapImmediatelyWithZeroExtraQueries() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        provider.resetCounters()
+        val index = gateway.openBlobIndex(treeUriString)
+        assertEquals(0, provider.blobsChildQueryCount.get())
+
+        val sha = PartPayloadHasher.hashBytes("fresh-blob".toByteArray()).sha256Hex
+        val payload = "encrypted-fresh-blob".toByteArray()
+        val written = index.writeBlobStream(sha) { it.write(payload) }
+
+        assertEquals(payload.size.toLong(), written)
+        assertTrue(index.contains(sha))
+        assertEquals(setOf(sha), index.listBlobs())
+        assertArrayEquals(payload, index.openInputStream(sha).use { it.readBytes() })
+        assertTrue(index.deleteBlob(sha))
+        assertFalse(index.contains(sha))
+        assertTrue(index.listBlobs().isEmpty())
+        assertEquals(0, provider.blobsChildQueryCount.get())
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun seedInitialBlobsAndOrphans(
+        safStorage: SafBackupStorage,
+        logger: PrivacySafeLogger,
+        passphrase: CharArray,
+        recoveryKey: String,
+        payloads: Map<Int, ByteArray>,
+        retainedCount: Int,
+        orphanCount: Int,
+    ) {
+        val seedOrchestrator =
+            createOrchestrator(
+                safStorage = safStorage,
+                logger = logger,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                driveEnabled = false,
+                driveClient = CountingDriveSyncClient(),
+                source = createStreamingSource(payloads, 0 until retainedCount),
+            )
+        val seedReport = seedOrchestrator.runBackupNow(nowEpochMs = 1_770_000_000_000L)
+        assertEquals(retainedCount, seedReport.newBlobsEncrypted)
+
+        val orphanBackupId = UUID.randomUUID()
+        val seedIndex = safStorage.openBlobIndex(treeUriString)
+        for (i in 0 until orphanCount) {
+            val orphanBytes = "orphan-blob-$i".toByteArray()
+            val sha = PartPayloadHasher.hashBytes(orphanBytes).sha256Hex
+            seedIndex.writeBlobStream(sha) { out ->
+                SidecarBlobCipher.encryptBlob(
+                    plaintextInput = ByteArrayInputStream(orphanBytes),
+                    ciphertextOutput = out,
+                    expectedSha256Hex = sha,
+                    backupId = orphanBackupId,
+                )
+            }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun createOrchestrator(
+        safStorage: SafBackupStorage,
+        logger: PrivacySafeLogger,
+        passphrase: CharArray,
+        recoveryKey: String,
+        driveEnabled: Boolean,
+        driveClient: DriveSyncClient,
+        source: StreamingBackupDataSource,
+    ): BackupOrchestrator =
+        BackupOrchestrator(
+            configRepository =
+                BenchmarkBackupConfigRepo(
+                    treeUriString = treeUriString,
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    driveEnabled = driveEnabled,
+                    source = source,
+                ),
+            safStorage = safStorage,
+            driveSyncClient = driveClient,
+            logger = logger,
+            argon2Config = fastArgon2,
+        )
+
+    private fun createStreamingSource(
+        payloadsByIndex: Map<Int, ByteArray>,
+        indices: IntRange,
+    ): StreamingBackupDataSource =
+        object : StreamingBackupDataSource {
+            override val createdAtEpochMs: Long = 1_770_000_000_000L
+
+            override fun smsMessages(): Sequence<SmsMessageRecord> =
+                sequenceOf(
+                    SmsMessageRecord(
+                        address = "+919876543210",
+                        timestampEpochMs = 1_769_000_000_000L,
+                        body = "Benchmark SMS",
+                        isIncoming = true,
+                    ),
+                )
+
+            override fun mmsMessages(): Sequence<MmsMessageBackupSource> =
+                indices.asSequence().map { idx ->
+                    val bytes = payloadsByIndex.getValue(idx)
+                    MmsMessageBackupSource(
+                        timestampEpochMs = 1_769_000_000_000L + idx * 1000L,
+                        messageBox = 1,
+                        messageId = "mms-bench-$idx",
+                        subject = "Attachment $idx",
+                        addresses = listOf(MmsAddressRecord(type = 137, address = "+919876543210")),
+                        parts =
+                            listOf(
+                                MmsPartBackupSource(
+                                    seq = 0,
+                                    contentType = "image/jpeg",
+                                    fileName = "img_$idx.jpg",
+                                    openBinaryStream = { ByteArrayInputStream(bytes) },
+                                ),
+                            ),
+                    )
+                }
+        }
+
+    companion object {
+        const val TEST_AUTHORITY = "com.mysmsapp.privatesms.test.documents"
+        const val ROOT_DOC_ID = "root"
+        private val EXPECTED_PROJECTION =
+            listOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+            )
+    }
+}
+
+private class BenchmarkBackupConfigRepo(
+    treeUriString: String,
+    private val passphrase: CharArray,
+    private val recoveryKey: String,
+    driveEnabled: Boolean,
+    private val source: StreamingBackupDataSource,
+) : BackupConfigRepository {
+    private var safConfig: SafFolderConfig? =
+        SafFolderConfig(
+            treeUri = treeUriString,
+            displayPath = "Backups",
+            providerType = SafProviderType.LOCAL_STORAGE,
+            hasPersistedReadWritePermission = true,
+        )
+    private var driveStatus =
+        DriveSyncStatus(
+            enabled = driveEnabled,
+            scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+            grantedScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+        )
+    private var scheduleConfig = BackupScheduleConfig(keepLastN = 1, wifiOnlyForDriveMirror = false)
+    private var accessToken: String? = "test-drive-token"
+
+    override fun getSafFolderConfig(): SafFolderConfig? = safConfig
+
+    override fun updateSafFolderConfig(config: SafFolderConfig?) {
+        safConfig = config
+    }
+
+    override fun getDriveSyncStatus(): DriveSyncStatus = driveStatus
+
+    override fun updateDriveSyncStatus(status: DriveSyncStatus) {
+        driveStatus = status
+    }
+
+    override fun getScheduleConfig(): BackupScheduleConfig = scheduleConfig
+
+    override fun updateScheduleConfig(config: BackupScheduleConfig) {
+        scheduleConfig = config
+    }
+
+    override fun getPassphraseChars(): CharArray = passphrase.copyOf()
+
+    override fun getPrintableRecoveryKey(): String = recoveryKey
+
+    override fun getDriveAccessToken(): String? = accessToken
+
+    override fun updateDriveAccessToken(token: String?) {
+        accessToken = token
+    }
+
+    override fun isUnmeteredWifiConnected(): Boolean = true
+
+    override fun isNetworkAvailable(): Boolean = true
+
+    override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
+        throw UnsupportedOperationException("Use streaming source")
+
+    override suspend fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource = source
+}
+
+private class CountingDriveSyncClient : DriveSyncClient {
+    override val isSupportedInFlavor: Boolean = true
+    private val uploadedBlobs = LinkedHashSet<String>()
+
+    override suspend fun listRemoteBlobs(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): Set<String> = uploadedBlobs.toSet()
+
+    override suspend fun uploadEncryptedBlobStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        sha256Hex: String,
+        encryptedSizeBytes: Long,
+        openBlobStream: () -> InputStream,
+    ): DriveUploadOutcome {
+        openBlobStream().use { input ->
+            val buf = ByteArray(8192)
+            while (input.read(buf) >= 0) {
+                // Consume stream to verify readability
+            }
+        }
+        uploadedBlobs.add(sha256Hex)
+        return DriveUploadOutcome.Success(
+            fileId = "drive-blob-$sha256Hex",
+            folderId = "folder-blobs",
+            rotatedOutCount = 0,
+        )
+    }
+
+    override suspend fun uploadEncryptedArchiveStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileName: String,
+        archiveSizeBytes: Long,
+        openArchiveStream: () -> InputStream,
+        keepLastN: Int,
+    ): DriveUploadOutcome {
+        openArchiveStream().use { input ->
+            val buf = ByteArray(8192)
+            while (input.read(buf) >= 0) {
+                // Consume stream
+            }
+        }
+        return DriveUploadOutcome.Success(
+            fileId = "drive-archive-$fileName",
+            folderId = "folder-1",
+            rotatedOutCount = 0,
+        )
+    }
+
+    override suspend fun pruneUnreferencedBlobs(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        referencedBlobShas: Set<String>,
+    ): Int {
+        val before = uploadedBlobs.size
+        uploadedBlobs.retainAll(referencedBlobShas)
+        return before - uploadedBlobs.size
+    }
+}
+
+class CountingSafDocumentsProvider : ContentProvider() {
+    lateinit var rootDir: File
+
+    val blobsChildQueryCount = AtomicInteger(0)
+    val blobsChildRowsMaterialized = AtomicInteger(0)
+    val blobsChildRowsScanned = AtomicInteger(0)
+    val failNextOpenWithSecurityException = AtomicBoolean(false)
+
+    @Volatile
+    var lastBlobsProjection: List<String>? = null
+
+    fun resetCounters() {
+        blobsChildQueryCount.set(0)
+        blobsChildRowsMaterialized.set(0)
+        blobsChildRowsScanned.set(0)
+        lastBlobsProjection = null
+    }
+
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val isChildrenQuery = uri.pathSegments.lastOrNull() == "children"
+        return if (isChildrenQuery) {
+            queryChildDocuments(extractChildParentDocumentId(uri), projection)
+        } else {
+            queryDocument(DocumentsContract.getDocumentId(uri), projection)
+        }
+    }
+
+    override fun call(
+        method: String,
+        arg: String?,
+        extras: Bundle?,
+    ): Bundle {
+        val result = Bundle()
+        when (method) {
+            "android:createDocument" -> {
+                @Suppress("DEPRECATION")
+                val parentUri =
+                    extras?.getParcelable<Uri>(EXTRA_URI_KEY)
+                        ?: throw IllegalArgumentException("Missing parent URI")
+                val mimeType = extras.getString(DocumentsContract.Document.COLUMN_MIME_TYPE).orEmpty()
+                val displayName = extras.getString(DocumentsContract.Document.COLUMN_DISPLAY_NAME).orEmpty()
+                val newDocId = createDocument(DocumentsContract.getDocumentId(parentUri), mimeType, displayName)
+                val treeUri =
+                    DocumentsContract.buildTreeDocumentUri(
+                        parentUri.authority!!,
+                        DocumentsContract.getTreeDocumentId(parentUri),
+                    )
+                result.putParcelable(EXTRA_URI_KEY, DocumentsContract.buildDocumentUriUsingTree(treeUri, newDocId))
+            }
+            "android:deleteDocument" -> {
+                @Suppress("DEPRECATION")
+                val targetUri =
+                    extras?.getParcelable<Uri>(EXTRA_URI_KEY)
+                        ?: throw IllegalArgumentException("Missing document URI")
+                deleteDocument(DocumentsContract.getDocumentId(targetUri))
+            }
+            else -> throw UnsupportedOperationException("Unsupported DocumentsContract method: $method")
+        }
+        return result
+    }
+
+    override fun openFile(
+        uri: Uri,
+        mode: String,
+    ): ParcelFileDescriptor {
+        if (failNextOpenWithSecurityException.compareAndSet(true, false)) {
+            throw SecurityException("Simulated mid-run URI grant invalidation")
+        }
+        val documentId = DocumentsContract.getDocumentId(uri)
+        val file = resolveFile(documentId)
+        val pfdMode = ParcelFileDescriptor.parseMode(mode)
+        if (!file.exists() && (pfdMode and ParcelFileDescriptor.MODE_WRITE_ONLY) == 0) {
+            throw FileNotFoundException("Document not found: $documentId")
+        }
+        return ParcelFileDescriptor.open(file, pfdMode)
+    }
+
+    override fun getType(uri: Uri): String = AndroidDocumentFileTreeGateway.PSMSBAK_MIME_TYPE
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = throw UnsupportedOperationException()
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = throw UnsupportedOperationException()
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = throw UnsupportedOperationException()
+
+    private fun queryDocument(
+        documentId: String,
+        projection: Array<out String>?,
+    ): Cursor {
+        val file = resolveFile(documentId)
+        val cols = projection ?: DEFAULT_DOC_PROJECTION
+        val cursor = MatrixCursor(cols)
+        if (file.exists()) {
+            addFileRow(cursor, cols, documentId, file)
+        }
+        return cursor
+    }
+
+    private fun queryChildDocuments(
+        parentDocumentId: String,
+        projection: Array<out String>?,
+    ): Cursor {
+        val parent = resolveFile(parentDocumentId)
+        val cols = projection ?: DEFAULT_DOC_PROJECTION
+        val cursor = MatrixCursor(cols)
+        val isBlobsDir = parentDocumentId == BLOBS_DOC_ID
+        if (isBlobsDir) {
+            blobsChildQueryCount.incrementAndGet()
+            lastBlobsProjection = projection?.toList()
+        }
+        val children = parent.listFiles()?.sortedBy { it.name }.orEmpty()
+        for (child in children) {
+            addFileRow(cursor, cols, toDocumentId(child), child)
+        }
+        if (isBlobsDir) {
+            blobsChildRowsMaterialized.addAndGet(children.size)
+            return CountingCursorWrapper(cursor, blobsChildRowsScanned)
+        }
+        return cursor
+    }
+
+    private fun createDocument(
+        parentDocumentId: String,
+        mimeType: String,
+        displayName: String,
+    ): String {
+        val parent = resolveFile(parentDocumentId)
+        val target = File(parent, displayName)
+        val ok =
+            if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                target.exists() || target.mkdirs()
+            } else {
+                target.exists() || target.createNewFile()
+            }
+        if (!ok) throw FileNotFoundException("Failed to create $displayName")
+        return toDocumentId(target)
+    }
+
+    private fun deleteDocument(documentId: String) {
+        val file = resolveFile(documentId)
+        if (!file.exists() || !file.deleteRecursively()) {
+            throw FileNotFoundException("Failed to delete $documentId")
+        }
+    }
+
+    private fun extractChildParentDocumentId(uri: Uri): String {
+        val segments = uri.pathSegments
+        val docIdx = segments.indexOf("document")
+        return if (docIdx >= 0 && docIdx + 1 < segments.size) {
+            segments[docIdx + 1]
+        } else {
+            DocumentsContract.getTreeDocumentId(uri)
+        }
+    }
+
+    private fun resolveFile(documentId: String): File =
+        if (documentId == SafBlobIndexDocumentsProviderRobolectricTest.ROOT_DOC_ID) {
+            rootDir
+        } else {
+            val relative = documentId.removePrefix("${SafBlobIndexDocumentsProviderRobolectricTest.ROOT_DOC_ID}/")
+            File(rootDir, relative)
+        }
+
+    private fun toDocumentId(file: File): String {
+        val rel = file.relativeTo(rootDir).path.replace(File.separatorChar, '/')
+        return if (rel.isEmpty()) {
+            SafBlobIndexDocumentsProviderRobolectricTest.ROOT_DOC_ID
+        } else {
+            "${SafBlobIndexDocumentsProviderRobolectricTest.ROOT_DOC_ID}/$rel"
+        }
+    }
+
+    private fun addFileRow(
+        cursor: MatrixCursor,
+        cols: Array<out String>,
+        docId: String,
+        file: File,
+    ) {
+        val row = cursor.newRow()
+        val mime =
+            if (file.isDirectory) {
+                DocumentsContract.Document.MIME_TYPE_DIR
+            } else {
+                AndroidDocumentFileTreeGateway.PSMSBAK_MIME_TYPE
+            }
+        val flags =
+            DocumentsContract.Document.FLAG_SUPPORTS_DELETE or
+                DocumentsContract.Document.FLAG_SUPPORTS_WRITE or
+                if (file.isDirectory) DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE else 0
+        for (col in cols) {
+            when (col) {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID -> row.add(docId)
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME -> row.add(file.name)
+                DocumentsContract.Document.COLUMN_MIME_TYPE -> row.add(mime)
+                DocumentsContract.Document.COLUMN_SIZE -> row.add(file.length())
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED -> row.add(file.lastModified())
+                DocumentsContract.Document.COLUMN_FLAGS -> row.add(flags)
+                else -> row.add(null)
+            }
+        }
+    }
+
+    companion object {
+        private const val EXTRA_URI_KEY = "uri"
+        private const val BLOBS_DOC_ID =
+            "${SafBlobIndexDocumentsProviderRobolectricTest.ROOT_DOC_ID}/${SidecarBlobCipher.BLOBS_SUBFOLDER_NAME}"
+        private val DEFAULT_DOC_PROJECTION =
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                DocumentsContract.Document.COLUMN_FLAGS,
+            )
+    }
+}
+
+private class CountingCursorWrapper(
+    cursor: Cursor,
+    private val rowsScannedCounter: AtomicInteger,
+) : CursorWrapper(cursor) {
+    override fun moveToNext(): Boolean {
+        val moved = super.moveToNext()
+        if (moved) {
+            rowsScannedCounter.incrementAndGet()
+        }
+        return moved
+    }
+}

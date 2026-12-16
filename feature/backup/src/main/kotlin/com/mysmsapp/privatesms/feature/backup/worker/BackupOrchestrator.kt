@@ -146,10 +146,12 @@ class BackupOrchestrator
                 val referencedBlobTable = LinkedHashMap<String, SidecarBlobReference>()
 
                 try {
+                    val blobIndex = safStorage.openBlobIndex(safConfig.treeUri)
                     val existingBlobRefs =
                         safStorage.loadExistingBlobReferences(
                             treeUri = safConfig.treeUri,
                             credential = StreamingUnlockCredential.Passphrase(passphrase),
+                            blobIndex = blobIndex,
                         )
                     val dataSource = configRepository.openStreamingBackupSource(nowEpochMs)
 
@@ -162,6 +164,7 @@ class BackupOrchestrator
                             backupId = backupId,
                             keepLastN = schedule.keepLastN,
                             nowEpochMs = nowEpochMs,
+                            blobIndex = blobIndex,
                         ) { plaintextOut ->
                             val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
                             ndjsonWriter.writeRecord(
@@ -192,12 +195,12 @@ class BackupOrchestrator
                                         val existingInThisBackup = referencedBlobTable[sha256Hex]
                                         if (existingInThisBackup == null) {
                                             val reusableRef = existingBlobRefs[sha256Hex]
-                                            if (reusableRef != null && safStorage.blobExists(safConfig.treeUri, sha256Hex)) {
+                                            if (reusableRef != null && blobIndex.contains(sha256Hex)) {
                                                 referencedBlobTable[sha256Hex] = reusableRef
                                                 existingBlobsSkipped++
                                             } else {
                                                 var encryptedResult: com.mysmsapp.privatesms.core.security.EncryptedBlobResult? = null
-                                                safStorage.writeBlobStream(safConfig.treeUri, sha256Hex) { blobOut ->
+                                                blobIndex.writeBlobStream(sha256Hex) { blobOut ->
                                                     streamOpener().use { plaintextStream ->
                                                         encryptedResult =
                                                             SidecarBlobCipher.encryptBlob(
@@ -384,7 +387,7 @@ class BackupOrchestrator
                                     scopeMode = activeDriveStatus.scopeMode,
                                     sha256Hex = sha256,
                                     encryptedSizeBytes = ref.encryptedSizeBytes.takeIf { it > 0L } ?: -1L,
-                                    openBlobStream = { safStorage.openBlobStream(safConfig.treeUri, sha256) },
+                                    openBlobStream = { blobIndex.openInputStream(sha256) },
                                 )
                             when (blobUpload) {
                                 is DriveUploadOutcome.Success -> driveBlobsUploaded++
