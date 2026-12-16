@@ -1,11 +1,20 @@
 package com.mysmsapp.privatesms.feature.search
 
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -25,18 +34,36 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class OfflineSearchViewModelAndScreenTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val componentActivityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     private class InMemoryRecentSearchDao : RecentSearchQueryDao {
@@ -140,6 +167,75 @@ class OfflineSearchViewModelAndScreenTest {
 
         composeRule.onNodeWithTag("recent_search_item_1").performClick()
         assertEquals("otp", selectedRecent)
+    }
+
+    @Test
+    fun offlineSearchTab_exposesPoliteLiveRegionForErrorBannerAndEmptyResults_andRetriesOnClick() {
+        var retryClicks = 0
+        val errorText = "Unable to search offline index right now."
+
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = emptyList(),
+                    query = "missing",
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    errorMessage = errorText,
+                    onRetrySearch = { retryClicks++ },
+                )
+            }
+        }
+
+        val errorNode =
+            composeRule
+                .onNodeWithTag("offline_search_error_state")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        val mergedErrorTexts = errorNode.config[SemanticsProperties.Text].map { it.text }
+        assertTrue("Expected error message merged in banner semantics", mergedErrorTexts.contains(errorText))
+
+        composeRule
+            .onNodeWithTag("offline_search_retry_button")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, retryClicks)
+
+        val emptyNode =
+            composeRule
+                .onNodeWithTag("offline_search_empty_results")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        val mergedEmptyTexts = emptyNode.config[SemanticsProperties.Text].map { it.text }
+        assertTrue(
+            "Expected empty results text merged in live-region semantics",
+            mergedEmptyTexts.contains("No matching inbox messages found."),
+        )
+    }
+
+    @Test
+    fun offlineSearchTab_blankQueryGuidanceOmitsLiveRegionSemantics() {
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = emptyList(),
+                    query = "",
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    recentQueries = emptyList(),
+                )
+            }
+        }
+
+        val guidanceNode =
+            composeRule
+                .onNodeWithText("Search inbox messages offline. Locked Vault and Trash messages are strictly excluded.")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+                .fetchSemanticsNode()
+        assertNull(guidanceNode.parent?.config?.getOrNull(SemanticsProperties.LiveRegion))
     }
 
     @Test

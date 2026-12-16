@@ -35,10 +35,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 
@@ -164,7 +169,9 @@ fun OfflineSearchTab(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .testTag("offline_search_empty_results"),
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        }.testTag("offline_search_empty_results"),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -248,29 +255,11 @@ private fun OfflineSearchErrorBanner(
     errorMessage: String,
     onRetry: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.errorContainer,
-        shape = RoundedCornerShape(14.dp),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("offline_search_error_state"),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = errorMessage,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onErrorContainer,
-                modifier = Modifier.weight(1f),
-            )
+    AccessibleStatusBanner(
+        message = errorMessage,
+        severity = AccessibleStatusBannerSeverity.Warning,
+        modifier = Modifier.testTag("offline_search_error_state"),
+        trailingContent = {
             Button(
                 onClick = onRetry,
                 modifier =
@@ -280,8 +269,8 @@ private fun OfflineSearchErrorBanner(
             ) {
                 Text("Retry")
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable

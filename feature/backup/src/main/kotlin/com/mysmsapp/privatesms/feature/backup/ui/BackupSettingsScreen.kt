@@ -402,7 +402,7 @@ fun BackupSettingsRoute(
                             SecretMemory.zeroize(pin)
                         } else {
                             isVerifyingPin = true
-                            scope.launch {
+                            scope.launch(Dispatchers.Main.immediate) {
                                 try {
                                     val matched =
                                         withContext(Dispatchers.Default) {
