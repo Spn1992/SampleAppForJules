@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -178,6 +179,7 @@ class BackupRecoveryKeySecurityTest {
         }
         composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             viewModel.uiState.value.showRecoveryKeyDialog
         }
         composeRule.waitForIdle()
