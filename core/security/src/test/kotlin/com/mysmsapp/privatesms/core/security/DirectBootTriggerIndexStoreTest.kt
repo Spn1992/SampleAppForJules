@@ -149,4 +149,121 @@ class DirectBootTriggerIndexStoreTest {
         assertFalse(rawDiskAscii.contains("TRAVEL_REMINDER"))
         assertFalse(rawDiskAscii.contains("privatesms_encrypted.db"))
     }
+
+    @Test
+    fun `caches Tink Aead across operations and returns atomic entry counts from mutators`() {
+        var wrappingKeyCalls = 0
+        val countingProvider =
+            object : DirectBootWrappingKeyProvider {
+                override fun getOrCreateWrappingKey(): SecretKey {
+                    wrappingKeyCalls++
+                    return fixedWrappingKeyProvider.getOrCreateWrappingKey()
+                }
+            }
+
+        val store = DirectBootTriggerIndexStore(appContext, countingProvider)
+        val firstUuid = "11111111-1111-4111-8111-111111111111"
+        val secondUuid = "22222222-2222-4222-8222-222222222222"
+
+        val countAfterFirst =
+            store.upsertEntry(
+                DirectBootTriggerEntry(
+                    scheduleUuid = firstUuid,
+                    triggerEpochMillis = 1_765_000_100_000L,
+                    itemType = DirectBootItemType.TRAVEL_REMINDER,
+                ),
+            )
+        val countAfterSecond =
+            store.upsertEntry(
+                DirectBootTriggerEntry(
+                    scheduleUuid = secondUuid,
+                    triggerEpochMillis = 1_765_000_200_000L,
+                    itemType = DirectBootItemType.SCHEDULED_SMS,
+                ),
+            )
+        val entries = store.readEntries()
+        val countAfterRemoveMissing =
+            store.removeEntry(
+                itemType = DirectBootItemType.BILL_REMINDER,
+                scheduleUuid = "33333333-3333-4333-8333-333333333333",
+            )
+        val countAfterRemoveFirst =
+            store.removeEntry(
+                itemType = DirectBootItemType.TRAVEL_REMINDER,
+                scheduleUuid = firstUuid,
+            )
+        val countAfterReplace =
+            store.replaceEntries(
+                listOf(
+                    DirectBootTriggerEntry(
+                        scheduleUuid = secondUuid,
+                        triggerEpochMillis = 1_765_000_300_000L,
+                        itemType = DirectBootItemType.SCHEDULED_SMS,
+                    ),
+                ),
+            )
+
+        assertEquals(1, countAfterFirst)
+        assertEquals(2, countAfterSecond)
+        assertEquals(2, entries.size)
+        assertEquals(2, countAfterRemoveMissing)
+        assertEquals(1, countAfterRemoveFirst)
+        assertEquals(1, countAfterReplace)
+        assertEquals(
+            "Wrapping key provider must be called strictly once after Tink Aead warm-up",
+            1,
+            wrappingKeyCalls,
+        )
+    }
+
+    @Test
+    fun `invalidates cached Aead and regenerates wrapped DEK cleanly when wrapped key file is deleted`() {
+        var wrappingKeyCalls = 0
+        val countingProvider =
+            object : DirectBootWrappingKeyProvider {
+                override fun getOrCreateWrappingKey(): SecretKey {
+                    wrappingKeyCalls++
+                    return fixedWrappingKeyProvider.getOrCreateWrappingKey()
+                }
+            }
+
+        val store = DirectBootTriggerIndexStore(appContext, countingProvider)
+        val firstUuid = "44444444-4444-4444-8444-444444444444"
+        store.upsertEntry(
+            DirectBootTriggerEntry(
+                scheduleUuid = firstUuid,
+                triggerEpochMillis = 1_765_300_000_000L,
+                itemType = DirectBootItemType.CUSTOM_REMINDER,
+            ),
+        )
+        assertEquals(1, wrappingKeyCalls)
+
+        // Simulate storage reset / test cleanup deleting the wrapped DEK file
+        val wrappedKeyFile = java.io.File(store.storageDirectory(), DirectBootTriggerIndexStore.WRAPPED_KEY_FILE_NAME)
+        assertTrue(wrappedKeyFile.exists())
+        assertTrue(wrappedKeyFile.delete())
+        store.indexFile().delete()
+
+        val secondUuid = "55555555-5555-4555-8555-555555555555"
+        val count =
+            store.upsertEntry(
+                DirectBootTriggerEntry(
+                    scheduleUuid = secondUuid,
+                    triggerEpochMillis = 1_765_400_000_000L,
+                    itemType = DirectBootItemType.BILL_REMINDER,
+                ),
+            )
+        assertEquals(1, count)
+        assertTrue(wrappedKeyFile.exists())
+        assertEquals(2, wrappingKeyCalls)
+        assertEquals(listOf(secondUuid), store.readEntries().map { it.scheduleUuid })
+    }
+
+    @Test
+    fun `KeystoreDirectBootWrappingKeyProvider caches SecretKey reference across calls`() {
+        val provider = KeystoreDirectBootWrappingKeyProvider(appContext)
+        val firstKey = provider.getOrCreateWrappingKey()
+        val secondKey = provider.getOrCreateWrappingKey()
+        assertTrue("Expected identical cached SecretKey reference", firstKey === secondKey)
+    }
 }

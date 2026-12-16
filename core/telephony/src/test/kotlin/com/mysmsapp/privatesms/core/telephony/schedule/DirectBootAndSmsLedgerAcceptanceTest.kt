@@ -37,6 +37,8 @@ import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -184,12 +186,13 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             exactAlarmCapability.allowed = false
             ShadowAlarmManager.setCanScheduleExactAlarms(false)
 
-            val restartedDispatcher = createRadioDispatcher()
-            val restartedCoordinator = createCoordinator(restartedDispatcher)
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val restartedDispatcher = createRadioDispatcher(ioDispatcher = testDispatcher)
+            val restartedCoordinator = createCoordinator(restartedDispatcher, ioDispatcher = testDispatcher)
             val lifecycleReceiver =
                 ScheduleLifecycleReceiver(
                     coordinator = restartedCoordinator,
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
+                    dispatcher = testDispatcher,
                 )
             lifecycleReceiver.onReceive(
                 context,
@@ -300,6 +303,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             // 2. Simulate overnight reboot into Direct Boot (`isUserUnlocked = false`)
             //    Guard all credential-encrypted providers so ANY pre-unlock DB touch immediately fails the test!
             userUnlockedChecker.unlocked = false
+            val lockedTestDispatcher = UnconfinedTestDispatcher(testScheduler)
             val lockedCoordinator =
                 DirectBootScheduleCoordinator(
                     context = context,
@@ -320,6 +324,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                         Provider {
                             throw IllegalStateException("Credential-encrypted ScheduledSmsRadioDispatcher accessed before user unlock!")
                         },
+                    ioDispatcher = lockedTestDispatcher,
                 )
 
             // Fire LOCKED_BOOT_COMPLETED before trigger time -> arms alarms from Tink index without opening DB
@@ -330,7 +335,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             val triggerReceiver =
                 ScheduleTriggerReceiver(
                     coordinator = lockedCoordinator,
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
+                    dispatcher = lockedTestDispatcher,
                 )
             triggerReceiver.onReceive(
                 context,
@@ -451,8 +456,8 @@ class DirectBootAndSmsLedgerAcceptanceTest {
 
             // Simulate background process death & fresh startup reconciliation within grace window:
             // Create brand-new dispatcher + coordinator instances against the persisted Room DB.
-            val postDeathDispatcher = createRadioDispatcher()
-            val postDeathCoordinator = createCoordinator(postDeathDispatcher)
+            val postDeathDispatcher = createRadioDispatcher(ioDispatcher = UnconfinedTestDispatcher(testScheduler))
+            val postDeathCoordinator = createCoordinator(postDeathDispatcher, ioDispatcher = UnconfinedTestDispatcher(testScheduler))
             postDeathCoordinator.reconcileAll(
                 reason = ReconcileReason.APP_STARTUP,
                 nowEpochMillis = dispatchTime + 4_000L,
@@ -789,7 +794,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertEquals(part3Updated, smsRadioTransport.singlePartCalls.single().partText)
         }
 
-    private fun createRadioDispatcher(): ScheduledSmsRadioDispatcher {
+    private fun createRadioDispatcher(ioDispatcher: CoroutineDispatcher = Dispatchers.IO): ScheduledSmsRadioDispatcher {
         lateinit var dispatcher: ScheduledSmsRadioDispatcher
         lateinit var coordinator: DirectBootScheduleCoordinator
         dispatcher =
@@ -803,12 +808,16 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                 providerStore = providerStore,
                 smsRoleController = smsRoleController,
                 coordinatorProvider = Provider { coordinator },
+                ioDispatcher = ioDispatcher,
             )
-        coordinator = createCoordinator(dispatcher)
+        coordinator = createCoordinator(dispatcher, ioDispatcher = ioDispatcher)
         return dispatcher
     }
 
-    private fun createCoordinator(radioDispatcher: ScheduledSmsRadioDispatcher): DirectBootScheduleCoordinator =
+    private fun createCoordinator(
+        radioDispatcher: ScheduledSmsRadioDispatcher,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): DirectBootScheduleCoordinator =
         DirectBootScheduleCoordinator(
             context = context,
             directBootIndexStore = directBootIndexStore,
@@ -819,6 +828,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
             ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
             radioDispatcherProvider = Provider { radioDispatcher },
+            ioDispatcher = ioDispatcher,
         )
 
     private fun buildThreePartHindiBody(): String =

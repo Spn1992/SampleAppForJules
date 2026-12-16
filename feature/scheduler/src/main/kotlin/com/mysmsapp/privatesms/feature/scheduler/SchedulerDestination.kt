@@ -60,7 +60,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.ExactTimingPausedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.LockedRebootReadyStrip
@@ -209,11 +208,6 @@ fun SchedulerRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-
-    LifecycleResumeEffect(viewModel) {
-        viewModel.onForegroundResume()
-        onPauseOrDispose { }
-    }
 
     var pendingCancelUuid by remember { mutableStateOf<String?>(null) }
     var needsAttentionSheetUuid by remember { mutableStateOf<String?>(null) }

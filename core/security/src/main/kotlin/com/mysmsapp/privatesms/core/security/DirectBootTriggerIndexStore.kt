@@ -48,24 +48,24 @@ class KeystoreDirectBootWrappingKeyProvider
         private val lock = Any()
 
         @Volatile
-        private var jvmFallbackKeyForUnitTest: SecretKey? = null
+        private var cachedWrappingKey: SecretKey? = null
 
-        override fun getOrCreateWrappingKey(): SecretKey =
-            synchronized(lock) {
-                jvmFallbackKeyForUnitTest?.let { return it }
-                val key =
-                    KeystoreAesGcmHelper.getOrCreateWrappingKey(
+        override fun getOrCreateWrappingKey(): SecretKey {
+            cachedWrappingKey?.let { return it }
+            return synchronized(lock) {
+                cachedWrappingKey?.let { return it }
+                KeystoreAesGcmHelper
+                    .getOrCreateWrappingKey(
                         alias = DIRECT_BOOT_KEYSTORE_ALIAS,
                         keySizeBits = 256,
                         preferStrongBoxWhenAvailable = true,
                         context = context,
                         allowJvmFallback = true,
-                    )
-                if (key.encoded != null) {
-                    jvmFallbackKeyForUnitTest = key
-                }
-                key
+                    ).also { key ->
+                        cachedWrappingKey = key
+                    }
             }
+        }
 
         companion object {
             const val DIRECT_BOOT_KEYSTORE_ALIAS = "privatesms_direct_boot_index_wrapping_key_v1"
@@ -96,6 +96,11 @@ class DirectBootTriggerIndexStore
 
         private val lock = Any()
 
+        private var cachedAead: Aead? = null
+        private var cachedKeyEnvelopePath: String? = null
+        private var cachedKeyEnvelopeLength: Long = -1L
+        private var cachedKeyEnvelopeLastModified: Long = -1L
+
         private val json =
             Json {
                 encodeDefaults = true
@@ -123,56 +128,63 @@ class DirectBootTriggerIndexStore
                     json.decodeFromString<DirectBootTriggerIndexSnapshot>(
                         String(plaintext, StandardCharsets.UTF_8),
                     )
-                snapshot.entries.sortedBy { it.triggerEpochMillis }
+                snapshot.entries.sortedWith(ENTRY_COMPARATOR)
             }
 
         fun replaceEntries(
             entries: List<DirectBootTriggerEntry>,
             nowEpochMillis: Long = System.currentTimeMillis(),
-        ) = synchronized(lock) {
-            val deduplicated =
-                entries
-                    .associateBy { "${it.itemType.name}:${it.scheduleUuid.lowercase()}" }
-                    .values
-                    .sortedBy { it.triggerEpochMillis }
+        ): Int =
+            synchronized(lock) {
+                val deduplicated =
+                    entries
+                        .associateBy { "${it.itemType.name}:${it.scheduleUuid.lowercase()}" }
+                        .values
+                        .sortedWith(ENTRY_COMPARATOR)
 
-            val snapshot =
-                DirectBootTriggerIndexSnapshot(
-                    updatedAtEpochMillis = nowEpochMillis,
-                    entries = deduplicated,
-                )
-            val plaintext = json.encodeToString(snapshot).toByteArray(StandardCharsets.UTF_8)
-            val aead = getOrCreateTinkAead()
-            val ciphertext = aead.encrypt(plaintext, ASSOCIATED_DATA)
-            writeBytesAtomically(indexFile(), ciphertext)
-        }
+                val snapshot =
+                    DirectBootTriggerIndexSnapshot(
+                        updatedAtEpochMillis = nowEpochMillis,
+                        entries = deduplicated,
+                    )
+                val plaintext = json.encodeToString(snapshot).toByteArray(StandardCharsets.UTF_8)
+                val aead = getOrCreateTinkAead()
+                val ciphertext = aead.encrypt(plaintext, ASSOCIATED_DATA)
+                writeBytesAtomically(indexFile(), ciphertext)
+                deduplicated.size
+            }
 
         fun upsertEntry(
             entry: DirectBootTriggerEntry,
             nowEpochMillis: Long = System.currentTimeMillis(),
-        ) = synchronized(lock) {
-            val existing = runCatching { readEntries() }.getOrElse { emptyList() }
-            val updated =
-                existing
-                    .filterNot {
-                        it.itemType == entry.itemType &&
-                            it.scheduleUuid.equals(entry.scheduleUuid, ignoreCase = true)
-                    } + entry
-            replaceEntries(updated, nowEpochMillis)
-        }
+        ): Int =
+            synchronized(lock) {
+                val existing = runCatching { readEntries() }.getOrElse { emptyList() }
+                val updated =
+                    existing
+                        .filterNot {
+                            it.itemType == entry.itemType &&
+                                it.scheduleUuid.equals(entry.scheduleUuid, ignoreCase = true)
+                        } + entry
+                replaceEntries(updated, nowEpochMillis)
+            }
 
         fun removeEntry(
             itemType: DirectBootItemType,
             scheduleUuid: String,
             nowEpochMillis: Long = System.currentTimeMillis(),
-        ) = synchronized(lock) {
-            val existing = runCatching { readEntries() }.getOrElse { emptyList() }
-            val filtered =
-                existing.filterNot {
-                    it.itemType == itemType && it.scheduleUuid.equals(scheduleUuid, ignoreCase = true)
+        ): Int =
+            synchronized(lock) {
+                val existing = runCatching { readEntries() }.getOrElse { emptyList() }
+                val filtered =
+                    existing.filterNot {
+                        it.itemType == itemType && it.scheduleUuid.equals(scheduleUuid, ignoreCase = true)
+                    }
+                if (filtered.size == existing.size) {
+                    return existing.size
                 }
-            replaceEntries(filtered, nowEpochMillis)
-        }
+                replaceEntries(filtered, nowEpochMillis)
+            }
 
         fun markFiredWhileLocked(
             itemType: DirectBootItemType,
@@ -199,11 +211,21 @@ class DirectBootTriggerIndexStore
             }
 
         private fun getOrCreateTinkAead(): Aead {
+            val keyEnvelopeFile = File(storageDirectory(), WRAPPED_KEY_FILE_NAME)
+            val keyFileExists = keyEnvelopeFile.exists() && keyEnvelopeFile.length() > 0L
+            if (!keyFileExists) {
+                clearCachedAead()
+            } else {
+                val existingAead = cachedAead
+                if (existingAead != null && isCachedKeyEnvelopeValid(keyEnvelopeFile)) {
+                    return existingAead
+                }
+            }
+
             TinkInitializer.ensureRegistered()
             val wrappingKey = wrappingKeyProvider.getOrCreateWrappingKey()
-            val keyEnvelopeFile = File(storageDirectory(), WRAPPED_KEY_FILE_NAME)
             val rawDekBytes =
-                if (keyEnvelopeFile.exists() && keyEnvelopeFile.length() > 0L) {
+                if (keyFileExists) {
                     DatabaseMasterKeyPolicy.unwrapWithSecretKey(wrappingKey, keyEnvelopeFile.readBytes())
                 } else {
                     val freshDek = ByteArray(RAW_TINK_KEY_BYTES).also(SecureRandom()::nextBytes)
@@ -228,10 +250,27 @@ class DirectBootTriggerIndexStore
                         .newBuilder()
                         .addEntry(KeysetHandle.importKey(aesGcmKey).withFixedId(1).makePrimary())
                         .build()
-                return keysetHandle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+                val aead = keysetHandle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+                cachedAead = aead
+                cachedKeyEnvelopePath = keyEnvelopeFile.absolutePath
+                cachedKeyEnvelopeLength = keyEnvelopeFile.length()
+                cachedKeyEnvelopeLastModified = keyEnvelopeFile.lastModified()
+                return aead
             } finally {
                 SecretMemory.zeroize(rawDekBytes)
             }
+        }
+
+        private fun isCachedKeyEnvelopeValid(keyEnvelopeFile: File): Boolean =
+            cachedKeyEnvelopePath == keyEnvelopeFile.absolutePath &&
+                cachedKeyEnvelopeLength == keyEnvelopeFile.length() &&
+                cachedKeyEnvelopeLastModified == keyEnvelopeFile.lastModified()
+
+        private fun clearCachedAead() {
+            cachedAead = null
+            cachedKeyEnvelopePath = null
+            cachedKeyEnvelopeLength = -1L
+            cachedKeyEnvelopeLastModified = -1L
         }
 
         companion object {
@@ -240,6 +279,12 @@ class DirectBootTriggerIndexStore
             private const val RAW_TINK_KEY_BYTES = 32
             private val ASSOCIATED_DATA =
                 "privatesms:direct-boot-trigger-index:v1".toByteArray(StandardCharsets.UTF_8)
+            private val ENTRY_COMPARATOR: Comparator<DirectBootTriggerEntry> =
+                compareBy(
+                    { it.triggerEpochMillis },
+                    { it.itemType.name },
+                    { it.scheduleUuid.lowercase() },
+                )
         }
     }
 

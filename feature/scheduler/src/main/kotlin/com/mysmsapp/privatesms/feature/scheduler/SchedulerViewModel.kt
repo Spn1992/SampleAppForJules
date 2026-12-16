@@ -58,7 +58,7 @@ class SchedulerViewModel
                 initialValue =
                     SchedulerUiState(
                         isLoading = true,
-                        canScheduleExactAlarms = exactAlarmCapability.canScheduleExactAlarms(),
+                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
                     ),
             )
 
