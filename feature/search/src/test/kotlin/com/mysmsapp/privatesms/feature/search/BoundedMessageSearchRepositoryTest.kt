@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
@@ -11,6 +12,8 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -177,5 +180,177 @@ class BoundedMessageSearchRepositoryTest {
             assertTrue(boundedAmountResults.records.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
             assertTrue(boundedAmountResults.records.none { it.providerMessageId == 900L || it.providerMessageId == 901L })
             assertTrue(boundedAmountResults.records.all { it.previewSummary.contains("Rs.") })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `executeBoundedSearch pushes down SIM filter with slotBySubId and avoids 25-page truncation`() =
+        runTest {
+            val now = 1_765_500_000_000L
+            val pageSize = 5
+            val newerSim1Count = 26 * pageSize // Exceeds MAX_KEYSET_PAGES_PER_QUERY (25) if SIM filter is not pushed down
+
+            suspend fun seed(
+                providerId: Long,
+                timestampMillis: Long,
+                simSlot: Int?,
+                subscriptionId: Int?,
+                storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+            ) {
+                val body = "Swiggy order #$providerId delivered"
+                val id =
+                    db.vaultTrashDao().insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = providerId,
+                            address = "VM-SWIGGY-S",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = providerId,
+                            storageState = storageState,
+                            timestampMillis = timestampMillis,
+                            isRead = true,
+                            displayTitle = "Swiggy",
+                            previewSummary = body,
+                            simSlot = simSlot,
+                            subscriptionId = subscriptionId,
+                            createdAtMillis = now,
+                            updatedAtMillis = now,
+                        ),
+                    )
+                db.vaultTrashDao().upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = id,
+                        senderAddress = "VM-SWIGGY-S",
+                        displayTitle = "Swiggy",
+                        searchableBody = body,
+                    ),
+                )
+            }
+
+            // Seed 3 older SIM 2 messages (populated simSlot, null simSlot fallback, unset <= 0 simSlot fallback)
+            seed(providerId = 1L, timestampMillis = now - 500_000L, simSlot = 0, subscriptionId = 22)
+            seed(providerId = 2L, timestampMillis = now - 400_000L, simSlot = null, subscriptionId = 22)
+            seed(providerId = 3L, timestampMillis = now - 300_000L, simSlot = 2, subscriptionId = 22)
+            // Explicit SIM 1 with SIM 2 subId must NOT match SIM 2
+            seed(providerId = 4L, timestampMillis = now - 250_000L, simSlot = 1, subscriptionId = 22)
+            // Vaulted SIM 2 message must stay excluded
+            seed(
+                providerId = 5L,
+                timestampMillis = now + 500_000L,
+                simSlot = 2,
+                subscriptionId = 22,
+                storageState = MessageStorageState.VAULT_OWNED,
+            )
+
+            // Seed > 25 pages of newer SIM 1 messages ahead of the older SIM 2 messages
+            for (i in 1..newerSim1Count) {
+                seed(
+                    providerId = 100L + i,
+                    timestampMillis = now + i * 1_000L,
+                    simSlot = 1,
+                    subscriptionId = 11,
+                )
+            }
+
+            val dualSimProvider =
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean = true
+
+                    override fun getActiveSims(): List<ActiveSimSlot> =
+                        listOf(
+                            ActiveSimSlot(subscriptionId = 11, simSlotIndex = 0, carrierName = "Jio", displayName = "SIM 1"),
+                            ActiveSimSlot(subscriptionId = 22, simSlotIndex = 1, carrierName = "Airtel", displayName = "SIM 2"),
+                        )
+
+                    override fun getDefaultSmsSubscriptionId(): Int = 11
+                }
+
+            val recordedFtsCalls = mutableListOf<Triple<Int?, Boolean, List<Int>>>()
+            val recordedFilteredCalls = mutableListOf<Triple<Int?, Boolean, List<Int>>>()
+            val delegateDao = db.boundedMessageQueryDao()
+            val recordingDao =
+                object : BoundedMessageQueryDao by delegateDao {
+                    override suspend fun searchProviderBackedFtsPage(
+                        ftsQuery: String,
+                        minTimestampMillis: Long?,
+                        simSlot: Int?,
+                        hasFallbackSubIds: Boolean,
+                        fallbackSubIds: List<Int>,
+                        attachmentsOnly: Boolean,
+                        category: String?,
+                        cursorTimestampMillis: Long?,
+                        cursorMessageMetaId: Long,
+                        limit: Int,
+                    ): List<MessageMetaEntity> {
+                        recordedFtsCalls += Triple(simSlot, hasFallbackSubIds, fallbackSubIds)
+                        return delegateDao.searchProviderBackedFtsPage(
+                            ftsQuery = ftsQuery,
+                            minTimestampMillis = minTimestampMillis,
+                            simSlot = simSlot,
+                            hasFallbackSubIds = hasFallbackSubIds,
+                            fallbackSubIds = fallbackSubIds,
+                            attachmentsOnly = attachmentsOnly,
+                            category = category,
+                            cursorTimestampMillis = cursorTimestampMillis,
+                            cursorMessageMetaId = cursorMessageMetaId,
+                            limit = limit,
+                        )
+                    }
+
+                    override suspend fun queryProviderBackedFilteredPage(
+                        minTimestampMillis: Long?,
+                        simSlot: Int?,
+                        hasFallbackSubIds: Boolean,
+                        fallbackSubIds: List<Int>,
+                        attachmentsOnly: Boolean,
+                        category: String?,
+                        cursorTimestampMillis: Long?,
+                        cursorMessageMetaId: Long,
+                        limit: Int,
+                    ): List<MessageMetaEntity> {
+                        recordedFilteredCalls += Triple(simSlot, hasFallbackSubIds, fallbackSubIds)
+                        return delegateDao.queryProviderBackedFilteredPage(
+                            minTimestampMillis = minTimestampMillis,
+                            simSlot = simSlot,
+                            hasFallbackSubIds = hasFallbackSubIds,
+                            fallbackSubIds = fallbackSubIds,
+                            attachmentsOnly = attachmentsOnly,
+                            category = category,
+                            cursorTimestampMillis = cursorTimestampMillis,
+                            cursorMessageMetaId = cursorMessageMetaId,
+                            limit = limit,
+                        )
+                    }
+                }
+
+            val dualSimRepository =
+                MessageSearchRepository(
+                    dao = db.vaultTrashDao(),
+                    boundedQueryDao = recordingDao,
+                    recentSearchQueryDao = db.recentSearchQueryDao(),
+                    classificationAuditDao = db.classificationAuditDao(),
+                    activeSimProvider = dualSimProvider,
+                )
+
+            val ftsResults =
+                dualSimRepository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "Swiggy",
+                    filters = SearchFilterCriteria(simFilter = SearchSimFilter.SIM_2),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(3L, 2L, 1L), ftsResults.records.map { it.providerMessageId })
+            assertEquals(2, ftsResults.records.first { it.providerMessageId == 2L }.simSlot)
+            assertEquals(listOf(Triple(2, true, listOf(22))), recordedFtsCalls)
+
+            val filterOnlyResults =
+                dualSimRepository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(simFilter = SearchSimFilter.SIM_2),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(3L, 2L, 1L), filterOnlyResults.records.map { it.providerMessageId })
+            assertEquals(2, filterOnlyResults.records.first { it.providerMessageId == 2L }.simSlot)
+            assertEquals(listOf(Triple(2, true, listOf(22))), recordedFilteredCalls)
         }
 }
