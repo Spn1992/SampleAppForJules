@@ -218,7 +218,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("₹649").assertIsDisplayed()
-            composeRule.onNodeWithTag(RemindersTestTags.CAPABILITY_NOTICE).assertIsDisplayed()
+            composeRule.onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW).assertIsDisplayed()
             saveScreenshot(scenario, "/tmp/live_reminders_autopay.png")
 
             // Search tab queries SQLCipher directly
@@ -266,7 +266,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
                 composeRule.onAllNodesWithTag(RemindersTestTags.EMPTY_STATE).fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("No RBI AutoPay notices yet", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("No upcoming reminders", substring = true).assertIsDisplayed()
             saveScreenshot(scenario, "/tmp/live_reminders_empty_state.png")
         }
     }

@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import android.app.Application
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -13,7 +16,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -22,8 +27,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -33,7 +41,21 @@ import java.io.FileOutputStream
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
 class RemindersScreenComposeAndScreenshotTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = ApplicationProvider.getApplicationContext<Application>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                Shadows.shadowOf(app.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     @Test
@@ -131,7 +153,8 @@ class RemindersScreenComposeAndScreenshotTest {
         composeRule.onNodeWithText("Netflix AutoPay").assertIsDisplayed()
         composeRule.onNodeWithText("Upcoming 24h Notice").assertIsDisplayed()
         composeRule.onNodeWithText("₹649").assertIsDisplayed()
-        composeRule.onNodeWithTag(RemindersTestTags.CAPABILITY_NOTICE).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.CAPABILITY_NOTICE).assertDoesNotExist()
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW).assertIsDisplayed()
 
         composeRule.onNodeWithTag("autopay_notice_autopay_1").performClick()
         composeRule.waitForIdle()
@@ -172,6 +195,143 @@ class RemindersScreenComposeAndScreenshotTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }
+
+    @Test
+    fun remindersScreen_supportsCategoryFilters_suggestedConfirmDismiss_smartAssist_andCardControls() {
+        var confirmedId: String? = null
+        var dismissedId: String? = null
+        var snoozedId: String? = null
+        var editedTitle: String? = null
+        var openedSmsId: String? = null
+        var smartAssistUrl: String? = null
+        var sharedBillTitle: String? = null
+        var calendarTitle: String? = null
+
+        val trainId = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb"
+        val billId = "cccccccc-2222-4333-8444-dddddddddddd"
+        val suggestedId = "99999999-1111-4222-8333-eeeeeeeeeeee"
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state = buildSmartAssistTestState(suggestedId, trainId, billId),
+                    onConfirmSuggestedReminderClick = { confirmedId = it },
+                    onDismissSuggestedReminderClick = { dismissedId = it },
+                    onSnoozeReminderClick = { snoozedId = it },
+                    onEditReminderClick = { _, title, _, _ -> editedTitle = title },
+                    onOpenSourceSms = { openedSmsId = it },
+                    onSmartAssistActionClick = { smartAssistUrl = it.url },
+                    onShareBillClick = { sharedBillTitle = it.title },
+                    onAddToCalendarClick = { calendarTitle = it.title },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val screenshotFile = File("/tmp/reminders_screen_smart_assist.png")
+        saveAllRootViewsScreenshot(screenshotFile)
+        assertTrue("Smart Assist Reminders screenshot must be non-empty", screenshotFile.length() > 1024)
+
+        composeRule.onNodeWithTag(RemindersTestTags.SUGGESTED_SECTION_HEADER).assertIsDisplayed()
+        composeRule.onNodeWithTag("suggested_confirm_$suggestedId").performClick()
+        composeRule.onNodeWithTag("suggested_dismiss_$suggestedId").performClick()
+        composeRule.onNodeWithTag("reminders_filter_TRAVEL").performClick()
+        composeRule.onNodeWithTag("smart_assist_pnr_status_$trainId").performClick()
+        composeRule.onNodeWithTag("reminder_snooze_$trainId").performClick()
+        composeRule.onNodeWithTag("reminder_view_sms_$trainId").performClick()
+        composeRule.onNodeWithTag("reminder_add_calendar_$trainId").performClick()
+        composeRule.onNodeWithTag("reminders_filter_BILLS").performClick()
+        composeRule.onNodeWithTag("reminder_share_bill_$billId").performClick()
+        composeRule.onNodeWithTag("reminder_edit_$billId").performClick()
+        composeRule.onNodeWithTag("new_reminder_title_input").performTextReplacement("BESCOM Electricity Bill - Home")
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(suggestedId, confirmedId)
+        assertEquals(suggestedId, dismissedId)
+        assertEquals(SmartAssistActionHelper.URL_IRCTC_PNR_STATUS, smartAssistUrl)
+        assertEquals(trainId, snoozedId)
+        assertEquals("sms:502", openedSmsId)
+        assertEquals("Shatabdi Express 12009 · Mumbai Central", calendarTitle)
+        assertEquals("BESCOM Electricity Bill", sharedBillTitle)
+        assertEquals("BESCOM Electricity Bill - Home", editedTitle)
+    }
+
+    private fun buildSmartAssistTestState(
+        suggestedId: String,
+        trainId: String,
+        billId: String,
+    ): RemindersUiState {
+        val suggested =
+            ReminderCardUiModel(
+                reminderId = suggestedId,
+                reminderType = ReminderType.TRAVEL,
+                title = "IndiGo 6E-204 · BLR to DEL",
+                subtitle = "Detected from SMS · Dec 18, 7:15 AM · Confirm to arm alert",
+                scheduleSummary = "Dec 18, 7:15 AM · Confirm to arm alert",
+                providerName = "IndiGo",
+                eventEpochMillis = 1_766_022_300_000L,
+                sourceMessageId = 501L,
+            )
+        val autoPay =
+            SmartReminderItem(
+                reminderId = "autopay_1",
+                sourceSmsId = "sms_9001",
+                linkedTransactionId = "txn_9001",
+                title = "Netflix AutoPay",
+                provider = "HDFC Bank",
+                accountLast4 = "4821",
+                amountPaise = 64_900L,
+                dueAtEpochMillis = 1_765_844_100_000L,
+                state = ReminderLifecycleState.ACTIVE,
+                umnOrMandateRef = "UMN98765",
+            )
+        return RemindersUiState(
+            isLoading = false,
+            canScheduleExactAlarms = true,
+            isDirectBootReady = true,
+            armedDirectBootCount = 2,
+            suggestedReminders = listOf(suggested),
+            activeReminders = buildSampleActiveCards(trainId, billId),
+            autoPayNotices = listOf(autoPay),
+        )
+    }
+
+    private fun buildSampleActiveCards(
+        trainId: String,
+        billId: String,
+    ): List<ReminderCardUiModel> =
+        listOf(
+            ReminderCardUiModel(
+                reminderId = trainId,
+                reminderType = ReminderType.TRAVEL,
+                title = "Shatabdi Express 12009 · Mumbai Central",
+                subtitle = "IRCTC · PNR 8421904412 · Coach C4 Seat 21",
+                scheduleSummary = "Tomorrow, 5:45 AM · Exact alarm",
+                providerName = "IRCTC",
+                eventEpochMillis = 1_765_844_100_000L,
+                referenceCode = "PNR 8421904412 · Coach C4 Seat 21",
+                sourceMessageId = 502L,
+                smartAssistActions =
+                    SmartAssistActionHelper.deriveActions(
+                        ReminderType.TRAVEL,
+                        "Shatabdi Express 12009 · Mumbai Central",
+                        "IRCTC",
+                        "PNR 8421904412",
+                    ),
+            ),
+            ReminderCardUiModel(
+                reminderId = billId,
+                reminderType = ReminderType.BILL,
+                title = "BESCOM Electricity Bill",
+                subtitle = "Due Dec 15 · Auto-extracted locally",
+                scheduleSummary = "Dec 15, 9:00 AM · Exact alarm",
+                providerName = "BESCOM",
+                amountPaise = 184_000L,
+                eventEpochMillis = 1_765_942_200_000L,
+                sourceMessageId = 503L,
+            ),
+        )
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {
         val views: List<View> = getWindowRootViews()

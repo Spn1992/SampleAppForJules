@@ -237,6 +237,134 @@ class SqlCipherTelephonySmsBatchIngestorTest {
             }
         }
 
+    @Test
+    fun `ingestBatch extracts high-confidence ACTIVE and medium-confidence SUGGESTED reminders while skipping TRAI -P`() =
+        runTest {
+            val (indexStore, coordinator) = buildReminderTestCoordinator()
+            val smartIngestor =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository = ScopedInboxRepository(database = passbookDb, passbookRepository = offlinePassbookRepository),
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    ledgerEngine = spyLedgerEngine,
+                    scheduleCoordinator = coordinator,
+                )
+            val anchorMs =
+                java.time.LocalDate
+                    .of(2026, 12, 10)
+                    .atTime(10, 0)
+                    .atZone(java.time.ZoneId.of("Asia/Kolkata"))
+                    .toInstant()
+                    .toEpochMilli()
+
+            smartIngestor.ingestBatch(sampleSmartReminderBatch(anchorMs))
+
+            val allReminders = passbookDb.reminderScheduleDao().observeAllRemindersWithSchedules().first()
+            assertEquals(2, allReminders.size)
+
+            val activeTrain = allReminders.first { it.reminder.sourceMessageId == 501L }
+            assertEquals(com.mysmsapp.privatesms.core.model.ReminderStatus.ACTIVE.name, activeTrain.reminder.status)
+            assertTrue(activeTrain.schedules.size >= 2)
+
+            val suggestedFlight = allReminders.first { it.reminder.sourceMessageId == 502L }
+            assertEquals(com.mysmsapp.privatesms.core.model.ReminderStatus.SUGGESTED.name, suggestedFlight.reminder.status)
+            assertTrue("TRAI -P promotional SMS must never create a reminder", allReminders.none { it.reminder.sourceMessageId == 503L })
+
+            val entriesBeforeConfirm = indexStore.readEntries()
+            assertEquals(activeTrain.schedules.size, entriesBeforeConfirm.size)
+
+            coordinator.confirmSuggestedReminder(suggestedFlight.reminder.reminderId, nowEpochMillis = anchorMs)
+            val confirmed = passbookDb.reminderScheduleDao().getReminderWithSchedules(suggestedFlight.reminder.reminderId)!!
+            assertEquals(com.mysmsapp.privatesms.core.model.ReminderStatus.ACTIVE.name, confirmed.reminder.status)
+            assertTrue(indexStore.readEntries().size > entriesBeforeConfirm.size)
+        }
+
+    private fun buildReminderTestCoordinator(): Pair<
+        com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore,
+        com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator,
+    > {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val wrappingKey =
+            javax.crypto.KeyGenerator
+                .getInstance("AES")
+                .apply { init(256) }
+                .generateKey()
+        val indexStore =
+            com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore(
+                context = context,
+                wrappingKeyProvider =
+                    object : com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): javax.crypto.SecretKey = wrappingKey
+                    },
+            )
+        val coordinator =
+            com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator(
+                context = context,
+                directBootIndexStore = indexStore,
+                notificationHelper =
+                    com.mysmsapp.privatesms.core.notifications
+                        .ScheduleNotificationHelper(context),
+                exactAlarmCapability =
+                    object : com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability {
+                        override fun canScheduleExactAlarms(): Boolean = true
+
+                        override fun createRequestExactAlarmIntent(): android.content.Intent = android.content.Intent()
+                    },
+                userUnlockedChecker =
+                    object : com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker {
+                        override fun isUserUnlocked(): Boolean = true
+                    },
+                fallbackWorkScheduler =
+                    object : com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler {
+                        override fun scheduleInexactFallbackWork(
+                            uniqueKey: String,
+                            delayMillis: Long,
+                        ) = Unit
+
+                        override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+                    },
+                reminderDaoProvider = javax.inject.Provider { passbookDb.reminderScheduleDao() },
+                ledgerDaoProvider = javax.inject.Provider { passbookDb.scheduledMessageLedgerDao() },
+                radioDispatcherProvider = javax.inject.Provider { error("Not used in reminder test") },
+            )
+        return indexStore to coordinator
+    }
+
+    private fun sampleSmartReminderBatch(anchorMs: Long): List<IngestedTelephonyMessage> =
+        listOf(
+            IngestedTelephonyMessage(
+                smsId = "sms:501",
+                threadId = 51L,
+                senderAddress = "AD-IRCTCi-T",
+                body =
+                    "IRCTC: PNR 8421904412 Train No 12009 Shatabdi Express from Mumbai to Ahmedabad " +
+                        "DOJ 16-Dec-2026 06:20 Coach C4 Seat 21 Confirmed.",
+                timestampEpochMs = anchorMs,
+                formattedTime = "10 Dec",
+                simSlot = 0,
+                isMms = false,
+            ),
+            IngestedTelephonyMessage(
+                smsId = "sms:502",
+                threadId = 52L,
+                senderAddress = "AX-AIRIND-S",
+                body = "Air India flight update for your BOM to DEL travel on 20 Dec 2026 at 09:30 AM.",
+                timestampEpochMs = anchorMs,
+                formattedTime = "10 Dec",
+                simSlot = 0,
+                isMms = false,
+            ),
+            IngestedTelephonyMessage(
+                smsId = "sms:503",
+                threadId = 53L,
+                senderAddress = "GJ-PROMO-P",
+                body = "BESCOM Electricity Bill Rs 1,840 due on 15-Dec-2026 - get 10% cashback!",
+                timestampEpochMs = anchorMs,
+                formattedTime = "10 Dec",
+                simSlot = 0,
+                isMms = false,
+            ),
+        )
+
     private class SingleSmsMemoryProvider(
         private val providerId: Long,
         private val threadId: Long,
