@@ -455,6 +455,81 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     }
 
     @Test
+    fun `release workflow enforces release environment and guarded manual dispatch`() {
+        val release = File(repoRoot, ".github/workflows/release.yml").readText()
+        val jobsSection = release.substringAfter("\njobs:\n")
+        val verifyQuick = extractWorkflowJobBlock(jobsSection, "verify-quick-and-version")
+        val signAndPackage = extractWorkflowJobBlock(jobsSection, "sign-and-package")
+        val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
+
+        val concurrencySection = release.substringAfter("concurrency:").substringBefore("\njobs:\n")
+        assertTrue(
+            concurrencySection.contains("cancel-in-progress: false"),
+            "release.yml must keep concurrency.cancel-in-progress: false",
+        )
+
+        val releaseEnvRegex = Regex("""^    environment:\s*release\s*$""", RegexOption.MULTILINE)
+        assertTrue(
+            releaseEnvRegex.containsMatchIn(signAndPackage),
+            "sign-and-package must declare environment: release",
+        )
+        assertTrue(
+            releaseEnvRegex.containsMatchIn(publishRelease),
+            "publish-release must declare environment: release",
+        )
+
+        assertTrue(
+            verifyQuick.contains("github.event.repository.default_branch"),
+            "validate-version must read github.event.repository.default_branch for workflow_dispatch policy",
+        )
+        assertTrue(
+            verifyQuick.contains("workflow_dispatch"),
+            "validate-version must enforce ref guardrails for workflow_dispatch",
+        )
+        assertTrue(
+            verifyQuick.contains("git rev-parse"),
+            "validate-version must reject workflow_dispatch tags pointing to a different commit",
+        )
+    }
+
+    @Test
+    fun `release workflow publishes idempotently via draft upload before attestation and draft promotion`() {
+        val release = File(repoRoot, ".github/workflows/release.yml").readText()
+        val jobsSection = release.substringAfter("\njobs:\n")
+        val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
+
+        val viewIdx = publishRelease.indexOf("gh release view \"\$RELEASE_TAG\" --json isDraft")
+        val createDraftIdx = publishRelease.indexOf("gh release create")
+        val clobberUploadIdx = publishRelease.indexOf("gh release upload")
+        val attestIdx = publishRelease.indexOf("actions/attest-build-provenance@v2")
+        val promoteIdx = publishRelease.indexOf("gh release edit \"\$RELEASE_TAG\" --draft=false")
+
+        assertTrue(viewIdx >= 0, "publish-release must inspect existing release via gh release view --json isDraft")
+        assertTrue(attestIdx >= 0, "publish-release must run actions/attest-build-provenance@v2")
+        assertTrue(viewIdx < attestIdx, "gh release view check must run before actions/attest-build-provenance@v2")
+        assertTrue(
+            publishRelease.substring(viewIdx, attestIdx).contains("--draft"),
+            "publish-release must create missing releases as drafts (--draft) before attestation",
+        )
+        assertTrue(
+            createDraftIdx in (viewIdx + 1) until attestIdx,
+            "gh release create --draft must run after gh release view and before attestation",
+        )
+        assertTrue(
+            clobberUploadIdx in (viewIdx + 1) until attestIdx,
+            "gh release upload must run before attestation for draft retries",
+        )
+        assertTrue(
+            publishRelease.substring(clobberUploadIdx, attestIdx).contains("--clobber"),
+            "publish-release must re-upload draft assets with --clobber",
+        )
+        assertTrue(
+            promoteIdx > attestIdx,
+            "publish-release must promote the draft via gh release edit --draft=false after attestation",
+        )
+    }
+
+    @Test
     fun `every GitHub Actions workflow job sets a positive timeout-minutes of 90 or less`() {
         val workflowsDir = File(repoRoot, ".github/workflows")
         val workflowFiles =

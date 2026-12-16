@@ -43,9 +43,27 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_TYPE: ${{ github.ref_type }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GITHUB_SHA: ${{ github.sha }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            ALLOWED_REF=false
+            if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+              case "$GITHUB_REF_NAME" in
+                v*) ALLOWED_REF=true ;;
+              esac
+            elif [ "$GITHUB_REF_TYPE" = "branch" ] && [ -n "$DEFAULT_BRANCH" ] && [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ]; then
+              ALLOWED_REF=true
+            fi
+
+            if [ "$ALLOWED_REF" != "true" ]; then
+              echo "::error::Manual workflow_dispatch releases are only allowed from the default branch ('$DEFAULT_BRANCH') or an existing 'v*' tag (got ref_type='$GITHUB_REF_TYPE', ref_name='$GITHUB_REF_NAME')."
+              exit 1
+            fi
+          fi
+
           VERSION_NAME="$(grep -E '^versionName=' gradle.properties | head -n 1 | cut -d'=' -f2- | tr -d '[:space:]')"
           if [ -z "$VERSION_NAME" ]; then
             echo "::error::Could not read versionName from gradle.properties."
@@ -71,6 +89,17 @@ jobs:
           if [ "$TAG_VERSION" != "$VERSION_NAME" ]; then
             echo "::error::Release tag '$RELEASE_TAG' (version '$TAG_VERSION') does not match gradle.properties versionName='$VERSION_NAME'."
             exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null 2>&1; then
+              EXISTING_TAG_SHA="$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")"
+              HEAD_SHA="$(git rev-parse HEAD)"
+              if [ "$EXISTING_TAG_SHA" != "$HEAD_SHA" ]; then
+                echo "::error::Tag '$RELEASE_TAG' already points to commit '$EXISTING_TAG_SHA', which differs from checked-out commit '$HEAD_SHA'."
+                exit 1
+              fi
+            fi
           fi
 
           echo "Verified release tag '$RELEASE_TAG' matches gradle.properties versionName='$VERSION_NAME'."
@@ -179,6 +208,7 @@ jobs:
       - verify-unit-tests
       - verify-static-and-sbom
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 45
     outputs:
       cert_sha256_colon: ${{ steps.verify-apks.outputs.cert_sha256_colon }}
@@ -346,6 +376,7 @@ jobs:
       - verify-quick-and-version
       - sign-and-package
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 15
     permissions:
       contents: write
@@ -358,7 +389,7 @@ jobs:
           name: release-bundle
           path: release-assets
 
-      - name: Verify staged release checksums before attestation
+      - name: Verify staged release checksums before release staging
         run: |
           set -euo pipefail
           (
@@ -366,19 +397,11 @@ jobs:
             sha256sum -c SHA256SUMS.txt
           )
 
-      - name: Attest build provenance for release APKs and CycloneDX SBOMs
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            release-assets/app-standard-release.apk
-            release-assets/app-offline-release.apk
-            release-assets/standardRelease.cdx.json
-            release-assets/offlineRelease.cdx.json
-
-      - name: Publish GitHub Release with verified assets
+      - name: Inspect existing release state and stage draft release with assets
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
           TARGET_SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.verify-quick-and-version.outputs.release_tag }}
@@ -388,6 +411,30 @@ jobs:
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
+          VIEW_ERR_FILE="$RUNNER_TEMP/gh-release-view.err"
+          RELEASE_STATE="missing"
+          if IS_DRAFT="$(gh release view "$RELEASE_TAG" --json isDraft --repo "$REPO" --jq '.isDraft' 2>"$VIEW_ERR_FILE")"; then
+            if [ "$IS_DRAFT" = "false" ]; then
+              echo "::error::Release '$RELEASE_TAG' is already published (isDraft=false). Refusing to overwrite published assets or emit duplicate attestations."
+              exit 1
+            elif [ "$IS_DRAFT" = "true" ]; then
+              RELEASE_STATE="draft"
+              echo "Found existing draft release for '$RELEASE_TAG'; refreshing notes and re-uploading assets with --clobber."
+            else
+              echo "::error::Unexpected isDraft value '$IS_DRAFT' for release '$RELEASE_TAG'."
+              exit 1
+            fi
+          else
+            if grep -Eiq "release not found|HTTP 404" "$VIEW_ERR_FILE"; then
+              RELEASE_STATE="missing"
+              echo "No existing release found for '$RELEASE_TAG'; creating a new draft release."
+            else
+              cat "$VIEW_ERR_FILE" >&2
+              echo "::error::Failed to inspect release '$RELEASE_TAG' via gh release view."
+              exit 1
+            fi
+          fi
+
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           cat <<EOF > "$NOTES_FILE"
           ## MySMSApp ${RELEASE_TAG}
@@ -421,26 +468,71 @@ jobs:
              \`\`\`
           EOF
 
-          RELEASE_ARGS=(
-            "$RELEASE_TAG"
+          RELEASE_ASSETS=(
             release-assets/app-standard-release.apk
             release-assets/app-offline-release.apk
             release-assets/standardRelease.cdx.json
             release-assets/offlineRelease.cdx.json
             release-assets/SHA256SUMS.txt
-            --repo "$REPO"
-            --title "MySMSApp ${RELEASE_TAG}"
-            --notes-file "$NOTES_FILE"
           )
 
-          if [ "$EVENT_NAME" = "push" ]; then
-            RELEASE_ARGS+=(--verify-tag)
+          if [ "$RELEASE_STATE" = "missing" ]; then
+            RELEASE_ARGS=(
+              "$RELEASE_TAG"
+              "${RELEASE_ASSETS[@]}"
+              --repo "$REPO"
+              --draft
+              --title "MySMSApp ${RELEASE_TAG}"
+              --notes-file "$NOTES_FILE"
+            )
+
+            if [ "$EVENT_NAME" = "push" ] || [ "$GITHUB_REF_TYPE" = "tag" ]; then
+              RELEASE_ARGS+=(--verify-tag)
+            else
+              RELEASE_ARGS+=(--target "$TARGET_SHA")
+            fi
+
+            if [ "$INPUT_PRERELEASE" = "true" ]; then
+              RELEASE_ARGS+=(--prerelease)
+            fi
+
+            gh release create "${RELEASE_ARGS[@]}"
           else
-            RELEASE_ARGS+=(--target "$TARGET_SHA")
+            EDIT_ARGS=(
+              "$RELEASE_TAG"
+              --repo "$REPO"
+              --title "MySMSApp ${RELEASE_TAG}"
+              --notes-file "$NOTES_FILE"
+            )
+
+            if [ "$INPUT_PRERELEASE" = "true" ]; then
+              EDIT_ARGS+=(--prerelease)
+            else
+              EDIT_ARGS+=(--prerelease=false)
+            fi
+
+            if [ "$EVENT_NAME" != "push" ] && [ "$GITHUB_REF_TYPE" != "tag" ]; then
+              EDIT_ARGS+=(--target "$TARGET_SHA")
+            fi
+
+            gh release edit "${EDIT_ARGS[@]}"
+            gh release upload "$RELEASE_TAG" "${RELEASE_ASSETS[@]}" --repo "$REPO" --clobber
           fi
 
-          if [ "$INPUT_PRERELEASE" = "true" ]; then
-            RELEASE_ARGS+=(--prerelease)
-          fi
+      - name: Attest build provenance for release APKs and CycloneDX SBOMs
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/app-standard-release.apk
+            release-assets/app-offline-release.apk
+            release-assets/standardRelease.cdx.json
+            release-assets/offlineRelease.cdx.json
 
-          gh release create "${RELEASE_ARGS[@]}"
+      - name: Promote draft GitHub Release to published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.verify-quick-and-version.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$RELEASE_TAG" --draft=false --repo "$REPO"
