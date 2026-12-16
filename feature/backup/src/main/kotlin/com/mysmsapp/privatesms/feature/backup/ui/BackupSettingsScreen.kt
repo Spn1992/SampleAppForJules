@@ -68,7 +68,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -151,9 +150,11 @@ fun BackupSettingsRoute(
     var offerPinSetupInBanner by remember { mutableStateOf(false) }
     var recoveryAuthError by remember { mutableStateOf<String?>(null) }
     var isVerifyingPin by remember { mutableStateOf(false) }
-    val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
-    val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsState()
-    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
+    val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+    val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+    val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
+    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
     var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
     val isBiometricAvailable =
         biometricAuthenticator.checkAvailability(
@@ -161,7 +162,9 @@ fun BackupSettingsRoute(
             allowDeviceCredentialFallback = true,
         ) == VaultBiometricAvailability.AVAILABLE
     val canBootstrapInitialPin =
-        !isPinConfigured &&
+        isAuthStateHydrated &&
+            !isAppLockEnabled &&
+            !isPinConfigured &&
             !hasPinStorageReadError &&
             authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
 
@@ -486,7 +489,7 @@ fun BackupSettingsRoute(
                             SecretMemory.zeroize(pin)
                         } else {
                             isVerifyingPin = true
-                            scope.launch {
+                            scope.launch(Dispatchers.Main.immediate) {
                                 try {
                                     val configured =
                                         withContext(Dispatchers.Default) {

@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
@@ -79,6 +80,8 @@ fun VaultAndRecycleBinStatefulRoute(
     var isVerifyingPin by remember { mutableStateOf(false) }
 
     val isVaultUnlocked by authSessionManager.isUnlocked.collectAsState()
+    val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsState()
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsState()
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
@@ -89,6 +92,7 @@ fun VaultAndRecycleBinStatefulRoute(
     val promptNegative = stringResource(R.string.vault_biometric_prompt_negative)
     val biometricCancelledMsg = stringResource(R.string.vault_biometric_cancelled)
     val biometricUnavailableMsg = stringResource(R.string.vault_biometric_unavailable)
+    val biometricUnavailableNoPinMsg = stringResource(R.string.vault_biometric_unavailable_no_pin)
     val biometricFailedMsg = stringResource(R.string.vault_biometric_failed)
     val invalidPinMsg = stringResource(R.string.vault_pin_error_invalid)
     val blockedOffboardingMsg = stringResource(R.string.offboarding_vault_restore_blocked)
@@ -113,12 +117,14 @@ fun VaultAndRecycleBinStatefulRoute(
                 hiddenThreads = emptyList(),
             ),
     )
-    val vaultEntities by dao
+    val vaultEntitiesState by dao
         .observeMessagesByState(MessageStorageState.VAULT_OWNED)
-        .collectAsState(initial = emptyList())
-    val trashEntities by dao
+        .collectAsState(initial = null)
+    val trashEntitiesState by dao
         .observeMessagesByState(MessageStorageState.TRASH_OWNED)
-        .collectAsState(initial = emptyList())
+        .collectAsState(initial = null)
+    val vaultEntities = vaultEntitiesState.orEmpty()
+    val trashEntities = trashEntitiesState.orEmpty()
 
     // Auto-lock immediately when host lifecycle enters ON_STOP; re-check timeout on ON_RESUME.
     DisposableEffect(lifecycleOwner, authSessionManager) {
@@ -168,15 +174,41 @@ fun VaultAndRecycleBinStatefulRoute(
 
     fun canOpenEnterPinSheetWhileLocked(): Boolean = isPinConfigured && !hasPinStorageReadError
 
+    fun hasExistingProtectedVaultItemsFromObservedState(): Boolean =
+        vaultEntitiesState.hasExistingProtectedVaultItems() ||
+            trashEntitiesState.hasExistingProtectedVaultItems()
+
     fun canBootstrapInitialPin(): Boolean =
-        authSessionManager.canBootstrapInitialPin(
-            hasExistingProtectedVaultItems = vaultEntities.isNotEmpty(),
-        )
+        isAuthStateHydrated &&
+            !isAppLockEnabled &&
+            authSessionManager.canBootstrapInitialPin(
+                hasExistingProtectedVaultItems = hasExistingProtectedVaultItemsFromObservedState(),
+            )
 
     fun setPinSheetVisible(visible: Boolean) {
         pinSheetGeneration += 1L
         showPinSheet = visible
         isVerifyingPin = false
+    }
+
+    fun handleBiometricUnavailable(requestedPinSetup: Boolean) {
+        pendingPinSetupAfterAuth = false
+        val supportsBootstrapPinSheetHere = destination == VaultSettingsDestination.PRIVATE_VAULT
+        if (!requestedPinSetup && canOpenEnterPinSheetWhileLocked()) {
+            authFeedbackMessage = biometricUnavailableMsg
+            setPinSheetVisible(true)
+        } else if (supportsBootstrapPinSheetHere && canBootstrapInitialPin()) {
+            authFeedbackMessage = null
+            setPinSheetVisible(true)
+        } else {
+            authFeedbackMessage =
+                when {
+                    hasPinStorageReadError -> pinStorageReadErrorMsg
+                    requestedPinSetup -> pinSetupRequiresAuthMsg
+                    else -> biometricUnavailableNoPinMsg
+                }
+            setPinSheetVisible(false)
+        }
     }
 
     // Clear pending PIN creation sheet if session locks (e.g., ON_STOP or inactivity timeout).
@@ -202,17 +234,7 @@ fun VaultAndRecycleBinStatefulRoute(
     ) {
         val activity = context.findHostActivity()
         if (activity == null) {
-            pendingPinSetupAfterAuth = false
-            if (!openPinSetupOnSuccess && canOpenEnterPinSheetWhileLocked()) {
-                authFeedbackMessage = biometricUnavailableMsg
-                setPinSheetVisible(true)
-            } else if (canBootstrapInitialPin()) {
-                authFeedbackMessage = null
-                setPinSheetVisible(true)
-            } else {
-                authFeedbackMessage = if (hasPinStorageReadError) pinStorageReadErrorMsg else pinSetupRequiresAuthMsg
-                setPinSheetVisible(false)
-            }
+            handleBiometricUnavailable(requestedPinSetup = openPinSetupOnSuccess)
             return
         }
         pendingPinSetupAfterAuth = openPinSetupOnSuccess
@@ -242,23 +264,7 @@ fun VaultAndRecycleBinStatefulRoute(
                     }
 
                     VaultBiometricAuthResult.Unavailable -> {
-                        val requestedPinSetup = pendingPinSetupAfterAuth
-                        pendingPinSetupAfterAuth = false
-                        if (!requestedPinSetup && canOpenEnterPinSheetWhileLocked()) {
-                            authFeedbackMessage = biometricUnavailableMsg
-                            setPinSheetVisible(true)
-                        } else if (canBootstrapInitialPin()) {
-                            authFeedbackMessage = null
-                            setPinSheetVisible(true)
-                        } else {
-                            authFeedbackMessage =
-                                if (hasPinStorageReadError) {
-                                    pinStorageReadErrorMsg
-                                } else {
-                                    pinSetupRequiresAuthMsg
-                                }
-                            setPinSheetVisible(false)
-                        }
+                        handleBiometricUnavailable(requestedPinSetup = pendingPinSetupAfterAuth)
                     }
 
                     is VaultBiometricAuthResult.Failed -> {
@@ -283,7 +289,9 @@ fun VaultAndRecycleBinStatefulRoute(
                 setPinSheetVisible(true)
             }
 
-            !isBiometricAvailable && canBootstrapInitialPin() -> {
+            !isBiometricAvailable &&
+                destination == VaultSettingsDestination.PRIVATE_VAULT &&
+                canBootstrapInitialPin() -> {
                 authFeedbackMessage = null
                 setPinSheetVisible(true)
             }
@@ -336,10 +344,10 @@ fun VaultAndRecycleBinStatefulRoute(
     }
 
     fun handleConfigureNewPin(pin: CharArray) {
-        val hasExistingProtectedVaultItems = vaultEntities.isNotEmpty()
+        val observedProtectedVaultItems = hasExistingProtectedVaultItemsFromObservedState()
         val canConfigureNow =
             authSessionManager.isUnlocked.value ||
-                authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
+                authSessionManager.canBootstrapInitialPin(observedProtectedVaultItems)
         if (isVerifyingPin || !canConfigureNow) {
             SecretMemory.zeroize(pin)
             if (!canConfigureNow) {
@@ -353,12 +361,16 @@ fun VaultAndRecycleBinStatefulRoute(
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 val configured =
-                    withContext(Dispatchers.Default) {
-                        runCatching {
-                            authSessionManager.configureVaultPin(
-                                pin = pin,
-                                hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
-                            )
+                    withContext(Dispatchers.IO) {
+                        val hasExistingProtectedVaultItems =
+                            runCatching { dao.hasExistingProtectedVaultItems() }.getOrDefault(true)
+                        withContext(Dispatchers.Default) {
+                            runCatching {
+                                authSessionManager.configureVaultPin(
+                                    pin = pin,
+                                    hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
+                                )
+                            }
                         }
                     }
                 if (pinSheetGeneration == requestGeneration) {
