@@ -48,6 +48,18 @@ class SecurityKeyPolicyAndCryptoTest {
     }
 
     @Test
+    @Config(sdk = [26])
+    fun keystoreMasterKeyPolicy_api26_disablesBiometricInvalidationWithoutCallingStrongBox() {
+        val spec =
+            KeystoreMasterKeyPolicy.buildKeyGenParameterSpec(
+                alias = KeystoreMasterKeyPolicy.SQLCIPHER_WRAPPER_ALIAS,
+                preferStrongBox = true,
+            )
+        assertFalse(spec.isUserAuthenticationRequired)
+        assertFalse(spec.isInvalidatedByBiometricEnrollment)
+    }
+
+    @Test
     fun sqlCipherPassphraseManager_persistsAndReloads256BitKeyWithoutPlaintextOnDisk() {
         val dir = tempFolder.newFolder("keys")
         val wrapper = EphemeralAesGcmKeyWrapper()

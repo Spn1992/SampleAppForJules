@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.backup.saf
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.DocumentsContract
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
@@ -26,7 +25,7 @@ object SafBackupFolderManager {
     fun createOpenDocumentTreeIntent(initialUri: Uri? = null): Intent =
         Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(OPEN_TREE_INTENT_FLAGS)
-            if (initialUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (initialUri != null) {
                 putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
             }
         }

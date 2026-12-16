@@ -5,8 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.os.UserManager
+import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -126,12 +126,12 @@ class PrivateSmsApplication :
     private fun registerUserUnlockedHydrationReceiver() {
         runCatching {
             val filter = IntentFilter(Intent.ACTION_USER_UNLOCKED)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(userUnlockedReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                registerReceiver(userUnlockedReceiver, filter)
-            }
+            ContextCompat.registerReceiver(
+                this,
+                userUnlockedReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
         }
     }
 
