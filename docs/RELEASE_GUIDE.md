@@ -29,12 +29,16 @@ Per the official [Android Guide for App Modules](https://developer.android.com/b
    ```
 3. Supply signing credentials at release build time:
    - **Local builds**: Set environment variables (`ORG_GRADLE_PROJECT_RELEASE_STORE_FILE`, `ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD`, `ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS`, `ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD`) or an untracked `signing.properties` file wired in `AndroidApplicationConventionPlugin`.
-   - **Automated GitHub Releases (`.github/workflows/release.yml`)**: Configure all four repository secrets in GitHub Actions:
-     - `RELEASE_KEYSTORE_BASE64` (`base64 -w 0 ~/secrets/privatesms-release.jks`)
-     - `RELEASE_STORE_PASSWORD`
-     - `RELEASE_KEY_ALIAS`
-     - `RELEASE_KEY_PASSWORD`
-     The release workflow fails immediately if any secret is unset and never falls back to an ephemeral keystore.
+   - **Automated GitHub Releases (`.github/workflows/release.yml`)**:
+     1. Create a protected GitHub Environment named **`release`** (**Settings → Environments → New environment → `release`**):
+        - Configure **Required reviewers** so maintainers must explicitly approve both `sign-and-package` (signing secret access) and `publish-release` (GitHub Release publication).
+        - Configure **Deployment branches and tags** to allow only the repository's default branch and `v*` tags.
+     2. Store (or migrate from repository-wide scope) all four production signing secrets inside the **`release`** environment scope:
+        - `RELEASE_KEYSTORE_BASE64` (`base64 -w 0 ~/secrets/privatesms-release.jks`)
+        - `RELEASE_STORE_PASSWORD`
+        - `RELEASE_KEY_ALIAS`
+        - `RELEASE_KEY_PASSWORD`
+        Both `sign-and-package` and `publish-release` declare `environment: release`. The release workflow fails immediately if any secret is unset and never falls back to an ephemeral keystore.
 
 ---
 
@@ -67,14 +71,24 @@ Before producing any release APK or AAB:
    git tag -a v0.1.0 -m "Release v0.1.0"
    git push origin v0.1.0
    ```
-   You can also trigger `.github/workflows/release.yml` manually via `workflow_dispatch`.
-3. The workflow validates that the Git tag matches `gradle.properties`, requires all four production signing secrets, runs the full verification and security suite (Gradle isolation checks, `apksigner`, `zipalign`, `aapt2`, R8 Tink `seeds.txt`, unit/Robolectric tests, Lint, Detekt, Licensee, `generateReleaseCycloneDxSbom`, and `osv-scanner`), generates `SHA256SUMS.txt`, attests build provenance via `actions/attest-build-provenance`, and publishes a GitHub Release containing:
-   - `app-standard-release.apk`
-   - `app-offline-release.apk`
-   - `standardRelease.cdx.json`
-   - `offlineRelease.cdx.json`
-   - `SHA256SUMS.txt`
-   - Release notes with the production signing certificate SHA-256 fingerprint.
+   You can also trigger `.github/workflows/release.yml` manually via `workflow_dispatch`, subject to strict ref guardrails:
+   - Manual dispatch is **only** permitted when run from the repository's default branch or an existing `v*` tag. Runs triggered from unreviewed feature branches fail immediately in `validate-version` before `sign-and-package` requests `release` environment approval or accesses signing secrets.
+   - If `inputs.tag` (or the default `v<versionName>` tag) already exists in Git and points to a different commit than the checked-out commit, `validate-version` fails with an error.
+3. The workflow validates the ref and confirms that the Git tag matches `gradle.properties`, runs the unprivileged verification suite (`gitleaks`, unit/Robolectric/Compose tests, Gradle isolation checks, Lint, Detekt, Licensee, `generateReleaseCycloneDxSbom`, and `osv-scanner`), pauses for **`release` environment approval** before running `sign-and-package` (which requires all four environment-scoped signing secrets and verifies `apksigner`, `zipalign`, `aapt2`, R8 Tink `seeds.txt`, and `SHA256SUMS.txt`), and then runs `publish-release` (also protected by `environment: release`) using an **idempotent draft-then-publish** flow:
+   - Checks `gh release view "$RELEASE_TAG" --json isDraft` **before** emitting provenance attestations.
+   - Creates a draft GitHub Release (`gh release create --draft`) and uploads all five release assets (`app-standard-release.apk`, `app-offline-release.apk`, `standardRelease.cdx.json`, `offlineRelease.cdx.json`, `SHA256SUMS.txt`).
+   - Emits GitHub build provenance attestations via `actions/attest-build-provenance@v2` only after draft creation and asset upload succeed.
+   - Promotes the draft to a published GitHub Release (`gh release edit "$RELEASE_TAG" --draft=false`) containing:
+     - `app-standard-release.apk`
+     - `app-offline-release.apk`
+     - `standardRelease.cdx.json`
+     - `offlineRelease.cdx.json`
+     - `SHA256SUMS.txt`
+     - Release notes with the production signing certificate SHA-256 fingerprint.
+4. **Retry Recovery for Partially Failed Releases**:
+   - If `publish-release` fails mid-way (for example, due to a transient GitHub API or network error after creating the draft or uploading assets), rerun the failed job in GitHub Actions.
+   - `publish-release` detects the existing draft release (`isDraft=true`), refreshes the release notes with `gh release edit`, re-uploads all five assets with `gh release upload --clobber` (avoiding `already_exists` errors), emits provenance attestations, and promotes the draft with `gh release edit --draft=false`.
+   - If a non-draft release already exists for `$RELEASE_TAG` (`isDraft=false`), rerunning `publish-release` fails cleanly before emitting duplicate attestations or modifying published assets.
 
 > **Note on Pull Request CI Artifacts**: All runs of `.github/workflows/ci.yml` always sign verification APKs with an ephemeral keystore and upload them as `apk-standard-ci-ephemeral` and `apk-offline-ci-ephemeral` (with a `sha256sums-ci-ephemeral` manifest). Production signing secrets are never read in CI; only GitHub Releases published by `.github/workflows/release.yml` are production-signed.
 
