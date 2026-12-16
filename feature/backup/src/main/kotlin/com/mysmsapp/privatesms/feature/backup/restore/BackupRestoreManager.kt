@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.feature.backup.MmsFingerprintInput
 import com.mysmsapp.privatesms.feature.backup.MmsPartDigest
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
+import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.SenderAddressNormalizer
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
@@ -34,11 +35,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.PushbackInputStream
 import java.security.GeneralSecurityException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 
@@ -344,6 +348,33 @@ class InMemorySmsRestoreStore(
     }
 }
 
+/**
+ * Short-lived in-memory restore session carried across [RestoreOutcome.ConfirmationRequired]
+ * so [BackupRestoreManager.resumePendingRestore] resumes directly at Pass 2 without re-running
+ * Argon2id or Pass 1 conflict scanning.
+ */
+class PendingStreamingRestoreSession internal constructor(
+    internal val preparedRestore: PreparedStreamingRestore<StreamingScanResult>,
+    internal val blobSource: SidecarBlobSource?,
+    private val stagingDirectory: File,
+    private val createdTempDir: Boolean,
+) : Closeable {
+    @Volatile
+    private var closed: Boolean = false
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        try {
+            preparedRestore.close()
+        } finally {
+            if (createdTempDir) {
+                stagingDirectory.deleteRecursively()
+            }
+        }
+    }
+}
+
 sealed interface RestoreOutcome {
     data class Completed(
         val summary: RestoreSummary,
@@ -353,6 +384,7 @@ sealed interface RestoreOutcome {
         val conflictingMessageCount: Int,
         val totalArchiveMessages: Int,
         val verifiedPayloadSha256: String,
+        val pendingSession: PendingStreamingRestoreSession? = null,
     ) : RestoreOutcome
 
     data class RoleRequired(
@@ -533,51 +565,51 @@ class BackupRestoreManager(
 
             val magic = ByteArray(8)
             var readCount = 0
-            openArchiveStream().use { input ->
+            val initialStream = PushbackInputStream(openArchiveStream(), magic.size)
+            val unclaimedFirstStream = AtomicReference<InputStream?>(initialStream)
+            try {
                 while (readCount < magic.size) {
-                    val r = input.read(magic, readCount, magic.size - readCount)
+                    val r = initialStream.read(magic, readCount, magic.size - readCount)
                     if (r < 0) break
                     readCount += r
                 }
-            }
-            if (readCount < 8) {
-                throw GeneralSecurityException("Truncated or invalid .psmsbak archive")
-            }
+                if (readCount < 8) {
+                    throw GeneralSecurityException("Truncated or invalid .psmsbak archive")
+                }
+                initialStream.unread(magic, 0, readCount)
+                val reusableOpener: () -> InputStream = {
+                    unclaimedFirstStream.getAndSet(null) ?: openArchiveStream()
+                }
 
-            when {
-                PsmsbakArchiveCodec.hasStreamingMagic(magic) ->
-                    restoreStreamingPsmsbk01(
-                        StreamingRestoreRequest(
-                            openArchiveStream = openArchiveStream,
-                            credential = credential,
-                            conflictPolicy = conflictPolicy,
-                            blobSource = blobSource,
-                            stagingDirectory = stagingDirectory,
-                            expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
-                        ),
-                    )
-                PsmsbakArchiveCodec.hasLegacyMagic(magic) -> {
-                    val bytes = openArchiveStream().use { it.readBytes() }
-                    val verified = PsmsbakArchiveCodec.decryptAndVerify(bytes, credential)
-                    if (expectedPlaintextSha256Hex != null &&
-                        !SecretMemory.constantTimeEquals(
-                            expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
-                            verified.header.payloadSha256Hex
-                                .lowercase()
-                                .encodeToByteArray(),
+                when {
+                    PsmsbakArchiveCodec.hasStreamingMagic(magic) ->
+                        restoreStreamingPsmsbk01(
+                            StreamingRestoreRequest(
+                                openArchiveStream = reusableOpener,
+                                credential = credential,
+                                conflictPolicy = conflictPolicy,
+                                blobSource = blobSource,
+                                stagingDirectory = stagingDirectory,
+                                expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+                            ),
                         )
-                    ) {
-                        throw GeneralSecurityException(
-                            "Restore verification failed: legacy archive SHA-256 does not match expected checksum",
+                    PsmsbakArchiveCodec.hasLegacyMagic(magic) -> {
+                        val verified =
+                            decryptAndVerifyLegacyStream(
+                                stream = reusableOpener(),
+                                credential = credential,
+                                expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+                            )
+                        applyLegacyPayload(
+                            payload = verified.payload,
+                            verifiedPayloadSha256 = verified.header.payloadSha256Hex,
+                            conflictPolicy = conflictPolicy,
                         )
                     }
-                    applyLegacyPayload(
-                        payload = verified.payload,
-                        verifiedPayloadSha256 = verified.header.payloadSha256Hex,
-                        conflictPolicy = conflictPolicy,
-                    )
+                    else -> throw GeneralSecurityException("Unrecognized .psmsbak magic header")
                 }
-                else -> throw GeneralSecurityException("Unrecognized .psmsbak magic header")
+            } finally {
+                unclaimedFirstStream.getAndSet(null)?.close()
             }
         }
 
@@ -590,13 +622,31 @@ class BackupRestoreManager(
         val expectedPlaintextSha256Hex: String?,
     )
 
-    private data class StreamingScanResult(
-        val schemaVersion: Int,
-        val totalSmsInArchive: Int,
-        val conflictingCount: Int,
-        val blobTable: Map<String, SidecarBlobReference>,
-        val verifiedPayloadSha256: String,
-    )
+    /**
+     * Resumes a pending `PSMSBK01` streaming restore directly at Pass 2 after the user resolves
+     * conflicts, reusing the authenticated Pass 1 envelope and scan state without re-running
+     * Argon2id. Always closes [session] before returning.
+     */
+    suspend fun resumePendingRestore(
+        session: PendingStreamingRestoreSession,
+        conflictPolicy: ConflictResolutionPolicy,
+    ): RestoreOutcome =
+        withContext(dispatcherProvider.io) {
+            session.use { activeSession ->
+                if (!store.canWriteSmsToDevice()) {
+                    logger.warn(event = "restore_blocked_not_default_role")
+                    return@withContext RestoreOutcome.RoleRequired()
+                }
+                store.openSmsRestoreSession().use { smsSession ->
+                    applyPreparedStreamingArchive(
+                        preparedRestore = activeSession.preparedRestore,
+                        blobSource = activeSession.blobSource,
+                        conflictPolicy = conflictPolicy,
+                        session = smsSession,
+                    )
+                }
+            }
+        }
 
     private suspend fun restoreStreamingPsmsbk01(request: StreamingRestoreRequest): RestoreOutcome {
         val effectiveStagingDir =
@@ -612,9 +662,13 @@ class BackupRestoreManager(
                 override fun openInputStream(): InputStream = request.openArchiveStream()
             }
 
+        var preparedRestore: PreparedStreamingRestore<StreamingScanResult>? = null
+        var handedOffSession = false
         try {
             return store.openSmsRestoreSession().use { session ->
-                val scan = scanStreamingArchive(request, sourceStore, effectiveStagingDir, session)
+                val prepared = prepareStreamingPass1(request, sourceStore, effectiveStagingDir, session)
+                preparedRestore = prepared
+                val scan = prepared.scanResult
                 if (scan.conflictingCount > 0 &&
                     request.conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION
                 ) {
@@ -622,88 +676,96 @@ class BackupRestoreManager(
                         event = "restore_confirmation_required",
                         attributes = mapOf("archiveCount" to scan.totalSmsInArchive.toString()),
                     )
+                    val pendingSession =
+                        PendingStreamingRestoreSession(
+                            preparedRestore = prepared,
+                            blobSource = request.blobSource,
+                            stagingDirectory = effectiveStagingDir,
+                            createdTempDir = createdTempDir,
+                        )
+                    handedOffSession = true
                     return@use RestoreOutcome.ConfirmationRequired(
                         conflictingMessageCount = scan.conflictingCount,
                         totalArchiveMessages = scan.totalSmsInArchive,
-                        verifiedPayloadSha256 = scan.verifiedPayloadSha256,
+                        verifiedPayloadSha256 = prepared.metadata.plaintextSha256Hex,
+                        pendingSession = pendingSession,
                     )
                 }
-                applyStreamingArchive(request, sourceStore, effectiveStagingDir, session, scan)
+                applyPreparedStreamingArchive(
+                    preparedRestore = prepared,
+                    blobSource = request.blobSource,
+                    conflictPolicy = request.conflictPolicy,
+                    session = session,
+                )
             }
         } finally {
-            if (createdTempDir) {
-                effectiveStagingDir.deleteRecursively()
+            if (!handedOffSession) {
+                preparedRestore?.close()
+                if (createdTempDir) {
+                    effectiveStagingDir.deleteRecursively()
+                }
             }
         }
     }
 
-    private suspend fun scanStreamingArchive(
+    private suspend fun prepareStreamingPass1(
         request: StreamingRestoreRequest,
         sourceStore: BackupArtifactStore,
         stagingDirectory: File,
         session: SmsRestoreSession,
-    ): StreamingScanResult {
-        var schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION
-        var totalSmsInArchive = 0
-        var conflictingCount = 0
-        val blobTable = LinkedHashMap<String, SidecarBlobReference>()
+    ): PreparedStreamingRestore<StreamingScanResult> {
         val checkConflictsInPass1 =
             request.conflictPolicy == ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION &&
                 !session.isSmsStoreEmpty()
 
-        val verifiedPayloadSha256 =
-            streamingEngine.restoreBackupSuspend(
-                sourceStore = sourceStore,
-                credential = createStreamingCredential(request.credential),
-                stagingDirectory = stagingDirectory,
-                expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
-            ) { verifiedScanStream, scanMetadata ->
-                BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedScanStream) { record ->
-                    when (record) {
-                        is NdjsonArchiveRecord.Header -> schemaVersion = record.schemaVersion
-                        is NdjsonArchiveRecord.Sms -> {
-                            totalSmsInArchive++
-                            if (checkConflictsInPass1 && session.hasSmsConflict(record.record)) {
-                                conflictingCount++
-                            }
-                        }
-                        is NdjsonArchiveRecord.BlobRef -> {
-                            val sha = record.record.sha256Hex.lowercase()
-                            blobTable[sha] = record.record.copy(sha256Hex = sha)
-                        }
-                        else -> Unit
-                    }
-                }
-                scanMetadata.plaintextSha256Hex
-            }
-
-        return StreamingScanResult(
-            schemaVersion = schemaVersion,
-            totalSmsInArchive = totalSmsInArchive,
-            conflictingCount = conflictingCount,
-            blobTable = blobTable,
-            verifiedPayloadSha256 = verifiedPayloadSha256,
-        )
-    }
-
-    private suspend fun applyStreamingArchive(
-        request: StreamingRestoreRequest,
-        sourceStore: BackupArtifactStore,
-        stagingDirectory: File,
-        session: SmsRestoreSession,
-        scan: StreamingScanResult,
-    ): RestoreOutcome.Completed =
-        streamingEngine.restoreBackupSuspend(
+        return streamingEngine.beginRestorePass1Suspend(
             sourceStore = sourceStore,
             credential = createStreamingCredential(request.credential),
             stagingDirectory = stagingDirectory,
-            expectedPlaintextSha256Hex = scan.verifiedPayloadSha256,
-        ) { verifiedStream, metadata ->
+            expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
+        ) { pass1Stream, _ ->
+            var schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION
+            var totalSmsInArchive = 0
+            var conflictingCount = 0
+            val blobTable = LinkedHashMap<String, SidecarBlobReference>()
+            BackupArchiveNdjsonCodec.forEachRecordSuspend(pass1Stream) { record ->
+                when (record) {
+                    is NdjsonArchiveRecord.Header -> schemaVersion = record.schemaVersion
+                    is NdjsonArchiveRecord.Sms -> {
+                        totalSmsInArchive++
+                        if (checkConflictsInPass1 && session.hasSmsConflict(record.record)) {
+                            conflictingCount++
+                        }
+                    }
+                    is NdjsonArchiveRecord.BlobRef -> {
+                        val sha = record.record.sha256Hex.lowercase()
+                        blobTable[sha] = record.record.copy(sha256Hex = sha)
+                    }
+                    else -> Unit
+                }
+            }
+            StreamingScanResult(
+                schemaVersion = schemaVersion,
+                totalSmsInArchive = totalSmsInArchive,
+                conflictingCount = conflictingCount,
+                blobTable = blobTable,
+            )
+        }
+    }
+
+    private suspend fun applyPreparedStreamingArchive(
+        preparedRestore: PreparedStreamingRestore<StreamingScanResult>,
+        blobSource: SidecarBlobSource?,
+        conflictPolicy: ConflictResolutionPolicy,
+        session: SmsRestoreSession,
+    ): RestoreOutcome.Completed {
+        val scan = preparedRestore.scanResult
+        return preparedRestore.executePass2Suspend { verifiedStream, metadata ->
             val acc = StreamingApplyAccumulator(store.currentMmsMessages(), SMS_MERGE_BATCH_SIZE)
             BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
-                processStreamingRecord(record, acc, request, session, scan.blobTable)
+                processStreamingRecord(record, acc, conflictPolicy, blobSource, session, scan.blobTable)
             }
-            flushStreamingSmsBatch(acc, session, request.conflictPolicy)
+            flushStreamingSmsBatch(acc, session, conflictPolicy)
 
             if (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0) {
                 acc.mergedMms.sortBy { it.timestampEpochMs }
@@ -744,11 +806,14 @@ class BackupRestoreManager(
                 ),
             )
         }
+    }
 
+    @Suppress("LongParameterList")
     private suspend fun processStreamingRecord(
         record: NdjsonArchiveRecord,
         acc: StreamingApplyAccumulator,
-        request: StreamingRestoreRequest,
+        conflictPolicy: ConflictResolutionPolicy,
+        blobSource: SidecarBlobSource?,
         session: SmsRestoreSession,
         blobTable: Map<String, SidecarBlobReference>,
     ) {
@@ -756,7 +821,7 @@ class BackupRestoreManager(
             is NdjsonArchiveRecord.Sms -> {
                 acc.smsBatch.add(record.record)
                 if (acc.smsBatch.size >= SMS_MERGE_BATCH_SIZE) {
-                    flushStreamingSmsBatch(acc, session, request.conflictPolicy)
+                    flushStreamingSmsBatch(acc, session, conflictPolicy)
                 }
             }
             is NdjsonArchiveRecord.Mms ->
@@ -764,7 +829,7 @@ class BackupRestoreManager(
                     incomingMms = record.record,
                     acc = acc,
                     blobTable = blobTable,
-                    blobSource = request.blobSource,
+                    blobSource = blobSource,
                 )
             is NdjsonArchiveRecord.Rule -> acc.incomingRules.add(record.record)
             is NdjsonArchiveRecord.Reminder -> acc.incomingReminders.add(record.record)
@@ -798,53 +863,8 @@ class BackupRestoreManager(
                     ?.lowercase()
                     ?.takeIf { it.isNotEmpty() } ?: continue
             if (blobSha in acc.restoredAttachmentShas) continue
-            restoreAttachmentPart(part, blobSha, acc, blobTable, blobSource)
+            restoreAttachmentPart(store, part, blobSha, acc, blobTable, blobSource)
         }
-    }
-
-    private fun restoreAttachmentPart(
-        part: com.mysmsapp.privatesms.core.model.MmsPartRecord,
-        blobSha: String,
-        acc: StreamingApplyAccumulator,
-        blobTable: Map<String, SidecarBlobReference>,
-        blobSource: SidecarBlobSource?,
-    ) {
-        val blobRef = blobTable[blobSha]
-        if (blobRef == null) {
-            acc.missingAttachments++
-            acc.warnings.add(
-                "Missing sidecar blob key in manifest for attachment '${part.fileName.ifEmpty { blobSha }}'. Restored text metadata only.",
-            )
-            return
-        }
-        if (blobSource == null || !blobSource.blobExists(blobSha)) {
-            acc.missingAttachments++
-            acc.warnings.add(
-                "Sidecar blobs/ folder or attachment '${part.fileName.ifEmpty {
-                    blobSha
-                }}' was not found. Restored SMS and MMS text metadata only; copy the blobs/ folder alongside the .psmsbak file to restore media attachments.",
-            )
-            return
-        }
-
-        val originBackupUuid = UUID.fromString(blobRef.originBackupId)
-        store.writeRestoredAttachment(
-            sha256Hex = blobSha,
-            contentType = part.contentType,
-            fileName = part.fileName,
-        ) { decryptedOut ->
-            blobSource.openBlobInputStream(blobSha).use { encryptedBlobIn ->
-                SidecarBlobCipher.decryptBlob(
-                    ciphertextInput = encryptedBlobIn,
-                    plaintextOutput = decryptedOut,
-                    keyBase64 = blobRef.keyBase64,
-                    expectedSha256Hex = blobSha,
-                    originBackupId = originBackupUuid,
-                )
-            }
-        }
-        acc.restoredAttachmentShas.add(blobSha)
-        acc.attachmentsRestored++
     }
 
     private suspend fun applyLegacyPayload(
@@ -907,6 +927,13 @@ class BackupRestoreManager(
         private const val SMS_MERGE_BATCH_SIZE = 250
     }
 }
+
+internal data class StreamingScanResult(
+    val schemaVersion: Int,
+    val totalSmsInArchive: Int,
+    val conflictingCount: Int,
+    val blobTable: Map<String, SidecarBlobReference>,
+)
 
 private data class AuxMergeCounts(
     val rulesAdded: Int,
@@ -1040,4 +1067,70 @@ private suspend fun applyLegacySmsBatches(
         conflictsPreserved = conflictsPreserved,
         conflictsOverwritten = conflictsOverwritten,
     )
+}
+
+private fun decryptAndVerifyLegacyStream(
+    stream: InputStream,
+    credential: CoreBackupUnlockCredential,
+    expectedPlaintextSha256Hex: String?,
+) = PsmsbakArchiveCodec.decryptAndVerify(stream.use { it.readBytes() }, credential).also { verified ->
+    if (expectedPlaintextSha256Hex != null &&
+        !SecretMemory.constantTimeEquals(
+            expectedPlaintextSha256Hex.lowercase().encodeToByteArray(),
+            verified.header.payloadSha256Hex
+                .lowercase()
+                .encodeToByteArray(),
+        )
+    ) {
+        throw GeneralSecurityException(
+            "Restore verification failed: legacy archive SHA-256 does not match expected checksum",
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+private fun restoreAttachmentPart(
+    store: SmsRestoreStore,
+    part: com.mysmsapp.privatesms.core.model.MmsPartRecord,
+    blobSha: String,
+    acc: StreamingApplyAccumulator,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource?,
+) {
+    val blobRef = blobTable[blobSha]
+    if (blobRef == null) {
+        acc.missingAttachments++
+        acc.warnings.add(
+            "Missing sidecar blob key in manifest for attachment '${part.fileName.ifEmpty { blobSha }}'. Restored text metadata only.",
+        )
+        return
+    }
+    if (blobSource == null || !blobSource.blobExists(blobSha)) {
+        acc.missingAttachments++
+        acc.warnings.add(
+            "Sidecar blobs/ folder or attachment '${part.fileName.ifEmpty {
+                blobSha
+            }}' was not found. Restored SMS and MMS text metadata only; copy the blobs/ folder alongside the .psmsbak file to restore media attachments.",
+        )
+        return
+    }
+
+    val originBackupUuid = UUID.fromString(blobRef.originBackupId)
+    store.writeRestoredAttachment(
+        sha256Hex = blobSha,
+        contentType = part.contentType,
+        fileName = part.fileName,
+    ) { decryptedOut ->
+        blobSource.openBlobInputStream(blobSha).use { encryptedBlobIn ->
+            SidecarBlobCipher.decryptBlob(
+                ciphertextInput = encryptedBlobIn,
+                plaintextOutput = decryptedOut,
+                keyBase64 = blobRef.keyBase64,
+                expectedSha256Hex = blobSha,
+                originBackupId = originBackupUuid,
+            )
+        }
+    }
+    acc.restoredAttachmentShas.add(blobSha)
+    acc.attachmentsRestored++
 }

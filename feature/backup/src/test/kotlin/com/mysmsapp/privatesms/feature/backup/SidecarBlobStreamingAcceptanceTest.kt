@@ -39,13 +39,22 @@ import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreSession
 import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -962,4 +971,168 @@ class SidecarBlobStreamingAcceptanceTest {
 
         override suspend fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource = sourceProvider(nowEpochMs)
     }
+
+    @Test
+    fun smsOnlyBackupWithKeepLast10_runsOneArgon2idAndOneArchiveDecryption() =
+        runTest(timeout = 2.minutes) {
+            val h =
+                createCountingBackupHarness(
+                    tempFolder.newFolder("saf_sms_keep10"),
+                    "sms-only-keep10-passphrase!",
+                    10,
+                    fastArgon2,
+                    ::smsOnlySource,
+                )
+            val baseEpoch = 1_765_000_000_000L
+            repeat(9) { i -> h.orchestrator.runBackupNow(baseEpoch + i * 60_000L) }
+            assertEquals(9, h.safStorage.listBackups(h.treeUri).size)
+            assertTrue(h.safStorage.listBlobs(h.treeUri).isEmpty())
+
+            h.argon2Calls.set(0)
+            h.countingGateway.resetCounts()
+            val report = h.orchestrator.runBackupNow(baseEpoch + 9 * 60_000L)
+
+            assertEquals(10, h.safStorage.listBackups(h.treeUri).size)
+            assertEquals("SMS-only backup with keepLastN=10 must run 1 Argon2id derivation", 1, h.argon2Calls.get())
+            assertEquals("SMS-only backup must decrypt 1 archive (post-write verification)", 1, h.countingGateway.totalArchiveOpens())
+            assertEquals(1, h.countingGateway.archiveOpensFor(report.safResult.writtenEntry.uriString))
+        }
+
+    @Test
+    fun mmsBackupWithSidecarBlobsAndKeepLast10_runsOneArgon2idZeroNewArchiveReDecryptionsAndAtMostOnePerOlderArchive() =
+        runTest(timeout = 2.minutes) {
+            var gen = 0
+            val h =
+                createCountingBackupHarness(tempFolder.newFolder("saf_mms_keep10"), "mms-keep10-passphrase!", 10, fastArgon2) { now ->
+                    mmsGenerationSource(now, gen)
+                }
+            val baseEpoch = 1_765_100_000_000L
+            val olderUris =
+                (0 until 9).map { i ->
+                    gen = i
+                    h.orchestrator
+                        .runBackupNow(baseEpoch + i * 60_000L)
+                        .safResult.writtenEntry.uriString
+                }
+
+            gen = 9
+            h.argon2Calls.set(0)
+            h.countingGateway.resetCounts()
+            val newUri =
+                h.orchestrator
+                    .runBackupNow(baseEpoch + 9 * 60_000L)
+                    .safResult.writtenEntry.uriString
+
+            assertEquals(10, h.safStorage.listBackups(h.treeUri).size)
+            assertEquals(10, h.safStorage.listBlobs(h.treeUri).size)
+            assertEquals("MMS backup must run 1 Argon2id derivation", 1, h.argon2Calls.get())
+            assertEquals("New archive must be opened once for verification only", 1, h.countingGateway.archiveOpensFor(newUri))
+            olderUris.forEach { uri -> assertTrue("Older archive $uri opened >1 time", h.countingGateway.archiveOpensFor(uri) <= 1) }
+
+            h.argon2Calls.set(0)
+            val fallback =
+                h.safStorage.scanRetainedArchiveBlobs(
+                    h.treeUri,
+                    h.passphrase,
+                    RecoveryKey.generate(),
+                    requireConfirmedReferencedBlobs = true,
+                )
+            assertTrue("Slot 1 fallback must authenticate all 10 archives", fallback.unauthenticatedArchiveUris.isEmpty())
+            assertEquals(10, fallback.referencedShasByArchiveUri.size)
+            assertEquals(10, h.argon2Calls.get())
+        }
+
+    @Test
+    fun normalRestore_runsOneArgon2idAndTwoArchiveDecryptions() =
+        runTest(timeout = 2.minutes) {
+            val sms1 = SmsMessageRecord("+15550001111", 1_765_200_000_000L, "Archived message 1", isIncoming = true)
+            val sms2 = SmsMessageRecord("+15550002222", 1_765_200_001_000L, "Archived message 2", isIncoming = false)
+            val h =
+                createCountingBackupHarness(
+                    tempFolder.newFolder("saf_restore_normal"),
+                    "restore-budget-passphrase!",
+                    5,
+                    fastArgon2,
+                ) { now -> twoMessageSource(sms1, sms2, now) }
+            val uri =
+                h.orchestrator
+                    .runBackupNow(1_765_200_000_000L)
+                    .safResult.writtenEntry.uriString
+
+            h.argon2Calls.set(0)
+            h.countingGateway.resetCounts()
+            val normal =
+                BackupRestoreManager(InMemorySmsRestoreStore(), h.logger, streamingEngine = h.engine).restoreFromStream(
+                    openArchiveStream = { h.safStorage.openBackupStream(h.treeUri, uri) },
+                    credential = BackupUnlockCredential.Passphrase(h.passphrase.copyOf()),
+                    stagingDirectory = tempFolder.newFolder("restore_staging_normal"),
+                ) as RestoreOutcome.Completed
+            assertEquals(2, normal.summary.messagesInserted)
+            assertEquals(1, h.argon2Calls.get())
+            assertEquals(2, h.countingGateway.archiveOpensFor(uri))
+        }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun conflictConfirmedRestore_runsOneArgon2idAndTwoArchiveDecryptions() =
+        runTest(timeout = 2.minutes) {
+            val sms1 = SmsMessageRecord("+15550001111", 1_765_200_000_000L, "Archived message 1", isIncoming = true)
+            val sms2 = SmsMessageRecord("+15550002222", 1_765_200_001_000L, "Archived message 2", isIncoming = false)
+            val h =
+                createCountingBackupHarness(
+                    tempFolder.newFolder("saf_restore_conflict"),
+                    "restore-budget-passphrase!",
+                    5,
+                    fastArgon2,
+                ) { now -> twoMessageSource(sms1, sms2, now) }
+            val uri =
+                h.orchestrator
+                    .runBackupNow(1_765_200_000_000L)
+                    .safResult.writtenEntry.uriString
+            val store = InMemorySmsRestoreStore(initialMessages = listOf(sms1.copy(body = "Local conflict")))
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val dispatchers = singleDispatcherProvider(dispatcher)
+            val restoreMgr = BackupRestoreManager(store, h.logger, streamingEngine = h.engine, dispatcherProvider = dispatchers)
+            val stagingDir = tempFolder.newFolder("restore_staging_conflict")
+            Dispatchers.setMain(dispatcher)
+            try {
+                val vm =
+                    BackupSettingsViewModel(
+                        configRepository = h.repo,
+                        orchestrator = h.orchestrator,
+                        restoreManager = restoreMgr,
+                        archiveStreamOpener = { u -> h.safStorage.openBackupStream(h.treeUri, u) },
+                        restoreStagingDirectoryProvider = { stagingDir },
+                        dispatcherProvider = dispatchers,
+                        options = BackupSettingsViewModelOptions(isDriveSupportedOverride = false),
+                    )
+                h.argon2Calls.set(0)
+                h.countingGateway.resetCounts()
+                vm.onRestoreArchiveUriSelected(uri, "backup.psmsbak")
+                vm.onUnlockAndRestore(BackupUnlockCredential.Passphrase(h.passphrase.copyOf()))
+                advanceUntilIdle()
+                assertNotNull(
+                    vm.uiState.value.pendingRestoreConfirmation
+                        ?.restoreSession,
+                )
+                assertEquals(1, h.argon2Calls.get())
+                assertEquals(1, h.countingGateway.archiveOpensFor(uri))
+
+                vm.onResolveRestoreConflict(overwriteExisting = true)
+                advanceUntilIdle()
+                assertNull(vm.uiState.value.pendingRestoreConfirmation)
+                assertEquals(1, h.argon2Calls.get())
+                assertEquals(2, h.countingGateway.archiveOpensFor(uri))
+                assertEquals("Archived message 1", store.currentMessages().first { it.address == sms1.address }.body)
+
+                store.replaceAllMessages(listOf(sms1.copy(body = "Second conflict")))
+                vm.onRestoreArchiveUriSelected(uri, "backup.psmsbak")
+                vm.onUnlockAndRestore(BackupUnlockCredential.Passphrase(h.passphrase.copyOf()))
+                advanceUntilIdle()
+                vm.onCancelPendingRestore()
+                assertNull(vm.uiState.value.pendingRestoreConfirmation)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
 }

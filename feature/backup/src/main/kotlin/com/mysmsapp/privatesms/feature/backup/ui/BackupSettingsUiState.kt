@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
+import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
 
 enum class RestoreUnlockMode {
     PASSPHRASE,
@@ -38,6 +39,7 @@ data class PendingRestoreConfirmation(
     val conflictingMessageCount: Int,
     val totalArchiveMessages: Int,
     val credential: BackupUnlockCredential,
+    val restoreSession: PendingStreamingRestoreSession? = null,
 ) {
     val archiveUriString: String?
         get() = (archiveSource as? RestoreArchiveSource.DocumentUri)?.uriString

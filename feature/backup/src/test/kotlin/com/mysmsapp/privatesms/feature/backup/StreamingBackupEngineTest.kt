@@ -778,6 +778,173 @@ class StreamingBackupEngineTest {
         assertTrue(stagingDir.listFiles().isNullOrEmpty(), "Ciphertext cache file must be deleted in finally")
     }
 
+    @Test
+    fun `createAndVerifyBackup and restoreBackup run exactly 1 Argon2id derivation each`(
+        @TempDir tempDir: File,
+    ) {
+        val argon2Calls = AtomicInteger(0)
+        val countingArgon2 =
+            Argon2idEngine { passwordUtf8, salt, config, outputLength ->
+                argon2Calls.incrementAndGet()
+                BouncyCastleArgon2Engine.derive(passwordUtf8, salt, config, outputLength)
+            }
+        val engine =
+            StreamingBackupEngine(
+                envelopeManager =
+                    DualSlotEnvelopeManager(
+                        keyDerivation =
+                            BackupKeyDerivation(
+                                nativeArgon2Engine = countingArgon2,
+                                jvmArgon2Engine = countingArgon2,
+                            ),
+                    ),
+                allowCloudBackup = true,
+            )
+
+        val backupFile = File(tempDir, "single-kdf.psmsbak")
+        val stagingDir = File(tempDir, "staging")
+        val inputOpens = AtomicInteger(0)
+        val countingStore =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream() = backupFile.outputStream()
+
+                override fun openInputStream(): InputStream {
+                    inputOpens.incrementAndGet()
+                    return backupFile.inputStream()
+                }
+            }
+        val rawPassphrase = "single-kdf-passphrase!"
+        val recoveryKey = RecoveryKey.generate()
+        val payload = "SMS archive payload for single KDF budget test".encodeToByteArray()
+
+        // 1. Backup + post-write verify: 1 Argon2id derivation, 1 read-back decryption
+        val summary =
+            engine.createAndVerifyBackup(
+                plaintextArchiveSource = ByteArrayInputStream(payload),
+                destinationStore = countingStore,
+                passphrase = rawPassphrase.toCharArray(),
+                recoveryKey = recoveryKey,
+                argon2Config = testArgon2Config,
+            )
+        assertEquals(1, argon2Calls.get(), "createAndVerifyBackup must derive Argon2id exactly once")
+        assertEquals(1, inputOpens.get(), "createAndVerifyBackup must decrypt archive exactly once for verification")
+
+        // 2. Two-pass restoreBackup: 1 Argon2id derivation, 2 stream opens (Pass 1 + Pass 2)
+        argon2Calls.set(0)
+        inputOpens.set(0)
+        val restored =
+            engine.restoreBackup(
+                sourceStore = countingStore,
+                credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
+                stagingDirectory = stagingDir,
+                expectedPlaintextSha256Hex = summary.plaintextSha256Hex,
+            ) { verifiedStream, _ ->
+                verifiedStream.readBytes()
+            }
+        assertArrayEquals(payload, restored)
+        assertEquals(1, argon2Calls.get(), "restoreBackup must derive Argon2id exactly once across Pass 1 and Pass 2")
+        assertEquals(2, inputOpens.get(), "restoreBackup must open archive stream twice (Pass 1 + Pass 2)")
+    }
+
+    @Test
+    fun `restoreBackup rejects header mutation between Pass 1 and Pass 2`(
+        @TempDir tempDir: File,
+    ) {
+        val engine = StreamingBackupEngine(allowCloudBackup = true)
+        val rawPassphrase = "swap-archive-passphrase!"
+        val recoveryKey = RecoveryKey.generate()
+        val archiveA = File(tempDir, "archiveA.psmsbak")
+        val archiveB = File(tempDir, "archiveB.psmsbak")
+        val stagingDir = File(tempDir, "staging")
+
+        engine.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream("Payload A".encodeToByteArray()),
+            destinationStore = LocalFileBackupStore(archiveA),
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+        )
+        engine.createAndVerifyBackup(
+            plaintextArchiveSource = ByteArrayInputStream("Payload B".encodeToByteArray()),
+            destinationStore = LocalFileBackupStore(archiveB),
+            passphrase = rawPassphrase.toCharArray(),
+            recoveryKey = recoveryKey,
+            argon2Config = testArgon2Config,
+        )
+
+        val openCount = AtomicInteger(0)
+        val swappingStore =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream() = throw UnsupportedOperationException()
+
+                override fun openInputStream(): InputStream =
+                    if (openCount.incrementAndGet() == 1) archiveA.inputStream() else archiveB.inputStream()
+            }
+
+        val dbRowsWritten = AtomicInteger(0)
+        assertThrows(GeneralSecurityException::class.java) {
+            engine.restoreBackup(
+                sourceStore = swappingStore,
+                credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
+                stagingDirectory = stagingDir,
+            ) { _, _ ->
+                dbRowsWritten.incrementAndGet()
+            }
+        }
+        assertEquals(0, dbRowsWritten.get(), "Mutated header between Pass 1 and Pass 2 must abort before DB writes")
+    }
+
+    @Test
+    fun `beginRestorePass1Suspend rejects tampered EOF segment even when pass1Scan returns early`(
+        @TempDir tempDir: File,
+    ) {
+        val engine = StreamingBackupEngine(allowCloudBackup = true)
+        val archiveFile = File(tempDir, "eof-tampered.psmsbak")
+        val stagingDir = File(tempDir, "staging")
+        val rawPassphrase = "eof-auth-passphrase!"
+        val recoveryKey = RecoveryKey.generate()
+
+        val payloadSize = 2L * 1024L * 1024L + 128L * 1024L
+        DeterministicArchiveInputStream(payloadSize).use { src ->
+            engine.createAndVerifyBackup(
+                plaintextArchiveSource = src,
+                destinationStore = LocalFileBackupStore(archiveFile),
+                passphrase = rawPassphrase.toCharArray(),
+                recoveryKey = recoveryKey,
+                argon2Config = testArgon2Config,
+            )
+        }
+
+        // Flip a bit in the final Tink segment's GCM tag near EOF
+        RandomAccessFile(archiveFile, "rw").use { raf ->
+            val pos = raf.length() - 4L
+            raf.seek(pos)
+            val original = raf.read()
+            raf.seek(pos)
+            raf.write(original xor 0xFF)
+        }
+
+        assertThrows(Exception::class.java) {
+            kotlinx.coroutines.runBlocking {
+                engine
+                    .beginRestorePass1Suspend(
+                        sourceStore = LocalFileBackupStore(archiveFile),
+                        credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
+                        stagingDirectory = stagingDir,
+                    ) { stream, _ ->
+                        // Deliberately read only 64 bytes and return early; engine must still drain & verify EOF!
+                        val prefix = ByteArray(64)
+                        stream.read(prefix)
+                        prefix.size
+                    }.close()
+            }
+        }
+    }
+
     /**
      * Generates a deterministic stream of [totalBytes] without allocating heap memory proportional to [totalBytes].
      */

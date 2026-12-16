@@ -31,7 +31,6 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
 import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 import java.util.UUID
-import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 
 interface BackupConfigRepository {
     fun getSafFolderConfig(): SafFolderConfig?
@@ -146,13 +145,19 @@ class BackupOrchestrator
                 val referencedBlobTable = LinkedHashMap<String, SidecarBlobReference>()
 
                 try {
+                    val driveStatus = configRepository.getDriveSyncStatus()
+                    val driveNeedsConfirmedRefs = driveStatus.enabled && driveSyncClient.isSupportedInFlavor
                     val blobIndex = safStorage.openBlobIndex(safConfig.treeUri)
-                    val existingBlobRefs =
-                        safStorage.loadExistingBlobReferences(
+                    val preScannedArchiveBlobs =
+                        safStorage.scanRetainedArchiveBlobs(
                             treeUri = safConfig.treeUri,
-                            credential = StreamingUnlockCredential.Passphrase(passphrase),
+                            passphrase = passphrase,
+                            recoveryKey = recoveryKey,
                             blobIndex = blobIndex,
+                            retainedOlderArchiveLimit = (schedule.keepLastN - 1).coerceAtLeast(0),
+                            requireConfirmedReferencedBlobs = driveNeedsConfirmedRefs,
                         )
+                    val existingBlobRefs = preScannedArchiveBlobs.existingBlobRefs
                     val dataSource = configRepository.openStreamingBackupSource(nowEpochMs)
 
                     val safResult =
@@ -165,6 +170,9 @@ class BackupOrchestrator
                             keepLastN = schedule.keepLastN,
                             nowEpochMs = nowEpochMs,
                             blobIndex = blobIndex,
+                            preScannedArchiveBlobs = preScannedArchiveBlobs,
+                            newArchiveReferencedBlobShasProvider = { referencedBlobTable.keys.toSet() },
+                            requireConfirmedReferencedBlobs = driveNeedsConfirmedRefs,
                         ) { plaintextOut ->
                             val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
                             ndjsonWriter.writeRecord(
@@ -304,8 +312,7 @@ class BackupOrchestrator
                         ),
                     )
 
-                    val driveStatus = configRepository.getDriveSyncStatus()
-                    if (!driveStatus.enabled || !driveSyncClient.isSupportedInFlavor) {
+                    if (!driveNeedsConfirmedRefs) {
                         return@withContext BackupExecutionReport(
                             safResult = safResult,
                             driveMirrored = false,
