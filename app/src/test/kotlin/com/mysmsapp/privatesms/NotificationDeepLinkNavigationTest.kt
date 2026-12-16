@@ -2,18 +2,40 @@ package com.mysmsapp.privatesms
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.ContentProvider
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
 import android.os.Build
+import android.os.Looper
+import android.provider.BaseColumns
+import android.provider.Telephony
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
+import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionEntryPoint
+import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
+import com.mysmsapp.privatesms.feature.compose.ComposeDestination
+import com.mysmsapp.privatesms.feature.compose.ComposeTestTags
+import com.mysmsapp.privatesms.feature.onboarding.OnboardingTestTags
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +58,7 @@ class NotificationDeepLinkNavigationTest {
     val composeRule = createEmptyComposeRule()
 
     private lateinit var context: Context
+    private lateinit var smsProvider: DeepLinkFakeSmsProvider
 
     @Before
     fun setUp() {
@@ -52,6 +75,7 @@ class NotificationDeepLinkNavigationTest {
         val roleManager = context.getSystemService(RoleManager::class.java)!!
         shadowOf(roleManager).addAvailableRole(RoleManager.ROLE_SMS)
         shadowOf(roleManager).addHeldRole(RoleManager.ROLE_SMS)
+        smsProvider = Robolectric.setupContentProvider(DeepLinkFakeSmsProvider::class.java, "sms")
     }
 
     @Test
@@ -164,4 +188,353 @@ class NotificationDeepLinkNavigationTest {
             controller.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun `cold-start compose deep link waits on onboarding until completed then opens ComposeScreen with draft intact`() {
+        val onboardingStore = DataStoreOnboardingStateStore(context)
+        val coldComposeIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+                putExtra(ComposeDestination.EXTRA_RECIPIENTS, "1909")
+                putExtra(ComposeDestination.EXTRA_BODY, "Draft waiting for onboarding")
+            }
+
+        ActivityScenario.launch<MainActivity>(coldComposeIntent).use { scenario ->
+            waitForTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON)
+            assertEquals(0, composeRule.onAllNodesWithTag(ComposeTestTags.RECIPIENTS_INPUT).fetchSemanticsNodes().size)
+            scenario.onActivity { activity ->
+                assertTrue(
+                    "Cold-start compose extras must stay intact until onboarding completes",
+                    activity.intent.hasExtra(ComposeDestination.EXTRA_OPEN_COMPOSE),
+                )
+            }
+
+            runBlocking { onboardingStore.markOnboardingCompleted() }
+            waitForTag(ComposeTestTags.RECIPIENTS_INPUT)
+            composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).assertIsDisplayed().assertTextContains("1909")
+            composeRule
+                .onNodeWithTag(ComposeTestTags.BODY_INPUT)
+                .assertIsDisplayed()
+                .assertTextContains("Draft waiting for onboarding")
+
+            scenario.onActivity { activity ->
+                assertFalse(activity.intent.hasExtra(ComposeDestination.EXTRA_OPEN_COMPOSE))
+            }
+        }
+    }
+
+    @Test
+    fun `warm-start compose deep link waits on onboarding until completed and clears warm intent extras`() {
+        val onboardingStore = DataStoreOnboardingStateStore(context)
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            waitForTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON)
+            val warmCompose =
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+                    putExtra(ComposeDestination.EXTRA_RECIPIENTS, "+919876543210")
+                    putExtra(ComposeDestination.EXTRA_BODY, "Warm draft during onboarding")
+                }
+            controller.newIntent(warmCompose)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+
+            assertFalse(warmCompose.hasExtra(ComposeDestination.EXTRA_OPEN_COMPOSE))
+            assertEquals(0, composeRule.onAllNodesWithTag(ComposeTestTags.RECIPIENTS_INPUT).fetchSemanticsNodes().size)
+
+            runBlocking { onboardingStore.markOnboardingCompleted() }
+            waitForTag(ComposeTestTags.RECIPIENTS_INPUT)
+            composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).assertTextContains("+919876543210")
+            composeRule.onNodeWithTag(ComposeTestTags.BODY_INPUT).assertTextContains("Warm draft during onboarding")
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun `conversation deep link waits behind AppLockGateOverlay without marking thread read then opens and marks read on unlock`() {
+        runBlocking { DataStoreOnboardingStateStore(context).markOnboardingCompleted() }
+        seedUnreadSms(threadId = 42L, address = "+919876543210", body = "Secret locked alert")
+        val auth = enableAndLockWholeApp()
+        val coldIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, "+919876543210")
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, 42L)
+            }
+
+        try {
+            ActivityScenario.launch<MainActivity>(coldIntent).use { scenario ->
+                waitForTag(AppLockTestTags.GATE_OVERLAY)
+                assertEquals(0, composeRule.onAllNodesWithText("+919876543210").fetchSemanticsNodes().size)
+                assertEquals(0, smsProvider.readStateForThread(42L))
+
+                auth.unlockAppWithBiometricSuccess()
+                waitForText("+919876543210")
+                waitUntilMainIdle { smsProvider.readStateForThread(42L) == 1 }
+                assertEquals(1, smsProvider.readStateForThread(42L))
+                scenario.onActivity { activity ->
+                    assertFalse(activity.intent.hasExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION))
+                }
+            }
+        } finally {
+            auth.unlockAppWithBiometricSuccess()
+            auth.setAppLockEnabled(false)
+        }
+    }
+
+    @Test
+    fun `returning to an open conversation while locked defers markThreadAsRead until unlock`() {
+        runBlocking { DataStoreOnboardingStateStore(context).markOnboardingCompleted() }
+        seedUnreadSms(threadId = 77L, address = "+919800112233", body = "Initial thread message")
+        val auth =
+            EntryPointAccessors
+                .fromApplication(context.applicationContext, NotificationActionEntryPoint::class.java)
+                .vaultAuthSessionManager()
+        val openIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, "+919800112233")
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, 77L)
+            }
+
+        try {
+            ActivityScenario.launch<MainActivity>(openIntent).use {
+                waitForText("+919800112233")
+                waitUntilMainIdle { smsProvider.readStateForThread(77L) == 1 }
+
+                // Lock app while conversation route remains active and seed a new unread message
+                auth.setAppLockEnabled(true)
+                auth.lockSession()
+                waitForTag(AppLockTestTags.GATE_OVERLAY)
+                seedUnreadSms(threadId = 77L, address = "+919800112233", body = "Arrived while locked")
+                shadowOf(Looper.getMainLooper()).idle()
+                composeRule.waitForIdle()
+                assertEquals(0, smsProvider.minReadStateForThread(77L))
+
+                // Unlocking active conversation triggers markBoundThreadAsRead
+                auth.unlockAppWithBiometricSuccess()
+                waitUntilMainIdle { smsProvider.minReadStateForThread(77L) == 1 }
+                assertEquals(1, smsProvider.minReadStateForThread(77L))
+            }
+        } finally {
+            auth.unlockAppWithBiometricSuccess()
+            auth.setAppLockEnabled(false)
+        }
+    }
+
+    @Test
+    fun `tapping failed-message notification routes MainActivity directly to recipient conversation`() {
+        runBlocking { DataStoreOnboardingStateStore(context).markOnboardingCompleted() }
+        registerLauncherActivity()
+        val dispatcher = AndroidSmsNotificationDispatcher(context)
+        dispatcher.notifyFailedMessage(
+            messageUri = Uri.parse("content://sms/failed/555"),
+            recipient = "+919822334455",
+            threadId = 55L,
+        )
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val failedNotif = manager.activeNotifications.single { it.notification.channelId == "failed_messages" }.notification
+        val launchIntent = shadowOf(failedNotif.contentIntent).savedIntent
+
+        ActivityScenario.launch<MainActivity>(launchIntent).use {
+            waitForText("+919822334455")
+            composeRule.onNodeWithText("+919822334455").assertIsDisplayed()
+        }
+    }
+
+    private fun enableAndLockWholeApp() =
+        EntryPointAccessors
+            .fromApplication(context.applicationContext, NotificationActionEntryPoint::class.java)
+            .vaultAuthSessionManager()
+            .apply {
+                setAppLockEnabled(true)
+                lockSession()
+            }
+
+    private fun seedUnreadSms(
+        threadId: Long,
+        address: String,
+        body: String,
+    ) {
+        context.contentResolver.insert(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            ContentValues().apply {
+                put(Telephony.Sms.THREAD_ID, threadId)
+                put(Telephony.Sms.ADDRESS, address)
+                put(Telephony.Sms.BODY, body)
+                put(Telephony.Sms.DATE, System.currentTimeMillis())
+                put(Telephony.Sms.READ, 0)
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+                put(Telephony.Sms.SUBSCRIPTION_ID, 1)
+            },
+        )
+    }
+
+    private fun registerLauncherActivity() {
+        val pm = shadowOf(context.packageManager)
+        val info =
+            ActivityInfo().apply {
+                packageName = context.packageName
+                name = MainActivity::class.java.name
+                exported = true
+            }
+        pm.addOrUpdateActivity(info)
+        pm.addIntentFilterForActivity(
+            android.content.ComponentName(context.packageName, MainActivity::class.java.name),
+            IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+        )
+    }
+
+    private fun waitForTag(tag: String) {
+        waitUntilMainIdle {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForText(text: String) {
+        waitUntilMainIdle {
+            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitUntilMainIdle(condition: () -> Boolean) {
+        composeRule.waitUntil(timeoutMillis = 15_000L) {
+            shadowOf(Looper.getMainLooper()).idle()
+            condition()
+        }
+    }
+}
+
+class DeepLinkFakeSmsProvider : ContentProvider() {
+    data class Row(
+        val id: Long,
+        val threadId: Long,
+        val address: String,
+        val body: String,
+        val date: Long,
+        val type: Int,
+        var read: Int,
+        val subId: Int,
+    )
+
+    private val rows = mutableListOf<Row>()
+    private var nextId = 1L
+
+    fun readStateForThread(threadId: Long): Int = rows.last { it.threadId == threadId }.read
+
+    fun minReadStateForThread(threadId: Long): Int = rows.filter { it.threadId == threadId }.minOf { it.read }
+
+    override fun onCreate(): Boolean = true
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri {
+        val id = nextId++
+        val row =
+            Row(
+                id = id,
+                threadId = values?.getAsLong(Telephony.Sms.THREAD_ID) ?: id,
+                address = values?.getAsString(Telephony.Sms.ADDRESS).orEmpty(),
+                body = values?.getAsString(Telephony.Sms.BODY).orEmpty(),
+                date = values?.getAsLong(Telephony.Sms.DATE) ?: System.currentTimeMillis(),
+                type = values?.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX,
+                read = values?.getAsInteger(Telephony.Sms.READ) ?: 0,
+                subId = values?.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: 1,
+            )
+        rows.add(row)
+        context?.contentResolver?.notifyChange(Telephony.Sms.CONTENT_URI, null)
+        return ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id)
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val cols =
+            projection?.toList()?.takeIf { it.isNotEmpty() }
+                ?: listOf(
+                    BaseColumns._ID,
+                    Telephony.Sms.THREAD_ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE,
+                    Telephony.Sms.TYPE,
+                    Telephony.Sms.READ,
+                    Telephony.Sms.SUBSCRIPTION_ID,
+                )
+        val cursor = MatrixCursor(cols.toTypedArray())
+        val threadFilter =
+            if (selection?.contains(Telephony.Sms.THREAD_ID) == true) {
+                selectionArgs?.firstOrNull()?.toLongOrNull()
+            } else {
+                null
+            }
+        val filtered =
+            if (threadFilter != null) {
+                rows.filter { it.threadId == threadFilter }
+            } else {
+                rows.toList()
+            }
+        for (row in filtered) {
+            cursor.addRow(
+                cols.map { col ->
+                    when (col) {
+                        BaseColumns._ID -> row.id
+                        Telephony.Sms.THREAD_ID -> row.threadId
+                        Telephony.Sms.ADDRESS -> row.address
+                        Telephony.Sms.BODY -> row.body
+                        Telephony.Sms.DATE -> row.date
+                        Telephony.Sms.TYPE -> row.type
+                        Telephony.Sms.READ -> row.read
+                        Telephony.Sms.SUBSCRIPTION_ID -> row.subId
+                        else -> null
+                    }
+                },
+            )
+        }
+        return cursor
+    }
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int {
+        val newRead = values?.getAsInteger(Telephony.Sms.READ) ?: return 0
+        val targetThreadId =
+            if (selection?.contains(Telephony.Sms.THREAD_ID) == true) {
+                selectionArgs?.firstOrNull()?.toLongOrNull()
+            } else {
+                null
+            }
+        var updated = 0
+        for (row in rows) {
+            if (targetThreadId == null || row.threadId == targetThreadId) {
+                if (row.read != newRead) {
+                    row.read = newRead
+                    updated += 1
+                }
+            }
+        }
+        if (updated > 0) {
+            context?.contentResolver?.notifyChange(Telephony.Sms.CONTENT_URI, null)
+        }
+        return updated
+    }
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun getType(uri: Uri): String = "vnd.android.cursor.dir/sms"
 }

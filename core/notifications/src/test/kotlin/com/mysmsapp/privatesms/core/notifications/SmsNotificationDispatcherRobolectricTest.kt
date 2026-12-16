@@ -587,6 +587,52 @@ class SmsNotificationDispatcherRobolectricTest {
             }
         }
 
+    @Test
+    fun `notifyFailedMessage routes to conversation with recipient and optional threadId when unlocked`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        registerLauncherActivity(context)
+
+        val dispatcher = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+
+        // 2-arg call defaults threadId to -1L while attaching sender conversation extras
+        dispatcher.notifyFailedMessage(
+            messageUri = Uri.parse("content://sms/failed/301"),
+            recipient = "+919876543210",
+        )
+        val defaultNotif = manager.activeNotifications.single { it.notification.channelId == "failed_messages" }.notification
+        val defaultIntent = shadowOf(defaultNotif.contentIntent).savedIntent
+        assertTrue(defaultIntent.getBooleanExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, false))
+        assertEquals("+919876543210", defaultIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
+        assertEquals(-1L, defaultIntent.getLongExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, -99L))
+
+        // 3-arg call passes explicit threadId through to launch intent
+        manager.cancelAll()
+        dispatcher.notifyFailedMessage(
+            messageUri = Uri.parse("content://sms/failed/302"),
+            recipient = "+919811223344",
+            threadId = 88L,
+        )
+        val threadedNotif = manager.activeNotifications.single { it.notification.channelId == "failed_messages" }.notification
+        val threadedIntent = shadowOf(threadedNotif.contentIntent).savedIntent
+        assertTrue(threadedIntent.getBooleanExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, false))
+        assertEquals("+919811223344", threadedIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
+        assertEquals(88L, threadedIntent.getLongExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, -1L))
+
+        // Blank recipient omits conversation deep-link extras and falls back to inbox launch
+        manager.cancelAll()
+        dispatcher.notifyFailedMessage(
+            messageUri = Uri.parse("content://sms/failed/303"),
+            recipient = "   ",
+            threadId = 88L,
+        )
+        val blankNotif = manager.activeNotifications.single { it.notification.channelId == "failed_messages" }.notification
+        val blankIntent = shadowOf(blankNotif.contentIntent).savedIntent
+        assertFalse(blankIntent.getBooleanExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, false))
+        assertNull(blankIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
+    }
+
     private fun assertRedactedLockedNotification(
         notification: Notification,
         expectedText: String,

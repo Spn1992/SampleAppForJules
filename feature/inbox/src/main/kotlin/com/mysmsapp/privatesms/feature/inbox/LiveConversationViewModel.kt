@@ -161,6 +161,8 @@ class LiveConversationViewModel(
         LinkedHashMap<String, Pair<MessageEvalSignature, EvaluatedSmsMessage>>()
     private var boundSenderAddress: String? = null
     private var boundThreadId: Long = -1L
+    private var allowMarkAsReadForBind: Boolean = true
+    private var initialBindCompleted: Boolean = false
 
     private data class MessageEvalSignature(
         val sender: String,
@@ -202,6 +204,7 @@ class LiveConversationViewModel(
         senderAddress: String,
         threadId: Long = -1L,
         highlightedMessageId: String? = null,
+        allowMarkAsRead: Boolean = true,
     ) {
         val normalized = senderAddress.trim()
         val normalizedHighlight = highlightedMessageId?.takeIf { it.isNotBlank() }
@@ -209,11 +212,50 @@ class LiveConversationViewModel(
             if (normalizedHighlight != null) {
                 _uiState.update { it.copy(highlightedMessageId = normalizedHighlight) }
             }
+            if (allowMarkAsRead && !allowMarkAsReadForBind) {
+                markBoundThreadAsRead()
+            }
             return
         }
         val generation = bindGeneration.incrementAndGet()
         boundSenderAddress = normalized
         boundThreadId = threadId
+        allowMarkAsReadForBind = allowMarkAsRead
+        initialBindCompleted = false
+        resetStateForConversationBind(normalized = normalized, normalizedHighlight = normalizedHighlight)
+        refreshSimAndRoleState()
+        observeStarredMessages()
+
+        observeJob =
+            viewModelScope.launch {
+                runInitialThreadBind(
+                    normalized = normalized,
+                    threadId = threadId,
+                    generation = generation,
+                )
+            }
+    }
+
+    fun markBoundThreadAsRead() {
+        allowMarkAsReadForBind = true
+        if (!initialBindCompleted) return
+        val targetSender = boundSenderAddress.orEmpty()
+        val targetThreadId = boundThreadId
+        if (targetThreadId <= 0L && targetSender.isBlank()) return
+        val generation = bindGeneration.get()
+        viewModelScope.launch {
+            markThreadAsReadAndRefreshIfChanged(
+                normalized = targetSender,
+                resolvedThreadId = targetThreadId,
+                generation = generation,
+            )
+        }
+    }
+
+    private fun resetStateForConversationBind(
+        normalized: String,
+        normalizedHighlight: String?,
+    ) {
         observeJob?.cancel()
         smsChangesJob?.cancel()
         mmsTransferJob?.cancel()
@@ -243,18 +285,6 @@ class LiveConversationViewModel(
                 isLoadingOlderMessages = false,
             )
         }
-
-        refreshSimAndRoleState()
-        observeStarredMessages()
-
-        observeJob =
-            viewModelScope.launch {
-                runInitialThreadBind(
-                    normalized = normalized,
-                    threadId = threadId,
-                    generation = generation,
-                )
-            }
     }
 
     private suspend fun runInitialThreadBind(
@@ -296,6 +326,37 @@ class LiveConversationViewModel(
         lastThreadSignature = preLoadSignature
 
         viewModelScope.launch { restorePersistedDraft(resolvedThreadId, normalized) }
+        initialBindCompleted = true
+        val shouldMarkReadNow = allowMarkAsReadForBind
+        if (shouldMarkReadNow) {
+            withContext(ioDispatcher) {
+                telephonyThreadRepository.markThreadAsRead(
+                    threadId = resolvedThreadId,
+                    fallbackAddress = normalized,
+                )
+            }
+            if (bindGeneration.get() != generation) return
+        }
+
+        startObservingLiveThreadUpdates(normalized, generation)
+
+        if (shouldMarkReadNow) {
+            refreshIfThreadSignatureChanged(
+                normalized = normalized,
+                resolvedThreadId = resolvedThreadId,
+                previousSignature = preLoadSignature,
+                generation = generation,
+            )
+        }
+    }
+
+    private suspend fun markThreadAsReadAndRefreshIfChanged(
+        normalized: String,
+        resolvedThreadId: Long,
+        generation: Long,
+    ) {
+        if (bindGeneration.get() != generation) return
+        val preMarkSignature = lastThreadSignature
         withContext(ioDispatcher) {
             telephonyThreadRepository.markThreadAsRead(
                 threadId = resolvedThreadId,
@@ -303,16 +364,27 @@ class LiveConversationViewModel(
             )
         }
         if (bindGeneration.get() != generation) return
+        refreshIfThreadSignatureChanged(
+            normalized = normalized,
+            resolvedThreadId = resolvedThreadId,
+            previousSignature = preMarkSignature,
+            generation = generation,
+        )
+    }
 
-        startObservingLiveThreadUpdates(normalized, generation)
-
+    private suspend fun refreshIfThreadSignatureChanged(
+        normalized: String,
+        resolvedThreadId: Long,
+        previousSignature: ThreadChangeSignature?,
+        generation: Long,
+    ) {
         val postMarkSignature =
             telephonyThreadRepository.readThreadSignature(
                 threadId = resolvedThreadId,
                 fallbackAddress = normalized,
             )
         if (bindGeneration.get() != generation) return
-        if (postMarkSignature != null && postMarkSignature != preLoadSignature) {
+        if (postMarkSignature != null && postMarkSignature != previousSignature) {
             lastThreadSignature = postMarkSignature
             refreshThreadFromTelephony(
                 senderAddress = normalized,
