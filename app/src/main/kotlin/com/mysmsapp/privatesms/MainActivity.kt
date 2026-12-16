@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.ScheduleSend
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
@@ -2397,14 +2399,6 @@ fun InboxHomeScreen(
                     .fillMaxSize()
                     .padding(innerPadding),
         ) {
-            if (!isSmsRoleHeld && !vaultTrashInventory.hasHiddenItems) {
-                LostDefaultSmsBanner(
-                    appName = appName,
-                    onRestoreClick = onOpenSettingsClick,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
-
             Row(
                 modifier =
                     Modifier
@@ -2429,16 +2423,6 @@ fun InboxHomeScreen(
                         modifier = Modifier.testTag(InboxTestTags.filterChip(tab)),
                     )
                 }
-            }
-
-            if (vaultTrashInventory.hasHiddenItems) {
-                DefaultSmsRoleBanner(
-                    isDefaultSmsApp = isSmsRoleHeld,
-                    inventory = vaultTrashInventory,
-                    onOpenGuidedOffboarding = onOpenGuidedOffboarding,
-                    onRequestDefaultSmsRole = onRequestDefaultSmsRole,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
             }
 
             if (!statusBannerMessage.isNullOrBlank()) {
@@ -2499,106 +2483,67 @@ fun InboxHomeScreen(
                 }
             }
 
-            InboxSortingStatusCard(
-                sortingState = sortingState,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-
-            Row(
+            LazyColumn(
                 modifier =
                     Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .testTag(InboxTestTags.THREADS_LIST),
+                contentPadding = PaddingValues(bottom = 96.dp),
             ) {
-                Surface(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Open Smart Reminders",
-                                onClick = onOpenRemindersClick,
-                            ).testTag("inbox_open_reminders_card"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Reminders",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Direct Boot travel & bill alerts",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (!isSmsRoleHeld && !vaultTrashInventory.hasHiddenItems) {
+                    item(key = "lost_default_sms_banner") {
+                        LostDefaultSmsBanner(
+                            appName = appName,
+                            onRestoreClick = onOpenSettingsClick,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
                 }
 
-                Surface(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Open Scheduled Messages queue",
-                                onClick = onOpenSchedulerClick,
-                            ).testTag("inbox_open_scheduler_card"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Scheduled SMS",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Per-segment radio ledger",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (vaultTrashInventory.hasHiddenItems) {
+                    item(key = "default_sms_role_banner") {
+                        DefaultSmsRoleBanner(
+                            isDefaultSmsApp = isSmsRoleHeld,
+                            inventory = vaultTrashInventory,
+                            onOpenGuidedOffboarding = onOpenGuidedOffboarding,
+                            onRequestDefaultSmsRole = onRequestDefaultSmsRole,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
                 }
-            }
 
-            if (visibleThreads.isEmpty()) {
-                InboxEmptyThreadsCard(
-                    selectedTab = selectedTab,
-                    unreadOnly = unreadOnly,
-                    onShowAllClick = {
-                        selectedTab = InboxFilterTab.ALL_MESSAGES
-                        unreadOnly = false
-                    },
-                    modifier =
-                        Modifier
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .testTag(InboxTestTags.EMPTY_STATE),
-                )
-                if (capabilities.hasUpcomingGatedCapabilities) {
-                    InboxCapabilityNoticeCard(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                item(key = "inbox_quick_shortcuts") {
+                    InboxQuickShortcutsRow(
+                        onOpenRemindersClick = onOpenRemindersClick,
+                        onOpenSchedulerClick = onOpenSchedulerClick,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-            } else {
-                LazyColumn(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .testTag(InboxTestTags.THREADS_LIST),
-                    contentPadding = PaddingValues(bottom = 96.dp),
-                ) {
+
+                item(key = "sorting_status_card") {
+                    InboxSortingStatusCard(
+                        sortingState = sortingState,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+
+                if (visibleThreads.isEmpty()) {
+                    item(key = "empty_threads_card") {
+                        InboxEmptyThreadsCard(
+                            selectedTab = selectedTab,
+                            unreadOnly = unreadOnly,
+                            onShowAllClick = {
+                                selectedTab = InboxFilterTab.ALL_MESSAGES
+                                unreadOnly = false
+                            },
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .testTag(InboxTestTags.EMPTY_STATE),
+                        )
+                    }
+                } else {
                     itemsIndexed(
                         items = visibleThreads,
                         key = { _, item -> item.threadKey },
@@ -2651,12 +2596,13 @@ fun InboxHomeScreen(
                             )
                         }
                     }
-                    if (capabilities.hasUpcomingGatedCapabilities) {
-                        item(key = "gated_capabilities_notice") {
-                            InboxCapabilityNoticeCard(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            )
-                        }
+                }
+
+                if (capabilities.hasUpcomingGatedCapabilities) {
+                    item(key = "gated_capabilities_notice") {
+                        InboxCapabilityNoticeCard(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
                     }
                 }
             }
@@ -2673,6 +2619,95 @@ fun InboxHomeScreen(
                 onMoveThreadsToCategory(targets, destination, scope)
             },
         )
+    }
+}
+
+@Composable
+private fun InboxQuickShortcutsRow(
+    onOpenRemindersClick: () -> Unit,
+    onOpenSchedulerClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Open Smart Reminders",
+                        onClick = onOpenRemindersClick,
+                    ).testTag("inbox_open_reminders_card"),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.NotificationsActive,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Reminders",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Surface(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Open Scheduled Messages queue",
+                        onClick = onOpenSchedulerClick,
+                    ).testTag("inbox_open_scheduler_card"),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ScheduleSend,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Scheduled SMS",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
