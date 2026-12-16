@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,7 +116,7 @@ fun OfflinePrivateBadge(modifier: Modifier = Modifier) {
 }
 
 /**
- * Shared TopAppBar matching the Stitch onboarding header (`Back` | `Step X of 7` | `Offline & Private`).
+ * Shared TopAppBar matching the Stitch onboarding header (`Back` | `Step X of Y` | `Offline & Private`).
  */
 @Composable
 fun GuidedStepTopBar(
@@ -316,7 +317,9 @@ fun RestrictedSettingsUnlockChecklistContent(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Android blocks sideloaded messaging apps until you allow restricted settings once in App Info.",
+                text =
+                    "Android requires one extra approval in App Info before outside-store " +
+                        "messaging apps can become your default SMS app.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -342,13 +345,13 @@ fun RestrictedSettingsUnlockChecklistContent(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Step 1: Completed
+            // Task 1: Completed
             CompletedChecklistCard(
-                title = "1. Triggered SMS role prompt",
+                title = "Triggered SMS role prompt",
                 subtitle = "Unlocked the hidden setting in Android App Info.",
             )
 
-            // Step 2: Active or Completed depending on phase
+            // Task 2: Active or Completed depending on phase
             if (phase == UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS) {
                 ActiveStepTwoCard(
                     appName = appName,
@@ -359,12 +362,12 @@ fun RestrictedSettingsUnlockChecklistContent(
                 )
             } else {
                 CompletedChecklistCard(
-                    title = "2. Allow restricted settings",
+                    title = "Allow restricted settings",
                     subtitle = "Returned from App Info — ready to grant default SMS access.",
                 )
             }
 
-            // Step 3: Upcoming or Active depending on phase
+            // Task 3: Upcoming or Active depending on phase
             val isStepThreeActive = phase == UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE
             Surface(
                 modifier =
@@ -374,13 +377,13 @@ fun RestrictedSettingsUnlockChecklistContent(
                 shape = RoundedCornerShape(12.dp),
                 color =
                     if (isStepThreeActive) {
-                        MaterialTheme.colorScheme.surfaceContainer
+                        MaterialTheme.colorScheme.surfaceContainerLowest
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },
                 border =
                     if (isStepThreeActive) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
                     } else {
                         null
                     },
@@ -390,19 +393,23 @@ fun RestrictedSettingsUnlockChecklistContent(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    StepBadge(
-                        number = "3",
-                        highlighted = isStepThreeActive,
+                    ChecklistStatusIndicator(
+                        status =
+                            if (isStepThreeActive) {
+                                ChecklistItemStatus.ACTIVE
+                            } else {
+                                ChecklistItemStatus.PENDING
+                            },
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "3. Set $appName as default SMS",
+                            text = "Set $appName as default SMS",
                             style = MaterialTheme.typography.titleMedium,
                             color =
                                 if (isStepThreeActive) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.onSurface
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                         )
                         Text(
@@ -437,23 +444,7 @@ private fun CompletedChecklistCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Box(
-                modifier =
-                    Modifier
-                        .size(24.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = CircleShape,
-                        ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = "Completed",
-                    modifier = Modifier.size(15.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
+            ChecklistStatusIndicator(status = ChecklistItemStatus.COMPLETED)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
@@ -482,8 +473,8 @@ private fun ActiveStepTwoCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -493,10 +484,10 @@ private fun ActiveStepTwoCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                StepBadge(number = "2", highlighted = true)
+                ChecklistStatusIndicator(status = ChecklistItemStatus.ACTIVE)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "2. Allow restricted settings",
+                        text = "Allow restricted settings",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -767,35 +758,73 @@ private fun SimulatedAppInfoDiagram(
     }
 }
 
+private enum class ChecklistItemStatus {
+    COMPLETED,
+    ACTIVE,
+    PENDING,
+}
+
 @Composable
-private fun StepBadge(
-    number: String,
-    highlighted: Boolean,
-) {
-    Box(
-        modifier =
-            Modifier
-                .size(24.dp)
-                .background(
-                    color =
-                        if (highlighted) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
+private fun ChecklistStatusIndicator(status: ChecklistItemStatus) {
+    when (status) {
+        ChecklistItemStatus.COMPLETED -> {
+            Box(
+                modifier =
+                    Modifier
+                        .size(28.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape,
+                        ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "Completed",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        ChecklistItemStatus.ACTIVE -> {
+            Box(
+                modifier =
+                    Modifier
+                        .size(28.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape,
+                        ).semantics {
+                            contentDescription = "Current step"
                         },
-                    shape = CircleShape,
-                ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = number,
-            style = MaterialTheme.typography.labelMedium,
-            color =
-                if (highlighted) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-        )
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(12.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = CircleShape,
+                            ),
+                )
+            }
+        }
+
+        ChecklistItemStatus.PENDING -> {
+            Box(
+                modifier =
+                    Modifier
+                        .size(28.dp)
+                        .border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = CircleShape,
+                        ).semantics {
+                            contentDescription = "Upcoming step"
+                        },
+            )
+        }
     }
 }

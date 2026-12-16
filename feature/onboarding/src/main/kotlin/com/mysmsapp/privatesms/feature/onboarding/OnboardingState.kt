@@ -10,20 +10,13 @@ import com.mysmsapp.privatesms.core.model.OemSkin
  * Explicit onboarding state machine states (`Requirement 2`):
  * Explanation -> RoleTrigger -> AppInfoUnlock -> FinalGrant -> Notifications -> Completed.
  */
-enum class OnboardingStep(
-    val stepNumber: Int,
-    val totalSteps: Int = 7,
-) {
-    EXPLANATION(stepNumber = 3),
-    ROLE_TRIGGER(stepNumber = 4),
-    APP_INFO_UNLOCK(stepNumber = 4),
-    FINAL_GRANT(stepNumber = 4),
-    NOTIFICATIONS(stepNumber = 5),
-    COMPLETED(stepNumber = 7),
-    ;
-
-    val stepLabel: String
-        get() = "Step $stepNumber of $totalSteps"
+enum class OnboardingStep {
+    EXPLANATION,
+    ROLE_TRIGGER,
+    APP_INFO_UNLOCK,
+    FINAL_GRANT,
+    NOTIFICATIONS,
+    COMPLETED,
 }
 
 data class OnboardingUiState(
@@ -40,12 +33,39 @@ data class OnboardingUiState(
     val statusAnnouncement: String? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
 ) {
+    val stepLabel: String
+        get() {
+            val totalSteps = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
+            val currentStep =
+                when (step) {
+                    OnboardingStep.EXPLANATION,
+                    OnboardingStep.ROLE_TRIGGER,
+                    -> FIRST_STEP
+
+                    OnboardingStep.APP_INFO_UNLOCK,
+                    OnboardingStep.FINAL_GRANT,
+                    -> SECOND_STEP
+
+                    OnboardingStep.NOTIFICATIONS,
+                    OnboardingStep.COMPLETED,
+                    -> totalSteps
+                }
+            return "Step $currentStep of $totalSteps"
+        }
+
     val unlockChecklistPhase: UnlockChecklistPhase
         get() =
             when (step) {
                 OnboardingStep.FINAL_GRANT -> UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE
                 else -> UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS
             }
+
+    private companion object {
+        const val FIRST_STEP = 1
+        const val SECOND_STEP = 2
+        const val STANDARD_TOTAL_STEPS = 2
+        const val GUARDED_TOTAL_STEPS = 3
+    }
 }
 
 sealed interface OnboardingEffect {

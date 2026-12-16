@@ -101,6 +101,8 @@ fun OnboardingRoute(
                 OnboardingEffect.OpenAppInfoSettings -> {
                     runCatching {
                         context.startActivity(viewModel.buildAppInfoSettingsIntent())
+                    }.onFailure {
+                        viewModel.onOpenAppInfoFailed()
                     }
                 }
 
@@ -162,7 +164,7 @@ fun OnboardingScreen(
         -> {
             RestrictedSettingsUnlockScreen(
                 appName = uiState.appName,
-                stepLabel = uiState.step.stepLabel,
+                stepLabel = uiState.stepLabel,
                 phase = uiState.unlockChecklistPhase,
                 selectedOemSkin = uiState.selectedOemSkin,
                 isOemGuideExpanded = uiState.isOemGuideExpanded,
@@ -200,7 +202,7 @@ private fun RoleExplanationScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = OnboardingStep.EXPLANATION.stepLabel,
+                stepLabel = uiState.stepLabel,
                 onBackClick = null,
             )
         },
@@ -300,10 +302,10 @@ private fun RoleExplanationScreen(
             if (uiState.installSource.isRestrictedSettingsGuarded) {
                 PromiseFeatureCard(
                     icon = Icons.Filled.Security,
-                    title = "Sideloaded APK detected (Android ${uiState.installSource.sdkInt})",
+                    title = "Extra unlock step needed (${uiState.installSource.androidVersionLabel})",
                     description =
-                        "Android 13+ guards sideloaded SMS apps. Tap below first so Android unlocks " +
-                            "the 'Allow restricted settings' switch in App Info.",
+                        "Because ${uiState.appName} was installed outside an app store, tap below first " +
+                            "so Android makes 'Allow restricted settings' available in App Info.",
                 )
             }
         }
@@ -322,7 +324,7 @@ private fun NotificationsStepScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = OnboardingStep.NOTIFICATIONS.stepLabel,
+                stepLabel = uiState.stepLabel,
                 onBackClick = null,
             )
         },

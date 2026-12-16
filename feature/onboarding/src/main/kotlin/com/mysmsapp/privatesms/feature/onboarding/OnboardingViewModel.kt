@@ -110,7 +110,7 @@ class OnboardingViewModel
                                 "Restricted settings are still blocked. Open App Info, " +
                                     "enable Allow restricted settings from the menu, then return here."
                             } else {
-                                "Android blocked the first prompt. Follow the 3 steps below to unlock restricted settings in App Info."
+                                "Android blocked the first prompt. Follow the steps below to unlock restricted settings in App Info."
                             },
                     )
                 } else {
@@ -144,6 +144,21 @@ class OnboardingViewModel
                 )
             }
             _effects.trySend(OnboardingEffect.OpenAppInfoSettings)
+        }
+
+        /**
+         * Handles failure when launching `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`
+         * (for example, `ActivityNotFoundException` or `SecurityException` on restricted OEM builds).
+         */
+        fun onOpenAppInfoFailed() {
+            _uiState.update { current ->
+                current.copy(
+                    awaitingReturnFromAppInfo = false,
+                    statusAnnouncement =
+                        "Couldn't open App Info automatically. Open Settings > Apps > ${current.appName}, " +
+                            "enable Allow restricted settings from the menu, then return here and tap 'I enabled it, try again'.",
+                )
+            }
         }
 
         /**

@@ -58,7 +58,25 @@ data class InstallSourceClassification(
     val isRestrictedSettingsGuarded: Boolean
         get() = isAndroid13OrNewer && isSideloadPackageSource
 
+    /**
+     * Plain-language Android version label for user-facing onboarding copy without raw API levels.
+     */
+    val androidVersionLabel: String
+        get() =
+            when (sdkInt) {
+                ANDROID_13_API_LEVEL -> "Android 13"
+                ANDROID_14_API_LEVEL -> "Android 14"
+                ANDROID_15_API_LEVEL -> "Android 15"
+                ANDROID_16_API_LEVEL -> "Android 16"
+                else -> if (sdkInt > ANDROID_16_API_LEVEL) "Android 13+" else "Android"
+            }
+
     companion object {
+        private const val ANDROID_13_API_LEVEL: Int = PackageSourceKind.ANDROID_13_API_LEVEL
+        private const val ANDROID_14_API_LEVEL: Int = 34
+        private const val ANDROID_15_API_LEVEL: Int = 35
+        private const val ANDROID_16_API_LEVEL: Int = 36
+
         fun preAndroid13(
             sdkInt: Int,
             installingPackageName: String? = null,

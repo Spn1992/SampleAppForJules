@@ -163,6 +163,116 @@ class OnboardingViewModelTest {
             assertEquals(OnboardingStep.EXPLANATION, vm.uiState.value.step)
         }
 
+    @Test
+    fun `stepLabel uses 3-step scale for guarded installs and 2-step scale for standard installs`() =
+        runTest {
+            val guardedHarness =
+                createHarness(
+                    sdkInt = 34,
+                    rawPackageSource = 4,
+                    oemSkin = OemSkin.PIXEL,
+                    providerQueries = AtomicInteger(0),
+                )
+            val guardedVm = guardedHarness.viewModel
+
+            assertEquals("Step 1 of 3", guardedVm.uiState.value.stepLabel)
+            guardedVm.onRequestInitialSmsRoleClicked()
+            assertEquals("Step 1 of 3", guardedVm.uiState.value.stepLabel)
+
+            guardedVm.onSmsRoleRequestResult()
+            assertEquals(OnboardingStep.APP_INFO_UNLOCK, guardedVm.uiState.value.step)
+            assertEquals("Step 2 of 3", guardedVm.uiState.value.stepLabel)
+
+            guardedVm.onOpenAppInfoClicked()
+            guardedVm.onForegroundResume()
+            assertEquals(OnboardingStep.FINAL_GRANT, guardedVm.uiState.value.step)
+            assertEquals("Step 2 of 3", guardedVm.uiState.value.stepLabel)
+
+            guardedHarness.roleController.roleHeld = true
+            guardedVm.onSmsRoleRequestResult()
+            assertEquals(OnboardingStep.NOTIFICATIONS, guardedVm.uiState.value.step)
+            assertEquals("Step 3 of 3", guardedVm.uiState.value.stepLabel)
+
+            val standardHarness =
+                createHarness(
+                    sdkInt = 35,
+                    rawPackageSource = 2,
+                    oemSkin = OemSkin.SAMSUNG,
+                    providerQueries = AtomicInteger(0),
+                )
+            val standardVm = standardHarness.viewModel
+
+            assertEquals("Step 1 of 2", standardVm.uiState.value.stepLabel)
+            standardVm.onRequestInitialSmsRoleClicked()
+            assertEquals("Step 1 of 2", standardVm.uiState.value.stepLabel)
+
+            standardHarness.roleController.roleHeld = true
+            standardVm.onSmsRoleRequestResult()
+            assertEquals(OnboardingStep.NOTIFICATIONS, standardVm.uiState.value.step)
+            assertEquals("Step 2 of 2", standardVm.uiState.value.stepLabel)
+        }
+
+    @Test
+    fun `guarded install granting role on first prompt still displays final step cleanly`() =
+        runTest {
+            val harness =
+                createHarness(
+                    sdkInt = 35,
+                    rawPackageSource = 4,
+                    oemSkin = OemSkin.PIXEL,
+                    providerQueries = AtomicInteger(0),
+                )
+            val vm = harness.viewModel
+
+            assertEquals("Step 1 of 3", vm.uiState.value.stepLabel)
+            vm.onRequestInitialSmsRoleClicked()
+            harness.roleController.roleHeld = true
+            vm.onSmsRoleRequestResult()
+
+            assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
+            assertEquals("Step 3 of 3", vm.uiState.value.stepLabel)
+        }
+
+    @Test
+    fun `onOpenAppInfoFailed clears awaitingReturnFromAppInfo, publishes manual fallback, and prevents auto-relaunch`() =
+        runTest {
+            val harness =
+                createHarness(
+                    sdkInt = 34,
+                    rawPackageSource = 4,
+                    oemSkin = OemSkin.PIXEL,
+                    providerQueries = AtomicInteger(0),
+                )
+            val vm = harness.viewModel
+
+            vm.effects.test {
+                vm.onRequestInitialSmsRoleClicked()
+                assertEquals(OnboardingEffect.LaunchSmsRoleRequest, awaitItem())
+                vm.onSmsRoleRequestResult()
+                assertEquals(OnboardingStep.APP_INFO_UNLOCK, vm.uiState.value.step)
+
+                vm.onOpenAppInfoClicked()
+                assertTrue(vm.uiState.value.awaitingReturnFromAppInfo)
+                assertEquals(OnboardingEffect.OpenAppInfoSettings, awaitItem())
+
+                vm.onOpenAppInfoFailed()
+                assertFalse(vm.uiState.value.awaitingReturnFromAppInfo)
+                val announcement =
+                    vm.uiState.value.statusAnnouncement
+                        .orEmpty()
+                assertTrue(
+                    "Expected manual Settings fallback guidance in statusAnnouncement, got: $announcement",
+                    announcement.contains("Settings > Apps") &&
+                        announcement.contains("Allow restricted settings"),
+                )
+
+                // Next foreground resume must NOT auto-launch a role prompt after failed App Info launch
+                vm.onForegroundResume()
+                expectNoEvents()
+                assertEquals(OnboardingStep.APP_INFO_UNLOCK, vm.uiState.value.step)
+            }
+        }
+
     private data class Harness(
         val viewModel: OnboardingViewModel,
         val roleController: FakeSmsRoleController,
