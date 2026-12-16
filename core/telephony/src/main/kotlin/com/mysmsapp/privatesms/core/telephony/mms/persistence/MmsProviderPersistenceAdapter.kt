@@ -114,6 +114,14 @@ interface MmsProviderPersistenceAdapter {
         responseStatus: MmsResponseStatus? = null,
     ): Boolean
 
+    fun resetOutboundToOutbox(
+        mmsId: Long,
+        subscriptionId: Int,
+        transactionId: String,
+        encodedSizeBytes: Int,
+        now: EpochMillis,
+    ): Boolean
+
     fun persistNotificationInd(
         pdu: NotificationIndPdu,
         subscriptionId: Int,
@@ -238,6 +246,28 @@ class AndroidMmsProviderPersistenceAdapter
                     if (responseStatus != null) {
                         put(Telephony.Mms.RESPONSE_STATUS, responseStatus.wireOctet)
                     }
+                }
+            return resolver.update(rowUri, updates, null, null) > 0
+        }
+
+        override fun resetOutboundToOutbox(
+            mmsId: Long,
+            subscriptionId: Int,
+            transactionId: String,
+            encodedSizeBytes: Int,
+            now: EpochMillis,
+        ): Boolean {
+            requireHistoricalTelephonyAuthorized()
+            val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+            val updates =
+                ContentValues().apply {
+                    put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_OUTBOX)
+                    put(Telephony.Mms.SUBSCRIPTION_ID, subscriptionId)
+                    put(Telephony.Mms.TRANSACTION_ID, transactionId)
+                    put(Telephony.Mms.MESSAGE_SIZE, encodedSizeBytes)
+                    putNull(Telephony.Mms.RESPONSE_STATUS)
+                    putMmsDate(now)
+                    putMmsDateSent(now)
                 }
             return resolver.update(rowUri, updates, null, null) > 0
         }

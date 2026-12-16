@@ -348,6 +348,15 @@ object MmsErrorMapper {
             recommendedAction = MmsRecoveryAction.RESTORE_DEFAULT_SMS_ROLE,
         )
 
+    fun retrySourceUnavailable(userMessage: String): MmsUiErrorState =
+        MmsUiErrorState(
+            code = MmsErrorCode.MESSAGE_EXPIRED_OR_NOT_FOUND,
+            title = "Unable to retry MMS",
+            userMessage = userMessage,
+            canRetry = false,
+            recommendedAction = MmsRecoveryAction.DISMISS_CORRUPT_PAYLOAD,
+        )
+
     fun corruptPayload(
         reason: MmsDecodeFailureReason,
         canRetryDownload: Boolean,
