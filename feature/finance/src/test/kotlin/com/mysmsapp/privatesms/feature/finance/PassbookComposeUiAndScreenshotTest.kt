@@ -592,7 +592,6 @@ class PassbookComposeUiAndScreenshotTest {
                         RemindersScreen(
                             state = RemindersUiState(autoPayNotices = uiState.summary.syncedReminders),
                             onOpenSourceSms = {},
-                            showBottomNavBar = false,
                         )
                     }
                     PreviewBottomBar(activeTab = "Reminders")

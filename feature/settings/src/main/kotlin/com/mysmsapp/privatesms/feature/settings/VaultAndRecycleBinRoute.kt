@@ -139,6 +139,7 @@ fun VaultAndRecycleBinStatefulRoute(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            authSessionManager.lockVaultSession()
         }
     }
 

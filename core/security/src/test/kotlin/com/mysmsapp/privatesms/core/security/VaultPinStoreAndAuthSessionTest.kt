@@ -702,6 +702,59 @@ class VaultPinStoreAndAuthSessionTest {
                 executor.shutdownNow()
             }
         }
+
+    @Test
+    fun `inactivityTimeoutMillis persists across restarts, validates presets, and updates dynamic lock timeout`() {
+        val wrappingKey = testWrappingKey()
+        var now = 20_000_000L
+
+        val store1 = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey })
+        val session1 =
+            VaultAuthSessionManager(
+                pinStore = store1,
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
+        assertEquals(VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS, session1.inactivityTimeoutMillis.value)
+
+        // Invalid preset rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            session1.setInactivityTimeoutMillis(42_000L)
+        }
+
+        // Select 1-minute preset and verify persistence across restart
+        session1.setInactivityTimeoutMillis(VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS)
+        assertEquals(VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS, session1.inactivityTimeoutMillis.value)
+
+        val store2 = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey })
+        val session2 =
+            VaultAuthSessionManager(
+                pinStore = store2,
+                clockMillis = { now },
+                pbkdf2Iterations = 10_000,
+            )
+        assertEquals(VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS, session2.inactivityTimeoutMillis.value)
+
+        // Unlock both App Lock and Vault, advance 61s -> both auto-lock on 1-minute timeout
+        session2.unlockVaultWithBiometricSuccess()
+        session2.configureVaultPin("1357".toCharArray())
+        session2.setAppLockEnabled(true)
+        assertTrue(session2.isAppUnlocked.value)
+        assertTrue(session2.isUnlocked.value)
+
+        now += 30_000L
+        session2.onAppUserInteraction()
+        // Vault interaction NOT refreshed -> after another 31s, Vault times out (>60s) while App Lock stays unlocked (31s < 60s)
+        now += 31_000L
+        session2.checkAutoLockOnTimeout()
+        assertFalse(session2.isUnlocked.value)
+        assertTrue(session2.isAppUnlocked.value)
+
+        // Advance another 30s (61s since last app interaction) -> App Lock auto-locks too
+        now += 30_000L
+        session2.checkAutoLockOnTimeout()
+        assertFalse(session2.isAppUnlocked.value)
+    }
 }
 
 internal class ThreadRecordingDelayedVaultPinStore(

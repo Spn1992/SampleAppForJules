@@ -68,7 +68,6 @@ class RemindersScreenComposeAndScreenshotTest {
             MySmsTheme {
                 RemindersScreen(
                     state = RemindersUiState.previewMockupState(),
-                    onBackClick = {},
                     onAllowExactTimingClick = { allowExactClicked++ },
                     onRetryFailedSmsPartsClick = { retriedSmsUuid = it },
                     onEditOrCancelSmsClick = { editOrCancelSmsUuid = it },
@@ -180,7 +179,6 @@ class RemindersScreenComposeAndScreenshotTest {
                 RemindersScreen(
                     state = RemindersUiState(),
                     onOpenSourceSms = {},
-                    showBottomNavBar = false,
                 )
             }
         }

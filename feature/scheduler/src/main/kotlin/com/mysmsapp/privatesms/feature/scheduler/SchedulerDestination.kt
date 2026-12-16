@@ -180,6 +180,7 @@ fun SchedulerRoute(
     onEditScheduledSmsClick: (String) -> Unit = {},
     onNavigateBottomTab: (PrimaryBottomNavTab) -> Unit = {},
     initialSelectedScheduleUuid: String? = null,
+    showBottomNavBar: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -227,6 +228,7 @@ fun SchedulerRoute(
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
             onSelectBottomTab = onNavigateBottomTab,
             initialSelectedScheduleUuid = initialSelectedScheduleUuid,
+            showBottomNavBar = showBottomNavBar,
             useInternalActionSheetOnCardTap = false,
         )
 
@@ -521,7 +523,7 @@ fun SchedulerScreen(
     onDismissStatusMessage: () -> Unit = {},
     onSelectBottomTab: (PrimaryBottomNavTab) -> Unit = {},
     initialSelectedScheduleUuid: String? = null,
-    showBottomNavBar: Boolean = true,
+    showBottomNavBar: Boolean = false,
     useInternalActionSheetOnCardTap: Boolean = true,
     modifier: Modifier = Modifier,
 ) {

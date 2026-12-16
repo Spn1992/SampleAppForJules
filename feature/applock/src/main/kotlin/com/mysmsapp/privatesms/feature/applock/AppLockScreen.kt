@@ -21,14 +21,18 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -55,6 +59,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -82,12 +88,20 @@ import kotlin.math.ceil
 object AppLockTestTags {
     const val SWITCH = "app_lock_switch"
     const val STATUS_TEXT = "app_lock_status_text"
+    const val TIMEOUT_CARD = "app_lock_timeout_card"
     const val SETUP_PIN_BUTTON = "app_lock_setup_pin_button"
     const val FEEDBACK_BANNER = "app_lock_feedback_banner"
     const val GATE_OVERLAY = "app_lock_gate_overlay"
     const val GATE_BIOMETRIC_BTN = "app_lock_gate_biometric_btn"
     const val GATE_PIN_BTN = "app_lock_gate_pin_btn"
     const val GATE_FEEDBACK = "app_lock_gate_feedback"
+
+    fun timeoutOption(timeoutMillis: Long): String = "app_lock_timeout_${timeoutMillis / 60_000L}m"
+}
+
+private fun formatInactivityTimeoutLabel(timeoutMillis: Long): String {
+    val minutes = (timeoutMillis / 60_000L).coerceAtLeast(1L)
+    return "$minutes min"
 }
 
 private enum class AppLockPinSheetPurpose {
@@ -406,6 +420,7 @@ fun AppLockRoute(
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
     val isVaultUnlocked by authSessionManager.isUnlocked.collectAsState()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
+    val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsState()
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
 
     LaunchedEffect(throttledUntilMillis, authSessionManager) {
@@ -418,9 +433,15 @@ fun AppLockRoute(
         AppLockScreen(
             isAppLockEnabled = isAppLockEnabled,
             isPinConfigured = isPinConfigured,
+            inactivityTimeoutMillis = inactivityTimeoutMillis,
             feedbackMessage = controller.feedbackMessage,
             onBackClick = onBackClick,
             onToggleAppLock = { enable -> controller.onToggleAppLock(enable, isPinConfigured) },
+            onSelectInactivityTimeout = { timeoutMillis ->
+                authSessionManager.setInactivityTimeoutMillis(timeoutMillis)
+                controller.feedbackMessage =
+                    "Auto-lock after inactivity set to ${formatInactivityTimeoutLabel(timeoutMillis)}."
+            },
             onSetupPinClick = { controller.onSetupPinClick(isVaultUnlocked) },
         )
 
@@ -502,6 +523,8 @@ fun AppLockScreen(
     onBackClick: () -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
     onSetupPinClick: () -> Unit,
+    inactivityTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
+    onSelectInactivityTimeout: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -574,12 +597,19 @@ fun AppLockScreen(
                             Text(
                                 text =
                                     if (isAppLockEnabled) {
-                                        "Active · Locks immediately on background"
+                                        "Active · Locks after ${formatInactivityTimeoutLabel(
+                                            inactivityTimeoutMillis,
+                                        )} idle or on background"
                                     } else {
                                         "Off · Anyone with your phone can open messages"
                                     },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color =
+                                    if (isAppLockEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 modifier = Modifier.testTag(AppLockTestTags.STATUS_TEXT),
                             )
                         }
@@ -619,6 +649,11 @@ fun AppLockScreen(
                     )
                 }
             }
+
+            InactivityTimeoutSelectorCard(
+                selectedTimeoutMillis = inactivityTimeoutMillis,
+                onSelectTimeout = onSelectInactivityTimeout,
+            )
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -686,6 +721,113 @@ fun AppLockScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun InactivityTimeoutSelectorCard(
+    selectedTimeoutMillis: Long,
+    onSelectTimeout: (Long) -> Unit,
+) {
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(AppLockTestTags.TIMEOUT_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "Auto-lock after inactivity",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                VaultAuthSessionManager.SUPPORTED_INACTIVITY_TIMEOUTS_MILLIS.forEach { presetMillis ->
+                    val isSelected = selectedTimeoutMillis == presetMillis
+                    val label = formatInactivityTimeoutLabel(presetMillis)
+                    Surface(
+                        shape = CircleShape,
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelectTimeout(presetMillis) },
+                                ).semantics {
+                                    contentDescription =
+                                        if (isSelected) {
+                                            "$label inactivity timeout selected"
+                                        } else {
+                                            "Set inactivity timeout to $label"
+                                        }
+                                }.testTag(AppLockTestTags.timeoutOption(presetMillis)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = "Applies to whole-app lock and Private Vault while the app stays open.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

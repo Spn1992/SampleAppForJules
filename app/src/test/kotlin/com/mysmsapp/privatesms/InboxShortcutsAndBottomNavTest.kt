@@ -17,9 +17,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -119,27 +122,56 @@ class InboxShortcutsAndBottomNavTest {
     }
 
     @Test
-    fun `SchedulerScreen bottom navigation Finance and Search tabs dispatch selection callbacks cleanly`() {
-        val selectedTabs = mutableListOf<PrimaryBottomNavTab>()
+    fun `SchedulerScreen hides bottom navigation bar by default and exposes back navigation button`() {
+        var backClicks = 0
 
         composeRule.setContent {
             MySmsTheme {
                 SchedulerScreen(
                     state = SchedulerUiState.previewStitchMockupState(),
-                    onSelectBottomTab = { selectedTabs += it },
+                    onBackClick = { backClicks++ },
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Finance").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Search").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("scheduler_back_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Finance").assertDoesNotExist()
+        composeRule.onNodeWithText("Search").assertDoesNotExist()
         composeRule.waitForIdle()
 
-        assertEquals(
-            listOf(PrimaryBottomNavTab.FINANCE, PrimaryBottomNavTab.SEARCH),
-            selectedTabs,
-        )
+        assertEquals(1, backClicks)
+    }
+
+    @Test
+    fun `navigateToInboxHub returns to single root INBOX without stacking duplicate hub entries`() {
+        lateinit var navController: NavHostController
+        composeRule.setContent {
+            navController = rememberNavController()
+            NavHost(
+                navController = navController,
+                startDestination = AppRoutes.INBOX,
+            ) {
+                composable(AppRoutes.INBOX) {}
+                composable(AppRoutes.SCHEDULER) {}
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            navController.navigate(AppRoutes.SCHEDULER)
+            navController.navigateToInboxHub()
+            navController.navigate(AppRoutes.SCHEDULER)
+            navController.navigateToInboxHub()
+        }
+        composeRule.waitForIdle()
+
+        val inboxEntries =
+            navController.currentBackStack.value.count { entry ->
+                entry.destination.route == AppRoutes.INBOX
+            }
+        assertEquals(1, inboxEntries)
+        assertEquals(AppRoutes.INBOX, navController.currentDestination?.route)
     }
 
     @Test
