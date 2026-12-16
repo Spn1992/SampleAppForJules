@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
@@ -17,9 +19,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -59,6 +63,8 @@ fun ScreenTopBar(
     subtitleOverflow: TextOverflow = TextOverflow.Clip,
     subtitleTestTag: String? = null,
     titleSubtitleSpacing: Dp = 0.dp,
+    onTitleClick: (() -> Unit)? = null,
+    titleClickLabel: String? = null,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -96,13 +102,25 @@ fun ScreenTopBar(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(titleSubtitleSpacing),
         ) {
-            val titleModifier =
+            val baseTitleModifier =
                 if (titleTestTag != null) {
                     Modifier
                         .testTag(titleTestTag)
                         .semantics { heading() }
                 } else {
                     Modifier.semantics { heading() }
+                }
+            val titleModifier =
+                if (onTitleClick != null) {
+                    baseTitleModifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = titleClickLabel,
+                            onClick = onTitleClick,
+                        )
+                } else {
+                    baseTitleModifier
                 }
             Text(
                 text = title,
@@ -115,11 +133,23 @@ fun ScreenTopBar(
             if (subtitleContent != null) {
                 subtitleContent()
             } else if (subtitle != null) {
-                val subtitleModifier =
+                val baseSubtitleModifier =
                     if (subtitleTestTag != null) {
                         Modifier.testTag(subtitleTestTag)
                     } else {
                         Modifier
+                    }
+                val subtitleModifier =
+                    if (onTitleClick != null) {
+                        baseSubtitleModifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = titleClickLabel,
+                                onClick = onTitleClick,
+                            )
+                    } else {
+                        baseSubtitleModifier
                     }
                 Text(
                     text = subtitle,

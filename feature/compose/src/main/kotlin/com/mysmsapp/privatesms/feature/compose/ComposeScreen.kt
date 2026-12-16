@@ -86,6 +86,7 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -270,14 +271,28 @@ data class ComposeUiState(
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
 
-    val selectedSim: ActiveSimSlot?
+    val dualSimState: DualSimSelectionState
         get() =
-            availableSims.firstOrNull { it.subscriptionId == selectedSubscriptionId }
-                ?: availableSims.firstOrNull { it.isDefaultSms }
-                ?: availableSims.firstOrNull()
+            DualSimSelectionState(
+                availableSims = availableSims,
+                selectedSubscriptionId = selectedSubscriptionId,
+                hasReadPhoneStatePermission = hasReadPhoneStatePermission,
+                showSimPermissionRationale = showSimPermissionRationale,
+            )
+
+    val selectedSim: ActiveSimSlot?
+        get() = DualSimSelectionState.resolveSelectedSim(availableSims, selectedSubscriptionId)
 
     val selectedSimChipLabel: String
-        get() = selectedSim?.chipLabel ?: "Default SIM"
+        get() = DualSimSelectionState.resolveSelectedSimChipLabel(availableSims, selectedSubscriptionId)
+
+    internal fun withDualSimState(simState: DualSimSelectionState): ComposeUiState =
+        copy(
+            availableSims = simState.availableSims,
+            selectedSubscriptionId = simState.selectedSubscriptionId,
+            hasReadPhoneStatePermission = simState.hasReadPhoneStatePermission,
+            showSimPermissionRationale = simState.showSimPermissionRationale,
+        )
 }
 
 /**
@@ -439,48 +454,36 @@ class ComposeViewModel(
         val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
         val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
         _uiState.update { current ->
-            val retainedSubId =
-                if (sims.any { it.subscriptionId == current.selectedSubscriptionId }) {
-                    current.selectedSubscriptionId
-                } else {
-                    sims.firstOrNull { it.isDefaultSms }?.subscriptionId
-                        ?: sims.firstOrNull()?.subscriptionId
-                        ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-                }
-            current.copy(
-                isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
-                hasReadPhoneStatePermission = hasPerm,
-                hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
-                availableSims = sims,
-                selectedSubscriptionId = retainedSubId,
-            )
+            val nextSimState = current.dualSimState.refresh(hasPerm, sims)
+            current
+                .withDualSimState(nextSimState)
+                .copy(
+                    isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
+                    hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
+                )
         }
     }
 
     fun onSelectSim(subscriptionId: Int) {
-        _uiState.update { it.copy(selectedSubscriptionId = subscriptionId) }
+        _uiState.update { it.withDualSimState(it.dualSimState.selectSim(subscriptionId)) }
         recalculateMmsBudget()
     }
 
     fun onRequestSimPermissionRationale() {
-        _uiState.update { it.copy(showSimPermissionRationale = true) }
+        _uiState.update { it.withDualSimState(it.dualSimState.requestPermissionRationale()) }
     }
 
     fun dismissSimPermissionRationale() {
-        _uiState.update { it.copy(showSimPermissionRationale = false) }
+        _uiState.update { it.withDualSimState(it.dualSimState.dismissPermissionRationale()) }
     }
 
     fun onSimPermissionResult(granted: Boolean) {
-        _uiState.update { it.copy(showSimPermissionRationale = false) }
         if (granted) {
+            _uiState.update { it.withDualSimState(it.dualSimState.dismissPermissionRationale()) }
             refreshRoleState()
         } else {
             _uiState.update {
-                it.copy(
-                    hasReadPhoneStatePermission = false,
-                    availableSims = emptyList(),
-                    selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
-                )
+                it.withDualSimState(it.dualSimState.onPermissionResult(granted = false))
             }
         }
     }
@@ -979,12 +982,7 @@ private object ComposeViewModelHelpers {
         initialOpenScheduleSheet: Boolean,
         canScheduleExactAlarms: Boolean = true,
     ): ComposeUiState {
-        val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
-        val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
-        val defaultSubId =
-            sims.firstOrNull { it.isDefaultSms }?.subscriptionId
-                ?: sims.firstOrNull()?.subscriptionId
-                ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val initialSimState = DualSimSelectionState.loadInitial(activeSimProvider)
         val canOpenSheetImmediately =
             initialOpenScheduleSheet &&
                 initialRecipients.isNotBlank() &&
@@ -993,9 +991,9 @@ private object ComposeViewModelHelpers {
             recipients = initialRecipients,
             body = initialBody,
             isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
-            availableSims = sims,
-            selectedSubscriptionId = defaultSubId,
-            hasReadPhoneStatePermission = hasPerm,
+            availableSims = initialSimState.availableSims,
+            selectedSubscriptionId = initialSimState.selectedSubscriptionId,
+            hasReadPhoneStatePermission = initialSimState.hasReadPhoneStatePermission,
             hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
             editingScheduleUuid = initialScheduleUuid,
             showScheduleSheet = canOpenSheetImmediately,

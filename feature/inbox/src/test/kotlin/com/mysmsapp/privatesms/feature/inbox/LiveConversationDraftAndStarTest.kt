@@ -133,10 +133,13 @@ class LiveConversationDraftAndStarTest {
                     draftSaveDebounceMs = 0L,
                 )
             vm1.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            val uiStateBeforeTyping = vm1.uiState.value
             vm1.onReplyDraftChanged("I will call you back in 10 mins")
 
             assertEquals("I will call you back in 10 mins", fakeTelephonyRepo.draftsByThread[42L])
-            assertTrue(vm1.uiState.value.isDraftSaved)
+            assertEquals("I will call you back in 10 mins", vm1.replyDraftState.value.draft)
+            assertTrue(vm1.replyDraftState.value.isDraftSaved)
+            assertEquals(uiStateBeforeTyping, vm1.uiState.value)
 
             val vm2 =
                 LiveConversationViewModel(
@@ -151,6 +154,8 @@ class LiveConversationDraftAndStarTest {
                     draftSaveDebounceMs = 0L,
                 )
             vm2.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            assertEquals("I will call you back in 10 mins", vm2.replyDraftState.value.draft)
+            assertTrue(vm2.replyDraftState.value.isDraftSaved)
             assertEquals("I will call you back in 10 mins", vm2.uiState.value.replyDraft)
             assertTrue(vm2.uiState.value.isDraftSaved)
         }
