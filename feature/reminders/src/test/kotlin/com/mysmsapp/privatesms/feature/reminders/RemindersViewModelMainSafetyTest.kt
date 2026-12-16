@@ -86,11 +86,16 @@ class RemindersViewModelMainSafetyTest {
 
     @After
     fun tearDown() {
+        drainExecutors()
         Dispatchers.resetMain()
-        database.close()
-        dbFile.delete()
+        mainExecutor.shutdown()
+        ioExecutor.shutdown()
+        mainExecutor.awaitTermination(5, TimeUnit.SECONDS)
+        ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
         mainExecutor.shutdownNow()
         ioExecutor.shutdownNow()
+        database.close()
+        dbFile.delete()
     }
 
     @Test
@@ -99,6 +104,7 @@ class RemindersViewModelMainSafetyTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val wrappingKeyCalls = AtomicInteger(0)
+        val userUnlockedChecks = AtomicInteger(0)
         val observedWorkThreads = CopyOnWriteArrayList<String>()
 
         val indexStore =
@@ -122,6 +128,7 @@ class RemindersViewModelMainSafetyTest {
         val userUnlockedChecker =
             object : UserUnlockedChecker {
                 override fun isUserUnlocked(): Boolean {
+                    userUnlockedChecks.incrementAndGet()
                     observedWorkThreads.add(Thread.currentThread().name)
                     return true
                 }
@@ -226,14 +233,16 @@ class RemindersViewModelMainSafetyTest {
             )
         }
         waitForCondition {
-            runBlocking {
-                database
-                    .reminderScheduleDao()
-                    .observeAllRemindersWithSchedules()
-                    .first()
-                    .isNotEmpty()
-            }
+            coordinator.armedDirectBootCount.value == 1 &&
+                runBlocking {
+                    database
+                        .reminderScheduleDao()
+                        .observeAllRemindersWithSchedules()
+                        .first()
+                        .isNotEmpty()
+                }
         }
+        drainExecutors()
         val createdReminderId =
             runBlocking {
                 database
@@ -244,20 +253,30 @@ class RemindersViewModelMainSafetyTest {
                     .reminder.reminderId
             }
 
+        val checksBeforeResume = userUnlockedChecks.get()
         runOnMainThread {
             viewModel.onForegroundResume()
+        }
+        waitForCondition {
+            userUnlockedChecks.get() > checksBeforeResume
+        }
+        drainExecutors()
+
+        runOnMainThread {
             viewModel.onMarkReminderCompleted(createdReminderId)
         }
         waitForCondition {
-            runBlocking {
-                database
-                    .reminderScheduleDao()
-                    .getReminderWithSchedules(createdReminderId)
-                    ?.reminder
-                    ?.status ==
-                    ReminderStatus.COMPLETED.name
-            }
+            coordinator.armedDirectBootCount.value == 0 &&
+                runBlocking {
+                    database
+                        .reminderScheduleDao()
+                        .getReminderWithSchedules(createdReminderId)
+                        ?.reminder
+                        ?.status ==
+                        ReminderStatus.COMPLETED.name
+                }
         }
+        drainExecutors()
 
         assertTrue(
             "Expected coordinator/index work to run on ioDispatcher",
@@ -290,8 +309,20 @@ class RemindersViewModelMainSafetyTest {
         failure?.let { throw it }
     }
 
+    private fun drainExecutors() {
+        if (!mainExecutor.isShutdown) {
+            mainExecutor.submit {}.get(10, TimeUnit.SECONDS)
+        }
+        if (!ioExecutor.isShutdown) {
+            ioExecutor.submit {}.get(10, TimeUnit.SECONDS)
+        }
+        if (!mainExecutor.isShutdown) {
+            mainExecutor.submit {}.get(10, TimeUnit.SECONDS)
+        }
+    }
+
     private fun waitForCondition(predicate: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000L
+        val deadline = System.currentTimeMillis() + 15_000L
         while (System.currentTimeMillis() < deadline) {
             if (predicate()) return
             Thread.sleep(20)

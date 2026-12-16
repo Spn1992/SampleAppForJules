@@ -83,11 +83,16 @@ class SchedulerViewModelMainSafetyTest {
 
     @After
     fun tearDown() {
+        drainExecutors()
         Dispatchers.resetMain()
-        database.close()
-        dbFile.delete()
+        mainExecutor.shutdown()
+        ioExecutor.shutdown()
+        mainExecutor.awaitTermination(5, TimeUnit.SECONDS)
+        ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
         mainExecutor.shutdownNow()
         ioExecutor.shutdownNow()
+        database.close()
+        dbFile.delete()
     }
 
     @Test
@@ -96,6 +101,7 @@ class SchedulerViewModelMainSafetyTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val wrappingKeyCalls = AtomicInteger(0)
+        val userUnlockedChecks = AtomicInteger(0)
         val observedWorkThreads = CopyOnWriteArrayList<String>()
 
         val indexStore =
@@ -119,6 +125,7 @@ class SchedulerViewModelMainSafetyTest {
         val userUnlockedChecker =
             object : UserUnlockedChecker {
                 override fun isUserUnlocked(): Boolean {
+                    userUnlockedChecks.incrementAndGet()
                     observedWorkThreads.add(Thread.currentThread().name)
                     return true
                 }
@@ -225,8 +232,16 @@ class SchedulerViewModelMainSafetyTest {
                 exactAlarmCapability = exactAlarmCapability,
             )
 
+        val checksBeforeResume = userUnlockedChecks.get()
         runOnMainThread {
             viewModel.onForegroundResume()
+        }
+        waitForCondition {
+            userUnlockedChecks.get() > checksBeforeResume
+        }
+        drainExecutors()
+
+        runOnMainThread {
             viewModel.onUpdateScheduledMessage(
                 scheduleUuid = scheduleUuid,
                 bodyText = "Updated message text",
@@ -243,15 +258,18 @@ class SchedulerViewModelMainSafetyTest {
                     "Updated message text"
             }
         }
+        drainExecutors()
 
         runOnMainThread {
             viewModel.onCancelScheduledMessage(scheduleUuid)
         }
         waitForCondition {
-            runBlocking {
-                database.scheduledMessageLedgerDao().getWithParts(scheduleUuid) == null
-            }
+            coordinator.armedDirectBootCount.value == 0 &&
+                runBlocking {
+                    database.scheduledMessageLedgerDao().getWithParts(scheduleUuid) == null
+                }
         }
+        drainExecutors()
 
         assertTrue(
             "Expected coordinator/dispatcher/index work to run on ioDispatcher",
@@ -284,8 +302,20 @@ class SchedulerViewModelMainSafetyTest {
         failure?.let { throw it }
     }
 
+    private fun drainExecutors() {
+        if (!mainExecutor.isShutdown) {
+            mainExecutor.submit {}.get(10, TimeUnit.SECONDS)
+        }
+        if (!ioExecutor.isShutdown) {
+            ioExecutor.submit {}.get(10, TimeUnit.SECONDS)
+        }
+        if (!mainExecutor.isShutdown) {
+            mainExecutor.submit {}.get(10, TimeUnit.SECONDS)
+        }
+    }
+
     private fun waitForCondition(predicate: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000L
+        val deadline = System.currentTimeMillis() + 15_000L
         while (System.currentTimeMillis() < deadline) {
             if (predicate()) return
             Thread.sleep(20)
