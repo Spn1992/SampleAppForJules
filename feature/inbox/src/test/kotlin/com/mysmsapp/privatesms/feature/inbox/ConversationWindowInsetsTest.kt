@@ -4,8 +4,6 @@ import android.content.Context
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -22,6 +20,8 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -70,27 +70,26 @@ class ConversationWindowInsetsTest {
 
     @Test
     fun `reply bar clears 3-button nav bar and IME without double-applying bottom padding`() {
-        val controller =
-            InboxMoveRuleController(
-                repository = repository,
-                senderHeader = "AX-HDFCBK-S",
-                initialMessages = sampleMessages,
-                initialSelectedMessageId = "msg-1",
-                initialSheetMode = ActiveSheetMode.NONE,
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(sampleMessages) }
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                messages = evaluated,
+                selectedMessageId = "msg-1",
+                activeSheetMode = ActiveSheetMode.NONE,
+                replyDraft = "Thanks",
             )
-        runBlocking { controller.refresh() }
 
         var hostView: View? = null
         var density: Density? = null
 
         composeRule.setContent {
-            val state by controller.uiState.collectAsState()
             hostView = LocalView.current
             density = LocalDensity.current
             MySmsTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     ConversationMoveRuleScreen(
-                        state = state.copy(replyDraft = "Thanks"),
+                        state = uiState,
                     )
                 }
             }
@@ -177,26 +176,26 @@ class ConversationWindowInsetsTest {
 
     @Test
     fun `move message bottom sheet actions clear 3-button navigation bar`() {
-        val controller =
-            InboxMoveRuleController(
-                repository = repository,
-                senderHeader = "AX-HDFCBK-S",
-                initialMessages = sampleMessages,
-                initialSelectedMessageId = "msg-1",
-                initialSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+        val evaluated = runBlocking { repository.evaluateAndPersistBatch(sampleMessages) }
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("AX-HDFCBK-S"),
+                messages = evaluated,
+                selectedMessageId = "msg-1",
+                activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
+                selectedDestination = evaluated.first().decision.category,
+                selectedScope = RuleScope.SIMILAR_MESSAGES,
             )
-        runBlocking { controller.refresh() }
 
         var hostView: View? = null
         var density: Density? = null
 
         composeRule.setContent {
-            val state by controller.uiState.collectAsState()
             hostView = LocalView.current
             density = LocalDensity.current
             MySmsTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    ConversationMoveRuleScreen(state = state)
+                    ConversationMoveRuleScreen(state = uiState)
                 }
             }
         }
