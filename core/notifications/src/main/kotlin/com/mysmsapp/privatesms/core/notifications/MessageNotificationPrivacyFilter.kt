@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,10 +56,14 @@ class MessageNotificationPrivacyFilter
             if (threadId != null && threadId > 0L && dao.getVaultedThread(threadId) != null) {
                 return false
             }
-            val normalizedSender = senderAddress?.trim().orEmpty()
+            val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
             if (normalizedSender.isNotEmpty()) {
                 val vaultedThreads = dao.getAllVaultedThreads()
-                if (vaultedThreads.any { it.normalizedAddressKey.equals(normalizedSender, ignoreCase = true) }) {
+                if (vaultedThreads.any {
+                        val normalizedVaulted = SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey)
+                        normalizedVaulted.isNotEmpty() && normalizedVaulted == normalizedSender
+                    }
+                ) {
                     return false
                 }
             }

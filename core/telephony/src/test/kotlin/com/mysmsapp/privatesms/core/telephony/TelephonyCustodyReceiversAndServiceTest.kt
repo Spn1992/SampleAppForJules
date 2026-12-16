@@ -79,6 +79,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -107,6 +108,8 @@ class TelephonyCustodyReceiversAndServiceTest {
     private lateinit var context: Context
     private lateinit var smsProvider: FakeSmsContentProvider
     private lateinit var mmsProvider: FakeMmsWithAddrAndPartProvider
+    private lateinit var defaultPrivacyDb: PrivateSmsDatabase
+    private lateinit var defaultPrivacyFilter: MessageNotificationPrivacyFilter
 
     @Before
     fun setUp() {
@@ -128,6 +131,19 @@ class TelephonyCustodyReceiversAndServiceTest {
         )
         Settings.Global.putInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0)
         Settings.Global.putInt(context.contentResolver, "mobile_data", 1)
+        defaultPrivacyDb =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        defaultPrivacyFilter = MessageNotificationPrivacyFilter(defaultPrivacyDb.vaultTrashDao())
+    }
+
+    @After
+    fun tearDown() {
+        defaultPrivacyDb.close()
     }
 
     @Test
@@ -152,7 +168,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                     )
                 val roleController = FakeSmsRoleController(roleHeld = true)
                 val guard = TelephonyAccessGuard(realOnboardingStore, roleController)
-                val notifications = AndroidSmsNotificationDispatcher(context)
+                val notifications = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
                 val sorter =
                     DefaultBackgroundInboxSorter(
                         onboardingStateStore = realOnboardingStore,
@@ -167,6 +183,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                         context = context,
                         notificationDispatcher = notifications,
                         backgroundInboxSorter = sorter,
+                        notificationPrivacyFilter = defaultPrivacyFilter,
                     )
                 val receiver =
                     SmsDeliverReceiver(
@@ -316,7 +333,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                 }
 
             val mobileDataChecker = SystemMobileDataAvailabilityChecker(context)
-            val notifications = AndroidSmsNotificationDispatcher(context)
+            val notifications = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
             val sorter =
                 DefaultBackgroundInboxSorter(
                     onboardingStateStore = store,
@@ -333,6 +350,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                     mobileDataChecker = mobileDataChecker,
                     notificationDispatcher = notifications,
                     backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = defaultPrivacyFilter,
                 )
             val receiver =
                 WapPushDeliverReceiver(
@@ -866,6 +884,97 @@ class TelephonyCustodyReceiversAndServiceTest {
                 db.close()
             }
         }
+
+    @Test
+    fun `inbound SMS and MMS handlers fail closed when privacy filter is null or throws`() =
+        runTest {
+            val store = CompletedTestOnboardingStore()
+            val roleController = FakeSmsRoleController(roleHeld = true)
+            val guard = TelephonyAccessGuard(store, roleController)
+            val sorter =
+                DefaultBackgroundInboxSorter(
+                    onboardingStateStore = store,
+                    smsRoleController = roleController,
+                    accessGuard = guard,
+                    inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+                    ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
+            val throwingDao =
+                java.lang.reflect.Proxy.newProxyInstance(
+                    com.mysmsapp.privatesms.core.database.VaultTrashDao::class.java.classLoader,
+                    arrayOf(com.mysmsapp.privatesms.core.database.VaultTrashDao::class.java),
+                ) { _, _, _ -> throw IllegalStateException("SQLCipher unavailable during Direct Boot") }
+                    as com.mysmsapp.privatesms.core.database.VaultTrashDao
+            val recordingDispatcher = CountingNotificationDispatcher()
+            val pdus = SmsDeliverPduTestFactory.buildMultipart3gppSmsDeliverPdus("919876543210", listOf("Canary"), 0x61)
+            val smsIntent =
+                Intent(Telephony.Sms.Intents.SMS_DELIVER_ACTION)
+                    .putExtra("pdus", pdus)
+                    .putExtra("format", "3gpp")
+            val smsMessages = Telephony.Sms.Intents.getMessagesFromIntent(smsIntent)!!
+            val mmsBytes =
+                MmsNotificationIndParser.encode(
+                    MmsNotificationInd(
+                        transactionId = "tx-fail-closed",
+                        fromAddress = "+919876543210",
+                        subject = "Canary MMS",
+                        contentLocation = "http://mmsc.example/mms/tx-fail-closed",
+                        messageSize = 1024L,
+                        expiryEpochSeconds = 1_796_571_720L,
+                        messageId = "<fail-closed@example>",
+                        dateSent = EpochMillis(1_796_485_320_000L),
+                    ),
+                )
+
+            for (filter in listOf(null, MessageNotificationPrivacyFilter(throwingDao))) {
+                InboundSmsPersistenceHandler(context, recordingDispatcher, sorter, notificationPrivacyFilter = filter)
+                    .persistInboundSms(smsMessages, subId = 1, receivedAtEpochMs = 1_730_000_005_000L)
+                InboundMmsPersistenceHandler(
+                    context = context,
+                    smsTransportGateway = AndroidSmsTransportGateway(context),
+                    mobileDataChecker = SystemMobileDataAvailabilityChecker(context),
+                    notificationDispatcher = recordingDispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = filter,
+                ).persistAndDownloadInboundMms(mmsBytes, subId = 1, receivedAtEpochMs = 1_730_000_005_000L)
+            }
+
+            assertEquals("Inbound SMS handler must suppress notifications on null or throwing filter", 0, recordingDispatcher.smsCount)
+            assertEquals("Inbound MMS handler must suppress notifications on null or throwing filter", 0, recordingDispatcher.mmsCount)
+        }
+
+    private class CountingNotificationDispatcher : com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher {
+        var smsCount: Int = 0
+        var mmsCount: Int = 0
+
+        override fun ensureChannelsRegistered() = Unit
+
+        override fun notifyIncomingSms(
+            messageUri: Uri?,
+            sender: String,
+            body: String,
+            subId: Int,
+            threadId: Long?,
+        ) {
+            smsCount += 1
+        }
+
+        override fun notifyIncomingMms(
+            mmsUri: Uri?,
+            sender: String?,
+            subject: String?,
+            retryableDownloadPending: Boolean,
+            subId: Int,
+            threadId: Long?,
+        ) {
+            mmsCount += 1
+        }
+
+        override fun notifyFailedMessage(
+            messageUri: Uri?,
+            recipient: String,
+        ) = Unit
+    }
 
     @Test
     @Suppress("ktlint:standard:max-line-length")

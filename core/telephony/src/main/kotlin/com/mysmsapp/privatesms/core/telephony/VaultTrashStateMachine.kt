@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsEnvelope
 import com.mysmsapp.privatesms.core.model.OffboardingRestoreOutcome
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.model.VaultTrashTransition
@@ -378,7 +379,7 @@ class VaultTrashStateMachine(
             if (targetState == MessageStorageState.VAULT_OWNED) {
                 VaultedThreadEntity(
                     threadId = meta.threadId,
-                    normalizedAddressKey = meta.address,
+                    normalizedAddressKey = SenderAddressNormalizer.DEFAULT.normalize(meta.address),
                     lockedAtMillis = now,
                 )
             } else {
