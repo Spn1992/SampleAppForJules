@@ -20,29 +20,18 @@ import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
-import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
-import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
-import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
-import com.mysmsapp.privatesms.core.security.VaultPinRecord
-import com.mysmsapp.privatesms.core.security.VaultPinStore
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
-import com.mysmsapp.privatesms.core.telephony.AndroidSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
-import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxCounter
-import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThreadLoader
-import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
-import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
-import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
-import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
@@ -105,16 +94,6 @@ private data class ResolvedNotificationActionDependencies(
     val backgroundInboxSorter: BackgroundInboxSorter? = null,
 )
 
-private object FailClosedVaultPinStore : VaultPinStore {
-    override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
-
-    override fun read(): VaultPinRecord = VaultPinRecord(appLockEnabled = true)
-
-    override fun write(record: VaultPinRecord) = Unit
-
-    override fun clear() = Unit
-}
-
 private object NotificationActionDependencyResolver {
     fun resolveAuthSessionManager(context: Context): VaultAuthSessionManager {
         val appContext = context.applicationContext ?: context
@@ -126,14 +105,9 @@ private object NotificationActionDependencyResolver {
                 )
             return ep.vaultAuthSessionManager()
         }
-        return runCatching {
-            VaultAuthSessionManager(KeystoreVaultPinStore(appContext))
-        }.getOrElse {
-            VaultAuthSessionManager(FailClosedVaultPinStore)
-        }
+        return TelephonyReceiverFallbackFactory.createVaultAuthSessionManager(appContext)
     }
 
-    @Suppress("LongMethod")
     fun resolve(context: Context): ResolvedNotificationActionDependencies {
         val appContext = context.applicationContext ?: context
         if (appContext is GeneratedComponentManagerHolder) {
@@ -157,46 +131,27 @@ private object NotificationActionDependencyResolver {
                 backgroundInboxSorter = ep.backgroundInboxSorter(),
             )
         }
-        val authSessionManager = resolveAuthSessionManager(appContext)
-        val onboardingStore = DataStoreOnboardingStateStore(appContext)
-        val roleController = AndroidSmsRoleController(appContext)
-        val guard = TelephonyAccessGuard(onboardingStore, roleController)
-        val counter = ContentResolverTelephonyInboxCounter(appContext, guard)
-        val threadLoader = ContentResolverTelephonyInboxThreadLoader(appContext, guard)
-        val sorter: BackgroundInboxSorter =
-            DefaultBackgroundInboxSorter(
-                onboardingStateStore = onboardingStore,
-                smsRoleController = roleController,
-                accessGuard = guard,
-                inboxCounter = counter,
-                threadLoader = threadLoader,
-            )
-        val notifications =
-            AndroidSmsNotificationDispatcher(
-                context = appContext,
-                vaultAuthSessionManager = authSessionManager,
-            )
-        val transport = AndroidSmsTransportGateway(appContext)
+        val fallback = TelephonyReceiverFallbackFactory.create(appContext)
         val contactsResolver = AndroidContactsResolver(appContext)
         return ResolvedNotificationActionDependencies(
             outboundSmsHandler =
                 OutboundSmsCustodyHandler(
                     context = appContext,
-                    smsTransportGateway = transport,
-                    notificationDispatcher = notifications,
-                    backgroundInboxSorter = sorter,
+                    smsTransportGateway = fallback.smsTransportGateway,
+                    notificationDispatcher = fallback.notificationDispatcher,
+                    backgroundInboxSorter = fallback.backgroundInboxSorter,
                     contactsResolver = contactsResolver,
                 ),
             threadRepository =
                 AndroidTelephonyThreadRepository(
                     context = appContext,
-                    accessGuard = guard,
-                    backgroundInboxSorter = sorter,
+                    accessGuard = fallback.accessGuard,
+                    backgroundInboxSorter = fallback.backgroundInboxSorter,
                 ),
-            notificationDispatcher = notifications,
-            vaultAuthSessionManager = authSessionManager,
+            notificationDispatcher = fallback.notificationDispatcher,
+            vaultAuthSessionManager = fallback.vaultAuthSessionManager,
             contactsResolver = contactsResolver,
-            backgroundInboxSorter = sorter,
+            backgroundInboxSorter = fallback.backgroundInboxSorter,
         )
     }
 }

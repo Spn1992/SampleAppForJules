@@ -3,8 +3,6 @@ package com.mysmsapp.privatesms.core.security
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.charset.StandardCharsets
 import javax.crypto.SecretKey
@@ -89,8 +87,8 @@ class InMemoryFinancePinStore(
  */
 @Singleton
 class KeystoreFinancePinStore(
-    private val noBackupDir: File,
-    private val wrappingKeyProvider: () -> SecretKey,
+    noBackupDir: File,
+    wrappingKeyProvider: () -> SecretKey,
     override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy(),
 ) : FinancePinStore {
     @Inject
@@ -98,68 +96,33 @@ class KeystoreFinancePinStore(
         @ApplicationContext context: Context,
     ) : this(
         noBackupDir = context.noBackupFilesDir,
-        wrappingKeyProvider = {
-            val defaultPolicy = FinancePinKeyPolicy()
-            KeystoreAesGcmHelper.getOrCreateWrappingKey(
-                alias = defaultPolicy.keystoreAlias,
-                keySizeBits = defaultPolicy.keySizeBits,
-                preferStrongBoxWhenAvailable = defaultPolicy.preferStrongBoxWhenAvailable,
-                context = context,
-            )
-        },
+        wrappingKeyProvider =
+            FinancePinKeyPolicy().let { defaultPolicy ->
+                keystoreWrappingKeyProvider(
+                    context = context,
+                    alias = defaultPolicy.keystoreAlias,
+                    keySizeBits = defaultPolicy.keySizeBits,
+                    preferStrongBoxWhenAvailable = defaultPolicy.preferStrongBoxWhenAvailable,
+                )
+            },
         policy = FinancePinKeyPolicy(),
     )
 
-    private val lock = Any()
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-        }
-
-    private val keysetStore =
-        WrappedTinkAeadKeysetStore(
+    private val encryptedStore =
+        EncryptedJsonFileStore(
             keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
+            stateFile = File(noBackupDir, ENCRYPTED_STATE_FILE_NAME),
             wrappingKeyProvider = wrappingKeyProvider,
+            serializer = FinancePinRecord.serializer(),
+            aad = FINANCE_PIN_AAD,
+            defaultValue = { FinancePinRecord() },
         )
 
-    override fun read(): FinancePinRecord =
-        synchronized(lock) {
-            val file = stateFile()
-            if (!file.exists()) {
-                return FinancePinRecord()
-            }
-            val aead = keysetStore.getOrCreateAead()
-            val plaintext = aead.decrypt(file.readBytes(), FINANCE_PIN_AAD)
-            return try {
-                json.decodeFromString<FinancePinRecord>(
-                    String(plaintext, StandardCharsets.UTF_8),
-                )
-            } finally {
-                SecretMemory.zeroize(plaintext)
-            }
-        }
+    override fun read(): FinancePinRecord = encryptedStore.read()
 
-    override fun write(record: FinancePinRecord) =
-        synchronized(lock) {
-            val aead = keysetStore.getOrCreateAead()
-            val plaintext = json.encodeToString(record).toByteArray(StandardCharsets.UTF_8)
-            val ciphertext =
-                try {
-                    aead.encrypt(plaintext, FINANCE_PIN_AAD)
-                } finally {
-                    SecretMemory.zeroize(plaintext)
-                }
-            writeBytesAtomically(stateFile(), ciphertext)
-        }
+    override fun write(record: FinancePinRecord) = encryptedStore.write(record)
 
-    override fun clear() {
-        synchronized(lock) {
-            stateFile().delete()
-        }
-    }
-
-    private fun stateFile(): File = File(noBackupDir, ENCRYPTED_STATE_FILE_NAME)
+    override fun clear() = encryptedStore.clear()
 
     companion object {
         const val WRAPPED_KEYSET_FILE_NAME = "finance_pin_keyset.enc"

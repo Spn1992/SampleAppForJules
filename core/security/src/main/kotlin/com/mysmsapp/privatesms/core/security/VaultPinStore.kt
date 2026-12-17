@@ -3,8 +3,6 @@ package com.mysmsapp.privatesms.core.security
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.charset.StandardCharsets
 import javax.crypto.SecretKey
@@ -90,8 +88,8 @@ class InMemoryVaultPinStore(
  */
 @Singleton
 class KeystoreVaultPinStore(
-    private val noBackupDir: File,
-    private val wrappingKeyProvider: () -> SecretKey,
+    noBackupDir: File,
+    wrappingKeyProvider: () -> SecretKey,
     override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy(),
 ) : VaultPinStore {
     @Inject
@@ -99,68 +97,33 @@ class KeystoreVaultPinStore(
         @ApplicationContext context: Context,
     ) : this(
         noBackupDir = context.noBackupFilesDir,
-        wrappingKeyProvider = {
-            val defaultPolicy = VaultPinKeyPolicy()
-            KeystoreAesGcmHelper.getOrCreateWrappingKey(
-                alias = defaultPolicy.keystoreAlias,
-                keySizeBits = defaultPolicy.keySizeBits,
-                preferStrongBoxWhenAvailable = defaultPolicy.preferStrongBoxWhenAvailable,
-                context = context,
-            )
-        },
+        wrappingKeyProvider =
+            VaultPinKeyPolicy().let { defaultPolicy ->
+                keystoreWrappingKeyProvider(
+                    context = context,
+                    alias = defaultPolicy.keystoreAlias,
+                    keySizeBits = defaultPolicy.keySizeBits,
+                    preferStrongBoxWhenAvailable = defaultPolicy.preferStrongBoxWhenAvailable,
+                )
+            },
         policy = VaultPinKeyPolicy(),
     )
 
-    private val lock = Any()
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-        }
-
-    private val keysetStore =
-        WrappedTinkAeadKeysetStore(
+    private val encryptedStore =
+        EncryptedJsonFileStore(
             keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
+            stateFile = File(noBackupDir, ENCRYPTED_STATE_FILE_NAME),
             wrappingKeyProvider = wrappingKeyProvider,
+            serializer = VaultPinRecord.serializer(),
+            aad = VAULT_PIN_AAD,
+            defaultValue = { VaultPinRecord() },
         )
 
-    override fun read(): VaultPinRecord =
-        synchronized(lock) {
-            val file = stateFile()
-            if (!file.exists()) {
-                return VaultPinRecord()
-            }
-            val aead = keysetStore.getOrCreateAead()
-            val plaintext = aead.decrypt(file.readBytes(), VAULT_PIN_AAD)
-            return try {
-                json.decodeFromString<VaultPinRecord>(
-                    String(plaintext, StandardCharsets.UTF_8),
-                )
-            } finally {
-                SecretMemory.zeroize(plaintext)
-            }
-        }
+    override fun read(): VaultPinRecord = encryptedStore.read()
 
-    override fun write(record: VaultPinRecord) =
-        synchronized(lock) {
-            val aead = keysetStore.getOrCreateAead()
-            val plaintext = json.encodeToString(record).toByteArray(StandardCharsets.UTF_8)
-            val ciphertext =
-                try {
-                    aead.encrypt(plaintext, VAULT_PIN_AAD)
-                } finally {
-                    SecretMemory.zeroize(plaintext)
-                }
-            writeBytesAtomically(stateFile(), ciphertext)
-        }
+    override fun write(record: VaultPinRecord) = encryptedStore.write(record)
 
-    override fun clear() {
-        synchronized(lock) {
-            stateFile().delete()
-        }
-    }
-
-    private fun stateFile(): File = File(noBackupDir, ENCRYPTED_STATE_FILE_NAME)
+    override fun clear() = encryptedStore.clear()
 
     companion object {
         const val WRAPPED_KEYSET_FILE_NAME = "vault_pin_keyset.enc"

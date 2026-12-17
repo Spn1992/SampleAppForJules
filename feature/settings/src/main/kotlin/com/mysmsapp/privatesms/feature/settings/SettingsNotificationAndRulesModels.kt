@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.settings
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -50,7 +49,7 @@ data class CustomFolderSummary(
 
 /**
  * Reads live notification channel importance from Android's [NotificationManager] without
- * throwing on older APIs or Robolectric test environments.
+ * throwing on Robolectric or headless test environments.
  */
 object NotificationChannelStatusReader {
     const val CHANNEL_PERSONAL = "messages_personal"
@@ -83,9 +82,6 @@ object NotificationChannelStatusReader {
         }
 
     fun readChannels(context: Context): List<NotificationChannelStatus> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return defaultChannels()
-        }
         val manager =
             runCatching { context.getSystemService(NotificationManager::class.java) }.getOrNull()
                 ?: return defaultChannels()
@@ -147,13 +143,9 @@ object SettingsNotificationIntentFactory {
         packageName: String,
         channelId: String,
     ): Intent =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            buildAppNotificationSettingsIntent(packageName)
+        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 }

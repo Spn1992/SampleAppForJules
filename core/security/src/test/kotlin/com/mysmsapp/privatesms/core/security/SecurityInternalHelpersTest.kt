@@ -343,4 +343,106 @@ class SecurityInternalHelpersTest {
         assertEquals(1, record.failedAttempts)
         assertEquals(42_000L, record.throttledUntilMillis)
     }
+
+    @Test
+    fun `EncryptedJsonFileStore round-trips encrypted JSON clears state and rejects tampering in strict mode`() {
+        val wrappingKey = testWrappingKey()
+        val keysetFile = File(tempDir, "json_store_keyset.enc")
+        val stateFile = File(tempDir, "json_store_state.enc")
+        val aad = "privatesms:json_store:test:v1".toByteArray(StandardCharsets.UTF_8)
+
+        val store =
+            EncryptedJsonFileStore(
+                keysetFile = keysetFile,
+                stateFile = stateFile,
+                wrappingKeyProvider = { wrappingKey },
+                serializer = FinancePinRecord.serializer(),
+                aad = aad,
+                defaultValue = { FinancePinRecord() },
+            )
+
+        // Missing file returns default without creating keyset or state file.
+        assertEquals(FinancePinRecord(), store.read())
+        assertFalse(keysetFile.exists())
+        assertFalse(stateFile.exists())
+
+        val expected =
+            FinancePinRecord(
+                financeLockEnabled = true,
+                saltBase64 = "c2FsdC1zZWNyZXQ=",
+                pinHashBase64 = "aGFzaC1zZWNyZXQ=",
+                failedAttempts = 2,
+                throttledUntilMillis = 99_000L,
+            )
+        store.write(expected)
+        assertTrue(keysetFile.exists())
+        assertTrue(stateFile.exists())
+        val rawOnDisk = String(stateFile.readBytes(), StandardCharsets.UTF_8)
+        assertFalse(rawOnDisk.contains("c2FsdC1zZWNyZXQ="))
+        assertFalse(rawOnDisk.contains("aGFzaC1zZWNyZXQ="))
+
+        // Reopen with fresh instance and verify round-trip + update.
+        val reopened =
+            EncryptedJsonFileStore(
+                keysetFile = keysetFile,
+                stateFile = stateFile,
+                wrappingKeyProvider = { wrappingKey },
+                serializer = FinancePinRecord.serializer(),
+                aad = aad,
+                defaultValue = { FinancePinRecord() },
+            )
+        assertEquals(expected, reopened.read())
+        reopened.update { it.copy(failedAttempts = 3) }
+        assertEquals(3, reopened.read().failedAttempts)
+
+        // Wrong AAD must fail AEAD verification in strict mode.
+        val wrongAadStore =
+            EncryptedJsonFileStore(
+                keysetFile = keysetFile,
+                stateFile = stateFile,
+                wrappingKeyProvider = { wrappingKey },
+                serializer = FinancePinRecord.serializer(),
+                aad = "wrong-aad".toByteArray(StandardCharsets.UTF_8),
+                defaultValue = { FinancePinRecord() },
+            )
+        assertThrows(GeneralSecurityException::class.java) {
+            wrongAadStore.read()
+        }
+
+        reopened.clear()
+        assertFalse(stateFile.exists())
+        assertEquals(FinancePinRecord(), reopened.read())
+    }
+
+    @Test
+    fun `EncryptedJsonFileStore with recoverOnCorruption quarantines tampered state and sets recovery signal`() {
+        val wrappingKey = testWrappingKey()
+        val keysetFile = File(tempDir, "recoverable_json_keyset.enc")
+        val stateFile = File(tempDir, "recoverable_json_state.enc")
+        val aad = "privatesms:json_store:recoverable:v1".toByteArray(StandardCharsets.UTF_8)
+
+        val store =
+            EncryptedJsonFileStore(
+                keysetFile = keysetFile,
+                stateFile = stateFile,
+                wrappingKeyProvider = { wrappingKey },
+                serializer = FinancePinRecord.serializer(),
+                aad = aad,
+                defaultValue = { FinancePinRecord() },
+                recoverOnCorruption = true,
+            )
+
+        store.updateIfChanged(writeIfMissing = true) { it.copy(financeLockEnabled = true) }
+        assertTrue(store.read().financeLockEnabled)
+
+        stateFile.writeBytes("tampered-ciphertext".toByteArray(StandardCharsets.UTF_8))
+        assertEquals(FinancePinRecord(), store.read())
+        assertTrue(store.consumeRecoverySignal())
+        assertFalse(store.consumeRecoverySignal())
+        assertTrue(
+            tempDir.listFiles().orEmpty().any {
+                it.name.startsWith("${stateFile.name}.corrupt.")
+            },
+        )
+    }
 }
