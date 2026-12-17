@@ -42,6 +42,7 @@ class ThemeContrastTest {
         assertColorPairMeetsAa("LightExtendedColors.primaryAction", LightExtendedColors.primaryAction)
         assertColorPairMeetsAa("LightExtendedColors.prominentContainer", LightExtendedColors.prominentContainer)
         assertColorPairMeetsAa("LightExtendedColors.solidAction", LightExtendedColors.solidAction)
+        assertColorPairMeetsAa("LightExtendedColors.outboundAttachment", LightExtendedColors.outboundAttachment)
     }
 
     @Test
@@ -50,6 +51,7 @@ class ThemeContrastTest {
         assertColorPairMeetsAa("DarkExtendedColors.primaryAction", DarkExtendedColors.primaryAction)
         assertColorPairMeetsAa("DarkExtendedColors.prominentContainer", DarkExtendedColors.prominentContainer)
         assertColorPairMeetsAa("DarkExtendedColors.solidAction", DarkExtendedColors.solidAction)
+        assertColorPairMeetsAa("DarkExtendedColors.outboundAttachment", DarkExtendedColors.outboundAttachment)
     }
 
     @Test
@@ -58,7 +60,68 @@ class ThemeContrastTest {
         assertColorPairMeetsAa("AmoledExtendedColors.primaryAction", AmoledExtendedColors.primaryAction)
         assertColorPairMeetsAa("AmoledExtendedColors.prominentContainer", AmoledExtendedColors.prominentContainer)
         assertColorPairMeetsAa("AmoledExtendedColors.solidAction", AmoledExtendedColors.solidAction)
+        assertColorPairMeetsAa("AmoledExtendedColors.outboundAttachment", AmoledExtendedColors.outboundAttachment)
         assertEquals(Color.Black, AmoledExtendedColors.surfaceLowest)
+    }
+
+    @Test
+    fun `new semantic contrast tokens are opaque and meet WCAG 2_2 AA across Light, Dark, and AMOLED`() {
+        val matrices =
+            listOf(
+                Triple("Light", LightColors, LightExtendedColors),
+                Triple("Dark", DarkColors, DarkExtendedColors),
+                Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+            )
+        matrices.forEach { (name, scheme, extended) ->
+            assertNewSemanticTokensContrast(name, scheme, extended)
+        }
+    }
+
+    private fun assertNewSemanticTokensContrast(
+        name: String,
+        scheme: ColorScheme,
+        extended: PrivateSmsExtendedColors,
+    ) {
+        assertEquals(1f, extended.outboundAttachment.container.alpha, "$name outboundAttachment.container must be opaque")
+        assertEquals(1f, extended.outboundAttachment.content.alpha, "$name outboundAttachment.content must be opaque")
+        assertEquals(1f, extended.controlBorder.alpha, "$name controlBorder must be opaque")
+        assertEquals(1f, extended.starAccent.alpha, "$name starAccent must be opaque")
+        assertEquals(1f, extended.subtleText.alpha, "$name subtleText must be opaque")
+
+        assertColorPairMeetsAa("$name.outboundAttachment", extended.outboundAttachment)
+        assertContrastAtLeast("$name: controlBorder on surface", extended.controlBorder, scheme.surface, WCAG_AA_NON_TEXT)
+        assertContrastAtLeast(
+            "$name: controlBorder on surfaceContainerLowest",
+            extended.controlBorder,
+            scheme.surfaceContainerLowest,
+            WCAG_AA_NON_TEXT,
+        )
+        assertContrastAtLeast(
+            "$name: controlBorder on extended.surfaceLowest",
+            extended.controlBorder,
+            extended.surfaceLowest,
+            WCAG_AA_NON_TEXT,
+        )
+        assertContrastAtLeast("$name: starAccent on surface (text)", extended.starAccent, scheme.surface, WCAG_AA_NORMAL_TEXT)
+        assertContrastAtLeast(
+            "$name: starAccent on surfaceContainerLowest (non-text)",
+            extended.starAccent,
+            scheme.surfaceContainerLowest,
+            WCAG_AA_NON_TEXT,
+        )
+        assertContrastAtLeast("$name: subtleText on surface", extended.subtleText, scheme.surface, WCAG_AA_NORMAL_TEXT)
+        assertContrastAtLeast(
+            "$name: subtleText on surfaceContainerLowest",
+            extended.subtleText,
+            scheme.surfaceContainerLowest,
+            WCAG_AA_NORMAL_TEXT,
+        )
+        assertContrastAtLeast(
+            "$name: subtleText on secondaryContainer",
+            extended.subtleText,
+            scheme.secondaryContainer,
+            WCAG_AA_NORMAL_TEXT,
+        )
     }
 
     @Test

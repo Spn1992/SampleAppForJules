@@ -1,0 +1,112 @@
+package com.mysmsapp.privatesms.core.designsystem.component
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+
+/**
+ * Shared accessible search field wrapping [OutlinedTextField] with a required persistent
+ * [label] (WCAG 2.2 SC 3.3.2 / G131), a decorative leading search icon (`contentDescription = null`
+ * to prevent TalkBack double-announcement), a >=48dp clear [IconButton] when [value] is
+ * non-empty, and optional loading / trailing content slots.
+ */
+@Composable
+fun PrivateSmsSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    loadingContentDescription: String = "Searching",
+    clearButtonContentDescription: String = "Clear search",
+    clearButtonTestTag: String? = null,
+    onClear: () -> Unit = { onValueChange("") },
+    keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    trailingContent: (@Composable () -> Unit)? = null,
+    shape: Shape = RoundedCornerShape(12.dp),
+    colors: TextFieldColors = OutlinedTextFieldDefaults.colors(),
+) {
+    require(label.isNotBlank()) {
+        "PrivateSmsSearchField requires a non-blank label."
+    }
+
+    val hasTrailing = isLoading || value.isNotEmpty() || trailingContent != null
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        singleLine = true,
+        label = { Text(text = label) },
+        placeholder = placeholder?.let { hint -> { Text(text = hint) } },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+            )
+        },
+        trailingIcon =
+            if (hasTrailing) {
+                {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isLoading) {
+                            AccessibleProgressIndicator(
+                                contentDescription = loadingContentDescription,
+                                variant = AccessibleProgressIndicatorVariant.Circular,
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                        if (value.isNotEmpty()) {
+                            val clearModifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .let { base ->
+                                        if (clearButtonTestTag != null) base.testTag(clearButtonTestTag) else base
+                                    }
+                            IconButton(
+                                onClick = onClear,
+                                enabled = enabled,
+                                modifier = clearModifier,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = clearButtonContentDescription,
+                                )
+                            }
+                        }
+                        trailingContent?.invoke()
+                    }
+                }
+            } else {
+                null
+            },
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        shape = shape,
+        colors = colors,
+    )
+}
