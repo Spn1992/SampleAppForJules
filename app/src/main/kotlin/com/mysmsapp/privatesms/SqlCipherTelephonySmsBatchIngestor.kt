@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationInput
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,6 +53,8 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     private val scamDetector: ScamSignalBoundary = DeterministicScamDetector(),
     private val otpExtractor: OtpExtractorBoundary = DeterministicOtpExtractor(),
+    private val pruneReconcileIntervalMs: Long = DEFAULT_PRUNE_RECONCILE_INTERVAL_MS,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
@@ -67,9 +70,13 @@ class SqlCipherTelephonySmsBatchIngestor(
         capabilities = IntelligenceCapabilityFlags.ReleaseDefault,
         scamDetector = DeterministicScamDetector(),
         otpExtractor = DeterministicOtpExtractor(),
+        pruneReconcileIntervalMs = DEFAULT_PRUNE_RECONCILE_INTERVAL_MS,
+        clockMillis = { System.currentTimeMillis() },
     )
 
     private val passbookDirty = AtomicBoolean(false)
+    private val pruneInFlight = AtomicBoolean(false)
+    private val lastPruneReconcileEpochMs = AtomicLong(Long.MIN_VALUE)
 
     override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
         if (messages.isEmpty()) return emptyMap()
@@ -210,16 +217,42 @@ class SqlCipherTelephonySmsBatchIngestor(
         pageSize: Int,
         findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
     ): Int {
-        val result =
-            offlinePassbookRepository.pruneMissingTelephonyIds(
-                pageSize = pageSize,
-                financialCategory = SmsCategory.TRANSACTIONS.name,
-                findPresentIds = findPresentIds,
-            )
-        if (result.prunedFinancialCount > 0) {
-            passbookDirty.set(true)
+        val nowMs = clockMillis()
+        val lastRunMs = lastPruneReconcileEpochMs.get()
+        if (
+            pruneReconcileIntervalMs > 0L &&
+            lastRunMs != Long.MIN_VALUE &&
+            nowMs - lastRunMs in 0L until pruneReconcileIntervalMs
+        ) {
+            return 0
         }
-        return result.prunedMessageCount
+        if (!pruneInFlight.compareAndSet(false, true)) {
+            return 0
+        }
+        return try {
+            var probeFailed = false
+            val result =
+                offlinePassbookRepository.pruneMissingTelephonyIds(
+                    pageSize = pageSize,
+                    financialCategory = SmsCategory.TRANSACTIONS.name,
+                    findPresentIds = { chunk ->
+                        findPresentIds(chunk).also { present ->
+                            if (present == null) {
+                                probeFailed = true
+                            }
+                        }
+                    },
+                )
+            if (!probeFailed) {
+                lastPruneReconcileEpochMs.set(clockMillis())
+            }
+            if (result.prunedFinancialCount > 0) {
+                passbookDirty.set(true)
+            }
+            result.prunedMessageCount
+        } finally {
+            pruneInFlight.set(false)
+        }
     }
 
     override suspend fun finalizePassbookSnapshot() {
@@ -274,6 +307,8 @@ class SqlCipherTelephonySmsBatchIngestor(
     }
 
     companion object {
+        const val DEFAULT_PRUNE_RECONCILE_INTERVAL_MS: Long = 5L * 60L * 1000L
+
         private val FINANCIAL_LABELS =
             setOf(
                 MessageLabel.BANKING,

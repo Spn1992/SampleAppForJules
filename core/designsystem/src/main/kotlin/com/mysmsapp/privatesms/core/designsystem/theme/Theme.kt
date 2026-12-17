@@ -75,6 +75,10 @@ data class PrivateSmsExtendedColors(
     val prominentContainer: ColorPair,
     val accentForeground: Color,
     val solidAction: ColorPair,
+    val outboundAttachment: ColorPair,
+    val controlBorder: Color,
+    val starAccent: Color,
+    val subtleText: Color,
 )
 
 internal val LightColors =
@@ -190,6 +194,14 @@ val LightExtendedColors =
                 container = StitchPrimaryContainerSolid,
                 content = Color.White,
             ),
+        outboundAttachment =
+            ColorPair(
+                container = Color(0xFF004F4F),
+                content = Color.White,
+            ),
+        controlBorder = LightColors.outline,
+        starAccent = Color(0xFF9A5B00),
+        subtleText = LightColors.onSurfaceVariant,
     )
 
 val DarkExtendedColors =
@@ -226,6 +238,14 @@ val DarkExtendedColors =
                 container = StitchPrimaryContainerSolid,
                 content = Color.White,
             ),
+        outboundAttachment =
+            ColorPair(
+                container = Color(0xFF003737),
+                content = StitchOnPrimaryContainer,
+            ),
+        controlBorder = DarkColors.outline,
+        starAccent = Color(0xFFFFB95F),
+        subtleText = DarkColors.onSurfaceVariant,
     )
 
 val AmoledExtendedColors =
@@ -404,6 +424,13 @@ fun MySmsTheme(
                         content = colorScheme.onPrimaryContainer,
                     ),
                 accentForeground = colorScheme.primary,
+                outboundAttachment =
+                    ColorPair(
+                        container = colorScheme.secondaryContainer,
+                        content = colorScheme.onSecondaryContainer,
+                    ),
+                controlBorder = colorScheme.outline,
+                subtleText = colorScheme.onSurfaceVariant,
             )
         } else {
             baseExtended

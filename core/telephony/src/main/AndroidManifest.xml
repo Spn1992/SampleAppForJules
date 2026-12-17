@@ -39,6 +39,10 @@
             android:name="com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name="com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver"
+            android:exported="false" />
+
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             tools:node="remove" />

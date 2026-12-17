@@ -23,6 +23,7 @@ interface BoundedMessageQueryDao {
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
         attachmentsOnly: Boolean = false,
         category: String? = null,
+        starredOnly: Boolean = false,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -55,6 +56,16 @@ interface BoundedMessageQueryDao {
               )
           )
           AND (
+              :starredOnly = 0 OR EXISTS (
+                  SELECT 1 FROM starred_messages AS s
+                  WHERE s.message_id = CASE m.protocol
+                      WHEN 'SMS' THEN 'sms:' || m.provider_message_id
+                      WHEN 'MMS' THEN 'mms:' || m.provider_message_id
+                      ELSE ''
+                  END
+              )
+          )
+          AND (
               :cursorTimestampMillis IS NULL
               OR m.timestamp_millis < :cursorTimestampMillis
               OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
@@ -71,6 +82,7 @@ interface BoundedMessageQueryDao {
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
         attachmentsOnly: Boolean = false,
         category: String? = null,
+        starredOnly: Boolean = false,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -146,6 +158,16 @@ interface BoundedMessageQueryDao {
                         WHEN 'MMS' THEN 'mms:' || m.provider_message_id
                         ELSE ''
                     END
+              )
+          )
+          AND (
+              :starredOnly = 0 OR EXISTS (
+                  SELECT 1 FROM starred_messages AS s
+                  WHERE s.message_id = CASE m.protocol
+                      WHEN 'SMS' THEN 'sms:' || m.provider_message_id
+                      WHEN 'MMS' THEN 'mms:' || m.provider_message_id
+                      ELSE ''
+                  END
               )
           )
           AND (

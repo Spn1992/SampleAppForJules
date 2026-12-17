@@ -11,6 +11,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
 import android.telephony.SubscriptionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -65,6 +67,7 @@ import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
@@ -80,6 +83,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,6 +96,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -165,6 +173,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -437,13 +446,19 @@ fun ConversationMoveRuleScreen(
     onThreadSearchQueryChange: ((String) -> Unit)? = null,
     onNavigateToPreviousThreadMatch: (() -> Unit)? = null,
     onNavigateToNextThreadMatch: (() -> Unit)? = null,
+    onUndoDeleteMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
+    onBlockSenderAddress: ((String) -> Unit)? = null,
+    onReportSpam1909Address: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val selectedItem = remember(state.messages, state.selectedMessageId) { state.selectedItem }
     var viewerPhotoPart by remember { mutableStateOf<ThreadMmsPart?>(null) }
+    var pendingDeleteMessage by remember { mutableStateOf<EvaluatedSmsMessage?>(null) }
+    var pendingLegacySavePart by remember { mutableStateOf<ThreadMmsPart?>(null) }
     var localMediaError by remember(state.mmsStatusMessage) { mutableStateOf<String?>(null) }
     var localActionFeedback by remember(state.actionFeedbackMessage) { mutableStateOf<String?>(null) }
     var pendingUrlSafetyAssessment by remember { mutableStateOf<UrlSafetyAssessment?>(null) }
@@ -614,9 +629,48 @@ fun ConversationMoveRuleScreen(
         onDismissSheet()
     }
 
+    val createDocumentLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { destinationUri ->
+            val targetPart = pendingLegacySavePart
+            pendingLegacySavePart = null
+            if (destinationUri != null && targetPart != null) {
+                coroutineScope.launch {
+                    val error = copyMmsPartToUri(context, targetPart.partUri, destinationUri)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (error == null) {
+                            reportActionFeedback("Saved ${targetPart.filename ?: "attachment"}")
+                        } else {
+                            localMediaError = error
+                            onReportMmsStatus(error)
+                        }
+                    }
+                }
+            }
+        }
+
     val handleMediaLaunch: (ThreadMmsPart, MmsMediaAction) -> Unit = { part, action ->
         if (onLaunchMmsMedia != null) {
             onLaunchMmsMedia(part, action)
+        } else if (action == MmsMediaAction.SAVE) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                coroutineScope.launch {
+                    val result = saveMmsMediaToDevice(context, part)
+                    withContext(Dispatchers.Main.immediate) {
+                        when (result) {
+                            is MmsMediaSaveResult.Success ->
+                                reportActionFeedback("Saved ${result.displayName} to ${result.destinationLabel}")
+                            is MmsMediaSaveResult.Error -> {
+                                localMediaError = result.message
+                                onReportMmsStatus(result.message)
+                            }
+                        }
+                    }
+                }
+            } else {
+                pendingLegacySavePart = part
+                val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(part.contentType)
+                createDocumentLauncher.launch(resolveSaveFilename(part.filename, normalizedMime))
+            }
         } else {
             coroutineScope.launch {
                 val error = launchMmsMediaWithFileProvider(context, part, action)
@@ -633,6 +687,52 @@ fun ConversationMoveRuleScreen(
             part = activePhoto,
             onDismiss = { viewerPhotoPart = null },
             onShareClick = { handleMediaLaunch(activePhoto, MmsMediaAction.SHARE) },
+            onSaveClick = { handleMediaLaunch(activePhoto, MmsMediaAction.SAVE) },
+        )
+    }
+
+    pendingDeleteMessage?.let { messageToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteMessage = null },
+            title = { Text("Delete message?") },
+            text = { Text("This message will be moved to Trash.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteMessage = null
+                        onDeleteMessage(messageToDelete)
+                        coroutineScope.launch {
+                            val result =
+                                snackbarHostState.showSnackbar(
+                                    message = "Message moved to Trash",
+                                    actionLabel = if (onUndoDeleteMessage != null) "Undo" else null,
+                                    duration = SnackbarDuration.Short,
+                                )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                onUndoDeleteMessage?.invoke(messageToDelete)
+                            }
+                        }
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("delete_message_confirm_button"),
+                ) {
+                    Text("Delete", color = colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteMessage = null },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("delete_message_cancel_button"),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            modifier = Modifier.testTag("delete_message_confirmation_dialog"),
         )
     }
 
@@ -886,6 +986,7 @@ fun ConversationMoveRuleScreen(
                                 onRetryMmsDownload = onRetryMmsDownload,
                                 onOpenMmsImage = { part -> viewerPhotoPart = part },
                                 onOpenMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.VIEW) },
+                                onSaveMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.SAVE) },
                                 onUrlClick = { url ->
                                     val isOtp = MessageLabel.OTP in timelineItem.entry.item.decision.labels
                                     handleBubbleUrlClick(url, isOtp)
@@ -914,7 +1015,7 @@ fun ConversationMoveRuleScreen(
                     },
                     onForwardClick = { onForwardMessage(selectedItem) },
                     onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
-                    onDeleteClick = { onDeleteMessage(selectedItem) },
+                    onDeleteClick = { pendingDeleteMessage = selectedItem },
                     onMoveToClick = onMoveSelectedMessage,
                 )
             }
@@ -1035,6 +1136,15 @@ fun ConversationMoveRuleScreen(
                 }
             }
 
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("conversation_snackbar_host"),
+            )
+
             ConversationReplyBar(
                 threadKey = state.threadHeader.rawSender,
                 replyDraftStateFlow = replyDraftStateFlow,
@@ -1109,17 +1219,25 @@ fun ConversationMoveRuleScreen(
                 onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
                 onBlockSender = onBlockSender,
                 onReportSpam1909 = onReportSpam1909,
+                onBlockSenderAddress = onBlockSenderAddress,
+                onReportSpam1909Address = onReportSpam1909Address,
                 onMoveConversationToTrash = onMoveConversationToTrash,
                 onMessageParticipant = { participant ->
-                    if (onMessageParticipant != null) {
-                        onMessageParticipant(participant)
-                    } else {
-                        copyTextToClipboard(
-                            context = context,
-                            label = "Phone number",
-                            text = participant.address,
-                            isSensitive = false,
-                        )
+                    val trimmedAddress = participant.address.trim()
+                    when {
+                        trimmedAddress.isEmpty() ->
+                            reportActionFeedback("No phone number available for ${participant.displayName}.")
+                        onMessageParticipant != null ->
+                            onMessageParticipant(participant)
+                        else -> {
+                            copyTextToClipboard(
+                                context = context,
+                                label = "Phone number",
+                                text = trimmedAddress,
+                                isSensitive = false,
+                            )
+                            reportActionFeedback("Copied $trimmedAddress. Direct messaging is unavailable here.")
+                        }
                     }
                     handleDismissSheet()
                 },
@@ -1155,6 +1273,8 @@ private fun ConversationModalSheetOverlay(
     onOpenMoveAndSetRuleFromActions: () -> Unit,
     onBlockSender: () -> Unit,
     onReportSpam1909: () -> Unit,
+    onBlockSenderAddress: ((String) -> Unit)? = null,
+    onReportSpam1909Address: ((String) -> Unit)? = null,
     onMoveConversationToTrash: () -> Unit,
     onMessageParticipant: (GroupParticipantUiModel) -> Unit = {},
 ) {
@@ -1189,23 +1309,21 @@ private fun ConversationModalSheetOverlay(
                     remember(item.sms.body) {
                         OtpCodeExtractor.extractOtpCode(item.sms.body)
                     }
+                val groupSenderAddress = resolveSingleSenderActionAddress(state, item)
                 MessageActionsBottomSheetContent(
                     detectedOtp = detectedOtp,
                     selectedCustomFolderName = state.selectedCustomFolderName,
-                    onCopyOtp = {
-                        if (detectedOtp != null) {
-                            onCopyOtp(detectedOtp)
-                        }
-                    },
+                    showBlockAndReportActions = !state.isGroupMmsThread || groupSenderAddress != null,
+                    onCopyOtp = { detectedOtp?.let(onCopyOtp) },
                     onCopyMessage = { onCopyMessage(item.sms.body) },
                     onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
                     onBlockSenderClick = {
                         onDismissSheet()
-                        onBlockSender()
+                        invokeScopedSenderAction(state.isGroupMmsThread, groupSenderAddress, onBlockSenderAddress, onBlockSender)
                     },
                     onReportSpam1909Click = {
                         onDismissSheet()
-                        onReportSpam1909()
+                        invokeScopedSenderAction(state.isGroupMmsThread, groupSenderAddress, onReportSpam1909Address, onReportSpam1909)
                     },
                     onMoveToTrashClick = {
                         onDismissSheet()
@@ -1834,40 +1952,42 @@ private fun ConversationTopBar(
                                         .heightIn(min = 48.dp)
                                         .testTag("conversation_menu_lock_to_vault"),
                             )
-                            DropdownMenuItem(
-                                text = { Text("Block sender") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Block,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    overflowExpanded = false
-                                    onBlockSender()
-                                },
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("conversation_menu_block_sender"),
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Report spam (1909)") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Report,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    overflowExpanded = false
-                                    onReportSpam1909()
-                                },
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("conversation_menu_report_1909"),
-                            )
+                            if (!isGroupMmsThread) {
+                                DropdownMenuItem(
+                                    text = { Text("Block sender") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Block,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onBlockSender()
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("conversation_menu_block_sender"),
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Report spam (1909)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Report,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onReportSpam1909()
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("conversation_menu_report_1909"),
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Move to Trash") },
                                 leadingIcon = {
@@ -2019,6 +2139,7 @@ private fun IncomingSmsBubble(
     onRetryMmsDownload: () -> Unit = {},
     onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
     onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
+    onSaveMmsAttachment: (ThreadMmsPart) -> Unit = {},
     onUrlClick: (String) -> Unit = {},
     onPhoneClick: (String) -> Unit = {},
     onEmailClick: (String) -> Unit = {},
@@ -2108,6 +2229,7 @@ private fun IncomingSmsBubble(
                         isOutbound = false,
                         onOpenMmsImage = onOpenMmsImage,
                         onOpenMmsAttachment = onOpenMmsAttachment,
+                        onSaveMmsAttachment = onSaveMmsAttachment,
                     )
                 }
 
@@ -2176,6 +2298,7 @@ private fun OutboundSmsBubble(
     onRetryClick: () -> Unit,
     onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
     onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
+    onSaveMmsAttachment: (ThreadMmsPart) -> Unit = {},
     onUrlClick: (String) -> Unit = {},
     onPhoneClick: (String) -> Unit = {},
     onEmailClick: (String) -> Unit = {},
@@ -2223,6 +2346,7 @@ private fun OutboundSmsBubble(
                         isOutbound = true,
                         onOpenMmsImage = onOpenMmsImage,
                         onOpenMmsAttachment = onOpenMmsAttachment,
+                        onSaveMmsAttachment = onSaveMmsAttachment,
                     )
                 }
 
@@ -2285,6 +2409,7 @@ private fun MmsPartsBlock(
     isOutbound: Boolean,
     onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
     onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
+    onSaveMmsAttachment: (ThreadMmsPart) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -2337,23 +2462,27 @@ private fun MmsPartsBlock(
                         part = part,
                         isOutbound = isOutbound,
                         onClick = { onOpenMmsAttachment(part) },
+                        onSaveClick = { onSaveMmsAttachment(part) },
                     )
                 part.isAudio ->
                     MmsAudioPlayerPill(
                         part = part,
                         isOutbound = isOutbound,
+                        onSaveClick = { onSaveMmsAttachment(part) },
                     )
                 part.isVCard ->
                     MmsVCardAttachmentCard(
                         part = part,
                         isOutbound = isOutbound,
                         onClick = { onOpenMmsAttachment(part) },
+                        onSaveClick = { onSaveMmsAttachment(part) },
                     )
                 else ->
                     MmsAttachmentFileChip(
                         part = part,
                         isOutbound = isOutbound,
                         onClick = { onOpenMmsAttachment(part) },
+                        onSaveClick = { onSaveMmsAttachment(part) },
                     )
             }
         }
@@ -2370,6 +2499,7 @@ private fun MmsVideoPosterTile(
     part: ThreadMmsPart,
     isOutbound: Boolean,
     onClick: () -> Unit = {},
+    onSaveClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -2436,6 +2566,31 @@ private fun MmsVideoPosterTile(
             }
         }
 
+        // Top-end Save action button (48dp touch target)
+        IconButton(
+            onClick = onSaveClick,
+            modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .size(48.dp)
+                    .testTag("mms_save_part_${part.partId}"),
+        ) {
+            Surface(
+                color = colors.inverseSurface.copy(alpha = 0.78f),
+                shape = CircleShape,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = "Save video ${part.filename.orEmpty()}".trim(),
+                        tint = colors.inverseOnSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
         // Bottom-end duration badge pill
         Surface(
             color = colors.inverseSurface.copy(alpha = 0.80f),
@@ -2459,6 +2614,7 @@ private fun MmsVideoPosterTile(
 private fun MmsAudioPlayerPill(
     part: ThreadMmsPart,
     isOutbound: Boolean,
+    onSaveClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -2560,12 +2716,20 @@ private fun MmsAudioPlayerPill(
                 )
             }
 
-            Icon(
-                imageVector = Icons.Outlined.AudioFile,
-                contentDescription = null,
-                tint = subFg,
-                modifier = Modifier.size(18.dp),
-            )
+            IconButton(
+                onClick = onSaveClick,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_save_part_${part.partId}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = "Save audio ${part.filename.orEmpty()}".trim(),
+                    tint = subFg,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -2575,6 +2739,7 @@ private fun MmsVCardAttachmentCard(
     part: ThreadMmsPart,
     isOutbound: Boolean,
     onClick: () -> Unit = {},
+    onSaveClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -2636,6 +2801,20 @@ private fun MmsVCardAttachmentCard(
                     color = subFg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = onSaveClick,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_save_part_${part.partId}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = "Save contact card ${part.filename.orEmpty()}".trim(),
+                    tint = subFg,
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Icon(
@@ -2732,6 +2911,7 @@ private fun MmsAttachmentFileChip(
     part: ThreadMmsPart,
     isOutbound: Boolean,
     onClick: () -> Unit = {},
+    onSaveClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val chipBg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.10f) else colors.surfaceContainerLow
@@ -2785,6 +2965,20 @@ private fun MmsAttachmentFileChip(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            IconButton(
+                onClick = onSaveClick,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_save_part_${part.partId}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = "Save ${friendlyMediaTypeLabel(MmsPduStagingStore.normalizeBaseMimeType(part.contentType))}",
+                    tint = subFg,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             Icon(
                 imageVector = Icons.Outlined.ChevronRight,
                 contentDescription = "Open attachment",
@@ -2817,6 +3011,7 @@ private fun ConversationMessageListItem(
     onRetryMmsDownload: (Long) -> Unit,
     onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
     onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
+    onSaveMmsAttachment: (ThreadMmsPart) -> Unit = {},
     onUrlClick: (String) -> Unit = {},
     onPhoneClick: (String) -> Unit = {},
     onEmailClick: (String) -> Unit = {},
@@ -2841,6 +3036,7 @@ private fun ConversationMessageListItem(
                 onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
                 onOpenMmsImage = onOpenMmsImage,
                 onOpenMmsAttachment = onOpenMmsAttachment,
+                onSaveMmsAttachment = onSaveMmsAttachment,
                 onUrlClick = onUrlClick,
                 onPhoneClick = onPhoneClick,
                 onEmailClick = onEmailClick,
@@ -2862,6 +3058,7 @@ private fun ConversationMessageListItem(
                 },
                 onOpenMmsImage = onOpenMmsImage,
                 onOpenMmsAttachment = onOpenMmsAttachment,
+                onSaveMmsAttachment = onSaveMmsAttachment,
                 onUrlClick = onUrlClick,
                 onPhoneClick = onPhoneClick,
                 onEmailClick = onEmailClick,
@@ -3390,6 +3587,38 @@ private fun DraftMmsAttachment.toStagedAttachmentItem(): StagedAttachmentItem =
             },
     )
 
+private fun invokeScopedSenderAction(
+    isGroupMmsThread: Boolean,
+    groupSenderAddress: String?,
+    onAddressAction: ((String) -> Unit)?,
+    onFallbackAction: () -> Unit,
+) {
+    if (isGroupMmsThread && groupSenderAddress != null && onAddressAction != null) {
+        onAddressAction(groupSenderAddress)
+    } else {
+        onFallbackAction()
+    }
+}
+
+internal fun resolveSingleSenderActionAddress(
+    state: ConversationMoveUiState,
+    selectedItem: EvaluatedSmsMessage,
+): String? {
+    if (!state.isGroupMmsThread) {
+        return state.threadHeader.rawSender
+            .trim()
+            .ifBlank { null }
+    }
+    if (selectedItem.sms.messageId in state.outboundMetaByMessageId) {
+        return null
+    }
+    val sender = selectedItem.sms.sender.trim()
+    if (sender.isEmpty() || sender.equals("You", ignoreCase = true) || sender.equals("Unknown", ignoreCase = true)) {
+        return null
+    }
+    return sender
+}
+
 @Composable
 fun MessageActionsBottomSheetContent(
     detectedOtp: String?,
@@ -3400,6 +3629,7 @@ fun MessageActionsBottomSheetContent(
     onBlockSenderClick: () -> Unit,
     onReportSpam1909Click: () -> Unit,
     onMoveToTrashClick: () -> Unit,
+    showBlockAndReportActions: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -3510,22 +3740,24 @@ fun MessageActionsBottomSheetContent(
             testTag = "message_action_move_and_set_rule",
             onClick = onMoveAndSetRuleClick,
         )
-        MessageActionRow(
-            icon = Icons.Outlined.Block,
-            title = "Block sender",
-            subtitle = "Suppress future alerts from this sender on device",
-            tint = colors.onSurface,
-            testTag = "message_action_block_sender",
-            onClick = onBlockSenderClick,
-        )
-        MessageActionRow(
-            icon = Icons.Outlined.Report,
-            title = "Report spam to 1909",
-            subtitle = "Prepare TRAI DND complaint with confirmation",
-            tint = colors.onSurface,
-            testTag = "message_action_report_1909",
-            onClick = onReportSpam1909Click,
-        )
+        if (showBlockAndReportActions) {
+            MessageActionRow(
+                icon = Icons.Outlined.Block,
+                title = "Block sender",
+                subtitle = "Suppress future alerts from this sender on device",
+                tint = colors.onSurface,
+                testTag = "message_action_block_sender",
+                onClick = onBlockSenderClick,
+            )
+            MessageActionRow(
+                icon = Icons.Outlined.Report,
+                title = "Report spam to 1909",
+                subtitle = "Prepare TRAI DND complaint with confirmation",
+                tint = colors.onSurface,
+                testTag = "message_action_report_1909",
+                onClick = onReportSpam1909Click,
+            )
+        }
 
         HorizontalDivider(
             thickness = 1.dp,

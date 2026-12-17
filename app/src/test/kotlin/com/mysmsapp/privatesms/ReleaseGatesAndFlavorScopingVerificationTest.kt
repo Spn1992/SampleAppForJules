@@ -21,7 +21,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     }
 
     @Test
-    fun `distribution flavors are scoped strictly to app, feature-backup, and feature-settings leaving 21 Android libraries unflavored`() {
+    fun `distribution flavors are scoped strictly to app, feature-backup, and feature-settings leaving 20 Android libraries unflavored`() {
         assertConventionPluginFlavorDefaults()
 
         val pureJvmModules = setOf(":domain", ":core:model")
@@ -33,9 +33,9 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
                 .distinct()
                 .toList()
 
-        assertEquals(26, allModules.size)
+        assertEquals(25, allModules.size)
         val unflavoredAndroidLibraries = allModules.filter { it !in pureJvmModules && it !in flavoredModules }
-        assertEquals(21, unflavoredAndroidLibraries.size)
+        assertEquals(20, unflavoredAndroidLibraries.size)
 
         unflavoredAndroidLibraries.forEach { modulePath ->
             val buildFile = File(repoRoot, "${modulePath.removePrefix(":").replace(":", "/")}/build.gradle.kts")

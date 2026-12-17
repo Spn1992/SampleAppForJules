@@ -187,6 +187,48 @@ class OfflineSearchViewModel(
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
+    fun toggleStarredOnly() {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(starredOnly = !current.filters.starredOnly))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun toggleUnreadOnly() {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(unreadOnly = !current.filters.unreadOnly))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun toggleLinksOnly() {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(linksOnly = !current.filters.linksOnly))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun cycleMediaFilter() {
+        pendingRetryAction = null
+        val entries = SearchMediaFilter.entries
+        _uiState.update { current ->
+            val nextIdx = (entries.indexOf(current.filters.mediaFilter) + 1) % entries.size
+            current.copy(filters = current.filters.copy(mediaFilter = entries[nextIdx]))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun setContactFilter(contact: String) {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(contactFilter = contact))
+        }
+        scheduleSearch(debounce = true, recordRecent = false)
+    }
+
     fun clearFilters() {
         pendingRetryAction = null
         _uiState.update { it.copy(filters = SearchFilterCriteria()) }

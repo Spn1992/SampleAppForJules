@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,22 +15,31 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -40,6 +50,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -215,5 +226,79 @@ class WaveI1SheetsA11yTest {
 
         composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.sheet).performScrollTo().assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun scheduleSendModalBottomSheet_rendersInDialogAndDismissesOnEscape() {
+        var cancelled = false
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduleSendModalBottomSheet(
+                    selectedPreset = ScheduleSendPreset.LATER_TODAY,
+                    customScheduledEpochMillis = null,
+                    simAndPartSummary = "SIM 1 · 1 SMS part",
+                    canScheduleExactAlarms = true,
+                    onSelectPreset = {},
+                    onAdjustCustomSchedule = { _, _ -> },
+                    onConfirmClick = {},
+                    onCancelClick = { cancelled = true },
+                    modalTestTag = "schedule_modal_host",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule
+            .onNode(hasTestTag(ScheduleSendSheetTestTags.Default.sheet) and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("schedule_modal_host").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+        assertTrue("Escape must dismiss ScheduleSendModalBottomSheet", cancelled)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun sharedVaultPinModalSheet_enforcesFlagSecureAndDismissesOnEscape() {
+        var closed = false
+        composeRule.setContent {
+            MySmsTheme {
+                SharedVaultPinModalSheet(
+                    isPinConfigured = true,
+                    remainingThrottleSeconds = 0L,
+                    errorMessage = null,
+                    isBusy = false,
+                    onClose = { closed = true },
+                    onRequestBiometricUnlock = {},
+                    onRequestDeviceLockRecovery = {},
+                    onSubmitPinForUnlock = {},
+                    onConfigureNewPin = {},
+                    securePolicy = SecureFlagPolicy.SecureOn,
+                    modalTestTag = "vault_pin_modal_host",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(isDialog()).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("vault_pin_dots") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull("Expected active dialog for SharedVaultPinModalSheet", dialog)
+        val flags = dialog.window?.attributes?.flags ?: 0
+        assertTrue(
+            "Expected FLAG_SECURE on SharedVaultPinModalSheet window",
+            (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+        )
+
+        composeRule.onNodeWithTag("vault_pin_modal_host").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+        assertTrue("Escape must dismiss SharedVaultPinModalSheet", closed)
     }
 }

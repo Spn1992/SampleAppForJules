@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Arrays
 
@@ -337,7 +339,7 @@ fun SharedVaultPinSheet(
                                         if (filled) extended.accentForeground else Color.Transparent,
                                     ).border(
                                         width = if (filled) 0.dp else 2.dp,
-                                        color = if (filled) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                                        color = if (filled) Color.Transparent else extended.controlBorder,
                                         shape = CircleShape,
                                     ),
                         )
@@ -511,6 +513,58 @@ fun SharedVaultPinSheet(
                 }
             }
         }
+    }
+}
+
+/**
+ * Modal-hosted variant of [SharedVaultPinSheet] rendered inside [MySmsModalBottomSheet]
+ * with [SecureFlagPolicy.SecureOn] by default so PIN entry stays protected against screenshots
+ * and background focus leakage.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SharedVaultPinModalSheet(
+    isPinConfigured: Boolean,
+    remainingThrottleSeconds: Long,
+    errorMessage: String?,
+    isBusy: Boolean,
+    onClose: () -> Unit,
+    onRequestBiometricUnlock: () -> Unit,
+    onRequestDeviceLockRecovery: () -> Unit,
+    onSubmitPinForUnlock: (CharArray) -> Unit,
+    onConfigureNewPin: (CharArray) -> Unit,
+    modifier: Modifier = Modifier,
+    isBiometricAvailable: Boolean = true,
+    strings: SharedVaultPinSheetStrings = SharedVaultPinSheetStrings(),
+    scrollable: Boolean = true,
+    allowScrimDismiss: Boolean = true,
+    securePolicy: SecureFlagPolicy = SecureFlagPolicy.SecureOn,
+    modalTestTag: String? = null,
+) {
+    MySmsModalBottomSheet(
+        onDismissRequest = onClose,
+        allowScrimDismiss = allowScrimDismiss,
+        testTag = modalTestTag,
+        containerColor = Color.Transparent,
+        dragHandle = null,
+        securePolicy = securePolicy,
+    ) {
+        SharedVaultPinSheet(
+            isPinConfigured = isPinConfigured,
+            remainingThrottleSeconds = remainingThrottleSeconds,
+            errorMessage = errorMessage,
+            isBusy = isBusy,
+            onClose = onClose,
+            onRequestBiometricUnlock = onRequestBiometricUnlock,
+            onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
+            onSubmitPinForUnlock = onSubmitPinForUnlock,
+            onConfigureNewPin = onConfigureNewPin,
+            modifier = modifier,
+            isBiometricAvailable = isBiometricAvailable,
+            strings = strings,
+            scrollable = scrollable,
+            handleBackPress = false,
+        )
     }
 }
 

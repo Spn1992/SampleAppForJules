@@ -1,0 +1,57 @@
+package com.mysmsapp.privatesms.core.notifications
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+
+internal object NotificationChannelSupport {
+    fun ensureChannelsRegistered(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        for (spec in NotificationChannelsContract.allChannels) {
+            val importance =
+                if (spec.silentByDefault) {
+                    NotificationManager.IMPORTANCE_LOW
+                } else {
+                    NotificationManager.IMPORTANCE_HIGH
+                }
+            val channel =
+                NotificationChannel(
+                    spec.channelId,
+                    spec.displayName,
+                    importance,
+                ).apply {
+                    if (spec.silentByDefault) {
+                        setSound(null, null)
+                        enableVibration(false)
+                    }
+                    lockscreenVisibility =
+                        if (spec.redactSensitiveLockScreenPreview) {
+                            Notification.VISIBILITY_PRIVATE
+                        } else {
+                            Notification.VISIBILITY_PUBLIC
+                        }
+                }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun canPostNotifications(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
+    fun requestCodeForAction(
+        notificationId: Int,
+        salt: Int,
+    ): Int = ((notificationId * 31) + salt) and 0x7FFFFFFF
+}

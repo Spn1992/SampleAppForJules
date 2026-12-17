@@ -84,12 +84,13 @@ class RemindersViewModel
                 passbookDao.observeReminders(),
                 gateStateFlow,
             ) { reminders, messages, autoPayEntities, gateState ->
-                buildUiState(
+                buildRemindersUiState(
                     reminders = reminders,
                     messages = messages,
                     autoPayEntities = if (gateState.isFinanceLocked) emptyList() else autoPayEntities,
                     canScheduleExactAlarms = gateState.canScheduleExactAlarms,
                     armedDirectBootCount = gateState.armedDirectBootCount,
+                    contactsResolver = contactsResolver,
                 ).copy(isFinanceLocked = gateState.isFinanceLocked)
             }.stateIn(
                 scope = viewModelScope,
@@ -154,6 +155,24 @@ class RemindersViewModel
             }
         }
 
+        fun onUndoSnooze(
+            reminderId: String,
+            title: String,
+            reminderType: ReminderType,
+            priorTriggerEpochMillis: Long,
+        ) {
+            val trimmedTitle = title.trim()
+            if (trimmedTitle.isEmpty()) return
+            viewModelScope.launch {
+                coordinator.updateReminder(
+                    reminderId = reminderId,
+                    title = trimmedTitle,
+                    reminderType = reminderType,
+                    eventEpochMillis = priorTriggerEpochMillis,
+                )
+            }
+        }
+
         fun onEditReminder(
             reminderId: String,
             title: String,
@@ -180,77 +199,91 @@ class RemindersViewModel
 
         fun createRequestExactAlarmIntent(): Intent = exactAlarmCapability.createRequestExactAlarmIntent()
 
-        private fun buildUiState(
-            reminders: List<ReminderWithSchedules>,
-            messages: List<ScheduledMessageWithParts>,
-            autoPayEntities: List<SmartReminderEntity>,
-            canScheduleExactAlarms: Boolean,
-            armedDirectBootCount: Int,
-        ): RemindersUiState {
-            val suggestedCards =
-                reminders
-                    .filter { it.reminder.status == ReminderStatus.SUGGESTED.name }
-                    .map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = true) }
-
-            val activeCards =
-                reminders
-                    .filter { it.reminder.status == ReminderStatus.ACTIVE.name }
-                    .map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = false) }
-
-            val attentionSms =
-                messages
-                    .filter {
-                        it.message.state == ScheduledMessageState.NEEDS_ATTENTION.name ||
-                            it.message.state == ScheduledMessageState.FAILED.name
-                    }.map { bundle ->
-                        val resolvedDisplayName =
-                            runCatching {
-                                contactsResolver
-                                    .lookupByPhoneNumber(bundle.message.recipientAddress)
-                                    ?.displayName
-                                    ?.trim()
-                                    ?.takeIf { it.isNotEmpty() }
-                            }.getOrNull() ?: bundle.message.recipientDisplayName
-                        NeedsAttentionMessageCardMapper.map(
-                            input =
-                                NeedsAttentionMessageInput(
-                                    scheduleUuid = bundle.message.scheduleUuid,
-                                    recipientDisplayName = resolvedDisplayName,
-                                    recipientAddress = bundle.message.recipientAddress,
-                                    simLabel = bundle.message.simLabel,
-                                    scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
-                                    isUnicode = SmsSegmentSplitter.isUnicodeUcs2(bundle.message.bodyText),
-                                    parts =
-                                        bundle.orderedParts.map { part ->
-                                            ScheduledMessagePartStatusInput(
-                                                partIndex = part.partIndex,
-                                                stateName = part.state,
-                                                completedAtEpochMillis = part.completedAtEpochMillis,
-                                                failureReason = part.failureReason,
-                                            )
-                                        },
-                                ),
-                            formatDateTime = ScheduleTimeFormatter::formatDateTime,
-                            formatTimeOnly = ScheduleTimeFormatter::formatTimeOnly,
-                            fallbackOnBlankFailureReason = false,
-                        )
-                    }
-
-            return RemindersUiState(
-                isLoading = false,
-                canScheduleExactAlarms = canScheduleExactAlarms,
-                isDirectBootReady = true,
-                armedDirectBootCount = armedDirectBootCount,
-                autoPayNotices = autoPayEntities.map { it.toDomain() },
-                suggestedReminders = suggestedCards,
-                activeReminders = activeCards,
-                needsAttentionMessages = attentionSms,
-            )
-        }
-
         companion object {
             const val DEFAULT_SNOOZE_DURATION_MILLIS = 3_600_000L
+            const val MIN_SNOOZE_DURATION_MILLIS = 60_000L
         }
+    }
+
+@Suppress("LongParameterList")
+private fun buildRemindersUiState(
+    reminders: List<ReminderWithSchedules>,
+    messages: List<ScheduledMessageWithParts>,
+    autoPayEntities: List<SmartReminderEntity>,
+    canScheduleExactAlarms: Boolean,
+    armedDirectBootCount: Int,
+    contactsResolver: ContactsResolver,
+): RemindersUiState {
+    val suggestedCards =
+        reminders
+            .filter { it.reminder.status == ReminderStatus.SUGGESTED.name }
+            .map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = true) }
+
+    val activeCards =
+        reminders
+            .filter { it.reminder.status == ReminderStatus.ACTIVE.name }
+            .map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = false) }
+
+    val completedCards =
+        reminders
+            .filter { it.reminder.status == ReminderStatus.COMPLETED.name }
+            .sortedByDescending { it.reminder.updatedAtEpochMillis }
+            .map { bundle -> mapCompletedReminderCard(bundle) }
+
+    val attentionSms = mapNeedsAttentionMessages(messages, contactsResolver)
+
+    return RemindersUiState(
+        isLoading = false,
+        canScheduleExactAlarms = canScheduleExactAlarms,
+        isDirectBootReady = true,
+        armedDirectBootCount = armedDirectBootCount,
+        autoPayNotices = autoPayEntities.map { it.toDomain() },
+        suggestedReminders = suggestedCards,
+        activeReminders = activeCards,
+        completedReminders = completedCards,
+        needsAttentionMessages = attentionSms,
+    )
+}
+
+private fun mapNeedsAttentionMessages(
+    messages: List<ScheduledMessageWithParts>,
+    contactsResolver: ContactsResolver,
+) = messages
+    .filter {
+        it.message.state == ScheduledMessageState.NEEDS_ATTENTION.name ||
+            it.message.state == ScheduledMessageState.FAILED.name
+    }.map { bundle ->
+        val resolvedDisplayName =
+            runCatching {
+                contactsResolver
+                    .lookupByPhoneNumber(bundle.message.recipientAddress)
+                    ?.displayName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            }.getOrNull() ?: bundle.message.recipientDisplayName
+        NeedsAttentionMessageCardMapper.map(
+            input =
+                NeedsAttentionMessageInput(
+                    scheduleUuid = bundle.message.scheduleUuid,
+                    recipientDisplayName = resolvedDisplayName,
+                    recipientAddress = bundle.message.recipientAddress,
+                    simLabel = bundle.message.simLabel,
+                    scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                    isUnicode = SmsSegmentSplitter.isUnicodeUcs2(bundle.message.bodyText),
+                    parts =
+                        bundle.orderedParts.map { part ->
+                            ScheduledMessagePartStatusInput(
+                                partIndex = part.partIndex,
+                                stateName = part.state,
+                                completedAtEpochMillis = part.completedAtEpochMillis,
+                                failureReason = part.failureReason,
+                            )
+                        },
+                ),
+            formatDateTime = ScheduleTimeFormatter::formatDateTime,
+            formatTimeOnly = ScheduleTimeFormatter::formatTimeOnly,
+            fallbackOnBlankFailureReason = false,
+        )
     }
 
 private fun FinanceAuthSessionManager.isCurrentlyLocked(): Boolean {
@@ -286,6 +319,7 @@ private fun mapReminderCard(
         providerName = reminder.providerName,
         amountPaise = reminder.amountPaise,
         eventEpochMillis = reminder.eventEpochMillis,
+        triggerEpochMillis = triggerTime,
         referenceCode = reminder.referenceCode,
         sourceMessageId = reminder.sourceMessageId,
         smartAssistActions =
@@ -295,6 +329,26 @@ private fun mapReminderCard(
                 providerName = reminder.providerName,
                 referenceCode = reminder.referenceCode,
             ),
+    )
+}
+
+private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCardUiModel {
+    val reminder = bundle.reminder
+    val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
+    val completedLabel = if (type == ReminderType.BILL) "Paid" else "Completed"
+    return ReminderCardUiModel(
+        reminderId = reminder.reminderId,
+        reminderType = type,
+        title = reminder.title,
+        subtitle = buildReminderSubtitle(reminder.providerName, reminder.referenceCode, reminder.eventEpochMillis, isSuggested = false),
+        scheduleSummary = "$completedLabel · ${ScheduleTimeFormatter.formatDateTime(reminder.updatedAtEpochMillis)}",
+        providerName = reminder.providerName,
+        amountPaise = reminder.amountPaise,
+        eventEpochMillis = reminder.eventEpochMillis,
+        triggerEpochMillis = reminder.eventEpochMillis,
+        referenceCode = reminder.referenceCode,
+        sourceMessageId = reminder.sourceMessageId,
+        isCompleted = true,
     )
 }
 

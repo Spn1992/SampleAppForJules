@@ -72,6 +72,7 @@ class TelephonySmsProviderStore
                     put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
                     put(Telephony.Sms.DATE, timestampEpochMs)
                     put(Telephony.Sms.DATE_SENT, 0L)
+                    put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_PENDING)
                     put(Telephony.Sms.SUBSCRIPTION_ID, subId)
                 }
             return runCatching {
@@ -95,6 +96,19 @@ class TelephonySmsProviderStore
                 messageType = Telephony.Sms.MESSAGE_TYPE_FAILED,
                 dateSentEpochMs = null,
             )
+
+        fun markRowDeliveryStatus(
+            smsUri: Uri,
+            deliveryStatus: Int,
+        ): Int {
+            val values =
+                ContentValues().apply {
+                    put(Telephony.Sms.STATUS, deliveryStatus)
+                }
+            return runCatching {
+                context.contentResolver.update(smsUri, values, null, null)
+            }.getOrDefault(0)
+        }
 
         fun readSmsRowForRetry(smsUri: Uri): SmsProviderRow? {
             return runCatching {
@@ -177,6 +191,14 @@ class TelephonySmsProviderStore
                     put(Telephony.Sms.READ, 1)
                     put(Telephony.Sms.SEEN, 1)
                     put(Telephony.Sms.TYPE, messageType)
+                    put(
+                        Telephony.Sms.STATUS,
+                        if (messageType == Telephony.Sms.MESSAGE_TYPE_OUTBOX) {
+                            Telephony.Sms.STATUS_PENDING
+                        } else {
+                            Telephony.Sms.STATUS_NONE
+                        },
+                    )
                     put(Telephony.Sms.SUBSCRIPTION_ID, subId)
                     runCatching { Telephony.Threads.getOrCreateThreadId(context, recipient) }
                         .getOrNull()

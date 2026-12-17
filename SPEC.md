@@ -87,7 +87,7 @@ Before adding any dependency: verify it is maintained, its licence, compatibilit
 :core:model  :core:common  :core:database  :core:telephony  :core:security
 :core:notifications  :core:designsystem  :core:logging
 :domain
-:intelligence:rules  :intelligence:classifier  :intelligence:extractors  :intelligence:scam
+:intelligence:rules  :intelligence:extractors  :intelligence:scam
 :feature:onboarding  :feature:inbox  :feature:conversation  :feature:compose
 :feature:reminders  :feature:finance  :feature:offers  :feature:search
 :feature:scheduler  :feature:blocking  :feature:backup  :feature:settings  :feature:applock

@@ -36,7 +36,6 @@ dependencies {
     implementation(project(":core:logging"))
 
     implementation(project(":intelligence:rules"))
-    implementation(project(":intelligence:classifier"))
     implementation(project(":intelligence:extractors"))
     implementation(project(":intelligence:scam"))
 

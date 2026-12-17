@@ -8,22 +8,35 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,17 +53,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -60,10 +86,12 @@ import com.mysmsapp.privatesms.core.telephony.mms.staging.WorkManagerMmsStagedFi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.math.max
 
 enum class MmsMediaAction {
     VIEW,
     SHARE,
+    SAVE,
 }
 
 private sealed interface PhotoLoadState {
@@ -78,15 +106,18 @@ private sealed interface PhotoLoadState {
 
 /**
  * Full-screen in-app photo lightbox for inline MMS images with pinch-to-zoom, pan,
- * double-tap zoom toggle, and 48dp Close and Share controls.
+ * double-tap zoom toggle, accessible single-tap zoom/pan controls, keyboard shortcuts,
+ * and 48dp Close, Save, and Share controls.
  */
 @Composable
 internal fun MmsPhotoViewerDialog(
     part: ThreadMmsPart,
     onDismiss: () -> Unit,
     onShareClick: () -> Unit,
+    onSaveClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val focusRequester = remember { FocusRequester() }
     val photoState by produceState<PhotoLoadState>(
         initialValue = PhotoLoadState.Loading,
         key1 = part.partUri.toString(),
@@ -104,8 +135,27 @@ internal fun MmsPhotoViewerDialog(
         }
     }
 
-    var scale by remember(part.partUri) { mutableFloatStateOf(1f) }
+    var scale by remember(part.partUri) { mutableFloatStateOf(MIN_ZOOM_SCALE) }
     var offset by remember(part.partUri) { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember(part.partUri) { mutableStateOf(IntSize.Zero) }
+
+    val updateZoom: (Float) -> Unit = { targetScale ->
+        val (clampedScale, clampedOffset) = applyZoomScale(targetScale, offset, viewportSize)
+        scale = clampedScale
+        offset = clampedOffset
+    }
+    val zoomIn: () -> Unit = { updateZoom(stepZoomScale(scale, ZOOM_STEP)) }
+    val zoomOut: () -> Unit = { updateZoom(stepZoomScale(scale, -ZOOM_STEP)) }
+    val resetZoom: () -> Unit = { updateZoom(MIN_ZOOM_SCALE) }
+    val panStepX = max(MIN_PAN_STEP_PX, viewportSize.width * PAN_STEP_FRACTION)
+    val panStepY = max(MIN_PAN_STEP_PX, viewportSize.height * PAN_STEP_FRACTION)
+    val panBy: (Float, Float) -> Unit = { dx, dy ->
+        offset = panZoomOffset(offset, dx, dy, scale, viewportSize)
+    }
+
+    LaunchedEffect(part.partUri) {
+        runCatching { focusRequester.requestFocus() }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -121,7 +171,20 @@ internal fun MmsPhotoViewerDialog(
                 Modifier
                     .fillMaxSize()
                     .background(Color.Black)
-                    .testTag("mms_photo_viewer_dialog"),
+                    .onSizeChanged { viewportSize = it }
+                    .focusRequester(focusRequester)
+                    .focusable()
+                    .onPreviewKeyEvent { event ->
+                        handlePhotoViewerKeyEvent(
+                            event = event,
+                            isLoaded = photoState is PhotoLoadState.Loaded,
+                            isZoomed = scale > MIN_ZOOM_SCALE,
+                            onZoomIn = zoomIn,
+                            onZoomOut = zoomOut,
+                            onResetZoom = resetZoom,
+                            onPan = { dxSign, dySign -> panBy(dxSign * panStepX, dySign * panStepY) },
+                        )
+                    }.testTag("mms_photo_viewer_dialog"),
         ) {
             when (val current = photoState) {
                 PhotoLoadState.Loading -> {
@@ -165,7 +228,7 @@ internal fun MmsPhotoViewerDialog(
                                         scale = nextScale
                                         offset =
                                             if (nextScale > MIN_ZOOM_SCALE) {
-                                                offset + pan
+                                                clampZoomOffset(offset + pan, nextScale, viewportSize)
                                             } else {
                                                 Offset.Zero
                                             }
@@ -174,10 +237,9 @@ internal fun MmsPhotoViewerDialog(
                                     detectTapGestures(
                                         onDoubleTap = {
                                             if (scale > MIN_ZOOM_SCALE) {
-                                                scale = MIN_ZOOM_SCALE
-                                                offset = Offset.Zero
+                                                resetZoom()
                                             } else {
-                                                scale = DOUBLE_TAP_ZOOM_SCALE
+                                                updateZoom(DOUBLE_TAP_ZOOM_SCALE)
                                             }
                                         },
                                     )
@@ -191,71 +253,306 @@ internal fun MmsPhotoViewerDialog(
                 }
             }
 
-            Row(
+            MmsPhotoViewerTopBar(
+                title = part.filename ?: "Photo",
+                onDismiss = onDismiss,
+                onShareClick = onShareClick,
+                onSaveClick = onSaveClick,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+
+            if (photoState is PhotoLoadState.Loaded) {
+                MmsPhotoViewerBottomControls(
+                    scale = scale,
+                    onZoomOut = zoomOut,
+                    onResetZoom = resetZoom,
+                    onZoomIn = zoomIn,
+                    onPanLeft = { panBy(panStepX, 0f) },
+                    onPanUp = { panBy(0f, panStepY) },
+                    onPanDown = { panBy(0f, -panStepY) },
+                    onPanRight = { panBy(-panStepX, 0f) },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MmsPhotoViewerTopBar(
+    title: String,
+    onDismiss: () -> Unit,
+    onShareClick: () -> Unit,
+    onSaveClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            color = Color.Black.copy(alpha = 0.45f),
+            shape = CircleShape,
+            modifier = Modifier.size(48.dp),
+        ) {
+            IconButton(
+                onClick = onDismiss,
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                        .size(48.dp)
+                        .testTag("mms_photo_viewer_close"),
             ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.45f),
-                    shape = CircleShape,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .testTag("mms_photo_viewer_close"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close photo viewer",
-                            tint = Color.White,
-                        )
-                    }
-                }
-
-                Text(
-                    text = part.filename ?: "Photo",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp)
-                            .semantics { heading() },
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Close photo viewer",
+                    tint = Color.White,
                 )
+            }
+        }
 
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp)
+                    .semantics { heading() },
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onSaveClick != null) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.45f),
                     shape = CircleShape,
                     modifier = Modifier.size(48.dp),
                 ) {
                     IconButton(
-                        onClick = onShareClick,
+                        onClick = onSaveClick,
                         modifier =
                             Modifier
                                 .size(48.dp)
-                                .testTag("mms_photo_viewer_share"),
+                                .testTag("mms_photo_viewer_save"),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Share,
-                            contentDescription = "Share photo",
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = "Save photo",
                             tint = Color.White,
                         )
                     }
                 }
             }
+            Surface(
+                color = Color.Black.copy(alpha = 0.45f),
+                shape = CircleShape,
+                modifier = Modifier.size(48.dp),
+            ) {
+                IconButton(
+                    onClick = onShareClick,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("mms_photo_viewer_share"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = "Share photo",
+                        tint = Color.White,
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun MmsPhotoViewerBottomControls(
+    scale: Float,
+    onZoomOut: () -> Unit,
+    onResetZoom: () -> Unit,
+    onZoomIn: () -> Unit,
+    onPanLeft: () -> Unit,
+    onPanUp: () -> Unit,
+    onPanDown: () -> Unit,
+    onPanRight: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isZoomed = scale > MIN_ZOOM_SCALE
+    val canZoomIn = scale < MAX_ZOOM_SCALE
+    Surface(
+        color = Color.Black.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(24.dp),
+        modifier =
+            modifier
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .testTag("mms_photo_viewer_zoom_controls"),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onZoomOut,
+                enabled = isZoomed,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_photo_viewer_zoom_out"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ZoomOut,
+                    contentDescription = "Zoom out",
+                    tint = if (isZoomed) Color.White else Color.White.copy(alpha = 0.38f),
+                )
+            }
+
+            Text(
+                text = formatZoomPercentage(scale),
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                modifier =
+                    Modifier
+                        .padding(horizontal = 4.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("mms_photo_viewer_zoom_level"),
+            )
+
+            IconButton(
+                onClick = onResetZoom,
+                enabled = isZoomed,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_photo_viewer_zoom_reset"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CenterFocusStrong,
+                    contentDescription = "Reset zoom",
+                    tint = if (isZoomed) Color.White else Color.White.copy(alpha = 0.38f),
+                )
+            }
+
+            IconButton(
+                onClick = onZoomIn,
+                enabled = canZoomIn,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_photo_viewer_zoom_in"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ZoomIn,
+                    contentDescription = "Zoom in",
+                    tint = if (canZoomIn) Color.White else Color.White.copy(alpha = 0.38f),
+                )
+            }
+
+            if (isZoomed) {
+                IconButton(
+                    onClick = onPanLeft,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("mms_photo_viewer_pan_left"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = "Pan left",
+                        tint = Color.White,
+                    )
+                }
+                IconButton(
+                    onClick = onPanUp,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("mms_photo_viewer_pan_up"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        contentDescription = "Pan up",
+                        tint = Color.White,
+                    )
+                }
+                IconButton(
+                    onClick = onPanDown,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("mms_photo_viewer_pan_down"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Pan down",
+                        tint = Color.White,
+                    )
+                }
+                IconButton(
+                    onClick = onPanRight,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("mms_photo_viewer_pan_right"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Pan right",
+                        tint = Color.White,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+private fun handlePhotoViewerKeyEvent(
+    event: KeyEvent,
+    isLoaded: Boolean,
+    isZoomed: Boolean,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onResetZoom: () -> Unit,
+    onPan: (dxSign: Float, dySign: Float) -> Unit,
+): Boolean {
+    if (!isLoaded || event.type != KeyEventType.KeyDown) return false
+    val key = event.key
+    val panDelta = PAN_KEY_DELTAS[key]
+    return when {
+        key in ZOOM_IN_KEYS -> {
+            onZoomIn()
+            true
+        }
+        key in ZOOM_OUT_KEYS -> {
+            onZoomOut()
+            true
+        }
+        key in RESET_ZOOM_KEYS -> {
+            onResetZoom()
+            true
+        }
+        panDelta != null && isZoomed -> {
+            onPan(panDelta.first, panDelta.second)
+            true
+        }
+        else -> false
     }
 }
 
@@ -275,6 +572,12 @@ internal suspend fun launchMmsMediaWithFileProvider(
     val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(part.contentType)
     if (normalizedMime !in MmsPduStagingStore.ALLOWED_EXTERNAL_MEDIA_MIME_TYPES) {
         return UNSUPPORTED_EXTERNAL_MEDIA_ERROR
+    }
+    if (action == MmsMediaAction.SAVE) {
+        return when (val result = saveMmsMediaToDevice(context, part)) {
+            is MmsMediaSaveResult.Success -> null
+            is MmsMediaSaveResult.Error -> result.message
+        }
     }
 
     val exported =
@@ -317,7 +620,9 @@ private fun buildMmsMediaLaunchIntent(
     action: MmsMediaAction,
 ): Intent =
     when (action) {
-        MmsMediaAction.VIEW ->
+        MmsMediaAction.VIEW,
+        MmsMediaAction.SAVE,
+        ->
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, normalizedMime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -353,9 +658,18 @@ internal fun friendlyMediaTypeLabel(normalizedMimeType: String): String =
         else -> "file"
     }
 
+private val ZOOM_IN_KEYS = setOf(Key.Plus, Key.Equals, Key.NumPadAdd)
+private val ZOOM_OUT_KEYS = setOf(Key.Minus, Key.NumPadSubtract)
+private val RESET_ZOOM_KEYS = setOf(Key.Zero, Key.NumPad0)
+private val PAN_KEY_DELTAS =
+    mapOf(
+        Key.DirectionUp to (0f to 1f),
+        Key.DirectionDown to (0f to -1f),
+        Key.DirectionLeft to (1f to 0f),
+        Key.DirectionRight to (-1f to 0f),
+    )
 private const val UNSUPPORTED_EXTERNAL_MEDIA_ERROR =
     "For your security, this attachment type cannot be opened in an external app."
 private const val MAX_LIGHTBOX_DIMENSION_PX = 2048
-private const val MIN_ZOOM_SCALE = 1f
-private const val DOUBLE_TAP_ZOOM_SCALE = 2.5f
-private const val MAX_ZOOM_SCALE = 5f
+private const val MIN_PAN_STEP_PX = 48f
+private const val PAN_STEP_FRACTION = 0.15f

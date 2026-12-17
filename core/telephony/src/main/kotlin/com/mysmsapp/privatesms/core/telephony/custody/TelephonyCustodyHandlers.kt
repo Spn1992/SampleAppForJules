@@ -18,6 +18,8 @@ import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -32,10 +34,12 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver
+import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.MmsNotificationIndParser
 import com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider
 import com.mysmsapp.privatesms.core.telephony.putSmsTimestamps
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +125,21 @@ interface SmsTransportGateway {
         )
     }
 
+    fun sendTextSms(
+        subId: Int,
+        destinationAddress: String,
+        body: String,
+        sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
+        deliveryIntentFactory: ((partIndex: Int, totalParts: Int) -> PendingIntent?)?,
+    ) {
+        sendTextSms(
+            subId = subId,
+            destinationAddress = destinationAddress,
+            body = body,
+            sentIntentFactory = sentIntentFactory,
+        )
+    }
+
     fun downloadMultimediaMessage(
         subId: Int,
         contentLocation: String,
@@ -155,6 +174,22 @@ class AndroidSmsTransportGateway
             body: String,
             sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
         ) {
+            sendTextSms(
+                subId = subId,
+                destinationAddress = destinationAddress,
+                body = body,
+                sentIntentFactory = sentIntentFactory,
+                deliveryIntentFactory = null,
+            )
+        }
+
+        override fun sendTextSms(
+            subId: Int,
+            destinationAddress: String,
+            body: String,
+            sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
+            deliveryIntentFactory: ((partIndex: Int, totalParts: Int) -> PendingIntent?)?,
+        ) {
             val smsManager =
                 SmsManagerResolver.resolve(
                     context = context,
@@ -163,18 +198,15 @@ class AndroidSmsTransportGateway
                 )
             val parts = resolveParts(smsManager, body)
             if (parts.size > 1) {
-                val sentIntents =
-                    ArrayList<PendingIntent?>(parts.size).apply {
-                        for (index in parts.indices) {
-                            add(sentIntentFactory(index, parts.size))
-                        }
-                    }
+                val sentIntents = buildPartPendingIntents(parts.size, sentIntentFactory)
+                val deliveryIntents =
+                    deliveryIntentFactory?.let { factory -> buildPartPendingIntents(parts.size, factory) }
                 smsManager.sendMultipartTextMessage(
                     destinationAddress,
                     null,
                     parts,
                     sentIntents,
-                    null,
+                    deliveryIntents,
                 )
             } else {
                 smsManager.sendTextMessage(
@@ -182,10 +214,20 @@ class AndroidSmsTransportGateway
                     null,
                     body,
                     sentIntentFactory(0, 1),
-                    null,
+                    deliveryIntentFactory?.invoke(0, 1),
                 )
             }
         }
+
+        private fun buildPartPendingIntents(
+            partCount: Int,
+            factory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
+        ): ArrayList<PendingIntent?> =
+            ArrayList<PendingIntent?>(partCount).apply {
+                for (index in 0 until partCount) {
+                    add(factory(index, partCount))
+                }
+            }
 
         private fun resolveParts(
             smsManager: SmsManager,
@@ -237,6 +279,7 @@ class InboundSmsPersistenceHandler private constructor(
     private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
     private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
     private val contactsResolver: ContactsResolver,
+    private val smsScorer: JointSmsScorer,
     private val logger: AppLogger,
 ) {
     @Inject
@@ -255,6 +298,7 @@ class InboundSmsPersistenceHandler private constructor(
         notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
         telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
         contactsResolver = contactsResolver,
+        smsScorer = JointSmsScorer(),
         logger = logger,
     )
 
@@ -266,6 +310,7 @@ class InboundSmsPersistenceHandler private constructor(
         notificationPrivacyFilter: MessageNotificationPrivacyFilter? = null,
         telephonySyncReconciler: TelephonySyncReconciler? = null,
         contactsResolver: ContactsResolver = EmptyContactsResolver,
+        smsScorer: JointSmsScorer = JointSmsScorer(),
     ) : this(
         context = context,
         notificationDispatcher = notificationDispatcher,
@@ -273,6 +318,7 @@ class InboundSmsPersistenceHandler private constructor(
         notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
         telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
         contactsResolver = contactsResolver,
+        smsScorer = smsScorer,
         logger = logger,
     )
 
@@ -338,21 +384,25 @@ class InboundSmsPersistenceHandler private constructor(
             }
         }
         val allowNotification =
-            notificationPrivacyFilterProvider?.let { provider ->
-                runCatching {
-                    provider.invoke()?.let { filter ->
-                        runBlocking(Dispatchers.IO) {
-                            filter.shouldPostIncomingNotification(
-                                threadId = resolvedThreadId,
-                                senderAddress = sender,
-                                providerMessageUri = insertedUri?.toString(),
-                            )
-                        }
-                    }
-                }.getOrNull()
-            } ?: false
+            shouldAllowIncomingNotification(
+                threadId = resolvedThreadId,
+                sender = sender,
+                insertedUri = insertedUri,
+            )
         if (allowNotification) {
             val senderDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, sender)
+            val classifiedCategory =
+                classifyCategorySafely(
+                    scorer = smsScorer,
+                    sms =
+                        IncomingSms(
+                            messageId = insertedUri?.toString() ?: "inbound-sms-$receivedAtEpochMs",
+                            sender = sender,
+                            body = fullBody,
+                            timestampEpochMs = receivedAtEpochMs,
+                            isSavedContact = senderDisplayName != null,
+                        ),
+                )
             notificationDispatcher.notifyIncomingSms(
                 messageUri = insertedUri,
                 sender = sender,
@@ -360,10 +410,30 @@ class InboundSmsPersistenceHandler private constructor(
                 subId = subId,
                 threadId = resolvedThreadId,
                 senderDisplayName = senderDisplayName,
+                category = classifiedCategory,
             )
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
         return insertedUri
+    }
+
+    private fun shouldAllowIncomingNotification(
+        threadId: Long?,
+        sender: String,
+        insertedUri: Uri?,
+    ): Boolean {
+        val provider = notificationPrivacyFilterProvider ?: return false
+        return runCatching {
+            provider.invoke()?.let { filter ->
+                runBlocking(Dispatchers.IO) {
+                    filter.shouldPostIncomingNotification(
+                        threadId = threadId,
+                        senderAddress = sender,
+                        providerMessageUri = insertedUri?.toString(),
+                    )
+                }
+            }
+        }.getOrNull() ?: false
     }
 
     private fun resolveOrCreateThreadIdSafely(address: String): Long? {
@@ -398,6 +468,7 @@ class InboundMmsPersistenceHandler private constructor(
     private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
     private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
     private val contactsResolver: ContactsResolver,
+    private val smsScorer: JointSmsScorer,
     private val logger: AppLogger,
 ) {
     @Inject
@@ -420,6 +491,7 @@ class InboundMmsPersistenceHandler private constructor(
         notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
         telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
         contactsResolver = contactsResolver,
+        smsScorer = JointSmsScorer(),
         logger = logger,
     )
 
@@ -433,6 +505,7 @@ class InboundMmsPersistenceHandler private constructor(
         notificationPrivacyFilter: MessageNotificationPrivacyFilter? = null,
         telephonySyncReconciler: TelephonySyncReconciler? = null,
         contactsResolver: ContactsResolver = EmptyContactsResolver,
+        smsScorer: JointSmsScorer = JointSmsScorer(),
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -442,6 +515,7 @@ class InboundMmsPersistenceHandler private constructor(
         notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
         telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
         contactsResolver = contactsResolver,
+        smsScorer = smsScorer,
         logger = logger,
     )
 
@@ -580,6 +654,18 @@ class InboundMmsPersistenceHandler private constructor(
         if (allowNotification) {
             val senderDisplayName =
                 parsed.fromAddress?.let { resolveContactDisplayNameSafely(context, contactsResolver, it) }
+            val classifiedCategory =
+                classifyCategorySafely(
+                    scorer = smsScorer,
+                    sms =
+                        IncomingSms(
+                            messageId = mmsUri.toString(),
+                            sender = parsed.fromAddress.orEmpty(),
+                            body = parsed.subject.orEmpty(),
+                            timestampEpochMs = receivedAtEpochMs,
+                            isSavedContact = senderDisplayName != null,
+                        ),
+                )
             notificationDispatcher.notifyIncomingMms(
                 mmsUri = mmsUri,
                 sender = parsed.fromAddress,
@@ -588,6 +674,7 @@ class InboundMmsPersistenceHandler private constructor(
                 subId = subId,
                 threadId = threadId,
                 senderDisplayName = senderDisplayName,
+                category = classifiedCategory,
             )
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
@@ -724,7 +811,14 @@ class OutboundSmsCustodyHandler(
         var notifiedFailure: Boolean = false,
     )
 
+    private class OutboundDeliveryTracker(
+        val totalParts: Int,
+        val deliveredParts: MutableSet<Int> = mutableSetOf(),
+        var hasFailed: Boolean = false,
+    )
+
     private val partTrackers = ConcurrentHashMap<String, OutboundPartTracker>()
+    private val deliveryTrackers = ConcurrentHashMap<String, OutboundDeliveryTracker>()
 
     fun sendAndPersistSms(
         recipients: List<String>,
@@ -753,27 +847,15 @@ class OutboundSmsCustodyHandler(
                 )
             if (outboxUri != null) {
                 partTrackers.remove(outboxUri.toString())
+                deliveryTrackers.remove(outboxUri.toString())
             }
             try {
-                smsTransportGateway.sendTextSms(
+                dispatchSmsWithStatusIntents(
                     subId = subId,
-                    destinationAddress = recipient,
+                    recipient = recipient,
                     body = body,
-                    sentIntentFactory = { partIndex, totalParts ->
-                        buildSendStatusPendingIntent(
-                            smsUri = outboxUri,
-                            recipient = recipient,
-                            partIndex = partIndex,
-                            totalParts = totalParts,
-                            requestCode =
-                                computePartRequestCode(
-                                    smsUri = outboxUri,
-                                    recipient = recipient,
-                                    partIndex = partIndex,
-                                    timestampEpochMs = timestampEpochMs,
-                                ),
-                        )
-                    },
+                    smsUri = outboxUri,
+                    timestampEpochMs = timestampEpochMs,
                 )
                 if (outboxUri != null) {
                     dispatchedUris += outboxUri
@@ -841,6 +923,7 @@ class OutboundSmsCustodyHandler(
                 ?: row.subId
 
         partTrackers.remove(smsUri.toString())
+        deliveryTrackers.remove(smsUri.toString())
         providerStore.resetRowToOutbox(
             smsUri = smsUri,
             subId = effectiveSubId,
@@ -848,25 +931,12 @@ class OutboundSmsCustodyHandler(
         )
 
         return try {
-            smsTransportGateway.sendTextSms(
+            dispatchSmsWithStatusIntents(
                 subId = effectiveSubId,
-                destinationAddress = recipient,
+                recipient = recipient,
                 body = body,
-                sentIntentFactory = { partIndex, totalParts ->
-                    buildSendStatusPendingIntent(
-                        smsUri = smsUri,
-                        recipient = recipient,
-                        partIndex = partIndex,
-                        totalParts = totalParts,
-                        requestCode =
-                            computePartRequestCode(
-                                smsUri = smsUri,
-                                recipient = recipient,
-                                partIndex = partIndex,
-                                timestampEpochMs = timestampEpochMs,
-                            ),
-                    )
-                },
+                smsUri = smsUri,
+                timestampEpochMs = timestampEpochMs,
             )
             logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
             providerStore.refreshInboxIfAuthorized()
@@ -883,6 +953,52 @@ class OutboundSmsCustodyHandler(
             providerStore.refreshInboxIfAuthorized()
             OutboundSmsResult.Failed(listOf(smsUri), "Retry dispatch failed")
         }
+    }
+
+    private fun dispatchSmsWithStatusIntents(
+        subId: Int,
+        recipient: String,
+        body: String,
+        smsUri: Uri?,
+        timestampEpochMs: Long,
+    ) {
+        smsTransportGateway.sendTextSms(
+            subId = subId,
+            destinationAddress = recipient,
+            body = body,
+            sentIntentFactory = { partIndex, totalParts ->
+                buildSendStatusPendingIntent(
+                    smsUri = smsUri,
+                    recipient = recipient,
+                    partIndex = partIndex,
+                    totalParts = totalParts,
+                    requestCode =
+                        computePartRequestCode(
+                            smsUri = smsUri,
+                            recipient = recipient,
+                            partIndex = partIndex,
+                            timestampEpochMs = timestampEpochMs,
+                        ),
+                )
+            },
+            deliveryIntentFactory =
+                smsUri?.let { trackedUri ->
+                    { partIndex, totalParts ->
+                        buildDeliveryStatusPendingIntent(
+                            smsUri = trackedUri,
+                            partIndex = partIndex,
+                            totalParts = totalParts,
+                            requestCode =
+                                computeDeliveryRequestCode(
+                                    smsUri = trackedUri,
+                                    recipient = recipient,
+                                    partIndex = partIndex,
+                                    timestampEpochMs = timestampEpochMs,
+                                ),
+                        )
+                    }
+                },
+        )
     }
 
     internal fun onSendStatusResult(
@@ -978,6 +1094,64 @@ class OutboundSmsCustodyHandler(
         )
     }
 
+    internal fun onDeliveryStatusResult(
+        smsUri: Uri?,
+        partIndex: Int,
+        totalParts: Int,
+        providerDeliveryStatus: Int,
+    ) {
+        if (smsUri == null) return
+        val effectiveTotalParts = totalParts.coerceAtLeast(1)
+        val effectivePartIndex = partIndex.coerceIn(0, effectiveTotalParts - 1)
+        val trackerKey = smsUri.toString()
+        val tracker =
+            deliveryTrackers.computeIfAbsent(trackerKey) {
+                OutboundDeliveryTracker(totalParts = effectiveTotalParts)
+            }
+
+        when {
+            providerDeliveryStatus >= Telephony.Sms.STATUS_FAILED -> {
+                synchronized(tracker) {
+                    tracker.hasFailed = true
+                }
+                providerStore.markRowDeliveryStatus(
+                    smsUri = smsUri,
+                    deliveryStatus = Telephony.Sms.STATUS_FAILED,
+                )
+                providerStore.refreshInboxIfAuthorized()
+            }
+            providerDeliveryStatus == Telephony.Sms.STATUS_PENDING -> {
+                val shouldMarkPending = synchronized(tracker) { !tracker.hasFailed }
+                if (shouldMarkPending) {
+                    providerStore.markRowDeliveryStatus(
+                        smsUri = smsUri,
+                        deliveryStatus = Telephony.Sms.STATUS_PENDING,
+                    )
+                    providerStore.refreshInboxIfAuthorized()
+                }
+            }
+            providerDeliveryStatus == Telephony.Sms.STATUS_COMPLETE -> {
+                var allPartsDelivered = false
+                synchronized(tracker) {
+                    if (!tracker.hasFailed) {
+                        tracker.deliveredParts.add(effectivePartIndex)
+                        if (tracker.deliveredParts.size >= tracker.totalParts) {
+                            allPartsDelivered = true
+                        }
+                    }
+                }
+                if (allPartsDelivered) {
+                    providerStore.markRowDeliveryStatus(
+                        smsUri = smsUri,
+                        deliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+                    )
+                    deliveryTrackers.remove(trackerKey)
+                    providerStore.refreshInboxIfAuthorized()
+                }
+            }
+        }
+    }
+
     private fun computePartRequestCode(
         smsUri: Uri?,
         recipient: String,
@@ -987,6 +1161,15 @@ class OutboundSmsCustodyHandler(
         val baseHash = (smsUri?.toString() ?: recipient).hashCode()
         return ((baseHash * 31) xor (partIndex * 1009) xor timestampEpochMs.hashCode()) and 0x7FFFFFFF
     }
+
+    private fun computeDeliveryRequestCode(
+        smsUri: Uri,
+        recipient: String,
+        partIndex: Int,
+        timestampEpochMs: Long,
+    ): Int =
+        (computePartRequestCode(smsUri, recipient, partIndex, timestampEpochMs) xor DELIVERY_REQUEST_CODE_SALT) and
+            0x7FFFFFFF
 
     internal fun buildSendStatusPendingIntent(
         smsUri: Uri?,
@@ -1016,6 +1199,47 @@ class OutboundSmsCustodyHandler(
             PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
         )
     }
+
+    internal fun buildDeliveryStatusPendingIntent(
+        smsUri: Uri,
+        partIndex: Int,
+        totalParts: Int,
+        requestCode: Int,
+    ): PendingIntent {
+        val explicitIntent =
+            Intent(context, SmsDeliveryStatusReceiver::class.java).apply {
+                setPackage(context.packageName)
+                data = smsUri
+                putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, partIndex)
+                putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, totalParts)
+            }
+        val mutableFlag =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            explicitIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+        )
+    }
+
+    companion object {
+        private const val DELIVERY_REQUEST_CODE_SALT = 0x5A3C9E17
+    }
+}
+
+private fun classifyCategorySafely(
+    scorer: JointSmsScorer,
+    sms: IncomingSms,
+): SmsCategory? {
+    if (sms.sender.isBlank() && sms.body.isBlank()) return null
+    return runCatching {
+        scorer.classify(sms = sms, includeTemplateHash = false).category
+    }.getOrNull()
 }
 
 private fun resolveContactDisplayNameSafely(

@@ -1,0 +1,201 @@
+package com.mysmsapp.privatesms.core.designsystem.component
+
+import android.app.Application
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class AccessibleProgressAndStatePlaceholderTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = ApplicationProvider.getApplicationContext<Application>()
+                val info =
+                    ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                Shadows.shadowOf(app.packageManager).addOrUpdateActivity(info)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `AccessibleProgressIndicator exposes Polite liveRegion and contentDescription for linear and circular`() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    AccessibleProgressIndicator(
+                        contentDescription = "Uploading encrypted backup",
+                        variant = AccessibleProgressIndicatorVariant.Linear,
+                        progress = { 0.45f },
+                        modifier = Modifier.fillMaxWidth().testTag("linear_progress"),
+                    )
+                    AccessibleProgressIndicator(
+                        contentDescription = "Loading attachment preview",
+                        variant = AccessibleProgressIndicatorVariant.Circular,
+                        color = Color.White,
+                        trackColor = Color.DarkGray,
+                        modifier = Modifier.testTag("circular_progress"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("linear_progress")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Uploading encrypted backup")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithTag("circular_progress")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Loading attachment preview")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun `AccessibleProgressIndicator rejects blank contentDescription`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            composeRule.setContent {
+                MySmsTheme {
+                    AccessibleProgressIndicator(contentDescription = "   ")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `AccessibleStatePlaceholder uses Polite for Loading and Assertive for Error with custom colors`() {
+        var retryClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Loading,
+                        message = "Decrypting media attachment...",
+                        containerColor = Color.Black,
+                        contentColor = Color.White,
+                        iconTint = Color.White,
+                        modifier = Modifier.testTag("loading_placeholder"),
+                    )
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Error,
+                        title = "Unable to open media",
+                        message = "The encrypted attachment could not be decoded.",
+                        icon = Icons.Outlined.BrokenImage,
+                        containerColor = Color.Black,
+                        contentColor = Color.White,
+                        secondaryContentColor = Color.LightGray,
+                        iconTint = Color.White,
+                        actionLabel = "Retry",
+                        onActionClick = { retryClicks += 1 },
+                        actionTestTag = "error_retry_btn",
+                        modifier = Modifier.testTag("error_placeholder"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("loading_placeholder")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithTag("error_placeholder")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+
+        composeRule
+            .onNodeWithTag("error_retry_btn")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(1, retryClicks)
+    }
+
+    @Test
+    fun `AccessibleStatePlaceholder keeps custom actionContent independently focusable`() {
+        var customActionClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Error,
+                    message = "Viewer closed",
+                    actionContent = {
+                        OutlinedButton(
+                            onClick = { customActionClicks += 1 },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("custom_action_btn"),
+                        ) {
+                            Text("Close")
+                        }
+                    },
+                    modifier = Modifier.testTag("custom_action_placeholder"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("custom_action_placeholder")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+
+        composeRule
+            .onNodeWithTag("custom_action_btn")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(1, customActionClicks)
+    }
+}

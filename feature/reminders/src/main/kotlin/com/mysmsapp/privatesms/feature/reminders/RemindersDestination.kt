@@ -1,8 +1,6 @@
 package com.mysmsapp.privatesms.feature.reminders
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,23 +13,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Flight
@@ -48,23 +42,25 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -91,10 +87,7 @@ import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * Typed navigation destination descriptor and screen entrypoint for `:feature:reminders`.
@@ -110,6 +103,9 @@ object RemindersTestTags {
     const val FILTER_CHIPS_ROW = "reminders_filter_chips_row"
     const val SUGGESTED_SECTION_HEADER = "reminders_suggested_section_header"
     const val AUTOPAY_LOCKED_NOTICE = "reminders_autopay_locked_notice"
+    const val AUTOPAY_UNLOCK_BUTTON = "reminders_autopay_unlock_button"
+    const val AUTOPAY_RECOVERY_GUIDANCE = "reminders_autopay_recovery_guidance"
+    const val COMPLETED_SECTION_HEADER = "reminders_completed_section_header"
 }
 
 enum class ReminderFilterCategory(
@@ -120,6 +116,7 @@ enum class ReminderFilterCategory(
     TRAVEL("Travel"),
     AUTOPAY("AutoPay"),
     CUSTOM("Custom"),
+    COMPLETED("Completed"),
     ;
 
     fun matchesReminderType(type: ReminderType): Boolean =
@@ -129,6 +126,7 @@ enum class ReminderFilterCategory(
             TRAVEL -> type == ReminderType.TRAVEL
             AUTOPAY -> false
             CUSTOM -> type == ReminderType.CUSTOM || type == ReminderType.APPOINTMENT
+            COMPLETED -> false
         }
 }
 
@@ -142,9 +140,11 @@ data class ReminderCardUiModel(
     val providerName: String? = null,
     val amountPaise: Long? = null,
     val eventEpochMillis: Long = 0L,
+    val triggerEpochMillis: Long = eventEpochMillis,
     val referenceCode: String? = null,
     val sourceMessageId: Long? = null,
     val smartAssistActions: List<SmartAssistAction> = emptyList(),
+    val isCompleted: Boolean = false,
 )
 
 data class RemindersUiState(
@@ -156,6 +156,7 @@ data class RemindersUiState(
     val autoPayNotices: List<SmartReminderItem> = emptyList(),
     val suggestedReminders: List<ReminderCardUiModel> = emptyList(),
     val activeReminders: List<ReminderCardUiModel> = emptyList(),
+    val completedReminders: List<ReminderCardUiModel> = emptyList(),
     val needsAttentionMessages: List<NeedsAttentionMessageCardUiModel> = emptyList(),
 ) {
     companion object {
@@ -233,24 +234,46 @@ fun RemindersRoute(
     onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenSourceSms: (String) -> Unit = {},
+    onUnlockFinanceClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    fun showLaunchFailure(message: String) {
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+        }
+    }
 
     RemindersScreen(
         state = state,
         onOpenSchedulerClick = onOpenSchedulerClick,
         onAllowExactTimingClick = {
             runCatching { context.startActivity(viewModel.createRequestExactAlarmIntent()) }
+                .onFailure { showLaunchFailure("Could not open Exact Alarm settings on this device.") }
         },
         onMarkReminderCompletedClick = viewModel::onMarkReminderCompleted,
         onConfirmSuggestedReminderClick = viewModel::onConfirmSuggestedReminder,
         onDismissSuggestedReminderClick = viewModel::onDismissReminder,
         onSnoozeReminderClick = { reminderId -> viewModel.onSnoozeReminder(reminderId) },
+        onSnoozeReminderWithDuration = { reminderId, durationMillis ->
+            viewModel.onSnoozeReminder(reminderId, durationMillis)
+        },
+        onUndoSnoozeClick = { item, priorTriggerMillis ->
+            viewModel.onUndoSnooze(
+                reminderId = item.reminderId,
+                title = item.title,
+                reminderType = item.reminderType,
+                priorTriggerEpochMillis = priorTriggerMillis,
+            )
+        },
         onEditReminderClick = viewModel::onEditReminder,
         onSmartAssistActionClick = { action ->
             runCatching { context.startActivity(SmartAssistActionHelper.createViewUrlIntent(action.url)) }
+                .onFailure { showLaunchFailure("No browser app available to open ${action.label}.") }
         },
         onShareBillClick = { reminder ->
             val shareIntent =
@@ -262,6 +285,7 @@ fun RemindersRoute(
                     referenceCode = reminder.referenceCode,
                 )
             runCatching { context.startActivity(shareIntent) }
+                .onFailure { showLaunchFailure("No app available to share this bill.") }
         },
         onAddToCalendarClick = { reminder ->
             val calIntent =
@@ -271,16 +295,20 @@ fun RemindersRoute(
                     startEpochMillis = reminder.eventEpochMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
                 )
             runCatching { context.startActivity(calIntent) }
+                .onFailure { showLaunchFailure("No calendar app found on this device.") }
         },
         onRetryFailedSmsPartsClick = viewModel::onRetryFailedSmsParts,
         onEditOrCancelSmsClick = onOpenSchedulerForSchedule,
         onOpenSourceSms = onOpenSourceSms,
         onCreateReminder = viewModel::onCreateReminder,
+        onUnlockFinanceClick = onUnlockFinanceClick,
+        snackbarHostState = snackbarHostState,
         capabilities = capabilities,
         modifier = modifier,
     )
 }
 
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
 fun RemindersScreen(
     state: RemindersUiState,
@@ -301,11 +329,31 @@ fun RemindersScreen(
     @Suppress("UNUSED_PARAMETER")
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     modifier: Modifier = Modifier,
+    onSnoozeReminderWithDuration: ((String, Long) -> Unit)? = null,
+    onUndoSnoozeClick: ((ReminderCardUiModel, Long) -> Unit)? = null,
+    onUnlockFinanceClick: (() -> Unit)? = null,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
-    var showCreateSheet by remember { mutableStateOf(false) }
-    var editingReminder by remember { mutableStateOf<ReminderCardUiModel?>(null) }
-    var selectedFilter by remember { mutableStateOf(ReminderFilterCategory.ALL) }
+    var showCreateSheet by rememberSaveable { mutableStateOf(false) }
+    var editingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var snoozingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedFilterName by rememberSaveable { mutableStateOf(ReminderFilterCategory.ALL.name) }
+    var showAutoPayRecoveryGuidance by rememberSaveable { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
+    val selectedFilter =
+        runCatching { ReminderFilterCategory.valueOf(selectedFilterName) }
+            .getOrDefault(ReminderFilterCategory.ALL)
+    val editingReminder =
+        remember(editingReminderId, state.activeReminders) {
+            editingReminderId?.let { id -> state.activeReminders.firstOrNull { it.reminderId == id } }
+        }
+    val snoozingReminder =
+        remember(snoozingReminderId, state.activeReminders) {
+            snoozingReminderId?.let { id -> state.activeReminders.firstOrNull { it.reminderId == id } }
+        }
+
+    val isCompletedFilter = selectedFilter == ReminderFilterCategory.COMPLETED
     val filteredSuggested =
         remember(state.suggestedReminders, selectedFilter) {
             state.suggestedReminders.filter { selectedFilter.matchesReminderType(it.reminderType) }
@@ -318,11 +366,18 @@ fun RemindersScreen(
         selectedFilter == ReminderFilterCategory.ALL || selectedFilter == ReminderFilterCategory.AUTOPAY
     val showLockedAutoPayNotice = showAutoPay && state.isFinanceLocked
     val visibleAutoPay = if (showAutoPay && !state.isFinanceLocked) state.autoPayNotices else emptyList()
+    val recoveryGuidanceText =
+        if (showAutoPayRecoveryGuidance) {
+            "Open the Finance tab to unlock Passbook and view RBI AutoPay notices."
+        } else {
+            null
+        }
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             floatingActionButton = {
                 ExtendedFloatingActionButton(
                     onClick = { showCreateSheet = true },
@@ -356,7 +411,7 @@ fun RemindersScreen(
                 item(key = "reminders_filter_chips") {
                     ReminderCategoryFilterRow(
                         selectedFilter = selectedFilter,
-                        onSelectFilter = { selectedFilter = it },
+                        onSelectFilter = { selectedFilterName = it.name },
                     )
                 }
 
@@ -368,17 +423,19 @@ fun RemindersScreen(
                     onAllowExactTimingClick = onAllowExactTimingClick,
                 )
 
-                scheduleNeedsAttentionSection(
-                    items = state.needsAttentionMessages,
-                    headerTitle = "Scheduled SMS needs attention (${state.needsAttentionMessages.size})",
-                    keys =
-                        ScheduleNeedsAttentionSectionKeys(
-                            headerKey = "reminders_sms_needs_attention_header",
-                            itemKeyPrefix = "rem_needs_attention_",
-                        ),
-                    onRetryFailedPartsClick = onRetryFailedSmsPartsClick,
-                    onEditOrCancelClick = onEditOrCancelSmsClick,
-                )
+                if (!isCompletedFilter) {
+                    scheduleNeedsAttentionSection(
+                        items = state.needsAttentionMessages,
+                        headerTitle = "Scheduled SMS needs attention (${state.needsAttentionMessages.size})",
+                        keys =
+                            ScheduleNeedsAttentionSectionKeys(
+                                headerKey = "reminders_sms_needs_attention_header",
+                                itemKeyPrefix = "rem_needs_attention_",
+                            ),
+                        onRetryFailedPartsClick = onRetryFailedSmsPartsClick,
+                        onEditOrCancelClick = onEditOrCancelSmsClick,
+                    )
+                }
 
                 if (filteredSuggested.isNotEmpty()) {
                     item(key = "suggested_reminders_header") {
@@ -409,6 +466,23 @@ fun RemindersScreen(
                     showLockedNotice = showLockedAutoPayNotice,
                     visibleAutoPay = visibleAutoPay,
                     onOpenSourceSms = onOpenSourceSms,
+                    lockedConfig =
+                        AutoPayLockedConfig(
+                            onUnlockFinanceClick = {
+                                if (onUnlockFinanceClick != null) {
+                                    onUnlockFinanceClick()
+                                } else {
+                                    showAutoPayRecoveryGuidance = true
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            message = "Open the Finance tab to unlock Passbook and view AutoPay notices.",
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                    }
+                                }
+                            },
+                            recoveryGuidance = recoveryGuidanceText,
+                        ),
                 ) { notice, onOpen ->
                     AutoPayNoticeCard(
                         item = notice,
@@ -428,8 +502,8 @@ fun RemindersScreen(
                         ReminderDetailCard(
                             item = reminder,
                             onMarkDoneClick = { onMarkReminderCompletedClick(reminder.reminderId) },
-                            onSnoozeClick = { onSnoozeReminderClick(reminder.reminderId) },
-                            onEditClick = { editingReminder = reminder },
+                            onSnoozeClick = { snoozingReminderId = reminder.reminderId },
+                            onEditClick = { editingReminderId = reminder.reminderId },
                             onViewSmsClick =
                                 reminder.sourceMessageId?.let { id ->
                                     { onOpenSourceSms("sms:$id") }
@@ -437,6 +511,29 @@ fun RemindersScreen(
                             onAddToCalendarClick = { onAddToCalendarClick(reminder) },
                             onShareBillClick = { onShareBillClick(reminder) },
                             onSmartAssistClick = onSmartAssistActionClick,
+                        )
+                    }
+                }
+
+                if (isCompletedFilter && state.completedReminders.isNotEmpty()) {
+                    item(key = "completed_reminders_header") {
+                        Text(
+                            text = "Completed reminders (${state.completedReminders.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag(RemindersTestTags.COMPLETED_SECTION_HEADER),
+                        )
+                    }
+                    items(
+                        items = state.completedReminders,
+                        key = { "completed_${it.reminderId}" },
+                    ) { completed ->
+                        CompletedReminderCard(
+                            item = completed,
+                            onViewSmsClick =
+                                completed.sourceMessageId?.let { id ->
+                                    { onOpenSourceSms("sms:$id") }
+                                },
                         )
                     }
                 }
@@ -462,7 +559,15 @@ fun RemindersScreen(
                     }
                 }
 
-                if (!showLockedAutoPayNotice &&
+                if (isCompletedFilter && !state.isLoading && state.completedReminders.isEmpty()) {
+                    scheduleEmptyStateItem(
+                        key = "empty_completed_reminders_card",
+                        title = "No completed reminders yet",
+                        body = "Reminders you mark as Done or Paid will appear here for easy reference.",
+                        cardTestTag = RemindersTestTags.EMPTY_STATE,
+                    )
+                } else if (!isCompletedFilter &&
+                    !showLockedAutoPayNotice &&
                     shouldShowEmptyRemindersState(
                         isLoading = state.isLoading,
                         filteredActive = filteredActive,
@@ -488,6 +593,7 @@ fun RemindersScreen(
                 sheetTitle = "New Reminder",
                 initialTitle = "",
                 initialType = ReminderType.CUSTOM,
+                initialEventEpochMillis = null,
                 onDismiss = { showCreateSheet = false },
                 onSave = { title, type, triggerMillis ->
                     onCreateReminder(title, type, triggerMillis, null)
@@ -501,10 +607,42 @@ fun RemindersScreen(
                 sheetTitle = "Edit Reminder",
                 initialTitle = target.title,
                 initialType = target.reminderType,
-                onDismiss = { editingReminder = null },
+                initialEventEpochMillis = target.eventEpochMillis,
+                onDismiss = { editingReminderId = null },
                 onSave = { title, type, triggerMillis ->
                     onEditReminderClick(target.reminderId, title, type, triggerMillis)
-                    editingReminder = null
+                    editingReminderId = null
+                },
+            )
+        }
+
+        snoozingReminder?.let { target ->
+            SnoozeDurationBottomSheet(
+                reminderTitle = target.title,
+                onDismiss = { snoozingReminderId = null },
+                onSelectSnooze = { durationMillis, summaryLabel ->
+                    val priorTrigger = target.triggerEpochMillis.takeIf { it > 0L } ?: target.eventEpochMillis
+                    if (onSnoozeReminderWithDuration != null) {
+                        onSnoozeReminderWithDuration(target.reminderId, durationMillis)
+                    } else {
+                        onSnoozeReminderClick(target.reminderId)
+                    }
+                    snoozingReminderId = null
+                    coroutineScope.launch {
+                        val result =
+                            snackbarHostState.showSnackbar(
+                                message = "Snoozed \"${target.title}\" ($summaryLabel)",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Long,
+                            )
+                        if (result == SnackbarResult.ActionPerformed && priorTrigger > 0L) {
+                            if (onUndoSnoozeClick != null) {
+                                onUndoSnoozeClick(target, priorTrigger)
+                            } else {
+                                onEditReminderClick(target.reminderId, target.title, target.reminderType, priorTrigger)
+                            }
+                        }
+                    }
                 },
             )
         }
@@ -789,225 +927,59 @@ private fun AutoPayNoticeCard(
     }
 }
 
-private enum class NewReminderTimePreset(
-    val label: String,
-) {
-    IN_ONE_HOUR("In 1 hour"),
-    TONIGHT_8_PM("Tonight, 8:00 PM"),
-    TOMORROW_9_AM("Tomorrow, 9:00 AM"),
-    CUSTOM("Custom"),
-}
-
 @Composable
-private fun ReminderEditorBottomSheet(
-    sheetTitle: String,
-    initialTitle: String,
-    initialType: ReminderType,
-    onDismiss: () -> Unit,
-    onSave: (String, ReminderType, Long) -> Unit,
+private fun CompletedReminderCard(
+    item: ReminderCardUiModel,
+    onViewSmsClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
-    var titleInput by remember(initialTitle) { mutableStateOf(initialTitle) }
-    var selectedType by remember(initialType) { mutableStateOf(initialType) }
-    var selectedPreset by remember { mutableStateOf(NewReminderTimePreset.TOMORROW_9_AM) }
-    var customDayOffset by remember { mutableIntStateOf(1) }
-    var customHour by remember { mutableIntStateOf(9) }
-
-    val triggerMillis =
-        remember(selectedPreset, customDayOffset, customHour) {
-            val nowMillis = System.currentTimeMillis()
-            val zone = ZoneId.systemDefault()
-            val nowZoned = Instant.ofEpochMilli(nowMillis).atZone(zone)
-            when (selectedPreset) {
-                NewReminderTimePreset.IN_ONE_HOUR -> nowMillis + 3_600_000L
-                NewReminderTimePreset.TONIGHT_8_PM -> {
-                    val tonight = nowZoned.toLocalDate().atTime(20, 0).atZone(zone)
-                    if (tonight.toInstant().toEpochMilli() > nowMillis + 60_000L) {
-                        tonight.toInstant().toEpochMilli()
-                    } else {
-                        tonight.plusDays(1).toInstant().toEpochMilli()
-                    }
-                }
-                NewReminderTimePreset.TOMORROW_9_AM ->
-                    nowZoned
-                        .toLocalDate()
-                        .plusDays(1)
-                        .atTime(9, 0)
-                        .atZone(zone)
-                        .toInstant()
-                        .toEpochMilli()
-                NewReminderTimePreset.CUSTOM -> {
-                    val candidate =
-                        nowZoned
-                            .toLocalDate()
-                            .plusDays(customDayOffset.toLong().coerceAtLeast(0L))
-                            .atTime(customHour.coerceIn(0, 23), 0)
-                            .atZone(zone)
-                            .toInstant()
-                            .toEpochMilli()
-                    candidate.coerceAtLeast(nowMillis + 300_000L)
-                }
-            }
-        }
-    val formattedTrigger =
-        remember(triggerMillis) {
-            val formatter = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.US)
-            Instant.ofEpochMilli(triggerMillis).atZone(ZoneId.systemDefault()).format(formatter)
-        }
-
-    BackHandler(onBack = onDismiss)
-
-    Box(
+    Surface(
         modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
+            modifier
+                .fillMaxWidth()
+                .then(if (onViewSmsClick != null) Modifier.clickable(onClick = onViewSmsClick) else Modifier)
+                .testTag("completed_reminder_card_${item.reminderId}"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
     ) {
-        Surface(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = false, onClick = {})
-                    .testTag("new_reminder_sheet"),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(
+                imageVector = Icons.Outlined.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
             Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .imePadding()
-                        .navigationBarsPadding()
-                        .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = sheetTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("new_reminder_close_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close reminder sheet",
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = titleInput,
-                    onValueChange = { titleInput = it },
-                    label = { Text("Reminder title") },
-                    placeholder = { Text("e.g. Pay electricity bill") },
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("new_reminder_title_input"),
-                )
-
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                        ReminderType.CUSTOM to "Custom",
-                        ReminderType.BILL to "Bill",
-                        ReminderType.TRAVEL to "Travel",
-                        ReminderType.APPOINTMENT to "Appointment",
-                    ).forEach { (type, label) ->
-                        FilterChip(
-                            selected = selectedType == type,
-                            onClick = { selectedType = type },
-                            label = { Text(label) },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("new_reminder_type_${type.name}"),
-                        )
-                    }
-                }
-
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NewReminderTimePreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = selectedPreset == preset,
-                            onClick = { selectedPreset = preset },
-                            label = { Text(preset.label) },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("new_reminder_preset_${preset.name}"),
-                        )
-                    }
-                }
-
-                if (selectedPreset == NewReminderTimePreset.CUSTOM) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedButton(
-                            onClick = { customDayOffset = (customDayOffset - 1).coerceAtLeast(0) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text("-1d") }
-                        OutlinedButton(
-                            onClick = { customDayOffset = (customDayOffset + 1).coerceAtMost(365) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text("+1d") }
-                        OutlinedButton(
-                            onClick = { customHour = (customHour + 23) % 24 },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text("-1h") }
-                        OutlinedButton(
-                            onClick = { customHour = (customHour + 1) % 24 },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text("+1h") }
-                    }
-                }
-
                 Text(
-                    text = "Rings at $formattedTrigger · Direct Boot ready",
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = item.subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-
-                Button(
-                    onClick = { onSave(titleInput.trim(), selectedType, triggerMillis) },
-                    enabled = titleInput.isNotBlank(),
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("new_reminder_save_button"),
-                ) {
-                    Text("Save Reminder")
-                }
+                Text(
+                    text = item.scheduleSummary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            item.amountPaise?.let { paise ->
+                Text(
+                    text = InrCurrencyFormatter.formatRupeesFromPaise(paise),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
     }
@@ -1305,12 +1277,13 @@ private fun shouldShowEmptyRemindersState(
         needsAttention.isEmpty() &&
         visibleAutoPay.isEmpty()
 
-private val FLIGHT_ICON_TOKENS = listOf("flight", "indigo", "air india", "6e-", "ai-")
-
-private fun reminderIconFor(item: ReminderCardUiModel): ImageVector {
+internal fun reminderIconFor(item: ReminderCardUiModel): ImageVector {
     if (item.reminderType == ReminderType.TRAVEL) {
-        val lower = "${item.title} ${item.providerName.orEmpty()}".lowercase(Locale.ROOT)
-        return if (FLIGHT_ICON_TOKENS.any { lower.contains(it) }) Icons.Outlined.Flight else Icons.Outlined.Train
+        return if (SmartAssistActionHelper.isFlightReminder(item.title, item.providerName, item.referenceCode)) {
+            Icons.Outlined.Flight
+        } else {
+            Icons.Outlined.Train
+        }
     }
     return when (item.reminderType) {
         ReminderType.BILL -> Icons.Outlined.ReceiptLong

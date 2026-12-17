@@ -19,9 +19,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.RestoreSummary
+import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
@@ -39,6 +41,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
+import com.mysmsapp.privatesms.feature.backup.ui.formatBackupScheduleSummary
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -123,7 +126,7 @@ class BackupDriveRestoreUiAndViewModelTest {
     }
 
     @Test
-    fun offlineFlavor_hidesDriveRestoreButton_andScheduleDialogTogglesWifiOnly() {
+    fun offlineFlavor_omitsDriveCardWifiSwitchAndDriveWifiSummarySuffix() {
         val safDir = tempFolder.newFolder("offline_wifi_saf")
         val logger = PrivacySafeLogger()
         val repo = FakeBackupConfigRepository()
@@ -156,7 +159,61 @@ class BackupDriveRestoreUiAndViewModelTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("optional_drive_card").assertDoesNotExist()
         composeRule.onNodeWithTag("restore_drive_btn").assertDoesNotExist()
+        composeRule.onNodeWithText("Wi-Fi only", substring = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("schedule_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("schedule_wifi_only_switch").assertDoesNotExist()
+        assertEquals(
+            "Daily at 02:00 AM",
+            formatBackupScheduleSummary(
+                config = BackupScheduleConfig(frequency = ScheduleFrequency.DAILY, wifiOnlyForDriveMirror = true),
+                isDriveSupportedInFlavor = false,
+            ),
+        )
+    }
+
+    @Test
+    fun standardFlavor_retainsDriveCardWifiSummarySuffixAndScheduleDialogSwitch() {
+        val safDir = tempFolder.newFolder("standard_wifi_saf")
+        val logger = PrivacySafeLogger()
+        val repo = FakeBackupConfigRepository()
+        val viewModel =
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
+                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                        logger = logger,
+                        argon2Config = testArgon2Config(),
+                    ),
+                restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+                options = BackupSettingsViewModelOptions(isDriveSupportedOverride = true, ioDispatcher = Dispatchers.Unconfined),
+            )
+
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = state,
+                    onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
+                    onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
+                    onUpdateSchedule = viewModel::onUpdateSchedule,
+                    onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("optional_drive_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("restore_drive_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Wi-Fi only", substring = true).performScrollTo().assertIsDisplayed()
+
         composeRule.onNodeWithTag("schedule_row").performScrollTo().performClick()
         composeRule.waitForIdle()
 
@@ -167,9 +224,10 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.onNodeWithTag("schedule_wifi_only_switch").assertIsOff()
         assertEquals(false, repo.getScheduleConfig().wifiOnlyForDriveMirror)
         assertTrue(
-            !viewModel.uiState.value.scheduleConfig
-                .formatSummary()
-                .contains("Wi-Fi only"),
+            !formatBackupScheduleSummary(
+                config = viewModel.uiState.value.scheduleConfig,
+                isDriveSupportedInFlavor = true,
+            ).contains("Wi-Fi only"),
         )
     }
 
@@ -234,7 +292,12 @@ class BackupDriveRestoreUiAndViewModelTest {
                         fakeDriveClient,
                         logger,
                     ),
-                restoreManager = BackupRestoreManager(restoreStore, logger),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = restoreStore,
+                        logger = logger,
+                        streamingEngine = StreamingBackupEngine(allowCloudBackup = true),
+                    ),
                 options = BackupSettingsViewModelOptions(isDriveSupportedOverride = true, ioDispatcher = Dispatchers.Unconfined),
                 driveSyncClient = fakeDriveClient,
             )
@@ -262,6 +325,7 @@ class BackupDriveRestoreUiAndViewModelTest {
             viewModel.uiState.value.lastRestoreSummary
                 ?.messagesInserted,
         )
+        assertEquals(1, fakeDriveClient.openArchiveStreamCalls)
         assertEquals("Cloud backup message", runBlocking { restoreStore.currentMessages() }.single().body)
     }
 
@@ -347,6 +411,8 @@ private class FakeSingleArchiveDriveSyncClient(
     private val encryptedBytes: ByteArray,
 ) : DriveSyncClient {
     override val isSupportedInFlavor: Boolean = true
+    var openArchiveStreamCalls: Int = 0
+        private set
 
     override suspend fun uploadEncryptedArchiveStream(
         accessToken: String,
@@ -366,5 +432,8 @@ private class FakeSingleArchiveDriveSyncClient(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         fileId: String,
-    ): InputStream = ByteArrayInputStream(encryptedBytes)
+    ): InputStream {
+        openArchiveStreamCalls++
+        return ByteArrayInputStream(encryptedBytes)
+    }
 }

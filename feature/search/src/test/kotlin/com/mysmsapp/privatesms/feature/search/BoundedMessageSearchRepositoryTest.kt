@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -277,6 +278,7 @@ class BoundedMessageSearchRepositoryTest {
                         fallbackSubIds: List<Int>,
                         attachmentsOnly: Boolean,
                         category: String?,
+                        starredOnly: Boolean,
                         cursorTimestampMillis: Long?,
                         cursorMessageMetaId: Long,
                         limit: Int,
@@ -290,6 +292,7 @@ class BoundedMessageSearchRepositoryTest {
                             fallbackSubIds = fallbackSubIds,
                             attachmentsOnly = attachmentsOnly,
                             category = category,
+                            starredOnly = starredOnly,
                             cursorTimestampMillis = cursorTimestampMillis,
                             cursorMessageMetaId = cursorMessageMetaId,
                             limit = limit,
@@ -303,6 +306,7 @@ class BoundedMessageSearchRepositoryTest {
                         fallbackSubIds: List<Int>,
                         attachmentsOnly: Boolean,
                         category: String?,
+                        starredOnly: Boolean,
                         cursorTimestampMillis: Long?,
                         cursorMessageMetaId: Long,
                         limit: Int,
@@ -315,6 +319,7 @@ class BoundedMessageSearchRepositoryTest {
                             fallbackSubIds = fallbackSubIds,
                             attachmentsOnly = attachmentsOnly,
                             category = category,
+                            starredOnly = starredOnly,
                             cursorTimestampMillis = cursorTimestampMillis,
                             cursorMessageMetaId = cursorMessageMetaId,
                             limit = limit,
@@ -352,5 +357,94 @@ class BoundedMessageSearchRepositoryTest {
             assertEquals(listOf(3L, 2L, 1L), filterOnlyResults.records.map { it.providerMessageId })
             assertEquals(2, filterOnlyResults.records.first { it.providerMessageId == 2L }.simSlot)
             assertEquals(listOf(Triple(2, true, listOf(22))), recordedFilteredCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `executeBoundedSearch pushes down starredOnly and avoids 25-page truncation while excluding Vault and Trash`() =
+        runTest {
+            val now = 1_765_500_000_000L
+            val pageSize = 5
+            val newerUnstarredCount = 26 * pageSize
+
+            suspend fun seed(
+                providerId: Long,
+                timestampMillis: Long,
+                protocol: MessageProtocol = MessageProtocol.SMS,
+                storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+                starred: Boolean = false,
+            ) {
+                val body = "Booking confirmation #$providerId"
+                val id =
+                    db.vaultTrashDao().insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = providerId,
+                            address = "VM-BOOK-S",
+                            protocol = protocol,
+                            providerMessageId = providerId,
+                            storageState = storageState,
+                            timestampMillis = timestampMillis,
+                            isRead = true,
+                            displayTitle = "Booking",
+                            previewSummary = body,
+                            createdAtMillis = now,
+                            updatedAtMillis = now,
+                        ),
+                    )
+                db.vaultTrashDao().upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = id,
+                        senderAddress = "VM-BOOK-S",
+                        displayTitle = "Booking",
+                        searchableBody = body,
+                    ),
+                )
+                if (starred) {
+                    val canonicalId = if (protocol == MessageProtocol.MMS) "mms:$providerId" else "sms:$providerId"
+                    db.starredMessageDao().star(StarredMessageEntity(canonicalId, timestampMillis))
+                }
+            }
+
+            // Older starred SMS and MMS messages
+            seed(providerId = 1L, timestampMillis = now - 500_000L, protocol = MessageProtocol.SMS, starred = true)
+            seed(providerId = 2L, timestampMillis = now - 400_000L, protocol = MessageProtocol.MMS, starred = true)
+            // Newer starred VAULT_OWNED and TRASH_OWNED must stay excluded
+            seed(
+                providerId = 900L,
+                timestampMillis = now + 500_000L,
+                storageState = MessageStorageState.VAULT_OWNED,
+                starred = true,
+            )
+            seed(
+                providerId = 901L,
+                timestampMillis = now + 600_000L,
+                storageState = MessageStorageState.TRASH_OWNED,
+                starred = true,
+            )
+
+            // Seed > 25 pages of newer unstarred messages ahead of the starred ones
+            for (i in 1..newerUnstarredCount) {
+                seed(providerId = 100L + i, timestampMillis = now + i * 1_000L, starred = false)
+            }
+
+            val emptyQueryStarred =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(starredOnly = true),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(2L, 1L), emptyQueryStarred.records.map { it.providerMessageId })
+            assertTrue(emptyQueryStarred.records.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+
+            val ftsStarred =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "Booking",
+                    filters = SearchFilterCriteria(starredOnly = true),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(2L, 1L), ftsStarred.records.map { it.providerMessageId })
+            assertTrue(ftsStarred.records.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
         }
 }

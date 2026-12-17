@@ -14,14 +14,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CurrencyRupee
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,6 +101,7 @@ internal fun OfflineSearchHeader() {
     }
 }
 
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun OfflineSearchFilterRow(
     filters: SearchFilterCriteria,
@@ -102,6 +112,12 @@ internal fun OfflineSearchFilterRow(
     onToggleAttachmentsOnly: () -> Unit,
     onToggleAmountOnly: () -> Unit,
     onClearFilters: () -> Unit,
+    onToggleUnreadOnly: () -> Unit = {},
+    onToggleLinksOnly: () -> Unit = {},
+    onCycleMediaFilter: () -> Unit = {},
+    isContactFilterExpanded: Boolean = false,
+    onToggleContactFilterExpanded: () -> Unit = {},
+    onToggleStarredOnly: () -> Unit = {},
 ) {
     Row(
         modifier =
@@ -112,6 +128,22 @@ internal fun OfflineSearchFilterRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        FilterChip(
+            selected = filters.starredOnly,
+            onClick = onToggleStarredOnly,
+            leadingIcon = {
+                Icon(
+                    imageVector = if (filters.starredOnly) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text("Starred") },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_starred"),
+        )
         CategoryFilterChip(
             selected = filters.category == SmsCategory.TRANSACTIONS,
             label = "Transactions",
@@ -129,6 +161,79 @@ internal fun OfflineSearchFilterRow(
             label = "Personal",
             testTag = "search_filter_personal",
             onClick = { onToggleCategoryFilter(SmsCategory.PERSONAL) },
+        )
+        FilterChip(
+            selected = filters.unreadOnly,
+            onClick = onToggleUnreadOnly,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.MarkEmailUnread,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text("Unread") },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_unread"),
+        )
+        FilterChip(
+            selected = filters.linksOnly,
+            onClick = onToggleLinksOnly,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Link,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text("Links") },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_links"),
+        )
+        FilterChip(
+            selected = filters.mediaFilter != SearchMediaFilter.ANY,
+            onClick = onCycleMediaFilter,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text(filters.mediaFilter.label) },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_media"),
+        )
+        FilterChip(
+            selected = filters.contactFilter.isNotBlank() || isContactFilterExpanded,
+            onClick = onToggleContactFilterExpanded,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Person,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = {
+                Text(
+                    text =
+                        if (filters.contactFilter.isNotBlank()) {
+                            "Sender: ${filters.contactFilter.trim()}"
+                        } else {
+                            "Sender"
+                        },
+                )
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_contact"),
         )
         if (isDualSimAvailable) {
             FilterChip(
@@ -213,6 +318,48 @@ internal fun OfflineSearchFilterRow(
             }
         }
     }
+}
+
+@Composable
+internal fun OfflineSearchContactFilterField(
+    contactFilter: String,
+    onContactFilterChange: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    OutlinedTextField(
+        value = contactFilter,
+        onValueChange = onContactFilterChange,
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        placeholder = { Text("Filter by sender name or number…") },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Person,
+                contentDescription = null,
+            )
+        },
+        trailingIcon = {
+            IconButton(
+                onClick = {
+                    onContactFilterChange("")
+                    onClose()
+                },
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("search_contact_filter_clear"),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear sender filter",
+                )
+            }
+        },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("search_contact_filter_input"),
+    )
 }
 
 @Composable

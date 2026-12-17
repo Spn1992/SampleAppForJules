@@ -7,16 +7,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
@@ -125,6 +128,226 @@ internal fun SettingsDefaultInboxTabCard(
             }
         }
     }
+}
+
+@Composable
+internal fun SettingsContactsCard(
+    hasRequestedContactsPermission: Boolean,
+    onRequestContactsPermissionClick: () -> Unit,
+    onOpenContactsAppInfoClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_CONTACTS_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_contacts_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_contacts_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Text(
+                text =
+                    if (hasRequestedContactsPermission) {
+                        stringResource(R.string.settings_contacts_denied_hint)
+                    } else {
+                        stringResource(R.string.settings_contacts_status_not_granted)
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Button(
+                onClick = onRequestContactsPermissionClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_CONTACTS_GRANT_BUTTON),
+                shape = CircleShape,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_contacts_grant_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            if (hasRequestedContactsPermission) {
+                OutlinedButton(
+                    onClick = onOpenContactsAppInfoClick,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_CONTACTS_APP_INFO_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_contacts_app_info_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsHelpAndSupportCard(
+    onShareDiagnosticsClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showTroubleshootingDialog by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_HELP_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_help_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_help_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Button(
+                onClick = { showTroubleshootingDialog = true },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_HELP_TROUBLESHOOTING_BUTTON),
+                shape = CircleShape,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_help_troubleshooting_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            OutlinedButton(
+                onClick = onShareDiagnosticsClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_HELP_SHARE_DIAGNOSTICS_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_help_share_diagnostics_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+
+    if (showTroubleshootingDialog) {
+        SettingsOfflineTroubleshootingDialog(
+            onDismiss = { showTroubleshootingDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun SettingsOfflineTroubleshootingDialog(onDismiss: () -> Unit) {
+    val faqEntries =
+        listOf(
+            R.string.settings_help_faq_default_sms_title to R.string.settings_help_faq_default_sms_body,
+            R.string.settings_help_faq_contacts_title to R.string.settings_help_faq_contacts_body,
+            R.string.settings_help_faq_notifications_title to R.string.settings_help_faq_notifications_body,
+            R.string.settings_help_faq_backup_title to R.string.settings_help_faq_backup_body,
+        )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag(SettingsTestTags.SETTINGS_HELP_DIALOG),
+        title = {
+            Text(
+                text = stringResource(R.string.settings_help_dialog_title),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                faqEntries.forEachIndexed { index, (titleRes, bodyRes) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(titleRes),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(bodyRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (index < faqEntries.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(text = stringResource(R.string.settings_help_dialog_close))
+            }
+        },
+    )
 }
 
 @Composable

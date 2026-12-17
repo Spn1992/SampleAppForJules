@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,13 +12,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,7 +57,15 @@ internal fun LazyListScope.settledActivityItems(
     selectedAccount: FinancialAccountRef?,
     hideBalances: Boolean,
     topPadding: Dp,
+    searchQuery: String = "",
+    directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
+    selectedCategory: PassbookExpenseCategory? = null,
+    hasActiveFilters: Boolean = selectedAccount != null,
+    onSearchQueryChange: (String) -> Unit = {},
+    onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
+    onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onClearAccountFilter: () -> Unit,
+    onClearAllFilters: () -> Unit = onClearAccountFilter,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     item(key = "settled_activity_header") {
@@ -61,9 +76,24 @@ internal fun LazyListScope.settledActivityItems(
         )
     }
 
+    item(key = "settled_activity_filters") {
+        PassbookActivityFiltersBar(
+            searchQuery = searchQuery,
+            directionFilter = directionFilter,
+            selectedCategory = selectedCategory,
+            onSearchQueryChange = onSearchQueryChange,
+            onSelectDirectionFilter = onSelectDirectionFilter,
+            onToggleCategoryFilter = onToggleCategoryFilter,
+        )
+    }
+
     if (combined.isEmpty()) {
         item(key = "settled_activity_empty") {
-            SettledActivityEmptyCard(selectedAccount = selectedAccount)
+            SettledActivityEmptyCard(
+                selectedAccount = selectedAccount,
+                hasActiveFilters = hasActiveFilters,
+                onClearAllFilters = onClearAllFilters,
+            )
         }
     } else {
         val totalCount = combined.size
@@ -78,6 +108,96 @@ internal fun LazyListScope.settledActivityItems(
                 hideBalances = hideBalances,
                 onClick = { onRowClick(txn) },
             )
+        }
+    }
+}
+
+@Composable
+private fun PassbookActivityFiltersBar(
+    searchQuery: String,
+    directionFilter: PassbookDirectionFilter,
+    selectedCategory: PassbookExpenseCategory?,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
+    onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            placeholder = { Text("Search merchant, bank, or ref…") },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = "Search transactions",
+                )
+            },
+            trailingIcon =
+                if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("passbook_search_clear_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear search",
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("passbook_search_input"),
+        )
+
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .testTag("passbook_filter_chips_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PassbookDirectionFilter.entries.forEach { dir ->
+                FilterChip(
+                    selected = directionFilter == dir,
+                    onClick = { onSelectDirectionFilter(dir) },
+                    label = { Text(dir.label) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("passbook_direction_${dir.name}"),
+                )
+            }
+            PassbookExpenseCategory.entries.forEach { category ->
+                FilterChip(
+                    selected = selectedCategory == category,
+                    onClick = { onToggleCategoryFilter(category) },
+                    label = { Text(category.label) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("passbook_category_${category.name}"),
+                )
+            }
         }
     }
 }
@@ -137,7 +257,11 @@ private fun SettledActivityHeaderRow(
 }
 
 @Composable
-private fun SettledActivityEmptyCard(selectedAccount: FinancialAccountRef?) {
+private fun SettledActivityEmptyCard(
+    selectedAccount: FinancialAccountRef?,
+    hasActiveFilters: Boolean,
+    onClearAllFilters: () -> Unit,
+) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -145,19 +269,36 @@ private fun SettledActivityEmptyCard(selectedAccount: FinancialAccountRef?) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .testTag("settled_activity_empty_card"),
     ) {
-        Text(
-            text =
-                if (selectedAccount != null) {
-                    "No settled activity for ${selectedAccount.displayName}."
-                } else {
-                    "No settled activity yet."
-                },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(
             modifier = Modifier.padding(16.dp),
-        )
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text =
+                    when {
+                        hasActiveFilters -> "No transactions match your current filters."
+                        selectedAccount != null -> "No settled activity for ${selectedAccount.displayName}."
+                        else -> "No settled activity yet."
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (hasActiveFilters) {
+                OutlinedButton(
+                    onClick = onClearAllFilters,
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("passbook_clear_filters_button"),
+                ) {
+                    Text("Clear filters")
+                }
+            }
+        }
     }
 }
 

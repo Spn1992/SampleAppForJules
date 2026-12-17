@@ -62,6 +62,18 @@ object SmartAssistActionHelper {
         }
     }
 
+    fun isFlightReminder(
+        title: String,
+        providerName: String?,
+        referenceCode: String? = null,
+    ): Boolean {
+        val combined =
+            listOfNotNull(title, providerName, referenceCode)
+                .joinToString(" ")
+                .lowercase(Locale.ROOT)
+        return isFlightCombinedText(combined)
+    }
+
     private fun deriveTravelActions(combinedLower: String): List<SmartAssistAction> {
         if (TRAIN_KEYWORDS.any { combinedLower.contains(it) } || TRAIN_PNR_REGEX.containsMatchIn(combinedLower)) {
             return listOf(
@@ -70,19 +82,28 @@ object SmartAssistActionHelper {
             )
         }
 
-        if (FLIGHT_KEYWORDS.any { combinedLower.contains(it) }) {
-            val portal =
-                AIRLINE_PORTALS.firstOrNull { entry -> entry.tokens.any { combinedLower.contains(it) } }
-                    ?: DEFAULT_AIRLINE_PORTAL
-            return listOf(
-                SmartAssistAction(id = "flight_status", label = "Flight Status", url = portal.statusUrl),
-                SmartAssistAction(id = "web_checkin", label = "Web Check-in", url = portal.checkInUrl),
-                BOOK_CAB_ACTION,
-            )
+        if (isFlightCombinedText(combinedLower)) {
+            val portal = AIRLINE_PORTALS.firstOrNull { entry -> entry.tokens.any { combinedLower.contains(it) } }
+            return if (portal != null) {
+                listOf(
+                    SmartAssistAction(id = "flight_status", label = "Flight Status", url = portal.statusUrl),
+                    SmartAssistAction(id = "web_checkin", label = "Web Check-in", url = portal.checkInUrl),
+                    BOOK_CAB_ACTION,
+                )
+            } else {
+                listOf(
+                    SmartAssistAction(id = "flight_status", label = "Flight Status", url = URL_GENERIC_FLIGHT_STATUS),
+                    BOOK_CAB_ACTION,
+                )
+            }
         }
 
         return listOf(BOOK_CAB_ACTION)
     }
+
+    private fun isFlightCombinedText(combinedLower: String): Boolean =
+        FLIGHT_KEYWORDS.any { combinedLower.contains(it) } ||
+            AIRLINE_PORTALS.any { portal -> portal.tokens.any { combinedLower.contains(it) } }
 
     private data class AirlinePortal(
         val tokens: List<String>,
@@ -97,15 +118,16 @@ object SmartAssistActionHelper {
         listOf("irctc", "train", "express", "shatabdi", "rajdhani", "vande bharat")
 
     private val FLIGHT_KEYWORDS =
-        listOf("flight", "indigo", "6e-", "air india", "ai-", "vistara", "spicejet", "akasa")
-
-    private val DEFAULT_AIRLINE_PORTAL =
-        AirlinePortal(emptyList(), URL_GENERIC_FLIGHT_STATUS, URL_INDIGO_WEB_CHECKIN)
+        listOf("flight", "airline", "boarding pass")
 
     private val AIRLINE_PORTALS =
         listOf(
             AirlinePortal(listOf("indigo", "6e-"), URL_INDIGO_FLIGHT_STATUS, URL_INDIGO_WEB_CHECKIN),
-            AirlinePortal(listOf("air india", "ai-"), URL_AIR_INDIA_FLIGHT_STATUS, URL_AIR_INDIA_WEB_CHECKIN),
+            AirlinePortal(
+                listOf("air india", "ai-", "vistara", "uk-"),
+                URL_AIR_INDIA_FLIGHT_STATUS,
+                URL_AIR_INDIA_WEB_CHECKIN,
+            ),
             AirlinePortal(listOf("spicejet", "sg-"), URL_SPICEJET_FLIGHT_STATUS, URL_SPICEJET_WEB_CHECKIN),
             AirlinePortal(listOf("akasa", "qp-"), URL_AKASA_FLIGHT_STATUS, URL_AKASA_WEB_CHECKIN),
         )

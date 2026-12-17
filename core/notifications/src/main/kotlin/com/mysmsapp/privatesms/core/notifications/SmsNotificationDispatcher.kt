@@ -1,21 +1,18 @@
 package com.mysmsapp.privatesms.core.notifications
 
-import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
-import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.Binds
 import dagger.Lazy
@@ -56,6 +53,7 @@ interface SmsNotificationDispatcher {
         subId: Int = -1,
         threadId: Long? = null,
         senderDisplayName: String?,
+        category: SmsCategory? = null,
     ) = notifyIncomingSms(
         messageUri = messageUri,
         sender = sender,
@@ -82,6 +80,7 @@ interface SmsNotificationDispatcher {
         subId: Int = -1,
         threadId: Long? = null,
         senderDisplayName: String?,
+        category: SmsCategory? = null,
     ) = notifyIncomingMms(
         mmsUri = mmsUri,
         sender = sender,
@@ -147,10 +146,23 @@ object NotificationChannelRouter {
     fun selectIncomingChannelId(
         sender: String?,
         body: String?,
+        category: SmsCategory? = null,
     ): String {
         val text = body.orEmpty()
         if (isOtpMessage(text)) {
             return CHANNEL_OTP
+        }
+        if (category != null) {
+            return when (category) {
+                SmsCategory.PROMOTIONS,
+                SmsCategory.SPAM,
+                -> CHANNEL_PROMOTIONS
+                SmsCategory.TRANSACTIONS -> CHANNEL_TRANSACTIONS
+                SmsCategory.PERSONAL,
+                SmsCategory.CUSTOM_FOLDER,
+                SmsCategory.GENERAL,
+                -> CHANNEL_PERSONAL
+            }
         }
         val normalizedSender = sender.orEmpty().trim().uppercase(Locale.ROOT)
         return when {
@@ -217,33 +229,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     )
 
     override fun ensureChannelsRegistered() {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        for (spec in NotificationChannelsContract.allChannels) {
-            val importance =
-                if (spec.silentByDefault) {
-                    NotificationManager.IMPORTANCE_LOW
-                } else {
-                    NotificationManager.IMPORTANCE_HIGH
-                }
-            val channel =
-                NotificationChannel(
-                    spec.channelId,
-                    channelDisplayName(spec.channelId),
-                    importance,
-                ).apply {
-                    if (spec.silentByDefault) {
-                        setSound(null, null)
-                        enableVibration(false)
-                    }
-                    lockscreenVisibility =
-                        if (spec.redactSensitiveLockScreenPreview) {
-                            Notification.VISIBILITY_PRIVATE
-                        } else {
-                            Notification.VISIBILITY_PUBLIC
-                        }
-                }
-            manager.createNotificationChannel(channel)
-        }
+        NotificationChannelSupport.ensureChannelsRegistered(context)
     }
 
     override fun notifyIncomingSms(
@@ -260,9 +246,11 @@ class AndroidSmsNotificationDispatcher private constructor(
             subId = subId,
             threadId = threadId,
             senderDisplayName = null,
+            category = null,
         )
     }
 
+    @Suppress("LongParameterList")
     override fun notifyIncomingSms(
         messageUri: Uri?,
         sender: String,
@@ -270,12 +258,13 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         threadId: Long?,
         senderDisplayName: String?,
+        category: SmsCategory?,
     ) {
         if (!isIncomingNotificationPermitted(threadId, sender, messageUri, body)) return
         ensureChannelsRegistered()
-        if (!canPostNotifications()) return
+        if (!NotificationChannelSupport.canPostNotifications(context)) return
 
-        val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, body)
+        val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, body, category)
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         if (isWholeAppLocked()) {
             threadStates.remove(notificationId)
@@ -346,10 +335,11 @@ class AndroidSmsNotificationDispatcher private constructor(
             subId = subId,
             threadId = threadId,
             senderDisplayName = null,
+            category = null,
         )
     }
 
-    @Suppress("LongMethod")
+    @Suppress("LongMethod", "LongParameterList")
     override fun notifyIncomingMms(
         mmsUri: Uri?,
         sender: String?,
@@ -358,12 +348,13 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         threadId: Long?,
         senderDisplayName: String?,
+        category: SmsCategory?,
     ) {
         if (!isIncomingNotificationPermitted(threadId, sender, mmsUri, subject)) return
         ensureChannelsRegistered()
-        if (!canPostNotifications()) return
+        if (!NotificationChannelSupport.canPostNotifications(context)) return
 
-        val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, subject)
+        val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, subject, category)
         val normalizedSender = sender.orEmpty().trim()
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
         if (isWholeAppLocked()) {
@@ -435,7 +426,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     ) {
         if (replyText.isBlank()) return
         ensureChannelsRegistered()
-        if (!canPostNotifications()) return
+        if (!NotificationChannelSupport.canPostNotifications(context)) return
 
         val existing = threadStates[notificationId]
         val channelId = existing?.channelId ?: NotificationChannelRouter.CHANNEL_PERSONAL
@@ -552,7 +543,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         recipientDisplayName: String?,
     ) {
         ensureChannelsRegistered()
-        if (!canPostNotifications()) return
+        if (!NotificationChannelSupport.canPostNotifications(context)) return
 
         val channelId = NotificationChannelRouter.CHANNEL_FAILED
         val isLocked = isWholeAppLocked()
@@ -598,7 +589,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         redactedText: String,
         silentOverride: Boolean,
     ): Notification {
-        val channelSpec = NotificationChannelsContract.allChannels.firstOrNull { it.channelId == channelId }
         val publicRedacted =
             buildRedactedPublicNotification(
                 channelId = channelId,
@@ -616,7 +606,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicRedacted)
                 .setAutoCancel(true)
-                .setSilent(silentOverride || channelSpec?.silentByDefault == true)
+                .setSilent(silentOverride)
 
         buildLaunchPendingIntent(requestCode = notificationId)?.let { builder.setContentIntent(it) }
         return builder.build()
@@ -645,7 +635,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         messageUri: Uri? = null,
         silentOverride: Boolean,
     ): Notification {
-        val channelSpec = NotificationChannelsContract.allChannels.firstOrNull { it.channelId == channelId }
         val publicRedacted =
             buildRedactedPublicNotification(
                 channelId = channelId,
@@ -683,7 +672,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicRedacted)
                 .setAutoCancel(true)
-                .setSilent(silentOverride || channelSpec?.silentByDefault == true)
+                .setSilent(silentOverride)
 
         buildLaunchPendingIntent(
             requestCode = notificationId,
@@ -806,7 +795,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val replyPendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                requestCodeForAction(notificationId, ACTION_SALT_REPLY),
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_REPLY),
                 replyIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
             )
@@ -840,7 +829,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val markReadPendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                requestCodeForAction(notificationId, ACTION_SALT_MARK_READ),
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_MARK_READ),
                 markReadIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -875,7 +864,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val copyPendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                requestCodeForAction(notificationId, ACTION_SALT_COPY_OTP),
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_COPY_OTP),
                 copyIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -913,7 +902,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val copyAndDeletePendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                requestCodeForAction(notificationId, ACTION_SALT_COPY_AND_DELETE_OTP),
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_COPY_AND_DELETE_OTP),
                 copyAndDeleteIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -945,7 +934,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val blockPendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                requestCodeForAction(notificationId, ACTION_SALT_BLOCK_SENDER),
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_BLOCK_SENDER),
                 blockIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -1060,16 +1049,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         }.getOrDefault(false)
     }
 
-    private fun canPostNotifications(): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-
     private fun postSafely(
         id: Int,
         notification: Notification,
@@ -1095,11 +1074,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         return (key.hashCode() and THREAD_ID_HASH_MASK) + THREAD_ID_OFFSET
     }
 
-    private fun requestCodeForAction(
-        notificationId: Int,
-        salt: Int,
-    ): Int = ((notificationId * 31) + salt) and 0x7FFFFFFF
-
     private fun notificationIdFor(
         uri: Uri?,
         prefix: String,
@@ -1107,20 +1081,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         val key = "$prefix:${uri?.toString() ?: System.nanoTime()}"
         return (key.hashCode() and THREAD_ID_HASH_MASK) + THREAD_ID_OFFSET
     }
-
-    private fun channelDisplayName(channelId: String): String =
-        when (channelId) {
-            "messages_personal" -> "Personal Messages"
-            "messages_transactions" -> "Transactions & Service Alerts"
-            "messages_otp" -> "One-Time Passwords (OTP)"
-            "messages_promotions" -> "Promotions"
-            "reminders" -> "Smart Reminders"
-            "bills" -> "Bill Reminders"
-            "scheduled_messages" -> "Scheduled Messages"
-            "failed_messages" -> "Failed Messages"
-            "backup_status" -> "Backup Status"
-            else -> channelId
-        }
 
     companion object {
         private const val MAX_THREAD_HISTORY_MESSAGES = 20

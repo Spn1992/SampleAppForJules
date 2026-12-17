@@ -25,8 +25,11 @@ import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +45,9 @@ data class SettingsUiState(
     val packageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
     val isSmsRoleHeld: Boolean = false,
     val isNotificationsGranted: Boolean = false,
+    val isContactsGranted: Boolean = true,
+    val hasRequestedContactsPermission: Boolean = false,
+    val appVersionLabel: String = "",
     val installSource: InstallSourceClassification,
     val selectedOemSkin: OemSkin = OemSkin.PIXEL,
     val isOemGuideExpanded: Boolean = false,
@@ -73,23 +79,33 @@ sealed interface SettingsEffect {
     data class OpenChannelNotificationSettings(
         val channelId: String,
     ) : SettingsEffect
+
+    data object RequestContactsPermission : SettingsEffect
+
+    data object OpenContactsAppInfoSettings : SettingsEffect
+
+    data class CopyDiagnosticsReport(
+        val report: String,
+    ) : SettingsEffect
 }
 
 @HiltViewModel
-@Suppress("TooManyFunctions", "LongParameterList")
+@Suppress("TooManyFunctions", "LongParameterList", "LargeClass")
 class SettingsViewModel private constructor(
     private val installSourceDetector: InstallSourceDetector,
     private val smsRoleController: SmsRoleController,
     private val backgroundInboxSorter: BackgroundInboxSorter,
-    private val themePreferenceStore: ThemePreferenceStore,
-    private val swipeGesturePreferencesStore: SwipeGesturePreferencesStore?,
-    private val defaultInboxTabPreferencesStore: DefaultInboxTabPreferencesStore?,
-    private val retentionPreferencesStore: RetentionPreferencesStore?,
-    private val scopedMoveRuleDao: ScopedMoveRuleDao?,
-    private val customFolderDao: CustomFolderDao?,
-    private val scopedInboxRepository: ScopedInboxRepository?,
-    private val retentionCleanupTrigger: RetentionCleanupTrigger?,
-    private val distributionFlavor: DistributionFlavor,
+    private val themePreferenceStore: ThemePreferenceStore = InMemoryThemePreferenceStore(),
+    private val swipeGesturePreferencesStore: SwipeGesturePreferencesStore? = null,
+    private val defaultInboxTabPreferencesStore: DefaultInboxTabPreferencesStore? = null,
+    private val retentionPreferencesStore: RetentionPreferencesStore? = null,
+    private val scopedMoveRuleDao: ScopedMoveRuleDao? = null,
+    private val customFolderDao: CustomFolderDao? = null,
+    private val scopedInboxRepository: ScopedInboxRepository? = null,
+    private val retentionCleanupTrigger: RetentionCleanupTrigger? = null,
+    private val distributionFlavor: DistributionFlavor = defaultDistributionFlavor(),
+    private val contactsResolver: ContactsResolver? = null,
+    private val refreshContactDisplayTitlesAction: (suspend (Boolean) -> Int)? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -104,6 +120,8 @@ class SettingsViewModel private constructor(
         customFolderDao: CustomFolderDao,
         scopedInboxRepository: ScopedInboxRepository,
         retentionCleanupTrigger: RetentionCleanupTrigger,
+        contactsResolver: ContactsResolver,
+        telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -116,7 +134,10 @@ class SettingsViewModel private constructor(
         customFolderDao = customFolderDao,
         scopedInboxRepository = scopedInboxRepository,
         retentionCleanupTrigger = retentionCleanupTrigger,
-        distributionFlavor = defaultDistributionFlavor(),
+        contactsResolver = contactsResolver,
+        refreshContactDisplayTitlesAction = { force ->
+            telephonySyncReconciler.get().refreshContactDisplayTitlesIfNeeded(force = force)
+        },
     )
 
     constructor(
@@ -131,13 +152,7 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = themePreferenceStore,
         swipeGesturePreferencesStore = swipeGesturePreferencesStore,
-        defaultInboxTabPreferencesStore = null,
-        retentionPreferencesStore = null,
-        scopedMoveRuleDao = null,
-        customFolderDao = null,
-        scopedInboxRepository = null,
-        retentionCleanupTrigger = null,
-        distributionFlavor = defaultDistributionFlavor(),
+        contactsResolver = null,
     )
 
     constructor(
@@ -150,14 +165,7 @@ class SettingsViewModel private constructor(
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = themePreferenceStore,
-        swipeGesturePreferencesStore = null,
-        defaultInboxTabPreferencesStore = null,
-        retentionPreferencesStore = null,
-        scopedMoveRuleDao = null,
-        customFolderDao = null,
-        scopedInboxRepository = null,
-        retentionCleanupTrigger = null,
-        distributionFlavor = defaultDistributionFlavor(),
+        contactsResolver = null,
     )
 
     constructor(
@@ -169,15 +177,8 @@ class SettingsViewModel private constructor(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
-        themePreferenceStore = InMemoryThemePreferenceStore(),
         swipeGesturePreferencesStore = swipeGesturePreferencesStore,
-        defaultInboxTabPreferencesStore = null,
-        retentionPreferencesStore = null,
-        scopedMoveRuleDao = null,
-        customFolderDao = null,
-        scopedInboxRepository = null,
-        retentionCleanupTrigger = null,
-        distributionFlavor = defaultDistributionFlavor(),
+        contactsResolver = null,
     )
 
     constructor(
@@ -189,15 +190,8 @@ class SettingsViewModel private constructor(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
-        themePreferenceStore = InMemoryThemePreferenceStore(),
-        swipeGesturePreferencesStore = null,
-        defaultInboxTabPreferencesStore = null,
-        retentionPreferencesStore = null,
-        scopedMoveRuleDao = null,
-        customFolderDao = null,
-        scopedInboxRepository = null,
-        retentionCleanupTrigger = null,
         distributionFlavor = distributionFlavor,
+        contactsResolver = null,
     )
 
     internal constructor(
@@ -210,6 +204,10 @@ class SettingsViewModel private constructor(
         customFolderDao: CustomFolderDao? = null,
         scopedInboxRepository: ScopedInboxRepository? = null,
         retentionCleanupTrigger: RetentionCleanupTrigger? = null,
+        contactsResolver: ContactsResolver? = null,
+        telephonySyncReconciler: TelephonySyncReconciler? = null,
+        refreshContactDisplayTitlesAction: (suspend (Boolean) -> Int)? = null,
+        distributionFlavor: DistributionFlavor = defaultDistributionFlavor(),
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -222,12 +220,19 @@ class SettingsViewModel private constructor(
         customFolderDao = customFolderDao,
         scopedInboxRepository = scopedInboxRepository,
         retentionCleanupTrigger = retentionCleanupTrigger,
-        distributionFlavor = defaultDistributionFlavor(),
+        distributionFlavor = distributionFlavor,
+        contactsResolver = contactsResolver,
+        refreshContactDisplayTitlesAction =
+            refreshContactDisplayTitlesAction
+                ?: telephonySyncReconciler?.let { reconciler ->
+                    { force -> reconciler.refreshContactDisplayTitlesIfNeeded(force = force) }
+                },
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
     private val initialSkin = installSourceDetector.detectOemSkin()
     private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
+    private val initialContactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
     private val initialTheme = themePreferenceStore.currentThemeStateSync()
 
     private val _uiState =
@@ -237,6 +242,7 @@ class SettingsViewModel private constructor(
                 packageName = smsRoleController.packageName,
                 isSmsRoleHeld = initialRoleHeld,
                 isNotificationsGranted = smsRoleController.isNotificationsPermissionGranted(),
+                isContactsGranted = initialContactsGranted,
                 installSource = initialSource,
                 selectedOemSkin = initialSkin,
                 isOemGuideExpanded = initialSkin != OemSkin.PIXEL,
@@ -411,15 +417,30 @@ class SettingsViewModel private constructor(
     fun onForegroundResume() {
         val roleHeld = smsRoleController.isSmsRoleHeld()
         val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+        val previousContactsGranted = _uiState.value.isContactsGranted
+        val contactsGranted = contactsResolver?.hasReadContactsPermission() ?: previousContactsGranted
+        val contactsNewlyGranted = !previousContactsGranted && contactsGranted
         backgroundInboxSorter.syncAuthorizationState()
+
+        if (contactsNewlyGranted) {
+            refreshContactTitlesAfterGrant()
+        }
 
         if (roleHeld) {
             _uiState.update {
                 it.copy(
                     isSmsRoleHeld = true,
                     isNotificationsGranted = notifGranted,
+                    isContactsGranted = contactsGranted,
+                    hasRequestedContactsPermission = if (contactsGranted) false else it.hasRequestedContactsPermission,
                     showRestrictedUnlockGuide = false,
                     awaitingReturnFromAppInfo = false,
+                    statusAnnouncement =
+                        if (contactsNewlyGranted) {
+                            "Contacts access granted. Updating conversation names offline."
+                        } else {
+                            it.statusAnnouncement
+                        },
                 )
             }
             return
@@ -430,6 +451,8 @@ class SettingsViewModel private constructor(
             it.copy(
                 isSmsRoleHeld = false,
                 isNotificationsGranted = notifGranted,
+                isContactsGranted = contactsGranted,
+                hasRequestedContactsPermission = if (contactsGranted) false else it.hasRequestedContactsPermission,
             )
         }
 
@@ -442,6 +465,81 @@ class SettingsViewModel private constructor(
                 )
             }
             _effects.trySend(SettingsEffect.LaunchSmsRoleRequest)
+        }
+    }
+
+    fun onAppVersionResolved(versionLabel: String) {
+        val trimmed = versionLabel.trim()
+        if (trimmed.isEmpty() || trimmed == _uiState.value.appVersionLabel) return
+        _uiState.update { it.copy(appVersionLabel = trimmed) }
+    }
+
+    fun onRequestContactsPermissionClicked() {
+        if (contactsResolver?.hasReadContactsPermission() == true) {
+            onContactsPermissionResult(granted = true)
+            return
+        }
+        _uiState.update {
+            it.copy(
+                hasRequestedContactsPermission = true,
+                statusAnnouncement = "Requesting contacts permission.",
+            )
+        }
+        _effects.trySend(SettingsEffect.RequestContactsPermission)
+    }
+
+    fun onContactsPermissionResult(granted: Boolean) {
+        val effectiveGranted = granted || (contactsResolver?.hasReadContactsPermission() == true)
+        val wasGranted = _uiState.value.isContactsGranted
+        _uiState.update {
+            it.copy(
+                isContactsGranted = effectiveGranted,
+                hasRequestedContactsPermission = !effectiveGranted,
+                statusAnnouncement =
+                    if (effectiveGranted) {
+                        "Contacts access granted. Updating conversation names offline."
+                    } else {
+                        "Contacts permission was not granted. Open App Info to enable Contacts."
+                    },
+            )
+        }
+        if (effectiveGranted && !wasGranted) {
+            refreshContactTitlesAfterGrant()
+        } else if (effectiveGranted) {
+            contactsResolver?.clearCache()
+        }
+    }
+
+    /**
+     * Dedicated App Info handler for Contacts recovery. Unlike [onOpenAppInfoClicked], this never
+     * redirects to the default SMS role prompt.
+     */
+    fun onOpenContactsAppInfoClicked() {
+        _uiState.update {
+            it.copy(
+                statusAnnouncement = "Opening App Info. Enable Contacts permission and return here.",
+            )
+        }
+        _effects.trySend(SettingsEffect.OpenContactsAppInfoSettings)
+    }
+
+    fun buildDiagnosticsReport(): String = formatSettingsDiagnosticsReport(_uiState.value)
+
+    fun onCopyDiagnosticsClicked() {
+        val report = buildDiagnosticsReport()
+        _uiState.update {
+            it.copy(statusAnnouncement = "Privacy-safe diagnostics copied to clipboard.")
+        }
+        _effects.trySend(SettingsEffect.CopyDiagnosticsReport(report))
+    }
+
+    private fun refreshContactTitlesAfterGrant() {
+        contactsResolver?.clearCache()
+        val refreshAction = refreshContactDisplayTitlesAction ?: return
+        viewModelScope.launch {
+            runCatching {
+                refreshAction(true)
+            }
         }
     }
 
@@ -657,5 +755,20 @@ class SettingsViewModel private constructor(
             } else {
                 DistributionFlavor.STANDARD
             }
+    }
+}
+
+internal fun formatSettingsDiagnosticsReport(state: SettingsUiState): String {
+    val version = state.appVersionLabel.ifBlank { "Unavailable" }
+    return buildString {
+        appendLine("${state.appName} Privacy-Safe Diagnostics")
+        appendLine("App version: $version")
+        appendLine("Package: ${state.packageName}")
+        appendLine("Install source: ${state.installSource.sourceKind.name} (API ${state.installSource.sdkInt})")
+        appendLine("Distribution flavor: ${state.distributionFlavor.name}")
+        appendLine("Default SMS role held: ${state.isSmsRoleHeld}")
+        appendLine("Notifications granted: ${state.isNotificationsGranted}")
+        appendLine("Contacts granted: ${state.isContactsGranted}")
+        append("Sorting state: ${state.sortingState}")
     }
 }

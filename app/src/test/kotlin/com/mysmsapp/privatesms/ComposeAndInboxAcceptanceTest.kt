@@ -23,10 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -400,16 +396,11 @@ class ComposeAndInboxAcceptanceTest {
             }
             composeRule.waitForIdle()
 
-            // Verify All Messages chip, status card, SMS + MMS threads, badges, and >= 48dp touch targets
+            // Verify All Messages chip, no idle sorting banner, SMS + MMS threads, badges, and >= 48dp touch targets
             composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES)).assertIsDisplayed()
             composeRule
                 .onNodeWithTag(InboxTestTags.SORTING_STATUS_CARD)
-                .assertIsDisplayed()
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-            composeRule
-                .onNodeWithText(
-                    "Smart inbox up to date · 148 SMS & MMS stored in Android Telephony",
-                ).assertIsDisplayed()
+                .assertDoesNotExist()
             composeRule.onNodeWithText("AD-AIRTEL-S").assertIsDisplayed()
             composeRule.onNodeWithText("Aarav Sharma").assertIsDisplayed()
             composeRule.onNodeWithText("MMS photo · Family dinner photo attached (312 KB)").assertIsDisplayed()

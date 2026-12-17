@@ -28,6 +28,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 
 /**
  * Shared accessible Material 3 modal bottom sheet wrapper for MySMSApp.
@@ -61,6 +62,7 @@ fun MySmsModalBottomSheet(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     scrimColor: Color = BottomSheetDefaults.ScrimColor,
     dragHandle: (@Composable () -> Unit)? = { BottomSheetDefaults.DragHandle() },
+    securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheetFocusRequester = remember { FocusRequester() }
@@ -95,6 +97,7 @@ fun MySmsModalBottomSheet(
         contentWindowInsets = { hostWindowInsets.union(contentWindowInsets()) },
         properties =
             ModalBottomSheetProperties(
+                securePolicy = securePolicy,
                 shouldDismissOnBackPress = true,
             ),
     ) {

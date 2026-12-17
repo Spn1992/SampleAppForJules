@@ -99,6 +99,7 @@ class BoundedMessageQueryDaoTest {
                         .replace(":fallbackSubIds", "-1")
                         .replace(":attachmentsOnly", "0")
                         .replace(":category", "NULL")
+                        .replace(":starredOnly", "0")
                         .replace(":cursorTimestampMillis", "NULL")
                         .replace(":cursorMessageMetaId", Long.MAX_VALUE.toString())
                         .replace(":limit", "50")
@@ -237,5 +238,221 @@ class BoundedMessageQueryDaoTest {
                     limit = 50,
                 )
             assertEquals(listOf(6L), ftsWithoutFallback.map { it.providerMessageId })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `search and filtered pages push down starredOnly for SMS and MMS with combined filters and privacy isolation`() =
+        runTest {
+            val now = 1_765_600_000_000L
+
+            suspend fun seed(
+                providerId: Long?,
+                protocol: MessageProtocol = MessageProtocol.SMS,
+                timestampOffset: Long,
+                storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+                simSlot: Int? = 1,
+                body: String = "Booking code #$providerId confirmed",
+                starred: Boolean = false,
+                category: String? = null,
+            ): Long {
+                val id =
+                    db.vaultTrashDao().insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = providerId ?: 9999L,
+                            address = "VM-TRAVEL-S",
+                            protocol = protocol,
+                            providerMessageId = providerId,
+                            storageState = storageState,
+                            timestampMillis = now + timestampOffset,
+                            isRead = true,
+                            displayTitle = "Travel",
+                            previewSummary = body,
+                            attachmentCount = if (protocol == MessageProtocol.MMS) 1 else 0,
+                            mmsPhotoCount = if (protocol == MessageProtocol.MMS) 1 else 0,
+                            simSlot = simSlot,
+                            subscriptionId = simSlot?.let { it * 11 },
+                            createdAtMillis = now,
+                            updatedAtMillis = now,
+                        ),
+                    )
+                db.vaultTrashDao().upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = id,
+                        senderAddress = "VM-TRAVEL-S",
+                        displayTitle = "Travel",
+                        searchableBody = body,
+                    ),
+                )
+                if (starred && providerId != null) {
+                    val canonicalId =
+                        when (protocol) {
+                            MessageProtocol.SMS -> "sms:$providerId"
+                            MessageProtocol.MMS -> "mms:$providerId"
+                        }
+                    db.starredMessageDao().star(
+                        StarredMessageEntity(
+                            messageId = canonicalId,
+                            starredAtEpochMillis = now + timestampOffset,
+                        ),
+                    )
+                }
+                if (category != null && providerId != null) {
+                    val canonicalId =
+                        when (protocol) {
+                            MessageProtocol.SMS -> "sms:$providerId"
+                            MessageProtocol.MMS -> "mms:$providerId"
+                        }
+                    db.classificationAuditDao().upsertAll(
+                        listOf(
+                            ClassificationAuditEntity(
+                                messageId = canonicalId,
+                                category = category,
+                                customFolderName = null,
+                                labelsCsv = "",
+                                transactionScore = 0.9,
+                                promotionScore = 0.1,
+                                confidence = 0.9,
+                                traiSuffix = "S",
+                                traiPriorWeight = 0.5,
+                                winningRuleId = "test",
+                                rulePackVersion = "v1",
+                                normalizedTemplateHash = "hash-$canonicalId",
+                                phishingFlagged = false,
+                                passbookEligible = false,
+                                visibleInAllMessages = true,
+                                evaluatedAtEpochMs = now,
+                            ),
+                        ),
+                    )
+                }
+                return id
+            }
+
+            // Starred PROVIDER_BACKED SMS (SIM 1, TRANSACTIONS)
+            seed(
+                providerId = 10L,
+                protocol = MessageProtocol.SMS,
+                timestampOffset = 1_000L,
+                simSlot = 1,
+                starred = true,
+                category = "TRANSACTIONS",
+            )
+            // Starred PROVIDER_BACKED MMS (SIM 2, PERSONAL)
+            seed(
+                providerId = 20L,
+                protocol = MessageProtocol.MMS,
+                timestampOffset = 2_000L,
+                simSlot = 2,
+                starred = true,
+                category = "PERSONAL",
+            )
+            // Starred PROVIDER_BACKED SMS (SIM 1, PERSONAL)
+            seed(
+                providerId = 30L,
+                protocol = MessageProtocol.SMS,
+                timestampOffset = 3_000L,
+                simSlot = 1,
+                starred = true,
+                category = "PERSONAL",
+            )
+            // Unstarred PROVIDER_BACKED SMS
+            seed(
+                providerId = 40L,
+                protocol = MessageProtocol.SMS,
+                timestampOffset = 4_000L,
+                simSlot = 1,
+                starred = false,
+                category = "TRANSACTIONS",
+            )
+            // PROVIDER_BACKED SMS with null providerMessageId (cannot match canonical ID)
+            seed(
+                providerId = null,
+                protocol = MessageProtocol.SMS,
+                timestampOffset = 5_000L,
+                simSlot = 1,
+                starred = false,
+            )
+            // Starred VAULT_OWNED and TRASH_OWNED must NEVER appear even though they exist in starred_messages
+            seed(
+                providerId = 900L,
+                protocol = MessageProtocol.SMS,
+                timestampOffset = 9_000L,
+                storageState = MessageStorageState.VAULT_OWNED,
+                simSlot = 1,
+                starred = true,
+                category = "TRANSACTIONS",
+            )
+            seed(
+                providerId = 901L,
+                protocol = MessageProtocol.MMS,
+                timestampOffset = 10_000L,
+                storageState = MessageStorageState.TRASH_OWNED,
+                simSlot = 2,
+                starred = true,
+                category = "PERSONAL",
+            )
+
+            val dao = db.boundedMessageQueryDao()
+
+            // Empty-query filtered page with starredOnly = true returns SMS & MMS in DESC order, excluding Vault/Trash
+            val allStarred = dao.queryProviderBackedFilteredPage(starredOnly = true, limit = 50)
+            assertEquals(listOf(30L, 20L, 10L), allStarred.map { it.providerMessageId })
+            assertTrue(allStarred.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+
+            // Bounded keyset pagination over starred results (limit = 2, then next page)
+            val page1 = dao.queryProviderBackedFilteredPage(starredOnly = true, limit = 2)
+            assertEquals(listOf(30L, 20L), page1.map { it.providerMessageId })
+            val page2 =
+                dao.queryProviderBackedFilteredPage(
+                    starredOnly = true,
+                    cursorTimestampMillis = page1.last().timestampMillis,
+                    cursorMessageMetaId = page1.last().messageMetaId,
+                    limit = 2,
+                )
+            assertEquals(listOf(10L), page2.map { it.providerMessageId })
+
+            // FTS search with starredOnly = true
+            val ftsStarred =
+                dao.searchProviderBackedFtsPage(
+                    ftsQuery = "Booking*",
+                    starredOnly = true,
+                    limit = 50,
+                )
+            assertEquals(listOf(30L, 20L, 10L), ftsStarred.map { it.providerMessageId })
+
+            // FTS search with starredOnly = false includes unstarred PROVIDER_BACKED rows (still excludes Vault/Trash)
+            val ftsAll =
+                dao.searchProviderBackedFtsPage(
+                    ftsQuery = "Booking*",
+                    starredOnly = false,
+                    limit = 50,
+                )
+            assertEquals(listOf(null, 40L, 30L, 20L, 10L), ftsAll.map { it.providerMessageId })
+
+            // Combined filters: starredOnly + attachmentsOnly + simSlot = 2 -> only MMS 20L
+            val combinedMms =
+                dao.queryProviderBackedFilteredPage(
+                    simSlot = 2,
+                    attachmentsOnly = true,
+                    starredOnly = true,
+                    limit = 50,
+                )
+            assertEquals(listOf(20L), combinedMms.map { it.providerMessageId })
+
+            // Combined filters: starredOnly + category = TRANSACTIONS -> only SMS 10L
+            val combinedCategory =
+                dao.searchProviderBackedFtsPage(
+                    ftsQuery = "Booking*",
+                    category = "TRANSACTIONS",
+                    starredOnly = true,
+                    limit = 50,
+                )
+            assertEquals(listOf(10L), combinedCategory.map { it.providerMessageId })
+
+            // Unstarring immediately removes from SQL results
+            db.starredMessageDao().unstar("sms:30")
+            val afterUnstar = dao.queryProviderBackedFilteredPage(starredOnly = true, limit = 50)
+            assertEquals(listOf(20L, 10L), afterUnstar.map { it.providerMessageId })
         }
 }
