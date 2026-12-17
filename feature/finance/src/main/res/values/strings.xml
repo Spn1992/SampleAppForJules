@@ -38,6 +38,8 @@
     <string name="passbook_detail_open_all_messages">Open in All Messages</string>
     <string name="passbook_detail_merchant_label">Merchant / Payee Link</string>
     <string name="passbook_detail_reclassify_header">Reclassify Ledger State (updates Net Spend &amp; Chart)</string>
+    <string name="passbook_detail_category_header">Expense Category (updates Filters, Search &amp; CSV)</string>
+    <string name="passbook_detail_category_auto">Auto (%1$s)</string>
     <string name="passbook_accounts_header">Accounts &amp; Cards (%1$d)</string>
     <string name="passbook_accounts_swipe_hint">Swipe</string>
     <string name="passbook_account_selected_hint">Selected. Tap to clear account filter.</string>

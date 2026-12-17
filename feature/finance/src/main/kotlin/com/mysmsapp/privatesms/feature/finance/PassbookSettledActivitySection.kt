@@ -70,6 +70,7 @@ internal fun LazyListScope.settledActivityItems(
     searchQuery: String = "",
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     selectedCategory: PassbookExpenseCategory? = null,
+    categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     hasActiveFilters: Boolean = selectedAccount != null,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
@@ -118,6 +119,7 @@ internal fun LazyListScope.settledActivityItems(
                 index = index,
                 totalCount = totalCount,
                 hideBalances = hideBalances,
+                categoryOverride = categoryOverrides[txn.id],
                 onClick = { onRowClick(txn) },
             )
         }
@@ -376,6 +378,7 @@ private fun SettledActivityRowSurface(
     index: Int,
     totalCount: Int,
     hideBalances: Boolean,
+    categoryOverride: PassbookExpenseCategory? = null,
     onClick: () -> Unit,
 ) {
     val isFirst = index == 0
@@ -420,6 +423,7 @@ private fun SettledActivityRowSurface(
             ActivityTransactionRow(
                 txn = txn,
                 hideBalances = hideBalances,
+                categoryOverride = categoryOverride,
                 onClick = onClick,
             )
         }

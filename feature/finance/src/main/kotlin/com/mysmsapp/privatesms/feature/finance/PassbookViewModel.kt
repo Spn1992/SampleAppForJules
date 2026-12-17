@@ -47,6 +47,7 @@ data class PassbookUiState(
     val highlightedSmsId: String? = null,
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+    val categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
@@ -110,6 +111,23 @@ data class PassbookUiState(
         filterTransactions(summary.mandateRegistrations)
     }
 
+    val categoryTotalsPaise: Map<PassbookExpenseCategory, Long> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val activeMonth = selectedYearMonth?.takeIf { selectedMonthIndex >= 0 }
+        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        val totals = LinkedHashMap<PassbookExpenseCategory, Long>()
+        summary.settledActivity.forEach { txn ->
+            val inMonth =
+                monthBounds == null ||
+                    txn.occurredAtEpochMillis in monthBounds.first until monthBounds.second
+            val matchesAccount = selectedAccountId == null || txn.accountId == selectedAccountId
+            if (inMonth && matchesAccount && txn.countsTowardMonthlySpend) {
+                val category = PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id])
+                totals[category] = (totals[category] ?: 0L) + txn.amountPaise
+            }
+        }
+        totals
+    }
+
     private fun filterTransactions(source: List<FinancialTransaction>): List<FinancialTransaction> {
         val activeMonth = selectedYearMonth?.takeIf { selectedMonthIndex >= 0 }
         val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
@@ -125,16 +143,17 @@ data class PassbookUiState(
                     PassbookDirectionFilter.DEBIT -> txn.direction == TransactionDirection.DEBIT
                     PassbookDirectionFilter.CREDIT -> txn.direction == TransactionDirection.CREDIT
                 }
-            val matchesCategory =
-                selectedCategory == null || PassbookExpenseCategorizer.categorize(txn) == selectedCategory
+            val effectiveCategory = PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id])
+            val matchesCategory = selectedCategory == null || effectiveCategory == selectedCategory
             val matchesQuery =
-                trimmedQuery.isEmpty() || matchesSearchQuery(txn, trimmedQuery)
+                trimmedQuery.isEmpty() || matchesSearchQuery(txn, effectiveCategory, trimmedQuery)
             inMonth && matchesAccount && matchesDirection && matchesCategory && matchesQuery
         }
     }
 
     private fun matchesSearchQuery(
         txn: FinancialTransaction,
+        effectiveCategory: PassbookExpenseCategory,
         query: String,
     ): Boolean =
         txn.merchantDisplayName.contains(query, ignoreCase = true) ||
@@ -142,7 +161,7 @@ data class PassbookUiState(
             txn.institution.contains(query, ignoreCase = true) ||
             txn.last4.contains(query, ignoreCase = true) ||
             txn.rrn?.contains(query, ignoreCase = true) == true ||
-            PassbookExpenseCategorizer.categorize(txn).label.contains(query, ignoreCase = true)
+            effectiveCategory.label.contains(query, ignoreCase = true)
 
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedTransactionId?.let { targetId ->
@@ -203,12 +222,14 @@ class PassbookViewModel(
     private val financeAuthSessionManager: FinanceAuthSessionManager = FinanceAuthSessionManager(),
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val categoryOverrideStore: PassbookCategoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
 ) : ViewModel() {
     @Inject
     constructor(
         repository: OfflinePassbookRepository,
         engine: PassbookLedgerEngine,
         financeAuthSessionManager: FinanceAuthSessionManager,
+        categoryOverrideStore: PassbookCategoryOverrideStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -216,6 +237,7 @@ class PassbookViewModel(
         financeAuthSessionManager = financeAuthSessionManager,
         defaultDispatcher = Dispatchers.Default,
         ioDispatcher = Dispatchers.IO,
+        categoryOverrideStore = categoryOverrideStore,
     )
 
     private data class ComputedLedgerUpdate(
@@ -242,12 +264,13 @@ class PassbookViewModel(
                 val initialLocked =
                     !initialHydrated || (initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value)
                 val effectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
-                PassbookUiState.empty(
-                    referenceTimeMillis = effectiveRefTime,
-                    isFinanceLockEnabled = initialLockEnabled,
-                    isFinanceLocked = initialLocked,
-                    isLoading = repository != null,
-                )
+                PassbookUiState
+                    .empty(
+                        referenceTimeMillis = effectiveRefTime,
+                        isFinanceLockEnabled = initialLockEnabled,
+                        isFinanceLocked = initialLocked,
+                        isLoading = repository != null,
+                    ).copy(categoryOverrides = categoryOverrideStore.overrides.value)
             },
         )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
@@ -276,6 +299,18 @@ class PassbookViewModel(
                         highlightedSmsId = if (locked) null else current.highlightedSmsId,
                         messages = if (locked) emptyList() else current.messages,
                     )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            categoryOverrideStore.overrides.collect { overrides ->
+                _uiState.update { current ->
+                    if (current.categoryOverrides == overrides) {
+                        current
+                    } else {
+                        current.copy(categoryOverrides = overrides)
+                    }
                 }
             }
         }
@@ -411,6 +446,25 @@ class PassbookViewModel(
             val next = if (current.selectedCategory == category) null else category
             current.copy(selectedCategory = next)
         }
+    }
+
+    fun setCategoryOverride(
+        transactionId: String,
+        category: PassbookExpenseCategory?,
+    ) {
+        categoryOverrideStore.setCategoryOverride(transactionId, category)
+        val latestOverrides = categoryOverrideStore.overrides.value
+        _uiState.update { current ->
+            if (current.categoryOverrides == latestOverrides) {
+                current
+            } else {
+                current.copy(categoryOverrides = latestOverrides)
+            }
+        }
+    }
+
+    fun clearCategoryOverride(transactionId: String) {
+        setCategoryOverride(transactionId, null)
     }
 
     fun clearActivityFilters() {
@@ -654,6 +708,7 @@ class PassbookViewModel(
     ) {
         if (_uiState.value.isFinanceLocked || _uiState.value.isExportingCsv) return
         val transactions = transactionsForCsvExport(scope)
+        val categoryOverrides = _uiState.value.categoryOverrides
         _uiState.update {
             it.copy(
                 showExportCsvDialog = false,
@@ -670,6 +725,7 @@ class PassbookViewModel(
                             PassbookCsvExporter.writeTransactionsToStream(
                                 transactions = transactions,
                                 outputStream = stream,
+                                categoryOverrides = categoryOverrides,
                             )
                         }
                     }
