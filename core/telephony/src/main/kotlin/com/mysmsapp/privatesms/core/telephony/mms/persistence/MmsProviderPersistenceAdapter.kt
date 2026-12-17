@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.mms.codec.DeliveryIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsCharset
@@ -96,6 +97,21 @@ data class PersistedMmsRecord(
     val parts: List<PersistedMmsPart>,
 )
 
+data class PersistedMmsTransferRow(
+    val mmsId: Long,
+    val messageBox: Int,
+    val messageType: Int,
+    val subscriptionId: Int,
+    val threadId: Long,
+    val transactionId: String?,
+    val contentLocation: String?,
+    val subject: String?,
+    val deliveryStatus: Int?,
+    val senderAddress: String?,
+    val recipientAddresses: List<String>,
+)
+
+@Suppress("TooManyFunctions")
 interface MmsProviderPersistenceAdapter {
     fun persistOutboundSendReq(
         pdu: SendReqPdu,
@@ -115,6 +131,11 @@ interface MmsProviderPersistenceAdapter {
         mmsId: Long,
         responseStatus: MmsResponseStatus? = null,
     ): Boolean
+
+    fun markInboundDownloadFailed(
+        mmsId: Long,
+        retryable: Boolean = true,
+    ): Boolean = false
 
     fun resetOutboundToOutbox(
         mmsId: Long,
@@ -140,6 +161,13 @@ interface MmsProviderPersistenceAdapter {
     fun applyDeliveryReport(pdu: DeliveryIndPdu): Int
 
     fun readPersistedMessage(mmsId: Long): PersistedMmsRecord?
+
+    fun readTransferRowForCustody(mmsId: Long): PersistedMmsTransferRow? = null
+
+    fun reconcileAbandonedTransfer(
+        mmsId: Long,
+        isOutbound: Boolean,
+    ): Boolean = false
 }
 
 /**
@@ -258,6 +286,26 @@ class AndroidMmsProviderPersistenceAdapter
                     if (responseStatus != null) {
                         put(Telephony.Mms.RESPONSE_STATUS, responseStatus.wireOctet)
                     }
+                }
+            return resolver.update(rowUri, updates, null, null) > 0
+        }
+
+        override fun markInboundDownloadFailed(
+            mmsId: Long,
+            retryable: Boolean,
+        ): Boolean {
+            requireInboundCustodyAuthorized()
+            if (mmsId <= 0L) return false
+            val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+            val status =
+                if (retryable) {
+                    TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE
+                } else {
+                    TelephonyCustodyContract.MMS_STATUS_PERMANENT_FAILURE
+                }
+            val updates =
+                ContentValues().apply {
+                    put(Telephony.Mms.STATUS, status)
                 }
             return resolver.update(rowUri, updates, null, null) > 0
         }
@@ -477,6 +525,55 @@ class AndroidMmsProviderPersistenceAdapter
                     addresses = addresses,
                     parts = parts,
                 )
+            }
+        }
+
+        override fun readTransferRowForCustody(mmsId: Long): PersistedMmsTransferRow? {
+            requireInboundCustodyAuthorized()
+            if (mmsId <= 0L) return null
+            val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+            val headerCursor = resolver.query(rowUri, MMS_HEADER_PROJECTION, null, null, null) ?: return null
+            return headerCursor.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val addresses = readAddressRows(mmsId)
+                val sender =
+                    addresses
+                        .firstOrNull {
+                            it.addrType == Wap209Headers.FROM &&
+                                it.address.isNotBlank() &&
+                                !it.address.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true)
+                        }?.address
+                val recipients =
+                    addresses
+                        .filter { it.addrType == Wap209Headers.TO || it.addrType == Wap209Headers.CC }
+                        .map { it.address.trim() }
+                        .filter { it.isNotEmpty() }
+                PersistedMmsTransferRow(
+                    mmsId = mmsId,
+                    messageBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX),
+                    messageType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0),
+                    subscriptionId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
+                    threadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L),
+                    transactionId = cursor.getStringOrNull(Telephony.Mms.TRANSACTION_ID),
+                    contentLocation = cursor.getStringOrNull(Telephony.Mms.CONTENT_LOCATION),
+                    subject = cursor.getStringOrNull(Telephony.Mms.SUBJECT),
+                    deliveryStatus = cursor.getIntOrNull(Telephony.Mms.STATUS),
+                    senderAddress = sender,
+                    recipientAddresses = recipients,
+                )
+            }
+        }
+
+        override fun reconcileAbandonedTransfer(
+            mmsId: Long,
+            isOutbound: Boolean,
+        ): Boolean {
+            val row = readTransferRowForCustody(mmsId) ?: return false
+            return if (isOutbound) {
+                row.messageBox == Telephony.Mms.MESSAGE_BOX_OUTBOX && markOutboundFailed(mmsId)
+            } else {
+                row.messageType == MmsMessageType.NOTIFICATION_IND.wireOctet &&
+                    markInboundDownloadFailed(mmsId, retryable = true)
             }
         }
 

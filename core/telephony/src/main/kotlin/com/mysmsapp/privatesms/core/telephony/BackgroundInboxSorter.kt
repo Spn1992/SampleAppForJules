@@ -1110,11 +1110,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val resolvedDisplayTitle =
             resolvedContact?.displayName?.takeIf { it.isNotBlank() } ?: input.rawSender
         val resolvedSimBadge =
-            if (activeSimProvider !== EmptyActiveSimProvider) {
-                SubscriptionIdExtractor.resolveActiveSimBadgeLabel(input.subId, activeSims)
-            } else {
-                SubscriptionIdExtractor.formatSimBadgeLabel(input.subId)
-            }
+            SubscriptionIdExtractor.resolveActiveSimBadgeLabel(input.subId, activeSims)
         return InboxThreadSummary(
             threadKey = input.threadKey,
             threadId = input.threadId,

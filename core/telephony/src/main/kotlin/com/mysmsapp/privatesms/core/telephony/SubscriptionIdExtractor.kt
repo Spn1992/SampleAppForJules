@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
@@ -168,6 +169,69 @@ object ComposeSmsUriParser {
             body = resolvedBody,
         )
     }
+
+    /**
+     * Extracts, validates (`content://` scheme with non-blank authority), and deduplicates
+     * (preserving encounter order) attachment URIs from `Intent.EXTRA_STREAM` (single or
+     * multiple) and `intent.clipData` across `ACTION_SEND`, `ACTION_SEND_MULTIPLE`,
+     * `ACTION_SENDTO`, and `mms:` / `mmsto:` intents.
+     */
+    fun parseComposeAttachmentUris(intent: Intent?): List<String> {
+        if (intent == null) return emptyList()
+        val uris = LinkedHashSet<String>()
+
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            extractStreamUriList(intent).forEach { addIfValidAttachmentUri(uris, it) }
+            extractSingleStreamUri(intent)?.let { addIfValidAttachmentUri(uris, it) }
+        } else {
+            extractSingleStreamUri(intent)?.let { addIfValidAttachmentUri(uris, it) }
+            extractStreamUriList(intent).forEach { addIfValidAttachmentUri(uris, it) }
+        }
+
+        val clipData = intent.clipData
+        if (clipData != null) {
+            for (index in 0 until clipData.itemCount) {
+                clipData.getItemAt(index)?.uri?.let { addIfValidAttachmentUri(uris, it) }
+            }
+        }
+        return uris.toList()
+    }
+
+    private fun extractSingleStreamUri(intent: Intent): Uri? =
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+        }.getOrNull()
+
+    private fun extractStreamUriList(intent: Intent): List<Uri> =
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+        }.getOrNull()
+            ?.filterNotNull()
+            .orEmpty()
+
+    private fun addIfValidAttachmentUri(
+        target: MutableSet<String>,
+        uri: Uri,
+    ) {
+        val raw = uri.toString().trim()
+        if (raw.isEmpty()) return
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return
+        if (scheme != SAFE_ATTACHMENT_SCHEME) return
+        if (uri.authority.isNullOrBlank()) return
+        target.add(raw)
+    }
+
+    private const val SAFE_ATTACHMENT_SCHEME = "content"
 
     private fun splitRecipientTokens(raw: String): List<String> =
         raw

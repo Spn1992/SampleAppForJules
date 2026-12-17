@@ -146,4 +146,157 @@ class ActiveSimSlotResolutionTest {
         assertEquals("SIM 2 · Airtel", androidProvider.resolveSimBadgeLabel(11, includeCarrier = true))
         assertNull(androidProvider.resolveSimBadgeLabel(99))
     }
+
+    @Test
+    fun `ContentResolverTelephonyInboxThreadLoader resolves SIM badges via ActiveSimProvider without modulo-2 fallback`() =
+        kotlinx.coroutines.test.runTest {
+            val provider = org.robolectric.Robolectric.setupContentProvider(SimBadgeTestSmsProvider::class.java, "sms")
+            provider.rows.clear()
+            provider.rows += SimBadgeTestSmsRow(id = 1L, threadId = 10L, address = "+919800001111", body = "Hi from sub 12", subId = 12)
+            provider.rows += SimBadgeTestSmsRow(id = 2L, threadId = 20L, address = "+919800002222", body = "Hi from sub 7", subId = 7)
+
+            val guard =
+                TelephonyAccessGuard(
+                    onboardingStateStore =
+                        object : OnboardingStateStore {
+                            private val state =
+                                kotlinx.coroutines.flow.MutableStateFlow<OnboardingCompletionState>(
+                                    OnboardingCompletionState.Completed,
+                                )
+                            override val completionState: kotlinx.coroutines.flow.StateFlow<OnboardingCompletionState> = state
+
+                            override fun completionStateSync(): OnboardingCompletionState = state.value
+
+                            override suspend fun markOnboardingCompleted() = Unit
+
+                            override suspend fun resetOnboarding() = Unit
+                        },
+                    smsRoleController =
+                        object : SmsRoleController {
+                            override val packageName: String = app.packageName
+                            override val sdkInt: Int = 34
+
+                            override fun isSmsRoleAvailable(): Boolean = true
+
+                            override fun isSmsRoleHeld(): Boolean = true
+
+                            override fun isNotificationsPermissionGranted(): Boolean = true
+
+                            override fun createRequestSmsRoleIntent(): android.content.Intent = android.content.Intent("test.ROLE")
+
+                            override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent("test.SETTINGS")
+                        },
+                )
+            val activeProvider =
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean = true
+
+                    override fun getActiveSims(): List<ActiveSimSlot> =
+                        listOf(
+                            ActiveSimSlot(subscriptionId = 12, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio"),
+                            ActiveSimSlot(subscriptionId = 7, simSlotIndex = 1, carrierName = "Airtel", displayName = "Airtel"),
+                        )
+
+                    override fun getDefaultSmsSubscriptionId(): Int = 12
+                }
+
+            val loaderWithSim =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = app,
+                    accessGuard = guard,
+                    ioDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+                    activeSimProvider = activeProvider,
+                )
+            val resolvedThreads = loaderWithSim.loadThreadsReadOnly()
+            assertEquals("SIM 1", resolvedThreads.first { it.threadId == 10L }.simBadgeLabel)
+            assertEquals("SIM 2", resolvedThreads.first { it.threadId == 20L }.simBadgeLabel)
+
+            // With EmptyActiveSimProvider, must return null rather than guessing via subId % 2
+            val loaderWithoutSim =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = app,
+                    accessGuard = guard,
+                    ioDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+                    activeSimProvider = EmptyActiveSimProvider,
+                )
+            val unresolvedThreads = loaderWithoutSim.loadThreadsReadOnly()
+            assertNull(unresolvedThreads.first { it.threadId == 10L }.simBadgeLabel)
+            assertNull(unresolvedThreads.first { it.threadId == 20L }.simBadgeLabel)
+        }
+}
+
+internal data class SimBadgeTestSmsRow(
+    val id: Long,
+    val threadId: Long,
+    val address: String,
+    val body: String,
+    val subId: Int,
+)
+
+internal class SimBadgeTestSmsProvider : android.content.ContentProvider() {
+    val rows = mutableListOf<SimBadgeTestSmsRow>()
+
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: android.net.Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): android.database.Cursor {
+        val cols =
+            projection ?: arrayOf(
+                android.provider.Telephony.Sms._ID,
+                android.provider.Telephony.Sms.THREAD_ID,
+                android.provider.Telephony.Sms.ADDRESS,
+                android.provider.Telephony.Sms.BODY,
+                android.provider.Telephony.Sms.DATE,
+                android.provider.Telephony.Sms.DATE_SENT,
+                android.provider.Telephony.Sms.READ,
+                android.provider.Telephony.Sms.TYPE,
+                android.provider.Telephony.Sms.SUBSCRIPTION_ID,
+            )
+        val cursor = android.database.MatrixCursor(cols)
+        val now = System.currentTimeMillis()
+        for (row in rows) {
+            cursor.addRow(
+                cols
+                    .map { col ->
+                        when (col) {
+                            android.provider.Telephony.Sms._ID -> row.id
+                            android.provider.Telephony.Sms.THREAD_ID -> row.threadId
+                            android.provider.Telephony.Sms.ADDRESS -> row.address
+                            android.provider.Telephony.Sms.BODY -> row.body
+                            android.provider.Telephony.Sms.DATE, android.provider.Telephony.Sms.DATE_SENT -> now
+                            android.provider.Telephony.Sms.READ -> 1
+                            android.provider.Telephony.Sms.TYPE -> android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX
+                            android.provider.Telephony.Sms.SUBSCRIPTION_ID -> row.subId
+                            else -> null
+                        }
+                    }.toTypedArray(),
+            )
+        }
+        return cursor
+    }
+
+    override fun getType(uri: android.net.Uri): String? = null
+
+    override fun insert(
+        uri: android.net.Uri,
+        values: android.content.ContentValues?,
+    ): android.net.Uri? = null
+
+    override fun delete(
+        uri: android.net.Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: android.net.Uri,
+        values: android.content.ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 }
