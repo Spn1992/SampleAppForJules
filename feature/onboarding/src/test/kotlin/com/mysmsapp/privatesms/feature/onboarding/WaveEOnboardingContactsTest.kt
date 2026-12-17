@@ -153,12 +153,17 @@ class WaveEOnboardingContactsTest {
             vm.onContactsPermissionResult(granted = true)
 
             assertEquals(1, contacts.clearCacheCount)
+            assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
+            assertEquals("Optional · Restore", vm.uiState.value.stepLabel)
+            assertEquals(0, store.completedCount)
+
+            vm.onSkipBackupRestoreClicked()
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
             assertEquals(1, store.completedCount)
         }
 
     @Test
-    fun `skipping contacts step completes onboarding without permission`() =
+    fun `skipping contacts step advances to backup restore and completes onboarding when skipped`() =
         runTest {
             val store = FakeOnboardingStore()
             val contacts = FakeContactsResolver(permissionGranted = false)
@@ -177,12 +182,16 @@ class WaveEOnboardingContactsTest {
             vm.onSkipContactsClicked()
 
             assertEquals(0, contacts.clearCacheCount)
+            assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
+            assertEquals(0, store.completedCount)
+
+            vm.onSkipBackupRestoreClicked()
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
             assertEquals(1, store.completedCount)
         }
 
     @Test
-    fun `auto-skips contacts step when READ_CONTACTS is already granted`() =
+    fun `auto-skips contacts step when READ_CONTACTS is already granted and advances to backup restore`() =
         runTest {
             val store = FakeOnboardingStore()
             val contacts = FakeContactsResolver(permissionGranted = true)
@@ -197,6 +206,10 @@ class WaveEOnboardingContactsTest {
 
             vm.onSkipNotificationsClicked()
 
+            assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
+            assertEquals(0, store.completedCount)
+
+            vm.onSkipBackupRestoreClicked()
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
             assertEquals(1, store.completedCount)
         }

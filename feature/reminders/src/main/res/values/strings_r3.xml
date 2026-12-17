@@ -14,6 +14,13 @@
     <string name="reminder_preset_tonight_8_pm">Tonight, 8:00 PM</string>
     <string name="reminder_preset_tomorrow_9_am">Tomorrow, 9:00 AM</string>
     <string name="reminder_preset_custom">Custom</string>
+    <string name="reminder_repeat_label">Repeat</string>
+    <string name="reminder_repeat_none">Does not repeat</string>
+    <string name="reminder_repeat_daily">Daily</string>
+    <string name="reminder_repeat_weekly">Weekly</string>
+    <string name="reminder_repeat_monthly">Monthly</string>
+    <string name="reminder_repeat_yearly">Yearly</string>
+    <string name="reminder_repeat_custom_fallback">Repeats</string>
     <string name="reminder_snooze_title">Snooze reminder</string>
     <string name="reminder_snooze_15m">15 minutes</string>
     <string name="reminder_snooze_1h">1 hour</string>

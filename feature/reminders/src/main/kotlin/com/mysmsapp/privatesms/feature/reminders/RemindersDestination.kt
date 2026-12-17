@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Snooze
@@ -160,6 +161,8 @@ data class ReminderCardUiModel(
     val sourceMessageId: Long? = null,
     val smartAssistActions: List<SmartAssistAction> = emptyList(),
     val isCompleted: Boolean = false,
+    val recurrenceRule: String? = null,
+    val repeatLabel: String? = ReminderRecurrencePreset.formatLabel(recurrenceRule),
 )
 
 data class RemindersUiState(
@@ -291,7 +294,10 @@ fun RemindersRoute(
                 priorTriggerEpochMillis = priorTriggerMillis,
             )
         },
-        onEditReminderClick = viewModel::onEditReminder,
+        onEditReminderClick = { id, title, type, triggerMillis ->
+            viewModel.onEditReminder(id, title, type, triggerMillis)
+        },
+        onEditReminderWithRecurrence = viewModel::onEditReminder,
         onSmartAssistActionClick = { action ->
             runCatching { context.startActivity(SmartAssistActionHelper.createViewUrlIntent(action.url)) }
                 .onFailure { showLaunchFailure(resources.getString(R.string.reminders_error_no_browser, action.label)) }
@@ -321,7 +327,10 @@ fun RemindersRoute(
         onRetryFailedSmsPartsClick = viewModel::onRetryFailedSmsParts,
         onEditOrCancelSmsClick = onOpenSchedulerForSchedule,
         onOpenSourceSms = onOpenSourceSms,
-        onCreateReminder = viewModel::onCreateReminder,
+        onCreateReminder = { title, type, triggerMillis, providerName ->
+            viewModel.onCreateReminder(title, type, triggerMillis, providerName)
+        },
+        onCreateReminderWithRecurrence = viewModel::onCreateReminder,
         onReopenReminderClick = viewModel::onReopenReminder,
         onRestoreSuggestedReminderClick = viewModel::onRestoreSuggestedReminder,
         onDeleteReminderClick = viewModel::onDeleteReminder,
@@ -364,6 +373,8 @@ fun RemindersScreen(
     onDeleteReminderClick: (String) -> Unit = {},
     onRetryErrorClick: () -> Unit = {},
     onDismissErrorClick: () -> Unit = {},
+    onCreateReminderWithRecurrence: ((String, ReminderType, Long, String?, String?) -> Unit)? = null,
+    onEditReminderWithRecurrence: ((String, String, ReminderType, Long, String?) -> Unit)? = null,
 ) {
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
     var editingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -728,9 +739,14 @@ fun RemindersScreen(
                 initialTitle = "",
                 initialType = ReminderType.CUSTOM,
                 initialEventEpochMillis = null,
+                initialRecurrenceRule = null,
                 onDismiss = { showCreateSheet = false },
-                onSave = { title, type, triggerMillis ->
-                    onCreateReminder(title, type, triggerMillis, null)
+                onSave = { title, type, triggerMillis, recurrenceRule ->
+                    if (onCreateReminderWithRecurrence != null) {
+                        onCreateReminderWithRecurrence(title, type, triggerMillis, null, recurrenceRule)
+                    } else {
+                        onCreateReminder(title, type, triggerMillis, null)
+                    }
                     showCreateSheet = false
                 },
             )
@@ -742,9 +758,14 @@ fun RemindersScreen(
                 initialTitle = target.title,
                 initialType = target.reminderType,
                 initialEventEpochMillis = target.triggerEpochMillis.takeIf { it > 0L } ?: target.eventEpochMillis,
+                initialRecurrenceRule = target.recurrenceRule,
                 onDismiss = { editingReminderId = null },
-                onSave = { title, type, triggerMillis ->
-                    onEditReminderClick(target.reminderId, title, type, triggerMillis)
+                onSave = { title, type, triggerMillis, recurrenceRule ->
+                    if (onEditReminderWithRecurrence != null) {
+                        onEditReminderWithRecurrence(target.reminderId, title, type, triggerMillis, recurrenceRule)
+                    } else {
+                        onEditReminderClick(target.reminderId, title, type, triggerMillis)
+                    }
                     editingReminderId = null
                 },
             )
@@ -1331,6 +1352,32 @@ private fun ReminderDetailCard(
                             text = item.scheduleSummary,
                             style = MaterialTheme.typography.labelMedium,
                             color = LocalPrivateSmsExtendedColors.current.accentForeground,
+                        )
+                    }
+                }
+            }
+
+            if (!item.repeatLabel.isNullOrBlank()) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.testTag("reminder_repeat_badge_${item.reminderId}"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Repeat,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = item.repeatLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                     }
                 }
