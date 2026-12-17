@@ -9,8 +9,12 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +73,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -92,6 +100,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.math.abs
 import kotlin.math.max
 
 enum class MmsMediaAction {
@@ -216,7 +225,6 @@ internal fun MmsPhotoViewerDialog(
                 pagerState = pagerState,
                 scale = scale,
                 offset = offset,
-                viewportSize = viewportSize,
                 onActivePageLoadedChanged = { activePageLoaded = it },
                 onTransform = { pan, zoom ->
                     val (nextScale, nextOffset) =
@@ -269,7 +277,6 @@ private fun MmsPhotoViewerContent(
     pagerState: PagerState,
     scale: Float,
     offset: Offset,
-    viewportSize: IntSize,
     onActivePageLoadedChanged: (Boolean) -> Unit,
     onTransform: (pan: Offset, zoom: Float) -> Unit,
     onDoubleTap: () -> Unit,
@@ -289,11 +296,16 @@ private fun MmsPhotoViewerContent(
                 part = parts[page],
                 scale = if (isCurrentPage) scale else MIN_ZOOM_SCALE,
                 offset = if (isCurrentPage) offset else Offset.Zero,
-                viewportSize = viewportSize,
                 isCurrentPage = isCurrentPage,
-                onLoadedStateChanged = { loaded -> if (isCurrentPage) onActivePageLoadedChanged(loaded) },
-                onTransform = { pan, zoom -> if (isCurrentPage) onTransform(pan, zoom) },
-                onDoubleTap = { if (isCurrentPage) onDoubleTap() },
+                onLoadedStateChanged = { loaded ->
+                    if (page == pagerState.currentPage) onActivePageLoadedChanged(loaded)
+                },
+                onTransform = { pan, zoom ->
+                    if (page == pagerState.currentPage) onTransform(pan, zoom)
+                },
+                onDoubleTap = {
+                    if (page == pagerState.currentPage) onDoubleTap()
+                },
             )
         }
     } else {
@@ -307,7 +319,6 @@ private fun MmsPhotoViewerContent(
                 part = parts[0],
                 scale = scale,
                 offset = offset,
-                viewportSize = viewportSize,
                 isCurrentPage = true,
                 onLoadedStateChanged = onActivePageLoadedChanged,
                 onTransform = onTransform,
@@ -322,7 +333,6 @@ private fun MmsPhotoViewerPage(
     part: ThreadMmsPart,
     scale: Float,
     offset: Offset,
-    viewportSize: IntSize,
     isCurrentPage: Boolean,
     onLoadedStateChanged: (Boolean) -> Unit,
     onTransform: (pan: Offset, zoom: Float) -> Unit,
@@ -346,9 +356,14 @@ private fun MmsPhotoViewerPage(
         }
     }
 
+    val currentScale by rememberUpdatedState(scale)
+    val currentOnLoadedStateChanged by rememberUpdatedState(onLoadedStateChanged)
+    val currentOnTransform by rememberUpdatedState(onTransform)
+    val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
+
     LaunchedEffect(photoState, isCurrentPage) {
         if (isCurrentPage) {
-            onLoadedStateChanged(photoState is PhotoLoadState.Loaded)
+            currentOnLoadedStateChanged(photoState is PhotoLoadState.Loaded)
         }
     }
 
@@ -387,12 +402,14 @@ private fun MmsPhotoViewerPage(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .pointerInput(part.partUri, viewportSize) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    onTransform(pan, zoom)
-                                }
+                            .pointerInput(part.partUri) {
+                                MmsPhotoViewerHelpers.detectZoomAwareTransformGestures(
+                                    scope = this,
+                                    isZoomed = { currentScale > MIN_ZOOM_SCALE },
+                                    onGesture = { pan, zoom -> currentOnTransform(pan, zoom) },
+                                )
                             }.pointerInput(part.partUri) {
-                                detectTapGestures(onDoubleTap = { onDoubleTap() })
+                                detectTapGestures(onDoubleTap = { currentOnDoubleTap() })
                             }.graphicsLayer(
                                 scaleX = scale,
                                 scaleY = scale,
@@ -727,6 +744,63 @@ private fun MmsPhotoViewerBottomControls(
 }
 
 private object MmsPhotoViewerHelpers {
+    suspend fun detectZoomAwareTransformGestures(
+        scope: PointerInputScope,
+        isZoomed: () -> Boolean,
+        onGesture: (pan: Offset, zoom: Float) -> Unit,
+    ) {
+        scope.awaitEachGesture {
+            var zoom = 1f
+            var pan = Offset.Zero
+            var pastTouchSlop = false
+            val touchSlop = viewConfiguration.touchSlop
+
+            awaitFirstDown(requireUnconsumed = false)
+            do {
+                val event = awaitPointerEvent()
+                val canceled = event.changes.any { it.isConsumed }
+                if (!canceled) {
+                    val zoomChange = event.calculateZoom()
+                    val panChange = event.calculatePan()
+                    val shouldHandle = shouldHandleTransformEvent(event, zoomChange, isZoomed())
+                    if (!pastTouchSlop && shouldHandle) {
+                        zoom *= zoomChange
+                        pan += panChange
+                        val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                        val zoomMotion = abs(1f - zoom) * centroidSize
+                        val panMotion = pan.getDistance()
+                        if (zoomMotion > touchSlop || panMotion > touchSlop) {
+                            pastTouchSlop = true
+                        }
+                    }
+                    if (pastTouchSlop && shouldHandle) {
+                        if (zoomChange != 1f || panChange != Offset.Zero) {
+                            onGesture(panChange, zoomChange)
+                        }
+                        consumePointerPositionChanges(event)
+                    }
+                }
+            } while (!canceled && event.changes.any { it.pressed })
+        }
+    }
+
+    private fun shouldHandleTransformEvent(
+        event: PointerEvent,
+        zoomChange: Float,
+        isZoomed: Boolean,
+    ): Boolean {
+        val pressedCount = event.changes.count { it.pressed }
+        return isZoomed || pressedCount > 1 || zoomChange != 1f
+    }
+
+    private fun consumePointerPositionChanges(event: PointerEvent) {
+        event.changes.forEach { change ->
+            if (change.positionChanged()) {
+                change.consume()
+            }
+        }
+    }
+
     fun computeTransform(
         scale: Float,
         offset: Offset,

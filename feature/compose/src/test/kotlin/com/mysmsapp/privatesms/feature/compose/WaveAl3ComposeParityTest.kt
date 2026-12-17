@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -42,6 +43,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -191,6 +193,89 @@ class WaveAl3ComposeParityTest {
         assertEquals(1, contactClicks)
         assertEquals(0, mediaClicks)
         assertEquals(0, fileClicks)
+    }
+
+    @Test
+    fun `ComposeAttachPickerMenu hides Contact item when onAttachContactClick is null`() {
+        var fileClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeAttachPickerMenu(
+                    expanded = true,
+                    onDismissRequest = {},
+                    onAttachVisualMediaClick = {},
+                    onAttachContactClick = null,
+                    onAttachDocumentClick = { fileClicks++ },
+                    onFallbackAttachClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_MENU_MEDIA).assertIsDisplayed()
+        composeRule.onAllNodesWithTag(ComposeTestTags.ATTACH_MENU_CONTACT).assertCountEquals(0)
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_MENU_FILES).assertIsDisplayed()
+        composeRule.onNodeWithText("Audio & contact card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_MENU_FILES).performClick()
+        assertEquals(1, fileClicks)
+    }
+
+    @Test
+    fun `ComposeViewModel loadRecentContacts rethrows CancellationException instead of swallowing it`() {
+        var getAllCalls = 0
+        val cancellingDao =
+            object : InboxThreadSummaryDao {
+                override suspend fun getAll(): List<InboxThreadSummaryEntity> {
+                    getAllCalls += 1
+                    throw CancellationException("Simulated cancellation")
+                }
+
+                override suspend fun countAll(): Int = 0
+
+                override suspend fun upsertAll(summaries: List<InboxThreadSummaryEntity>) = Unit
+
+                override suspend fun updateUnreadCount(
+                    threadKey: String,
+                    unreadCount: Int,
+                    updatedAtEpochMs: Long,
+                ) = Unit
+
+                override suspend fun clearAll() = Unit
+            }
+        var lookupCalled = false
+        val trackingResolver =
+            object : ContactsResolver {
+                override fun hasReadContactsPermission(): Boolean = true
+
+                override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+                override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary> {
+                    lookupCalled = true
+                    return emptyMap()
+                }
+
+                override fun searchContacts(
+                    query: String,
+                    limit: Int,
+                ): List<ContactSummary> = emptyList()
+
+                override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+            }
+
+        val vm =
+            buildViewModel(
+                contactsResolver = trackingResolver,
+                customThreadDao = cancellingDao,
+            )
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) { getAllCalls == 1 }
+        composeRule.waitForIdle()
+        assertFalse("CancellationException should abort coroutine before lookup", lookupCalled)
+        assertTrue(
+            vm.uiState.value.recentContacts
+                .isEmpty(),
+        )
     }
 
     @Test
@@ -387,6 +472,7 @@ class WaveAl3ComposeParityTest {
         attachmentLoader: MmsAttachmentUriLoader = FakeMultiUriLoader(emptyMap()),
         gateway: RecordingGateway = RecordingGateway(),
         includeThreadDao: Boolean = false,
+        customThreadDao: InboxThreadSummaryDao? = null,
     ): ComposeViewModel {
         val custody =
             OutboundSmsCustodyHandler(
@@ -411,7 +497,7 @@ class WaveAl3ComposeParityTest {
                         )
                 },
             contactsResolver = contactsResolver,
-            inboxThreadSummaryDao = if (includeThreadDao) db.inboxThreadSummaryDao() else null,
+            inboxThreadSummaryDao = customThreadDao ?: if (includeThreadDao) db.inboxThreadSummaryDao() else null,
             ioDispatcher = Dispatchers.Unconfined,
         )
     }
