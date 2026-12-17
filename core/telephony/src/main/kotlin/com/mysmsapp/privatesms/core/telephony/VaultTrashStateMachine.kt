@@ -279,9 +279,7 @@ class VaultTrashStateMachine(
     suspend fun restoreHiddenThreadsForOffboarding(selectedHiddenKeys: Set<HiddenThreadSelectionKey>): OffboardingRestoreOutcome =
         transitionMutex.withLock {
             if (selectedHiddenKeys.isEmpty()) {
-                val remaining =
-                    dao.getMessagesByState(MessageStorageState.VAULT_OWNED).size +
-                        dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size
+                val remaining = countHiddenMessagesBounded()
                 return@withLock OffboardingRestoreOutcome(
                     restoredMessageCount = 0,
                     restoredThreadCount = 0,
@@ -312,9 +310,7 @@ class VaultTrashStateMachine(
                 restoredThreads += meta.threadId
             }
 
-            val remainingHidden =
-                dao.getMessagesByState(MessageStorageState.VAULT_OWNED).size +
-                    dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size
+            val remainingHidden = countHiddenMessagesBounded()
 
             OffboardingRestoreOutcome(
                 restoredMessageCount = matchingMessages.size,
@@ -337,6 +333,19 @@ class VaultTrashStateMachine(
             dao.getMessagesByState(MessageStorageState.VAULT_OWNED) +
                 dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
         return buildInventoryFromEntities(hidden, isBiometricLocked)
+    }
+
+    private suspend fun countHiddenMessagesBounded(): Int {
+        var total = 0
+        var afterId = 0L
+        while (true) {
+            val page = dao.getHiddenMessageMetasPage(afterId, HIDDEN_COUNT_PAGE_SIZE)
+            if (page.isEmpty()) break
+            total += page.size
+            if (page.size < HIDDEN_COUNT_PAGE_SIZE) break
+            afterId = page.last().messageMetaId
+        }
+        return total
     }
 
     // --- Internal Transition Helpers ---
@@ -887,6 +896,8 @@ class VaultTrashStateMachine(
     }
 
     companion object {
+        private const val HIDDEN_COUNT_PAGE_SIZE = 500
+
         fun computeSmsFingerprint(sms: SmsEnvelope): String {
             val digest = MessageDigest.getInstance("SHA-256")
             val payload = "SMS|${sms.address}|${sms.dateMillis}|${sms.smsType}|${sms.body}"
