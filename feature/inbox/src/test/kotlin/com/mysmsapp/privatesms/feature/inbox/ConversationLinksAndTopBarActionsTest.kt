@@ -128,6 +128,72 @@ class ConversationLinksAndTopBarActionsTest {
     }
 
     @Test
+    fun `assessUrlSafety fails closed and detects signals on malformed URIs and www shorteners`() {
+        val ipApkFragment = assessSavedUrl("https://198.51.100.1/app.apk#|")
+        assertTrue(ipApkFragment.requiresConfirmation)
+        assertTrue(UrlRiskSignal.IP_HOST in ipApkFragment.riskSignals)
+        assertTrue(UrlRiskSignal.APK_DOWNLOAD in ipApkFragment.riskSignals)
+
+        val punycodeFragment = assessSavedUrl("https://xn--example-9ua.invalid/path#|")
+        assertTrue(punycodeFragment.requiresConfirmation)
+        assertTrue(UrlRiskSignal.PUNYCODE_HOST in punycodeFragment.riskSignals)
+
+        val shortenerPipeQuery = assessSavedUrl("https://bit.ly/test?a=1|2")
+        assertTrue(shortenerPipeQuery.requiresConfirmation)
+        assertTrue(UrlRiskSignal.URL_SHORTENER in shortenerPipeQuery.riskSignals)
+
+        val wwwShortener = assessSavedUrl("www.bit.ly/test")
+        assertTrue(wwwShortener.requiresConfirmation)
+        assertTrue(UrlRiskSignal.URL_SHORTENER in wwwShortener.riskSignals)
+
+        val malformedPlainHost = assessSavedUrl("https://example.com/path#|")
+        assertTrue(malformedPlainHost.requiresConfirmation)
+        assertTrue(malformedPlainHost.contextReasons.isNotEmpty())
+    }
+
+    @Test
+    fun `assessUrlSafety handles IPv6 uppercase userinfo ports subdomains and clean saved URLs`() {
+        val ipv6Apk = assessSavedUrl("https://[::1]/app.apk#|")
+        assertTrue(ipv6Apk.requiresConfirmation)
+        assertTrue(UrlRiskSignal.IP_HOST in ipv6Apk.riskSignals)
+        assertTrue(UrlRiskSignal.APK_DOWNLOAD in ipv6Apk.riskSignals)
+
+        val uppercaseShortener = assessSavedUrl("HTTPS://WWW.BIT.LY/test")
+        assertTrue(uppercaseShortener.requiresConfirmation)
+        assertTrue(UrlRiskSignal.URL_SHORTENER in uppercaseShortener.riskSignals)
+
+        val userinfoShortener = assessSavedUrl("https://user@bit.ly/test")
+        assertTrue(userinfoShortener.requiresConfirmation)
+        assertTrue(UrlRiskSignal.URL_SHORTENER in userinfoShortener.riskSignals)
+
+        val portIpApk = assessSavedUrl("https://198.51.100.1:8443/app.apk#|")
+        assertTrue(portIpApk.requiresConfirmation)
+        assertTrue(UrlRiskSignal.IP_HOST in portIpApk.riskSignals)
+        assertTrue(UrlRiskSignal.APK_DOWNLOAD in portIpApk.riskSignals)
+
+        val subdomainShortener = assessSavedUrl("https://go.bit.ly/promo")
+        assertTrue(subdomainShortener.requiresConfirmation)
+        assertTrue(UrlRiskSignal.URL_SHORTENER in subdomainShortener.riskSignals)
+
+        val cleanSaved = assessSavedUrl("https://www.example.com/docs?ref=sms#top")
+        assertFalse(cleanSaved.requiresConfirmation)
+        assertTrue(cleanSaved.riskSignals.isEmpty())
+        assertTrue(cleanSaved.contextReasons.isEmpty())
+
+        val similarNotShortener = assessSavedUrl("https://notbit.ly/docs")
+        assertFalse(similarNotShortener.requiresConfirmation)
+        assertTrue(similarNotShortener.riskSignals.isEmpty())
+    }
+
+    private fun assessSavedUrl(url: String): UrlSafetyAssessment =
+        ConversationLinkDetector.assessUrlSafety(
+            url = url,
+            isSavedContact = true,
+            isOtpMessage = false,
+            hasPhishingBanner = false,
+        )
+
+    @Test
     fun `top bar shows Call and View contact for saved phone sender and hides them for TRAI header`() {
         var calledNumber: String? = null
         var openedContact: Pair<String, String?>? = null

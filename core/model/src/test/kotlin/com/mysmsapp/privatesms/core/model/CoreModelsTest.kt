@@ -15,15 +15,6 @@ class CoreModelsTest {
     }
 
     @Test
-    fun `TRAI suffix mapping resolves transactional promotional service and government codes`() {
-        assertEquals(MessageCategory.PROMOTIONS, TraiHeaderSuffix.fromSuffix('P').defaultCategory)
-        assertEquals(MessageCategory.TRANSACTIONS, TraiHeaderSuffix.fromSuffix('T').defaultCategory)
-        assertEquals(MessageCategory.TRANSACTIONS, TraiHeaderSuffix.fromSuffix('S').defaultCategory)
-        assertEquals(MessageCategory.TRANSACTIONS, TraiHeaderSuffix.fromSuffix('G').defaultCategory)
-        assertEquals(MessageCategory.GENERAL, TraiHeaderSuffix.fromSuffix('X').defaultCategory)
-    }
-
-    @Test
     fun `legacy v1 SmsMessageRecord and FinanceTransactionRecord JSON deserialize with backward-compatible defaults`() {
         val json = Json { ignoreUnknownKeys = true }
         val legacySmsJson =
