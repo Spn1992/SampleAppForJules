@@ -173,6 +173,16 @@ interface PassbookDao {
     @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC LIMIT :limit")
     fun observeRecentMessages(limit: Int = DEFAULT_SEARCH_LIMIT): Flow<List<SmsMessageMetaEntity>>
 
+    @Query(
+        """
+        SELECT smsId, senderAddress, previewBody, timestampEpochMillis, category
+        FROM sms_message_meta
+        ORDER BY timestampEpochMillis DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentQuarantineCandidates(limit: Int = DEFAULT_SEARCH_LIMIT): Flow<List<QuarantineCandidateMessageProjection>>
+
     @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
     suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
 
@@ -636,6 +646,14 @@ interface PassbookDao {
         ): Boolean = existing.copy(createdAt = 0L, updatedAt = 0L) == candidate.copy(createdAt = 0L, updatedAt = 0L)
     }
 }
+
+data class QuarantineCandidateMessageProjection(
+    val smsId: String,
+    val senderAddress: String,
+    val previewBody: String,
+    val timestampEpochMillis: Long,
+    val category: String,
+)
 
 @Dao
 interface ReminderDao {

@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import io.mockk.spyk
@@ -13,6 +14,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -58,13 +60,30 @@ class WaveY4BlockingOffloadAndCacheTest {
         }
     }
 
-    private fun fakePassbookDao(messagesFlow: Flow<List<SmsMessageMetaEntity>>): PassbookDao =
+    private fun fakePassbookDao(
+        messagesFlow: Flow<List<SmsMessageMetaEntity>>,
+        requestedLimits: MutableList<Int>? = null,
+    ): PassbookDao =
         Proxy.newProxyInstance(
             PassbookDao::class.java.classLoader,
             arrayOf(PassbookDao::class.java),
-        ) { _, method, _ ->
+        ) { _, method, args ->
             when (method.name) {
-                "observeAllMessages" -> messagesFlow
+                "observeRecentQuarantineCandidates" -> {
+                    val limit = (args?.firstOrNull() as? Int) ?: Int.MAX_VALUE
+                    requestedLimits?.add(limit)
+                    messagesFlow.map { list ->
+                        list.take(limit).map { entity ->
+                            QuarantineCandidateMessageProjection(
+                                smsId = entity.smsId,
+                                senderAddress = entity.senderAddress,
+                                previewBody = entity.previewBody,
+                                timestampEpochMillis = entity.timestampEpochMillis,
+                                category = entity.category,
+                            )
+                        }
+                    }
+                }
                 else -> throw UnsupportedOperationException("Unexpected PassbookDao call: ${method.name}")
             }
         } as PassbookDao
@@ -168,10 +187,11 @@ class WaveY4BlockingOffloadAndCacheTest {
                     )
                 }
             val spyMatcher = spyk(BlockRuleMatcher(ruleDao))
+            val requestedLimits = mutableListOf<Int>()
             val repository =
                 BlockingRepository(
                     blockRuleDao = ruleDao,
-                    passbookDao = fakePassbookDao(MutableStateFlow(messages)),
+                    passbookDao = fakePassbookDao(MutableStateFlow(messages), requestedLimits),
                     singleMessageOverrideDao = null,
                     blockRuleMatcher = spyMatcher,
                     scanConfig =
@@ -184,6 +204,7 @@ class WaveY4BlockingOffloadAndCacheTest {
 
             val items = repository.observeQuarantinedMessages().first()
 
+            assertEquals(listOf(10), requestedLimits)
             assertEquals(5, items.size)
             assertEquals(listOf("sms-1", "sms-2", "sms-3", "sms-4", "sms-5"), items.map { it.smsId })
             verify(exactly = 5) {

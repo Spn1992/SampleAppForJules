@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ProviderBackedSearchRow
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -270,27 +271,37 @@ class BoundedMessageSearchRepositoryTest {
             val delegateDao = db.boundedMessageQueryDao()
             val recordingDao =
                 object : BoundedMessageQueryDao by delegateDao {
-                    override suspend fun searchProviderBackedFtsPage(
+                    override suspend fun searchProviderBackedFtsWithBodyPage(
                         ftsQuery: String,
                         minTimestampMillis: Long?,
                         simSlot: Int?,
                         hasFallbackSubIds: Boolean,
                         fallbackSubIds: List<Int>,
                         attachmentsOnly: Boolean,
+                        imagesOnly: Boolean,
+                        unreadOnly: Boolean,
+                        contactFilterPattern: String?,
+                        amountOnly: Boolean,
+                        linksOnly: Boolean,
                         category: String?,
                         starredOnly: Boolean,
                         cursorTimestampMillis: Long?,
                         cursorMessageMetaId: Long,
                         limit: Int,
-                    ): List<MessageMetaEntity> {
+                    ): List<ProviderBackedSearchRow> {
                         recordedFtsCalls += Triple(simSlot, hasFallbackSubIds, fallbackSubIds)
-                        return delegateDao.searchProviderBackedFtsPage(
+                        return delegateDao.searchProviderBackedFtsWithBodyPage(
                             ftsQuery = ftsQuery,
                             minTimestampMillis = minTimestampMillis,
                             simSlot = simSlot,
                             hasFallbackSubIds = hasFallbackSubIds,
                             fallbackSubIds = fallbackSubIds,
                             attachmentsOnly = attachmentsOnly,
+                            imagesOnly = imagesOnly,
+                            unreadOnly = unreadOnly,
+                            contactFilterPattern = contactFilterPattern,
+                            amountOnly = amountOnly,
+                            linksOnly = linksOnly,
                             category = category,
                             starredOnly = starredOnly,
                             cursorTimestampMillis = cursorTimestampMillis,
@@ -299,25 +310,35 @@ class BoundedMessageSearchRepositoryTest {
                         )
                     }
 
-                    override suspend fun queryProviderBackedFilteredPage(
+                    override suspend fun queryProviderBackedFilteredWithBodyPage(
                         minTimestampMillis: Long?,
                         simSlot: Int?,
                         hasFallbackSubIds: Boolean,
                         fallbackSubIds: List<Int>,
                         attachmentsOnly: Boolean,
+                        imagesOnly: Boolean,
+                        unreadOnly: Boolean,
+                        contactFilterPattern: String?,
+                        amountOnly: Boolean,
+                        linksOnly: Boolean,
                         category: String?,
                         starredOnly: Boolean,
                         cursorTimestampMillis: Long?,
                         cursorMessageMetaId: Long,
                         limit: Int,
-                    ): List<MessageMetaEntity> {
+                    ): List<ProviderBackedSearchRow> {
                         recordedFilteredCalls += Triple(simSlot, hasFallbackSubIds, fallbackSubIds)
-                        return delegateDao.queryProviderBackedFilteredPage(
+                        return delegateDao.queryProviderBackedFilteredWithBodyPage(
                             minTimestampMillis = minTimestampMillis,
                             simSlot = simSlot,
                             hasFallbackSubIds = hasFallbackSubIds,
                             fallbackSubIds = fallbackSubIds,
                             attachmentsOnly = attachmentsOnly,
+                            imagesOnly = imagesOnly,
+                            unreadOnly = unreadOnly,
+                            contactFilterPattern = contactFilterPattern,
+                            amountOnly = amountOnly,
+                            linksOnly = linksOnly,
                             category = category,
                             starredOnly = starredOnly,
                             cursorTimestampMillis = cursorTimestampMillis,
@@ -447,4 +468,172 @@ class BoundedMessageSearchRepositoryTest {
             assertEquals(listOf(2L, 1L), ftsStarred.records.map { it.providerMessageId })
             assertTrue(ftsStarred.records.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
         }
+
+    @Test
+    fun `amountOnly and linksOnly match text appearing beyond 120-character previewSummary`() =
+        runTest {
+            val now = 1_765_500_000_000L
+            val padding =
+                "Dear customer, your monthly bank statement for the current billing cycle is ready " +
+                    "and has been verified for accuracy. Please review carefully. "
+            assertTrue(padding.length >= 120)
+            val amountBody = "${padding}Total amount due is Rs. 12,345.67 before due date."
+            val linkBody = "${padding}Track your shipment at https://track.example.in/order/887766."
+
+            seedFullBodyMessage(providerId = 1L, timestampMillis = now - 2_000L, body = amountBody)
+            seedFullBodyMessage(providerId = 2L, timestampMillis = now - 1_000L, body = linkBody)
+
+            val boundedAmount =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(amountOnly = true),
+                    nowMillis = now,
+                )
+            assertEquals(listOf(1L), boundedAmount.records.map { it.providerMessageId })
+
+            val boundedFtsAmount =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "statement",
+                    filters = SearchFilterCriteria(amountOnly = true),
+                    nowMillis = now,
+                )
+            assertEquals(listOf(1L), boundedFtsAmount.records.map { it.providerMessageId })
+
+            val boundedLinks =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(linksOnly = true),
+                    nowMillis = now,
+                )
+            assertEquals(listOf(2L), boundedLinks.records.map { it.providerMessageId })
+
+            val legacyRepo = MessageSearchRepository(db.vaultTrashDao())
+            val legacyAmount =
+                legacyRepo.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(amountOnly = true),
+                    nowMillis = now,
+                )
+            assertEquals(listOf(1L), legacyAmount.records.map { it.providerMessageId })
+            val legacyLinks =
+                legacyRepo.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(linksOnly = true),
+                    nowMillis = now,
+                )
+            assertEquals(listOf(2L), legacyLinks.records.map { it.providerMessageId })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `filtered search finds matches older than 25 pages across unread, contact, media, amount, and links`() =
+        runTest {
+            val now = 1_765_500_000_000L
+            val pageSize = 5
+            val newerNoiseCount = 30 * pageSize // > 25 pages of newer non-matching rows
+
+            seedFullBodyMessage(
+                providerId = 1L,
+                timestampMillis = now - 500_000L,
+                address = "+919900112233",
+                displayTitle = "Aarav Sharma",
+                isRead = false,
+                mmsPhotoCount = 1,
+                body = "${"A".repeat(130)} Payment of INR 2,500.00 confirmed at https://receipt.example.com/1",
+            )
+            // Seed > 25 pages of newer read/plain rows, including false-positive "orders" containing "rs"
+            for (i in 1..newerNoiseCount) {
+                seedFullBodyMessage(
+                    providerId = 100L + i,
+                    timestampMillis = now + i * 1_000L,
+                    address = "VM-NOISE-S",
+                    displayTitle = "Noise Sender",
+                    isRead = true,
+                    mmsPhotoCount = 0,
+                    body = "Your orders update #$i is on the way",
+                )
+            }
+
+            val unread =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(unreadOnly = true),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(1L), unread.records.map { it.providerMessageId })
+
+            val contact =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(contactFilter = "aarav"),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(1L), contact.records.map { it.providerMessageId })
+
+            val images =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(mediaFilter = SearchMediaFilter.IMAGES),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(1L), images.records.map { it.providerMessageId })
+
+            val amount =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(amountOnly = true),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(1L), amount.records.map { it.providerMessageId })
+
+            val links =
+                repository.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters = SearchFilterCriteria(linksOnly = true),
+                    nowMillis = now + 1_000_000L,
+                    pageSize = pageSize,
+                )
+            assertEquals(listOf(1L), links.records.map { it.providerMessageId })
+        }
+
+    @Suppress("LongParameterList")
+    private suspend fun seedFullBodyMessage(
+        providerId: Long,
+        timestampMillis: Long,
+        address: String = "VM-BANK-S",
+        displayTitle: String = "Bank",
+        isRead: Boolean = true,
+        mmsPhotoCount: Int = 0,
+        body: String,
+    ) {
+        val id =
+            db.vaultTrashDao().insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = providerId,
+                    address = address,
+                    protocol = if (mmsPhotoCount > 0) MessageProtocol.MMS else MessageProtocol.SMS,
+                    providerMessageId = providerId,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = timestampMillis,
+                    isRead = isRead,
+                    displayTitle = displayTitle,
+                    previewSummary = body.take(120),
+                    mmsPhotoCount = mmsPhotoCount,
+                    createdAtMillis = timestampMillis,
+                    updatedAtMillis = timestampMillis,
+                ),
+            )
+        db.vaultTrashDao().upsertFtsEntry(
+            MessageSearchFtsEntity(
+                rowId = id,
+                senderAddress = address,
+                displayTitle = displayTitle,
+                searchableBody = body,
+            ),
+        )
+    }
 }

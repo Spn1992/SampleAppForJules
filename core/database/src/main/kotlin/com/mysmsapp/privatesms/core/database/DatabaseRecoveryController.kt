@@ -36,6 +36,7 @@ sealed interface DatabaseKeyRecoveryState {
         val removedDatabaseFiles: List<String>,
         val newWrappingKeyVersion: Int,
         val resetAtEpochMillis: Long,
+        val requiresAppRestart: Boolean = true,
     ) : DatabaseKeyRecoveryState
 }
 
@@ -64,6 +65,8 @@ sealed interface DatabaseResetResult {
  */
 interface DatabaseRecoveryController {
     val recoveryState: StateFlow<DatabaseKeyRecoveryState>
+
+    val isResetInProgress: StateFlow<Boolean>
 
     val isInRecoveryMode: Boolean
         get() = recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed
@@ -101,6 +104,8 @@ class DefaultDatabaseRecoveryController internal constructor(
     private val lock = ReentrantLock()
     private val mutableRecoveryState = MutableStateFlow<DatabaseKeyRecoveryState>(DatabaseKeyRecoveryState.Healthy)
     override val recoveryState: StateFlow<DatabaseKeyRecoveryState> = mutableRecoveryState.asStateFlow()
+    private val mutableIsResetInProgress = MutableStateFlow(false)
+    override val isResetInProgress: StateFlow<Boolean> = mutableIsResetInProgress.asStateFlow()
 
     override fun recordHealthyOpen() {
         mutableRecoveryState.value = DatabaseKeyRecoveryState.Healthy
@@ -135,54 +140,60 @@ class DefaultDatabaseRecoveryController internal constructor(
     override suspend fun resetCorruptedAppDatabase(): DatabaseResetResult =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val dbFile = databaseFileProvider()
-                val removedFiles = mutableListOf<String>()
-                val candidates =
-                    listOf(
-                        dbFile,
-                        File("${dbFile.absolutePath}-wal"),
-                        File("${dbFile.absolutePath}-shm"),
-                        File("${dbFile.absolutePath}-journal"),
-                    )
-                for (candidate in candidates) {
-                    if (candidate.exists()) {
-                        if (!candidate.delete()) {
-                            return@withLock DatabaseResetResult.Failed(
-                                message = "Failed to delete unreadable database file: ${candidate.name}",
-                            )
+                mutableIsResetInProgress.value = true
+                try {
+                    val dbFile = databaseFileProvider()
+                    val removedFiles = mutableListOf<String>()
+                    val candidates =
+                        listOf(
+                            dbFile,
+                            File("${dbFile.absolutePath}-wal"),
+                            File("${dbFile.absolutePath}-shm"),
+                            File("${dbFile.absolutePath}-journal"),
+                        )
+                    for (candidate in candidates) {
+                        if (candidate.exists()) {
+                            if (!candidate.delete()) {
+                                return@withLock DatabaseResetResult.Failed(
+                                    message = "Failed to delete unreadable database file: ${candidate.name}",
+                                )
+                            }
+                            removedFiles += candidate.name
                         }
-                        removedFiles += candidate.name
                     }
-                }
 
-                when (val keyReset = keyProvider.resetCorruptedKeyEnvelope()) {
-                    is DatabaseKeyResult.Success -> {
-                        SecretMemory.zeroize(keyReset.keyBytes)
-                        val now = clockMillis()
-                        mutableRecoveryState.value =
-                            DatabaseKeyRecoveryState.ResetCompleted(
+                    when (val keyReset = keyProvider.resetCorruptedKeyEnvelope()) {
+                        is DatabaseKeyResult.Success -> {
+                            SecretMemory.zeroize(keyReset.keyBytes)
+                            val now = clockMillis()
+                            mutableRecoveryState.value =
+                                DatabaseKeyRecoveryState.ResetCompleted(
+                                    removedDatabaseFiles = removedFiles,
+                                    newWrappingKeyVersion = keyReset.wrappingKeyVersion,
+                                    resetAtEpochMillis = now,
+                                    requiresAppRestart = true,
+                                )
+                            logger.info(
+                                TAG,
+                                "db_corrupted_reset_completed removed_files=${removedFiles.size} " +
+                                    "wrapping_key_v=${keyReset.wrappingKeyVersion}",
+                            )
+                            DatabaseResetResult.Success(
                                 removedDatabaseFiles = removedFiles,
                                 newWrappingKeyVersion = keyReset.wrappingKeyVersion,
-                                resetAtEpochMillis = now,
+                                newWrappingKeyAlias = keyReset.wrappingKeyAlias,
                             )
-                        logger.info(
-                            TAG,
-                            "db_corrupted_reset_completed removed_files=${removedFiles.size} " +
-                                "wrapping_key_v=${keyReset.wrappingKeyVersion}",
-                        )
-                        DatabaseResetResult.Success(
-                            removedDatabaseFiles = removedFiles,
-                            newWrappingKeyVersion = keyReset.wrappingKeyVersion,
-                            newWrappingKeyAlias = keyReset.wrappingKeyAlias,
-                        )
+                        }
+                        is DatabaseKeyResult.Failure -> {
+                            logger.error(TAG, "db_corrupted_reset_key_failed reason=${keyReset.reason.name}")
+                            DatabaseResetResult.Failed(
+                                message = keyReset.message,
+                                cause = keyReset.cause,
+                            )
+                        }
                     }
-                    is DatabaseKeyResult.Failure -> {
-                        logger.error(TAG, "db_corrupted_reset_key_failed reason=${keyReset.reason.name}")
-                        DatabaseResetResult.Failed(
-                            message = keyReset.message,
-                            cause = keyReset.cause,
-                        )
-                    }
+                } finally {
+                    mutableIsResetInProgress.value = false
                 }
             }
         }
