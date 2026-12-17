@@ -94,11 +94,24 @@ interface BlockRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRule(entity: BlockRuleEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertRules(entities: List<BlockRuleEntity>)
+    @Transaction
+    suspend fun upsertRules(entities: List<BlockRuleEntity>) {
+        entities.forEach { upsertRule(it) }
+    }
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAllIgnore(entities: List<BlockRuleEntity>)
+    @Transaction
+    suspend fun insertAllIgnore(entities: List<BlockRuleEntity>) {
+        if (entities.isEmpty()) return
+        val existing = getAllRules()
+        val existingIds = existing.mapTo(HashSet(existing.size)) { it.ruleId }
+        val existingKeys = existing.mapTo(HashSet(existing.size)) { it.ruleType to it.normalizedPattern }
+        entities.forEach { entity ->
+            val key = entity.ruleType to entity.normalizedPattern
+            if (existingIds.add(entity.ruleId) && existingKeys.add(key)) {
+                upsertRule(entity)
+            }
+        }
+    }
 
     @Transaction
     suspend fun upsertRulesInTransaction(entities: List<BlockRuleEntity>) {
@@ -131,8 +144,10 @@ interface CustomFolderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFolder(entity: CustomFolderEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertFolders(entities: List<CustomFolderEntity>)
+    @Transaction
+    suspend fun upsertFolders(entities: List<CustomFolderEntity>) {
+        entities.forEach { upsertFolder(it) }
+    }
 
     @Transaction
     suspend fun upsertFoldersInTransaction(entities: List<CustomFolderEntity>) {
@@ -156,8 +171,10 @@ interface RecentSearchQueryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQuery(entity: RecentSearchQueryEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertQueries(entities: List<RecentSearchQueryEntity>)
+    @Transaction
+    suspend fun upsertQueries(entities: List<RecentSearchQueryEntity>) {
+        entities.forEach { upsertQuery(it) }
+    }
 
     @Query("DELETE FROM recent_search_queries WHERE normalized_query = :normalizedQuery")
     suspend fun deleteByNormalizedQuery(normalizedQuery: String)

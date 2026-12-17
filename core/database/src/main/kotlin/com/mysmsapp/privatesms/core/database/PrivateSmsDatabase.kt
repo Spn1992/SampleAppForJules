@@ -12,6 +12,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.TypeConverters
 import androidx.room.Upsert
 import androidx.room.migration.Migration
@@ -60,8 +61,10 @@ interface AppMetadataDao {
     @Upsert
     suspend fun upsert(entity: AppMetadataEntity)
 
-    @Upsert
-    suspend fun upsertAll(entities: List<AppMetadataEntity>)
+    @Transaction
+    suspend fun upsertAll(entities: List<AppMetadataEntity>) {
+        entities.forEach { upsert(it) }
+    }
 
     @Query("DELETE FROM app_metadata WHERE metadata_key = :key")
     suspend fun deleteByKey(key: String)
