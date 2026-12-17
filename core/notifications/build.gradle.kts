@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:database"))
     implementation(project(":core:security"))
+    implementation(project(":intelligence:rules"))
     implementation(libs.androidx.core.ktx)
 
     testImplementation(libs.androidx.test.core)
