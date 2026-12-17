@@ -22,6 +22,8 @@ import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import com.mysmsapp.privatesms.core.security.DatabaseKeyResult
 import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
+import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -1431,10 +1433,14 @@ object DatabaseModule {
         database: PrivateSmsDatabase,
         diagnosticLogger: DiagnosticLogger,
         passbookRepository: OfflinePassbookRepository,
+        scamDetector: DeterministicScamDetector,
+        otpExtractor: DeterministicOtpExtractor,
     ): ScopedInboxRepository =
         ScopedInboxRepository(
             database = database,
             diagnosticLogger = diagnosticLogger,
             passbookRepository = passbookRepository,
+            scamDetector = scamDetector,
+            otpExtractor = otpExtractor,
         )
 }

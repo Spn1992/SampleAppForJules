@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
@@ -14,10 +15,15 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.intelligence.extractors.CouponExtractionInput
 import com.mysmsapp.privatesms.intelligence.extractors.CouponExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicCouponExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.OtpExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
+import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationInput
+import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,6 +49,8 @@ class ScopedInboxRepository(
     private val couponExtractor: CouponExtractorBoundary = DeterministicCouponExtractor(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val blockRuleMatcher: BlockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+    private val scamDetector: ScamSignalBoundary = DeterministicScamDetector(),
+    private val otpExtractor: OtpExtractorBoundary = DeterministicOtpExtractor(),
 ) {
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
@@ -66,7 +74,10 @@ class ScopedInboxRepository(
                     singleMessageOverrides = overrides,
                     includeTemplateHash = false,
                 )
-            val decisions = messages.zip(batchDecisions)
+            val decisions =
+                messages.zip(batchDecisions) { sms, decision ->
+                    sms to enrichDecisionWithLocalEngines(sms, decision)
+                }
 
             val auditRecords =
                 decisions.map { (_, decision) ->
@@ -210,7 +221,7 @@ class ScopedInboxRepository(
             }
 
             // Compute content-derived template hash and intent labels without existing user overrides
-            val baselineDecision = scorer.classify(anchorSms)
+            val baselineDecision = enrichDecisionWithLocalEngines(anchorSms, scorer.classify(anchorSms))
             val header = TraiHeaderParser.parse(anchorSms.sender)
             val templateHash = SmsTemplateNormalizer.computeTemplateHash(anchorSms.body)
             val ruleId =
@@ -325,10 +336,52 @@ class ScopedInboxRepository(
                 )
             buildMap(messages.size) {
                 for (i in messages.indices) {
-                    put(messages[i].messageId, batchDecisions[i])
+                    val sms = messages[i]
+                    put(sms.messageId, enrichDecisionWithLocalEngines(sms, batchDecisions[i]))
                 }
             }
         }
+
+    private fun enrichDecisionWithLocalEngines(
+        sms: IncomingSms,
+        decision: ClassificationDecision,
+    ): ClassificationDecision {
+        var updated = decision
+        if (updated.phishingBanner == null) {
+            val scamResult =
+                scamDetector.evaluate(
+                    ScamEvaluationInput(
+                        sender = sms.sender,
+                        body = sms.body,
+                    ),
+                )
+            if (scamResult.isSuspicious) {
+                updated =
+                    updated.copy(
+                        phishingBanner =
+                            PhishingBanner(
+                                ruleId =
+                                    scamResult.signals
+                                        .firstOrNull()
+                                        ?.type
+                                        ?.name
+                                        ?: SCAM_FALLBACK_RULE_ID,
+                                title = SCAM_BANNER_TITLE,
+                                description =
+                                    scamResult.summaryReason
+                                        ?: SCAM_BANNER_FALLBACK_DESCRIPTION,
+                            ),
+                        passbookEligible = false,
+                    )
+            }
+        } else if (updated.passbookEligible) {
+            updated = updated.copy(passbookEligible = false)
+        }
+        if (MessageLabel.OTP !in updated.labels && otpExtractor.extract(sms.body) != null) {
+            updated = updated.copy(labels = updated.labels + MessageLabel.OTP)
+        }
+        return updated
+    }
 
     suspend fun getRulesRevisionToken(): String =
         withContext(ioDispatcher) {
@@ -355,4 +408,11 @@ class ScopedInboxRepository(
      */
     fun filterAllMessagesView(evaluated: List<EvaluatedSmsMessage>): List<EvaluatedSmsMessage> =
         evaluated.filter { it.decision.visibleInAllMessages }
+
+    companion object {
+        private const val SCAM_FALLBACK_RULE_ID = "SCAM_HEURISTIC_V1"
+        private const val SCAM_BANNER_TITLE = "Potential scam or phishing SMS"
+        private const val SCAM_BANNER_FALLBACK_DESCRIPTION =
+            "Suspicious message detected. Verify sender before clicking links."
+    }
 }
