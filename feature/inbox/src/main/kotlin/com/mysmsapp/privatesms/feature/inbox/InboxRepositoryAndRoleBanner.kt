@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -108,8 +109,8 @@ fun DefaultSmsRoleBanner(
                         contentDescription = null,
                         tint = extended.onSecondaryFixedVariant,
                     )
-                    Text(
-                        text = stringResource(R.string.role_banner_inactive_title),
+                    SectionHeader(
+                        title = stringResource(R.string.role_banner_inactive_title),
                         style = MaterialTheme.typography.headlineSmall,
                         color = extended.onSecondaryFixed,
                     )
@@ -247,8 +248,8 @@ fun DefaultSmsRoleBanner(
                                 .testTag("role_banner_offboarding_details"),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.role_banner_switch_guard_title),
+                        SectionHeader(
+                            title = stringResource(R.string.role_banner_switch_guard_title),
                             style = MaterialTheme.typography.labelLarge,
                             color = extended.onSecondaryFixed,
                         )

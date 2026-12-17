@@ -11,14 +11,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import java.util.Locale
 
 internal fun computeThreadSearchMatchIds(
@@ -110,37 +109,14 @@ internal fun ConversationThreadSearchTopBar(
                     )
                 }
 
-                OutlinedTextField(
+                PrivateSmsSearchField(
                     value = query,
                     onValueChange = onQueryChange,
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            text = "Search in thread",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    trailingIcon =
-                        if (query.isNotEmpty()) {
-                            {
-                                IconButton(
-                                    onClick = { onQueryChange("") },
-                                    modifier =
-                                        Modifier
-                                            .size(48.dp)
-                                            .testTag("conversation_thread_search_clear"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Clear search",
-                                        tint = colors.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        } else {
-                            null
-                        },
-                    textStyle = MaterialTheme.typography.bodyMedium,
+                    label = "Search in thread",
+                    placeholder = "Search in thread",
+                    clearButtonContentDescription = "Clear search",
+                    clearButtonTestTag = "conversation_thread_search_clear",
+                    onClear = { onQueryChange("") },
                     shape = RoundedCornerShape(24.dp),
                     colors =
                         OutlinedTextFieldDefaults.colors(
