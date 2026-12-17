@@ -2,10 +2,17 @@ package com.mysmsapp.privatesms.feature.scheduler
 
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertTrue
@@ -19,6 +26,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -75,14 +83,17 @@ class WaveI1SchedulerUiTest {
         }
 
         composeRule
+            .onNode(hasTestTag(ScheduledMessageActionSheetTestTags.SHEET) and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+        composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.DISMISS_BUTTON)
             .performScrollTo()
             .assertIsDisplayed()
 
-        composeRule.runOnUiThread {
-            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SHEET).performKeyInput {
+            pressKey(Key.Escape)
         }
         composeRule.waitForIdle()
-        assertTrue("Back press must dismiss ScheduledMessageActionSheet", dismissed)
+        assertTrue("Escape/Back press must dismiss ScheduledMessageActionSheet", dismissed)
     }
 }

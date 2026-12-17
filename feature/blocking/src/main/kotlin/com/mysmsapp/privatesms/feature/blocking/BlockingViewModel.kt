@@ -16,6 +16,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
+enum class BlockingTab {
+    QUARANTINED,
+    BLOCK_RULES,
+}
+
 sealed interface BlockingContentState {
     data object Loading : BlockingContentState
 
@@ -28,6 +33,20 @@ sealed interface BlockingContentState {
     data class Error(
         val message: String,
     ) : BlockingContentState
+}
+
+sealed interface QuarantinedContentState {
+    data object Loading : QuarantinedContentState
+
+    data object Empty : QuarantinedContentState
+
+    data class Populated(
+        val messages: List<QuarantinedMessageItem>,
+    ) : QuarantinedContentState
+
+    data class Error(
+        val message: String,
+    ) : QuarantinedContentState
 }
 
 data class Report1909Draft(
@@ -49,6 +68,9 @@ data class Report1909Draft(
 
 data class BlockingUiState(
     val contentState: BlockingContentState = BlockingContentState.Loading,
+    val selectedTab: BlockingTab = BlockingTab.BLOCK_RULES,
+    val quarantinedState: QuarantinedContentState = QuarantinedContentState.Loading,
+    val reviewingQuarantinedMessage: QuarantinedMessageItem? = null,
     val selectedFilter: BlockRuleType? = null,
     val showAddRuleOverlay: Boolean = false,
     val draftRuleType: BlockRuleType = BlockRuleType.SENDER,
@@ -57,6 +79,7 @@ data class BlockingUiState(
     val report1909Draft: Report1909Draft? = null,
     val isSubmittingReport: Boolean = false,
     val statusBannerMessage: String? = null,
+    val statusBannerIsError: Boolean = false,
 )
 
 @HiltViewModel
@@ -80,10 +103,16 @@ class BlockingViewModel(
     val uiState: StateFlow<BlockingUiState> = _uiState.asStateFlow()
 
     private var observeJob: Job? = null
+    private var observeQuarantinedJob: Job? = null
     private var allRules: List<BlockRuleItem> = emptyList()
 
     init {
         startObservingRules()
+        startObservingQuarantinedMessages()
+    }
+
+    fun selectTab(tab: BlockingTab) {
+        _uiState.update { it.copy(selectedTab = tab) }
     }
 
     fun applyInitialContext(
@@ -112,6 +141,7 @@ class BlockingViewModel(
                 }
             _uiState.update {
                 it.copy(
+                    selectedTab = BlockingTab.BLOCK_RULES,
                     showAddRuleOverlay = true,
                     draftRuleType = inferredType,
                     draftPattern = cleanSender,
@@ -124,6 +154,11 @@ class BlockingViewModel(
     fun retryLoad() {
         _uiState.update { it.copy(contentState = BlockingContentState.Loading) }
         startObservingRules()
+    }
+
+    fun retryQuarantinedLoad() {
+        _uiState.update { it.copy(quarantinedState = QuarantinedContentState.Loading) }
+        startObservingQuarantinedMessages()
     }
 
     private fun startObservingRules() {
@@ -146,6 +181,123 @@ class BlockingViewModel(
                         publishFilteredRules()
                     }
             }
+    }
+
+    private fun startObservingQuarantinedMessages() {
+        observeQuarantinedJob?.cancel()
+        observeQuarantinedJob =
+            viewModelScope.launch {
+                repository
+                    .observeQuarantinedMessages()
+                    .catch {
+                        _uiState.update { current ->
+                            current.copy(
+                                quarantinedState =
+                                    QuarantinedContentState.Error(
+                                        "Could not load quarantined messages. Tap Retry to try again.",
+                                    ),
+                            )
+                        }
+                    }.collect { messages ->
+                        val nextState =
+                            if (messages.isEmpty()) {
+                                QuarantinedContentState.Empty
+                            } else {
+                                QuarantinedContentState.Populated(messages)
+                            }
+                        _uiState.update { current ->
+                            val stillReviewing =
+                                current.reviewingQuarantinedMessage?.let { reviewing ->
+                                    messages.firstOrNull { it.smsId == reviewing.smsId }
+                                }
+                            current.copy(
+                                quarantinedState = nextState,
+                                reviewingQuarantinedMessage = stillReviewing,
+                            )
+                        }
+                    }
+            }
+    }
+
+    fun openQuarantinedReview(item: QuarantinedMessageItem) {
+        _uiState.update { it.copy(reviewingQuarantinedMessage = item) }
+    }
+
+    fun dismissQuarantinedReview() {
+        _uiState.update { it.copy(reviewingQuarantinedMessage = null) }
+    }
+
+    fun restoreQuarantinedMessage(item: QuarantinedMessageItem) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.restoreQuarantinedMessage(item)
+                }
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        reviewingQuarantinedMessage =
+                            if (it.reviewingQuarantinedMessage?.smsId == item.smsId) {
+                                null
+                            } else {
+                                it.reviewingQuarantinedMessage
+                            },
+                        statusBannerMessage = "Message restored to inbox.",
+                        statusBannerIsError = false,
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Could not restore message. Please try again.",
+                        statusBannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteQuarantinedMessage(item: QuarantinedMessageItem) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.deleteQuarantinedMessage(item.smsId)
+                }
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        reviewingQuarantinedMessage =
+                            if (it.reviewingQuarantinedMessage?.smsId == item.smsId) {
+                                null
+                            } else {
+                                it.reviewingQuarantinedMessage
+                            },
+                        statusBannerMessage = "Quarantined message deleted.",
+                        statusBannerIsError = false,
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Could not delete message. Please try again.",
+                        statusBannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun reportQuarantinedMessageTo1909(item: QuarantinedMessageItem) {
+        _uiState.update {
+            it.copy(
+                reviewingQuarantinedMessage = null,
+                report1909Draft =
+                    Report1909Draft(
+                        senderAddress = item.senderAddress,
+                        messageExcerpt = item.body,
+                    ),
+            )
+        }
     }
 
     fun selectFilter(type: BlockRuleType?) {
@@ -203,6 +355,7 @@ class BlockingViewModel(
                         draftPattern = "",
                         draftError = null,
                         statusBannerMessage = "Rule saved on this device.",
+                        statusBannerIsError = false,
                     )
                 }
             }.onFailure {
@@ -220,10 +373,18 @@ class BlockingViewModel(
                     repository.removeRule(ruleId)
                 }
             }.onSuccess {
-                _uiState.update { it.copy(statusBannerMessage = "Block rule removed.") }
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Block rule removed.",
+                        statusBannerIsError = false,
+                    )
+                }
             }.onFailure {
                 _uiState.update {
-                    it.copy(statusBannerMessage = "Could not remove rule. Please try again.")
+                    it.copy(
+                        statusBannerMessage = "Could not remove rule. Please try again.",
+                        statusBannerIsError = true,
+                    )
                 }
             }
         }
@@ -278,6 +439,7 @@ class BlockingViewModel(
                             report1909Draft = null,
                             isSubmittingReport = false,
                             statusBannerMessage = "Spam report SMS queued to 1909.",
+                            statusBannerIsError = false,
                         )
                     }
                 }
@@ -287,6 +449,7 @@ class BlockingViewModel(
                         it.copy(
                             isSubmittingReport = false,
                             statusBannerMessage = "Could not queue 1909 report: ${result.reason}",
+                            statusBannerIsError = true,
                         )
                     }
                 }
@@ -295,7 +458,7 @@ class BlockingViewModel(
     }
 
     fun dismissStatusBanner() {
-        _uiState.update { it.copy(statusBannerMessage = null) }
+        _uiState.update { it.copy(statusBannerMessage = null, statusBannerIsError = false) }
     }
 
     private fun publishFilteredRules() {

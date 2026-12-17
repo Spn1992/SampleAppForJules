@@ -3,10 +3,17 @@ package com.mysmsapp.privatesms.feature.blocking
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -19,8 +26,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w640dp-h320dp-xxhdpi")
 class WaveI1BlockingOverlaysTest {
     @get:Rule(order = 0)
@@ -49,6 +59,7 @@ class WaveI1BlockingOverlaysTest {
                 BlockingScreen(
                     state =
                         BlockingUiState(
+                            contentState = BlockingContentState.Empty,
                             showAddRuleOverlay = true,
                             draftRuleType = BlockRuleType.SENDER,
                             draftPattern = "+919876543210",
@@ -58,14 +69,16 @@ class WaveI1BlockingOverlaysTest {
             }
         }
 
-        composeRule.onNodeWithTag("add_block_rule_overlay").assertIsDisplayed()
+        composeRule
+            .onNode(hasTestTag("add_block_rule_overlay") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
         composeRule
             .onNodeWithTag("add_block_rule_save")
             .performScrollTo()
             .assertIsDisplayed()
 
-        composeRule.runOnUiThread {
-            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        composeRule.onNodeWithTag("add_block_rule_overlay").performKeyInput {
+            pressKey(Key.Escape)
         }
         composeRule.waitForIdle()
 
@@ -81,6 +94,7 @@ class WaveI1BlockingOverlaysTest {
                 BlockingScreen(
                     state =
                         BlockingUiState(
+                            contentState = BlockingContentState.Empty,
                             report1909Draft =
                                 Report1909Draft(
                                     senderAddress = "VM-SPAMCO",
@@ -92,14 +106,16 @@ class WaveI1BlockingOverlaysTest {
             }
         }
 
-        composeRule.onNodeWithTag("report_1909_overlay").assertIsDisplayed()
+        composeRule
+            .onNode(hasTestTag("report_1909_overlay") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
         composeRule
             .onNodeWithTag("report_1909_confirm_send_button")
             .performScrollTo()
             .assertIsDisplayed()
 
-        composeRule.runOnUiThread {
-            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        composeRule.onNodeWithTag("report_1909_overlay").performKeyInput {
+            pressKey(Key.Escape)
         }
         composeRule.waitForIdle()
 
