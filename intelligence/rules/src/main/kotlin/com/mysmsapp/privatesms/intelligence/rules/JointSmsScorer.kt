@@ -48,7 +48,9 @@ class JointSmsScorer(
         val winningRuleId: String,
         val winningSummary: String,
         val appliedScopedRule: ScopedMoveRule? = null,
+        val appliedKeywordRuleId: String? = null,
         val safetyGuardTriggered: Boolean = false,
+        val safetyGuardSource: String = "sender rule",
         val hasUserRule: Boolean = false,
     )
 
@@ -81,7 +83,7 @@ class JointSmsScorer(
                 }
             val winningSignalSummary =
                 if (overrideEval.safetyGuardTriggered) {
-                    "${overrideEval.winningSummary} — protected from sender rule"
+                    "${overrideEval.winningSummary} — protected from ${overrideEval.safetyGuardSource}"
                 } else {
                     overrideEval.winningSummary
                 }
@@ -115,6 +117,7 @@ class JointSmsScorer(
         scopedRules: List<ScopedMoveRule> = emptyList(),
         singleMessageOverrides: Map<String, SingleMessageOverride> = emptyMap(),
         includeTemplateHash: Boolean = true,
+        keywordRules: List<KeywordRuleMatchSpec> = emptyList(),
     ): ClassificationDecision {
         val scopedRulesBySender =
             if (scopedRules.isEmpty()) {
@@ -122,10 +125,12 @@ class JointSmsScorer(
             } else {
                 scopedRules.groupBy { it.normalizedSender.uppercase(Locale.ROOT) }
             }
+        val compiledKeywordRules = KeywordSortingRuleMatcher.compile(keywordRules)
         return classifyInternal(
             sms = sms,
             scopedRulesBySender = scopedRulesBySender,
             singleMessageOverrides = singleMessageOverrides,
+            compiledKeywordRules = compiledKeywordRules,
             includeTemplateHash = includeTemplateHash,
             logger = diagnosticLogger,
         )
@@ -136,6 +141,7 @@ class JointSmsScorer(
         scopedRules: List<ScopedMoveRule> = emptyList(),
         singleMessageOverrides: Map<String, SingleMessageOverride> = emptyMap(),
         includeTemplateHash: Boolean = true,
+        keywordRules: List<KeywordRuleMatchSpec> = emptyList(),
     ): List<ClassificationDecision> {
         if (messages.isEmpty()) return emptyList()
         val logger = diagnosticLogger
@@ -146,12 +152,14 @@ class JointSmsScorer(
             } else {
                 scopedRules.groupBy { it.normalizedSender.uppercase(Locale.ROOT) }
             }
+        val compiledKeywordRules = KeywordSortingRuleMatcher.compile(keywordRules)
         val decisions =
             messages.map { sms ->
                 classifyInternal(
                     sms = sms,
                     scopedRulesBySender = scopedRulesBySender,
                     singleMessageOverrides = singleMessageOverrides,
+                    compiledKeywordRules = compiledKeywordRules,
                     includeTemplateHash = includeTemplateHash,
                     logger = null,
                 )
@@ -198,10 +206,12 @@ class JointSmsScorer(
         return baselineCategory == SmsCategory.PROMOTIONS || baselineCategory == SmsCategory.SPAM
     }
 
+    @Suppress("LongParameterList")
     private fun classifyInternal(
         sms: IncomingSms,
         scopedRulesBySender: Map<String, List<ScopedMoveRule>>,
         singleMessageOverrides: Map<String, SingleMessageOverride>,
+        compiledKeywordRules: CompiledKeywordRuleMatcher,
         includeTemplateHash: Boolean,
         logger: DiagnosticLogger?,
     ): ClassificationDecision {
@@ -250,7 +260,15 @@ class JointSmsScorer(
                 baselineCategory,
                 detectedLabels.toSet(),
             )
-        val overrideEval = applyUserOverrides(state, scopedRulesBySender, singleMessageOverrides, getTemplateHash)
+        val overrideEval =
+            applyUserOverrides(
+                state = state,
+                lowerBody = lowerBody,
+                scopedRulesBySender = scopedRulesBySender,
+                singleMessageOverrides = singleMessageOverrides,
+                compiledKeywordRules = compiledKeywordRules,
+                getTemplateHash = getTemplateHash,
+            )
         val finalTemplateHash =
             if (includeTemplateHash) getTemplateHash() else cachedTemplateHash.orEmpty()
         val decision = buildDecision(state, overrideEval, finalTemplateHash, lowerBody)
@@ -421,10 +439,13 @@ class JointSmsScorer(
         }
     }
 
+    @Suppress("LongParameterList")
     private fun applyUserOverrides(
         state: ScoringState,
+        lowerBody: String,
         scopedRulesBySender: Map<String, List<ScopedMoveRule>>,
         singleMessageOverrides: Map<String, SingleMessageOverride>,
+        compiledKeywordRules: CompiledKeywordRuleMatcher,
         getTemplateHash: () -> String,
     ): UserOverrideEvaluation {
         val defaultEval =
@@ -447,7 +468,18 @@ class JointSmsScorer(
         }
 
         val senderRules = scopedRulesBySender[state.header.normalizedSender.uppercase(Locale.ROOT)].orEmpty()
-        if (senderRules.isEmpty()) return defaultEval
+        val scopedResult = evaluateScopedRules(state, senderRules, getTemplateHash)
+        if (scopedResult != null) return scopedResult
+
+        return evaluateKeywordRules(state, lowerBody, compiledKeywordRules) ?: defaultEval
+    }
+
+    private fun evaluateScopedRules(
+        state: ScoringState,
+        senderRules: List<ScopedMoveRule>,
+        getTemplateHash: () -> String,
+    ): UserOverrideEvaluation? {
+        if (senderRules.isEmpty()) return null
 
         // Evaluate specific SIMILAR_MESSAGES rules before broader ALL_NON_OTP rules
         val matchingSimilarRule =
@@ -459,7 +491,7 @@ class JointSmsScorer(
         val candidateRule =
             matchingSimilarRule
                 ?: senderRules.firstOrNull { it.scope == RuleScope.ALL_NON_OTP }
-                ?: return defaultEval
+                ?: return null
 
         val wouldDemoteProtectedAnchor =
             candidateRule.targetCategory != SmsCategory.TRANSACTIONS &&
@@ -471,6 +503,7 @@ class JointSmsScorer(
                 winningRuleId = "${state.winningContentRuleId}.safety_guard",
                 winningSummary = state.winningContentSummary,
                 safetyGuardTriggered = true,
+                safetyGuardSource = "sender rule",
             )
         }
 
@@ -489,6 +522,37 @@ class JointSmsScorer(
             winningRuleId = candidateRule.ruleId,
             winningSummary = ruleSummary,
             appliedScopedRule = candidateRule,
+            hasUserRule = true,
+        )
+    }
+
+    private fun evaluateKeywordRules(
+        state: ScoringState,
+        lowerBody: String,
+        compiledKeywordRules: CompiledKeywordRuleMatcher,
+    ): UserOverrideEvaluation? {
+        val matchedRule = compiledKeywordRules.findFirstMatchLower(lowerBody) ?: return null
+        val wouldDemoteProtectedAnchor =
+            matchedRule.targetCategory != SmsCategory.TRANSACTIONS &&
+                state.anchorEval.verifiedAnchor?.isProtectedFromScopedDemotion == true
+        if (wouldDemoteProtectedAnchor) {
+            return UserOverrideEvaluation(
+                category = SmsCategory.TRANSACTIONS,
+                winningRuleId = "${state.winningContentRuleId}.safety_guard",
+                winningSummary = state.winningContentSummary,
+                safetyGuardTriggered = true,
+                safetyGuardSource = "keyword rule",
+            )
+        }
+        val targetLabel =
+            matchedRule.customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: matchedRule.targetCategory.displayName
+        return UserOverrideEvaluation(
+            category = matchedRule.targetCategory,
+            customFolderName = matchedRule.customFolderName,
+            winningRuleId = matchedRule.ruleId,
+            winningSummary = "Keyword sorting rule ($targetLabel)",
+            appliedKeywordRuleId = matchedRule.ruleId,
             hasUserRule = true,
         )
     }
@@ -534,6 +598,8 @@ class JointSmsScorer(
                 "$headerPhrase, capped to Promotions with phishing warning (not added to Passbook)"
             appliedScopedRule != null ->
                 "$headerPhrase, moved by scoped rule: ${formatScopeSummary(appliedScopedRule)}"
+            overrideEval.appliedKeywordRuleId != null ->
+                "$headerPhrase, moved by ${overrideEval.winningSummary}"
             overrideEval.safetyGuardTriggered && verifiedAnchor != null ->
                 "$headerPhrase, kept in Transactions by ${verifiedAnchor.displayName} safety guard"
             state.anchorEval.anchorLocked && verifiedAnchor != null ->
