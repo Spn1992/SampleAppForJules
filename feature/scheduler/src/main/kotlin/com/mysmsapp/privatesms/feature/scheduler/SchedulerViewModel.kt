@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessage
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartStatusInput
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
@@ -32,7 +33,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 @HiltViewModel
@@ -47,7 +48,7 @@ class SchedulerViewModel
         private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     ) : ViewModel() {
         private val transientStatusMessage = MutableStateFlow<String?>(null)
-        private val contactDisplayNameCache = ConcurrentHashMap<String, String>()
+        private val contactDisplayNameCache = SchedulerContactDisplayNameCache(MAX_CONTACT_CACHE_SIZE)
 
         val uiState: StateFlow<SchedulerUiState> =
             combine(
@@ -310,11 +311,17 @@ class SchedulerViewModel
             storedDisplayName: String,
             emissionCache: MutableMap<String, String>,
         ): String {
+            val fallbackName = storedDisplayName.ifBlank { recipientAddress }
+            if (!contactsResolver.hasReadContactsPermission()) {
+                contactDisplayNameCache.clear()
+                return fallbackName
+            }
             val key = recipientAddress.trim()
             if (key.isEmpty()) {
-                return storedDisplayName.ifBlank { recipientAddress }
+                return fallbackName
             }
-            val cached = emissionCache[key] ?: contactDisplayNameCache[key]
+            val generationBeforeLookup = contactDisplayNameCache.syncGeneration(contactsResolver)
+            val cached = emissionCache[key] ?: contactDisplayNameCache.get(key)
             val freshName =
                 if (cached != null) {
                     emissionCache.putIfAbsent(key, cached)
@@ -328,23 +335,74 @@ class SchedulerViewModel
                                 ?.trim()
                                 ?.takeIf { it.isNotEmpty() }
                         }
+                    if (!contactsResolver.hasReadContactsPermission()) {
+                        contactDisplayNameCache.clear()
+                        return fallbackName
+                    }
                     val resolved = lookupResult.getOrNull().orEmpty()
                     emissionCache[key] = resolved
                     if (lookupResult.isSuccess) {
-                        if (contactDisplayNameCache.size >= MAX_CONTACT_CACHE_SIZE) {
-                            contactDisplayNameCache.clear()
-                        }
-                        contactDisplayNameCache[key] = resolved
+                        contactDisplayNameCache.putIfGenerationUnchanged(
+                            key = key,
+                            value = resolved,
+                            contactsResolver = contactsResolver,
+                            expectedGeneration = generationBeforeLookup,
+                        )
                     }
                     resolved.ifEmpty { null }
                 }
-            return freshName ?: storedDisplayName.ifBlank { recipientAddress }
+            return freshName ?: fallbackName
         }
 
         private companion object {
             private const val MAX_CONTACT_CACHE_SIZE = 256
         }
     }
+
+private class SchedulerContactDisplayNameCache(
+    private val maxEntries: Int,
+) {
+    private val lastObservedGeneration = AtomicLong(Long.MIN_VALUE)
+    private val entries =
+        object : LinkedHashMap<String, String>(maxEntries, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > maxEntries
+        }
+
+    fun syncGeneration(contactsResolver: ContactsResolver): Long? {
+        val currentGeneration = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: return null
+        if (lastObservedGeneration.getAndSet(currentGeneration) != currentGeneration) {
+            clear()
+        }
+        return currentGeneration
+    }
+
+    fun get(key: String): String? = synchronized(entries) { entries[key] }
+
+    fun putIfGenerationUnchanged(
+        key: String,
+        value: String,
+        contactsResolver: ContactsResolver,
+        expectedGeneration: Long?,
+    ) {
+        val currentGeneration = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration
+        if (expectedGeneration != null && currentGeneration != expectedGeneration) {
+            if (currentGeneration != null) {
+                lastObservedGeneration.set(currentGeneration)
+            }
+            clear()
+            return
+        }
+        synchronized(entries) {
+            entries[key] = value
+        }
+    }
+
+    fun clear() {
+        synchronized(entries) {
+            entries.clear()
+        }
+    }
+}
 
 internal fun formatScheduledTimeOnly(
     epochMillis: Long,

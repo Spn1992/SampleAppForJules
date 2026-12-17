@@ -5,6 +5,9 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
@@ -57,6 +60,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -77,6 +81,7 @@ class RemindersContactIpcOffloadTest {
             override val main: CoroutineDispatcher = mainDispatcher
         }
 
+    private val viewModelStore = ViewModelStore()
     private lateinit var dbFile: File
     private lateinit var database: PrivateSmsDatabase
 
@@ -97,13 +102,18 @@ class RemindersContactIpcOffloadTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        viewModelStore.clear()
         mainExecutor.shutdown()
         ioExecutor.shutdown()
-        mainExecutor.awaitTermination(5, TimeUnit.SECONDS)
-        ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
-        mainExecutor.shutdownNow()
-        ioExecutor.shutdownNow()
+        if (!mainExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+            mainExecutor.shutdownNow()
+            mainExecutor.awaitTermination(2, TimeUnit.SECONDS)
+        }
+        if (!ioExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+            ioExecutor.shutdownNow()
+            ioExecutor.awaitTermination(2, TimeUnit.SECONDS)
+        }
+        Dispatchers.resetMain()
         database.close()
         dbFile.delete()
     }
@@ -161,26 +171,117 @@ class RemindersContactIpcOffloadTest {
         }
     }
 
-    private fun createMessage(
-        uuid: String,
-        address: String,
-        storedName: String,
-        state: ScheduledMessageState,
-        now: Long,
-    ): ScheduledMessageEntity =
-        ScheduledMessageEntity(
-            scheduleUuid = uuid,
-            conversationId = 1L,
-            recipientAddress = address,
-            recipientDisplayName = storedName,
-            bodyText = "Attention test message",
-            scheduledForEpochMillis = now + 3_600_000L,
-            exactAlarmGranted = true,
-            state = state.name,
-            attemptCount = 1,
-            createdAtEpochMillis = now,
-            updatedAtEpochMillis = now,
-        )
+    @Test
+    fun `revoking READ_CONTACTS clears cached contact names and falls back without leaking`() {
+        val now = System.currentTimeMillis()
+        val address = "+919820144120"
+        val contactsMap = ConcurrentHashMap<String, String>().apply { put(address, "Priya Sharma") }
+        val resolver = RecordingContactsResolver(contactsMap, initialPermissionGranted = true)
+
+        runBlocking {
+            database
+                .scheduledMessageLedgerDao()
+                .upsertMessage(createMessage("uuid-revoke", address, "Stored Fallback", ScheduledMessageState.NEEDS_ATTENTION, now))
+        }
+
+        val viewModel = createViewModel(resolver)
+        val collectorScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        val latestState = MutableStateFlow(viewModel.uiState.value)
+        val job = collectorScope.launch { viewModel.uiState.collect { latestState.value = it } }
+
+        try {
+            waitForCondition {
+                !latestState.value.isLoading &&
+                    latestState.value.needsAttentionMessages
+                        .singleOrNull()
+                        ?.recipientTitle == "Priya Sharma"
+            }
+            assertEquals(1, resolver.lookupCount(address))
+
+            resolver.permissionGranted.set(false)
+            viewModel.onCreateReminder(
+                title = "Trigger after revoke",
+                reminderType = ReminderType.CUSTOM,
+                triggerEpochMillis = now + 7_200_000L,
+            )
+            waitForCondition {
+                latestState.value.activeReminders.size == 1 &&
+                    latestState.value.needsAttentionMessages
+                        .singleOrNull()
+                        ?.recipientTitle == "Stored Fallback"
+            }
+            assertEquals("Revoked permission must not invoke lookupByPhoneNumber", 1, resolver.lookupCount(address))
+
+            // Re-granting permission should re-query because revoke cleared the cache.
+            contactsMap[address] = "Priya Updated"
+            resolver.permissionGranted.set(true)
+            viewModel.onCreateReminder(
+                title = "Trigger after re-grant",
+                reminderType = ReminderType.CUSTOM,
+                triggerEpochMillis = now + 10_800_000L,
+            )
+            waitForCondition {
+                latestState.value.activeReminders.size == 2 &&
+                    latestState.value.needsAttentionMessages
+                        .singleOrNull()
+                        ?.recipientTitle == "Priya Updated"
+            }
+            assertEquals("Re-granting after revoke must re-query cleared cache", 2, resolver.lookupCount(address))
+        } finally {
+            job.cancel()
+            collectorScope.cancel()
+        }
+    }
+
+    @Test
+    fun `denied READ_CONTACTS does not negative cache and resolves once permission is granted`() {
+        val now = System.currentTimeMillis()
+        val address = "+919820144120"
+        val contactsMap = ConcurrentHashMap<String, String>().apply { put(address, "Priya Sharma") }
+        val resolver = RecordingContactsResolver(contactsMap, initialPermissionGranted = false)
+
+        runBlocking {
+            database
+                .scheduledMessageLedgerDao()
+                .upsertMessage(createMessage("uuid-denied", address, "Stored Fallback", ScheduledMessageState.NEEDS_ATTENTION, now))
+        }
+
+        val viewModel = createViewModel(resolver)
+        val collectorScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        val latestState = MutableStateFlow(viewModel.uiState.value)
+        val job = collectorScope.launch { viewModel.uiState.collect { latestState.value = it } }
+
+        try {
+            waitForCondition {
+                !latestState.value.isLoading &&
+                    latestState.value.needsAttentionMessages.size == 1
+            }
+            assertEquals(
+                "Stored Fallback",
+                latestState.value.needsAttentionMessages
+                    .single()
+                    .recipientTitle,
+            )
+            assertEquals("Denied permission must skip lookupByPhoneNumber", 0, resolver.lookupCount(address))
+
+            resolver.permissionGranted.set(true)
+            viewModel.onCreateReminder(
+                title = "Trigger after grant",
+                reminderType = ReminderType.CUSTOM,
+                triggerEpochMillis = now + 7_200_000L,
+            )
+            waitForCondition {
+                latestState.value.activeReminders.size == 1 &&
+                    latestState.value.needsAttentionMessages
+                        .singleOrNull()
+                        ?.recipientTitle == "Priya Sharma"
+            }
+            assertEquals("Granting permission must resolve without stale negative cache", 1, resolver.lookupCount(address))
+        } finally {
+            job.cancel()
+            collectorScope.cancel()
+        }
+    }
 
     private fun createViewModel(contactsResolver: ContactsResolver): RemindersViewModel {
         val context = ApplicationProvider.getApplicationContext<Application>()
@@ -237,79 +338,34 @@ class RemindersContactIpcOffloadTest {
                 radioDispatcherProvider = Provider { radioDispatcher },
                 ioDispatcher = ioDispatcher,
             )
-        return RemindersViewModel(
-            reminderDao = database.reminderScheduleDao(),
-            ledgerDao = database.scheduledMessageLedgerDao(),
-            passbookDao = database.passbookDao(),
-            coordinator = coordinator,
-            radioDispatcher = radioDispatcher,
-            exactAlarmCapability = exactAlarmCapability,
-            financeAuthSessionManager = FinanceAuthSessionManager(),
-            contactsResolver = contactsResolver,
-            dispatcherProvider = testDispatcherProvider,
-        )
-    }
-
-    private fun noOpInboxSorter(): BackgroundInboxSorter =
-        object : BackgroundInboxSorter {
-            override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
-
-            override fun syncAuthorizationState() = Unit
-
-            override fun startInitialSortIfAuthorized() = Unit
-
-            override fun refreshInboxIfAuthorized() = Unit
-        }
-
-    private fun grantedRoleController(context: Application): SmsRoleController =
-        object : SmsRoleController {
-            override val packageName: String = context.packageName
-            override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-
-            override fun isSmsRoleAvailable(): Boolean = true
-
-            override fun isSmsRoleHeld(): Boolean = true
-
-            override fun isNotificationsPermissionGranted(): Boolean = true
-
-            override fun createRequestSmsRoleIntent(): Intent = Intent()
-
-            override fun createAppInfoSettingsIntent(): Intent = Intent()
-        }
-
-    private fun noOpTransport(): SmsRadioTransport =
-        object : SmsRadioTransport {
-            override fun sendSinglePart(
-                subId: Int?,
-                recipientAddress: String,
-                text: String,
-                sentIntent: PendingIntent,
-            ) = Unit
-
-            override fun sendMultipart(
-                subId: Int?,
-                recipientAddress: String,
-                parts: List<String>,
-                sentIntents: List<PendingIntent>,
-            ) = Unit
-        }
-
-    private fun waitForCondition(predicate: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 15_000L
-        while (System.currentTimeMillis() < deadline) {
-            if (predicate()) return
-            Thread.sleep(20)
-        }
-        assertTrue("Condition was not met within timeout", predicate())
+        val factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    RemindersViewModel(
+                        reminderDao = database.reminderScheduleDao(),
+                        ledgerDao = database.scheduledMessageLedgerDao(),
+                        passbookDao = database.passbookDao(),
+                        coordinator = coordinator,
+                        radioDispatcher = radioDispatcher,
+                        exactAlarmCapability = exactAlarmCapability,
+                        financeAuthSessionManager = FinanceAuthSessionManager(),
+                        contactsResolver = contactsResolver,
+                        dispatcherProvider = testDispatcherProvider,
+                    ) as T
+            }
+        return ViewModelProvider(viewModelStore, factory)[RemindersViewModel::class.java]
     }
 
     private class RecordingContactsResolver(
         private val namesByNumber: Map<String, String>,
+        initialPermissionGranted: Boolean = true,
     ) : ContactsResolver {
+        val permissionGranted = AtomicBoolean(initialPermissionGranted)
         val observedThreads = CopyOnWriteArrayList<String>()
         private val countsByNumber = ConcurrentHashMap<String, AtomicInteger>()
 
-        override fun hasReadContactsPermission(): Boolean = true
+        override fun hasReadContactsPermission(): Boolean = permissionGranted.get()
 
         override fun lookupByPhoneNumber(address: String): ContactSummary? {
             observedThreads.add(Thread.currentThread().name)
@@ -331,5 +387,79 @@ class RemindersContactIpcOffloadTest {
     companion object {
         private const val MAIN_THREAD_NAME = "test-rem-contact-main"
         private const val IO_THREAD_NAME = "test-rem-contact-io"
+
+        private fun createMessage(
+            uuid: String,
+            address: String,
+            storedName: String,
+            state: ScheduledMessageState,
+            now: Long,
+        ): ScheduledMessageEntity =
+            ScheduledMessageEntity(
+                scheduleUuid = uuid,
+                conversationId = 1L,
+                recipientAddress = address,
+                recipientDisplayName = storedName,
+                bodyText = "Attention test message",
+                scheduledForEpochMillis = now + 3_600_000L,
+                exactAlarmGranted = true,
+                state = state.name,
+                attemptCount = 1,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+
+        private fun noOpInboxSorter(): BackgroundInboxSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+
+                override fun refreshInboxIfAuthorized() = Unit
+            }
+
+        private fun grantedRoleController(context: Application): SmsRoleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            }
+
+        private fun noOpTransport(): SmsRadioTransport =
+            object : SmsRadioTransport {
+                override fun sendSinglePart(
+                    subId: Int?,
+                    recipientAddress: String,
+                    text: String,
+                    sentIntent: PendingIntent,
+                ) = Unit
+
+                override fun sendMultipart(
+                    subId: Int?,
+                    recipientAddress: String,
+                    parts: List<String>,
+                    sentIntents: List<PendingIntent>,
+                ) = Unit
+            }
+
+        private fun waitForCondition(predicate: () -> Boolean) {
+            val deadline = System.currentTimeMillis() + 15_000L
+            while (System.currentTimeMillis() < deadline) {
+                if (predicate()) return
+                Thread.sleep(20)
+            }
+            assertTrue("Condition was not met within timeout", predicate())
+        }
     }
 }
