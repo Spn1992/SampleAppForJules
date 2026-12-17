@@ -269,6 +269,7 @@ class ScopedInboxRepositoryTest {
             val readOnlyFin = readOnlyDecisions.getValue("sms:phish-fin-1")
             assertNotNull(readOnlyFin.phishingBanner)
             assertFalse(readOnlyFin.passbookEligible)
+            assertEquals("Blocked from Passbook (phishing guard)", readOnlyFin.whyIsThisHere.passbookNote)
             assertTrue(readOnlyFin.visibleInAllMessages)
             val preFinAudit = db.classificationAuditDao().getByMessageId("sms:phish-fin-1")!!
             assertTrue(preFinAudit.phishingFlagged)
@@ -297,6 +298,12 @@ class ScopedInboxRepositoryTest {
             val byId = evaluated.associateBy { it.sms.messageId }
             assertNotNull(byId.getValue("sms:phish-fin-1").decision.phishingBanner)
             assertFalse(byId.getValue("sms:phish-fin-1").decision.passbookEligible)
+            assertEquals(
+                "Blocked from Passbook (phishing guard)",
+                byId
+                    .getValue("sms:phish-fin-1")
+                    .decision.whyIsThisHere.passbookNote,
+            )
             assertNull(byId.getValue("sms:phish-fin-1").financialTransaction)
 
             assertNotNull(byId.getValue("sms:phish-offer-1").decision.phishingBanner)
@@ -498,5 +505,40 @@ class ScopedInboxRepositoryTest {
             val outboundOtpAudit = db.classificationAuditDao().getByMessageId(outboundOtpReply.messageId)!!
             assertFalse(outboundOtpAudit.phishingFlagged)
             assertFalse(outboundOtpAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
+        }
+
+    @Test
+    fun `applyMoveDecision SIMILAR_MESSAGES matches personal OTP messages using un-enriched intent labels`() =
+        runTest {
+            val nowMs = 1_764_934_000_000L
+            val anchorOtp =
+                IncomingSms(
+                    messageId = "sms:sim-otp-1",
+                    sender = "+919876543210",
+                    body = "Use 482910 as your one-time verification code.",
+                    timestampEpochMs = nowMs - 2_000L,
+                )
+            val similarOtp =
+                IncomingSms(
+                    messageId = "sms:sim-otp-2",
+                    sender = "+919876543210",
+                    body = "Use 913405 as your one-time verification code.",
+                    timestampEpochMs = nowMs - 1_000L,
+                )
+
+            val savedRule =
+                repository.applyMoveDecision(
+                    anchorSms = anchorOtp,
+                    targetCategory = SmsCategory.TRANSACTIONS,
+                    scope = RuleScope.SIMILAR_MESSAGES,
+                    nowEpochMs = nowMs,
+                )
+            assertNotNull(savedRule)
+            assertFalse(MessageLabel.OTP in savedRule!!.intentLabels)
+
+            val evaluated = repository.evaluateBatchWithPersistedRules(listOf(anchorOtp, similarOtp))
+            val similarDecision = evaluated.getValue(similarOtp.messageId)
+            assertEquals(SmsCategory.TRANSACTIONS, similarDecision.category)
+            assertTrue(MessageLabel.OTP in similarDecision.labels)
         }
 }

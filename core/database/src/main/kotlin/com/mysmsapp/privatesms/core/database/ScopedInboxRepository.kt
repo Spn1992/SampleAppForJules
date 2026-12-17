@@ -228,7 +228,7 @@ class ScopedInboxRepository(
             }
 
             // Compute content-derived template hash and intent labels without existing user overrides
-            val baselineDecision = enrichDecisionWithLocalEngines(anchorSms, scorer.classify(anchorSms))
+            val baselineDecision = scorer.classify(anchorSms)
             val header = TraiHeaderParser.parse(anchorSms.sender)
             val templateHash = SmsTemplateNormalizer.computeTemplateHash(anchorSms.body)
             val ruleId =
@@ -441,10 +441,21 @@ class ScopedInboxRepository(
                                         ?: SCAM_BANNER_FALLBACK_DESCRIPTION,
                             ),
                         passbookEligible = false,
+                        whyIsThisHere =
+                            updated.whyIsThisHere.copy(
+                                passbookNote = PASSBOOK_BLOCKED_PHISHING_NOTE,
+                            ),
                     )
             }
         } else if (updated.passbookEligible) {
-            updated = updated.copy(passbookEligible = false)
+            updated =
+                updated.copy(
+                    passbookEligible = false,
+                    whyIsThisHere =
+                        updated.whyIsThisHere.copy(
+                            passbookNote = PASSBOOK_BLOCKED_PHISHING_NOTE,
+                        ),
+                )
         }
         if (updated.phishingBanner == null && MessageLabel.OTP !in updated.labels && otpExtractor.extract(sms.body) != null) {
             updated = updated.copy(labels = updated.labels + MessageLabel.OTP)
@@ -483,5 +494,7 @@ class ScopedInboxRepository(
         private const val SCAM_BANNER_TITLE = "Potential scam or phishing SMS"
         private const val SCAM_BANNER_FALLBACK_DESCRIPTION =
             "Suspicious message detected. Verify sender before clicking links."
+        private const val PASSBOOK_BLOCKED_PHISHING_NOTE =
+            "Blocked from Passbook (phishing guard)"
     }
 }
