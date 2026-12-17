@@ -18,6 +18,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
+import com.mysmsapp.privatesms.core.security.DatabaseKeyResult
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -25,6 +26,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import java.io.File
+import javax.inject.Provider
 import javax.inject.Singleton
 
 @Entity(
@@ -1167,9 +1170,27 @@ object DatabaseModule {
 
     @Provides
     @Singleton
+    fun provideDatabaseRecoveryController(impl: DefaultDatabaseRecoveryController): DatabaseRecoveryController = impl
+
+    @Provides
+    @Singleton
+    fun provideSqlCipherRekeyCoordinator(
+        keyProvider: DatabaseKeyProvider,
+        databaseProvider: Provider<PrivateSmsDatabase>,
+        recoveryController: DatabaseRecoveryController,
+    ): SqlCipherRekeyCoordinator =
+        SqlCipherRekeyCoordinator(
+            keyProvider = keyProvider,
+            rekeyExecutor = RoomSqlCipherRekeyExecutor { databaseProvider.get() },
+            recoveryController = recoveryController,
+        )
+
+    @Provides
+    @Singleton
     fun providePrivateSmsDatabase(
         @ApplicationContext context: Context,
         keyProvider: DatabaseKeyProvider,
+        recoveryController: DatabaseRecoveryController,
     ): PrivateSmsDatabase {
         check(!context.isDeviceProtectedStorage) {
             "privatesms_encrypted.db MUST reside strictly inside credential-encrypted storage."
@@ -1182,23 +1203,60 @@ object DatabaseModule {
             "Refusing to open SQLCipher database with an authentication-bound master key."
         }
         if (isRobolectricRuntime()) {
+            recoveryController.recordHealthyOpen()
             return Room
                 .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
                 .allowMainThreadQueries()
                 .build()
         }
-        System.loadLibrary("sqlcipher")
-        val rawKeyBytes = keyProvider.getOrCreateDatabaseKey()
-        val sqlCipherFactory = SupportOpenHelperFactory(rawKeyBytes)
-        return Room
-            .databaseBuilder(
-                context,
-                PrivateSmsDatabase::class.java,
-                DatabaseMigrations.DATABASE_NAME,
-            ).openHelperFactory(sqlCipherFactory)
-            .addMigrations(*DatabaseMigrations.allMigrations)
-            .build()
+        return openOrRecoverPrivateSmsDatabase(
+            context = context,
+            keyProvider = keyProvider,
+            recoveryController = recoveryController,
+            encryptedDatabaseBuilder = { rawKeyBytes ->
+                System.loadLibrary("sqlcipher")
+                val sqlCipherFactory = SupportOpenHelperFactory(rawKeyBytes)
+                Room
+                    .databaseBuilder(
+                        context,
+                        PrivateSmsDatabase::class.java,
+                        DatabaseMigrations.DATABASE_NAME,
+                    ).openHelperFactory(sqlCipherFactory)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .build()
+            },
+            fallbackInMemoryBuilder = {
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .build()
+            },
+        )
     }
+
+    internal fun openOrRecoverPrivateSmsDatabase(
+        context: Context,
+        keyProvider: DatabaseKeyProvider,
+        recoveryController: DatabaseRecoveryController,
+        encryptedDatabaseBuilder: (ByteArray) -> PrivateSmsDatabase,
+        fallbackInMemoryBuilder: () -> PrivateSmsDatabase,
+    ): PrivateSmsDatabase =
+        when (val keyResult = keyProvider.tryGetOrCreateDatabaseKey()) {
+            is DatabaseKeyResult.Success -> {
+                recoveryController.recordHealthyOpen()
+                encryptedDatabaseBuilder(keyResult.keyBytes)
+            }
+            is DatabaseKeyResult.Failure -> {
+                val dbFile: File = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME)
+                val existingDbPreserved = dbFile.exists()
+                recoveryController.recordKeyUnwrapFailure(
+                    reason = keyResult.reason,
+                    existingDatabasePreserved = existingDbPreserved,
+                    preservedDatabasePath = dbFile.absolutePath.takeIf { existingDbPreserved },
+                    message = keyResult.message,
+                )
+                fallbackInMemoryBuilder()
+            }
+        }
 
     @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()

@@ -66,6 +66,48 @@ internal object KeystoreAesGcmHelper {
             return existing
         }
 
+        return generateWithStrongBoxFallback(
+            alias = alias,
+            preferStrongBoxWhenAvailable = preferStrongBoxWhenAvailable,
+            context = context,
+        )
+    }
+
+    fun getExistingWrappingKey(alias: String): SecretKey? {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(alias, null) as? SecretKey
+    }
+
+    fun createWrappingKey(
+        alias: String,
+        keySizeBits: Int = 256,
+        preferStrongBoxWhenAvailable: Boolean = true,
+        context: Context? = null,
+    ): SecretKey {
+        require(keySizeBits == 256) {
+            "Android Keystore AES-GCM wrapping key requires 256-bit key size."
+        }
+        return generateWithStrongBoxFallback(
+            alias = alias,
+            preferStrongBoxWhenAvailable = preferStrongBoxWhenAvailable,
+            context = context,
+        )
+    }
+
+    fun deleteWrappingKey(alias: String): Boolean {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (!keyStore.containsAlias(alias)) {
+            return false
+        }
+        keyStore.deleteEntry(alias)
+        return true
+    }
+
+    private fun generateWithStrongBoxFallback(
+        alias: String,
+        preferStrongBoxWhenAvailable: Boolean,
+        context: Context?,
+    ): SecretKey {
         val canTryStrongBox =
             preferStrongBoxWhenAvailable &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
