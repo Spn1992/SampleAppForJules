@@ -38,7 +38,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.ScheduleSend
@@ -62,6 +61,7 @@ import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -92,7 +92,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -112,6 +111,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -141,6 +141,7 @@ import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
@@ -159,7 +160,6 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
-import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -235,6 +235,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import com.mysmsapp.privatesms.feature.search.OfflineSearchTab as FeatureOfflineSearchTab
@@ -816,6 +817,24 @@ class MainActivity : FragmentActivity() {
                                         inventoryFlow.collect { value = it }
                                     }
 
+                                    val starredMessageIndex by produceState(
+                                        initialValue = StarredMessageThreadIndex.Empty,
+                                        key1 = threads.size,
+                                    ) {
+                                        val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
+                                        db.starredMessageDao().observeStarredMessageIds().collect {
+                                            value =
+                                                withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        loadStarredMessageThreadIndex(
+                                                            starredMessageDao = db.starredMessageDao(),
+                                                            boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                                                        )
+                                                    }.getOrDefault(StarredMessageThreadIndex.Empty)
+                                                }
+                                        }
+                                    }
+
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
 
                                     LifecycleResumeEffect(onboardingState) {
@@ -934,6 +953,7 @@ class MainActivity : FragmentActivity() {
                                         isSmsRoleHeld = isRoleHeld,
                                         sortingState = sortState,
                                         threads = threads,
+                                        starredMessageIndex = starredMessageIndex,
                                         defaultInboxTab = defaultInboxTab,
                                         customFolders = customFolders,
                                         vaultTrashInventory = vaultInventory,
@@ -1317,6 +1337,7 @@ class MainActivity : FragmentActivity() {
                                     val conversationViewModel: LiveConversationViewModel = hiltViewModel()
                                     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
                                     val conversationScope = rememberCoroutineScope()
+                                    val trashedMetaIdsByMessageId = remember { ConcurrentHashMap<String, List<Long>>() }
 
                                     val phoneStatePermissionLauncher =
                                         androidx.activity.compose.rememberLauncherForActivityResult(
@@ -1382,8 +1403,37 @@ class MainActivity : FragmentActivity() {
                                         onDeleteMessage = { msg ->
                                             conversationViewModel.dismissSheet()
                                             preLockScope.launch(Dispatchers.IO) {
-                                                moveSingleMessageToTrash(msg.sms.messageId)
+                                                val movedIds = moveSingleMessageToTrash(msg.sms.messageId)
+                                                if (movedIds.isNotEmpty()) {
+                                                    trashedMetaIdsByMessageId[msg.sms.messageId] = movedIds
+                                                }
                                                 conversationViewModel.refreshThreadAfterMutation()
+                                            }
+                                        },
+                                        onUndoDeleteMessage = { msg ->
+                                            preLockScope.launch(Dispatchers.IO) {
+                                                val cachedIds = trashedMetaIdsByMessageId.remove(msg.sms.messageId)
+                                                val idsToRestore =
+                                                    if (!cachedIds.isNullOrEmpty()) {
+                                                        cachedIds
+                                                    } else {
+                                                        parseCanonicalProviderMessageId(msg.sms.messageId)
+                                                            ?.let { (protocol, providerId) ->
+                                                                privateSmsDatabase
+                                                                    .get()
+                                                                    .vaultTrashDao()
+                                                                    .findByProviderMessage(protocol, providerId)
+                                                                    ?.takeIf { it.storageState == MessageStorageState.TRASH_OWNED }
+                                                                    ?.let { listOf(it.messageMetaId) }
+                                                            }.orEmpty()
+                                                    }
+                                                if (idsToRestore.isNotEmpty()) {
+                                                    runCatching {
+                                                        vaultTrashStateMachine.get().restoreFromTrash(idsToRestore)
+                                                    }
+                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                    conversationViewModel.refreshThreadAfterMutation()
+                                                }
                                             }
                                         },
                                         onMoveSelectedMessage = conversationViewModel::openMoveRuleForSelectedMessage,
@@ -1478,6 +1528,60 @@ class MainActivity : FragmentActivity() {
                                                 launchSingleTop = true
                                             }
                                         },
+                                        onBlockSenderAddress = { targetAddress ->
+                                            val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
+                                            navController.navigate(
+                                                BlockingDestination.createRoute(sender = resolvedSender),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onReportSpam1909Address = { targetAddress ->
+                                            val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
+                                            navController.navigate(
+                                                BlockingDestination.createRoute(
+                                                    sender = resolvedSender,
+                                                    reportBody = conversationState.selectedItem?.sms?.body,
+                                                    openReport = true,
+                                                ),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onMessageParticipant = { participant ->
+                                            val targetAddress = participant.address.trim()
+                                            if (targetAddress.isNotEmpty()) {
+                                                conversationViewModel.dismissSheet()
+                                                conversationScope.launch {
+                                                    val existingThreadId =
+                                                        withContext(Dispatchers.IO) {
+                                                            findExistingOneToOneThreadId(
+                                                                participantAddress = targetAddress,
+                                                                excludeThreadId = threadId,
+                                                                cachedThreads = backgroundInboxSorter.threads.value,
+                                                                boundedMessageQueryDao =
+                                                                    privateSmsDatabase.get().boundedMessageQueryDao(),
+                                                            )
+                                                        }
+                                                    if (existingThreadId != null && existingThreadId > 0L) {
+                                                        navController.navigate(
+                                                            AppRoutes.conversationRoute(
+                                                                senderAddress = targetAddress,
+                                                                threadId = existingThreadId,
+                                                            ),
+                                                        ) {
+                                                            launchSingleTop = true
+                                                        }
+                                                    } else {
+                                                        navController.navigate(
+                                                            ComposeDestination.createRoute(recipients = targetAddress),
+                                                        ) {
+                                                            launchSingleTop = true
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
                                         onSelectCustomFolder = conversationViewModel::selectCustomFolder,
                                         onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
                                         onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
@@ -1487,12 +1591,14 @@ class MainActivity : FragmentActivity() {
                                                 pendingVaultLockAction =
                                                     PendingVaultLockAction.Conversation(
                                                         senderAddress = senderAddress,
+                                                        threadId = threadId,
                                                         onLocked = { navController.popBackStack() },
                                                     )
                                             } else {
                                                 conversationScope.launch(Dispatchers.IO) {
                                                     transitionSenderInVaultTrash(
                                                         senderAddress = senderAddress,
+                                                        threadId = threadId,
                                                         moveToTrash = false,
                                                     )
                                                     withContext(Dispatchers.Main) {
@@ -1506,6 +1612,7 @@ class MainActivity : FragmentActivity() {
                                                 val movedIds =
                                                     transitionSenderInVaultTrash(
                                                         senderAddress = senderAddress,
+                                                        threadId = threadId,
                                                         moveToTrash = true,
                                                     )
                                                 withContext(Dispatchers.Main) {
@@ -1800,6 +1907,7 @@ class MainActivity : FragmentActivity() {
                                                                 withContext(Dispatchers.IO) {
                                                                     transitionSenderInVaultTrash(
                                                                         senderAddress = activePendingLock.senderAddress,
+                                                                        threadId = activePendingLock.threadId,
                                                                         moveToTrash = false,
                                                                     )
                                                                 }
@@ -1900,17 +2008,19 @@ class MainActivity : FragmentActivity() {
 
     private suspend fun transitionSenderInVaultTrash(
         senderAddress: String,
+        threadId: Long = -1L,
         moveToTrash: Boolean,
     ): List<Long> {
         val normalized = senderAddress.trim()
-        if (normalized.isEmpty()) return emptyList()
+        if (threadId <= 0L && normalized.isEmpty()) return emptyList()
         runCatching { telephonySyncReconciler.get().reconcileWithProvider() }
         val dao = privateSmsDatabase.get().vaultTrashDao()
         val matchingIds =
-            dao
-                .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
-                .filter { meta -> meta.address.equals(normalized, ignoreCase = true) }
-                .map { it.messageMetaId }
+            selectConversationMetaIdsForVaultTrash(
+                providerBackedMessages = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED),
+                senderAddress = normalized,
+                threadId = threadId,
+            )
         val transitioned =
             if (matchingIds.isNotEmpty()) {
                 runCatching {
@@ -1929,14 +2039,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private suspend fun moveSingleMessageToTrash(messageId: String): List<Long> {
-        val trimmed = messageId.trim()
-        val (protocol, providerId) =
-            when {
-                trimmed.startsWith("sms:") -> MessageProtocol.SMS to trimmed.removePrefix("sms:").toLongOrNull()
-                trimmed.startsWith("mms:") -> MessageProtocol.MMS to trimmed.removePrefix("mms:").toLongOrNull()
-                else -> null to null
-            }
-        if (protocol == null || providerId == null || providerId <= 0L) return emptyList()
+        val (protocol, providerId) = parseCanonicalProviderMessageId(messageId) ?: return emptyList()
         runCatching { telephonySyncReconciler.get().reconcileWithProvider() }
         val dao = privateSmsDatabase.get().vaultTrashDao()
         val meta = dao.findByProviderMessage(protocol, providerId)
@@ -1948,18 +2051,6 @@ class MainActivity : FragmentActivity() {
                 }.getOrDefault(emptyList())
             backgroundInboxSorter.refreshInboxIfAuthorized()
             return moved
-        }
-        if (smsRoleController.isSmsRoleHeld()) {
-            runCatching {
-                val uri =
-                    if (protocol == MessageProtocol.SMS) {
-                        Uri.withAppendedPath(Telephony.Sms.CONTENT_URI, providerId.toString())
-                    } else {
-                        Uri.withAppendedPath(Telephony.Mms.CONTENT_URI, providerId.toString())
-                    }
-                contentResolver.delete(uri, null, null)
-            }
-            backgroundInboxSorter.refreshInboxIfAuthorized()
         }
         return emptyList()
     }
@@ -2112,10 +2203,12 @@ private sealed interface PendingVaultLockAction {
 
     data class Conversation(
         val senderAddress: String,
+        val threadId: Long = -1L,
         val onLocked: () -> Unit,
     ) : PendingVaultLockAction
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PreLockVaultPinGateOverlay(
     errorMessage: String?,
@@ -2126,20 +2219,17 @@ internal fun PreLockVaultPinGateOverlay(
     isBiometricAvailable: Boolean = true,
 ) {
     FlagSecureScreenEffect(enabled = true)
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                }.testTag("pre_lock_vault_pin_gate_overlay"),
-        contentAlignment = Alignment.BottomCenter,
+    MySmsModalBottomSheet(
+        onDismissRequest = {
+            if (!isBusy) {
+                onDismiss()
+            }
+        },
+        allowScrimDismiss = !isBusy,
+        testTag = "pre_lock_vault_pin_gate_overlay",
+        containerColor = Color.Transparent,
+        dragHandle = null,
+        securePolicy = SecureFlagPolicy.SecureOn,
     ) {
         VaultPinSheet(
             isPinConfigured = false,
@@ -2147,12 +2237,16 @@ internal fun PreLockVaultPinGateOverlay(
             errorMessage = errorMessage,
             isBusy = isBusy,
             isBiometricAvailable = isBiometricAvailable,
-            onClose = onDismiss,
+            onClose = {
+                if (!isBusy) {
+                    onDismiss()
+                }
+            },
             onRequestBiometricUnlock = onRequestBiometricUnlock,
             onRequestDeviceLockRecovery = onRequestBiometricUnlock,
             onSubmitPinForUnlock = { pin -> SecretMemory.zeroize(pin) },
             onConfigureNewPin = onConfirmNewPin,
-            modifier = Modifier.verticalScroll(rememberScrollState()),
+            handleBackPress = false,
         )
     }
 }
@@ -2298,6 +2392,7 @@ internal fun MainWorkspaceShell(
     onOpenSettingsClick: () -> Unit,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     threads: List<InboxThreadSummary> = emptyList(),
+    starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     customFolders: List<String> = emptyList(),
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
@@ -2356,6 +2451,7 @@ internal fun MainWorkspaceShell(
                             isSmsRoleHeld = isSmsRoleHeld,
                             sortingState = sortingState,
                             threads = threads,
+                            starredMessageIndex = starredMessageIndex,
                             defaultInboxTab = defaultInboxTab,
                             customFolders = customFolders,
                             vaultTrashInventory = vaultTrashInventory,
@@ -2460,6 +2556,7 @@ fun InboxHomeScreen(
     onOpenSchedulerClick: () -> Unit = {},
     onOpenBlockingClick: () -> Unit = {},
     threads: List<InboxThreadSummary> = emptyList(),
+    starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     customFolders: List<String> = emptyList(),
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
@@ -2527,16 +2624,23 @@ fun InboxHomeScreen(
     val effectiveStatusBanner = statusBannerMessage ?: localOtpCopiedBanner
 
     val tabMatchingUnreadCount =
-        remember(threads, selectedTab, selectedCustomFolder) {
+        remember(threads, selectedTab, selectedCustomFolder, starredMessageIndex) {
             val folder = selectedCustomFolder
             if (folder != null) {
                 threads.count { !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.isUnread }
             } else {
-                threads.count { it.matchesFilter(selectedTab) && it.isUnread }
+                threads.count {
+                    threadMatchesInboxFilter(
+                        thread = it,
+                        tab = selectedTab,
+                        unreadOnly = true,
+                        starredMessageIndex = starredMessageIndex,
+                    )
+                }
             }
         }
     val visibleThreads =
-        remember(threads, selectedTab, selectedCustomFolder, unreadOnly) {
+        remember(threads, selectedTab, selectedCustomFolder, unreadOnly, starredMessageIndex) {
             val folder = selectedCustomFolder
             if (folder != null) {
                 threads.filter {
@@ -2545,7 +2649,14 @@ fun InboxHomeScreen(
                         (!unreadOnly || it.isUnread)
                 }
             } else {
-                threads.filter { it.matchesFilter(selectedTab, unreadOnly) }
+                threads.filter {
+                    threadMatchesInboxFilter(
+                        thread = it,
+                        tab = selectedTab,
+                        unreadOnly = unreadOnly,
+                        starredMessageIndex = starredMessageIndex,
+                    )
+                }
             }
         }
     val selectedThreads =
@@ -3123,6 +3234,7 @@ fun InboxHomeScreen(
                         InboxEmptyThreadsCard(
                             activeFilterLabel = selectedCustomFolder ?: selectedTab.label,
                             isAllMessagesSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ALL_MESSAGES,
+                            isStarredSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED,
                             unreadOnly = unreadOnly,
                             onShowAllClick = {
                                 selectedCustomFolder = null
@@ -3142,6 +3254,7 @@ fun InboxHomeScreen(
                     ) { index, thread ->
                         val isThreadSelected = thread.threadKey in selectedThreadKeys
                         val isThreadRetryingMms = thread.threadKey in retryingMmsThreadKeys
+                        val hasStarredContent = threadHasStarredContent(thread, starredMessageIndex)
                         InboxSwipeableThreadRow(
                             thread = thread,
                             isSelectionMode = isSelectionMode,
@@ -3154,6 +3267,7 @@ fun InboxHomeScreen(
                                 thread = thread,
                                 paletteIndex = index,
                                 isSelected = isThreadSelected,
+                                hasStarredContent = hasStarredContent,
                                 isRetryingMms = isThreadRetryingMms,
                                 leftSwipeAction = leftSwipeAction,
                                 rightSwipeAction = rightSwipeAction,
@@ -3265,7 +3379,7 @@ private fun InboxQuickShortcutCard(
                 ).testTag(testTag),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
     ) {
         Row(
             modifier =
@@ -3334,6 +3448,7 @@ private fun InboxCategoryChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         onClick = onClick,
         modifier =
@@ -3354,7 +3469,7 @@ private fun InboxCategoryChip(
             if (isSelected) {
                 null
             } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                BorderStroke(1.dp, extended.controlBorder)
             },
     ) {
         Box(
@@ -3371,7 +3486,7 @@ private fun InboxCategoryChip(
                     if (isSelected) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        extended.subtleText
                     },
             )
         }
@@ -3437,6 +3552,7 @@ internal fun InboxThreadRow(
     thread: InboxThreadSummary,
     paletteIndex: Int,
     isSelected: Boolean,
+    hasStarredContent: Boolean = thread.isStarred,
     isRetryingMms: Boolean = false,
     leftSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_LEFT,
     rightSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_RIGHT,
@@ -3608,11 +3724,11 @@ internal fun InboxThreadRow(
                                     .testTag(InboxTestTags.pinIndicator(thread.threadKey)),
                         )
                     }
-                    if (thread.isStarred) {
+                    if (hasStarredContent) {
                         Icon(
                             imageVector = Icons.Filled.Star,
                             contentDescription = "Starred",
-                            tint = Color(0xFFFFB95F),
+                            tint = LocalPrivateSmsExtendedColors.current.starAccent,
                             modifier =
                                 Modifier
                                     .size(15.dp)
@@ -3796,6 +3912,7 @@ private fun InboxThreadBadge(
 private fun InboxEmptyThreadsCard(
     activeFilterLabel: String,
     isAllMessagesSelected: Boolean,
+    isStarredSelected: Boolean = false,
     unreadOnly: Boolean = false,
     onShowAllClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -3820,9 +3937,14 @@ private fun InboxEmptyThreadsCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Incoming SMS and MMS saved to Android Telephony appear here automatically.",
+                text =
+                    if (isStarredSelected && !unreadOnly) {
+                        "Star a conversation or long-press any message to keep it handy here."
+                    } else {
+                        "Incoming SMS and MMS saved to Android Telephony appear here automatically."
+                    },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LocalPrivateSmsExtendedColors.current.subtleText,
             )
             if (!isAllMessagesSelected || unreadOnly) {
                 Surface(
