@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -315,6 +316,10 @@ class WaveAl3ComposeParityTest {
         composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ComposeTestTags.recipientChip(0)).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT)
+            .assertIsDisplayed()
+            .assertTextContains("+919820100301")
 
         composeRule.onNodeWithTag(ComposeTestTags.recipientChipRemove(0)).performClick()
         composeRule.waitForIdle()

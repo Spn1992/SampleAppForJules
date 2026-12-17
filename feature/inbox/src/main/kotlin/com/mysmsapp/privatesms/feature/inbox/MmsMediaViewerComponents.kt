@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -210,38 +211,21 @@ internal fun MmsPhotoViewerDialog(
                     .focusRequester(focusRequester)
                     .focusable(),
         ) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = scale <= MIN_ZOOM_SCALE,
-                key = { page -> "$page:${parts[page].partUri}" },
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .testTag("mms_photo_viewer_pager"),
-            ) { page ->
-                val isCurrentPage = page == pagerState.currentPage
-                MmsPhotoViewerPage(
-                    part = parts[page],
-                    scale = if (isCurrentPage) scale else MIN_ZOOM_SCALE,
-                    offset = if (isCurrentPage) offset else Offset.Zero,
-                    viewportSize = viewportSize,
-                    isCurrentPage = isCurrentPage,
-                    onLoadedStateChanged = { loaded -> if (isCurrentPage) activePageLoaded = loaded },
-                    onTransform = { pan, zoom ->
-                        if (isCurrentPage) {
-                            val (nextScale, nextOffset) =
-                                MmsPhotoViewerHelpers.computeTransform(scale, offset, pan, zoom, viewportSize)
-                            scale = nextScale
-                            offset = nextOffset
-                        }
-                    },
-                    onDoubleTap = {
-                        if (isCurrentPage) {
-                            updateZoom(MmsPhotoViewerHelpers.nextDoubleTapScale(scale))
-                        }
-                    },
-                )
-            }
+            MmsPhotoViewerContent(
+                parts = parts,
+                pagerState = pagerState,
+                scale = scale,
+                offset = offset,
+                viewportSize = viewportSize,
+                onActivePageLoadedChanged = { activePageLoaded = it },
+                onTransform = { pan, zoom ->
+                    val (nextScale, nextOffset) =
+                        MmsPhotoViewerHelpers.computeTransform(scale, offset, pan, zoom, viewportSize)
+                    scale = nextScale
+                    offset = nextOffset
+                },
+                onDoubleTap = { updateZoom(MmsPhotoViewerHelpers.nextDoubleTapScale(scale)) },
+            )
 
             if (hasMultiplePhotos) {
                 MmsPhotoViewerPageNavButtons(
@@ -275,6 +259,60 @@ internal fun MmsPhotoViewerDialog(
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MmsPhotoViewerContent(
+    parts: List<ThreadMmsPart>,
+    pagerState: PagerState,
+    scale: Float,
+    offset: Offset,
+    viewportSize: IntSize,
+    onActivePageLoadedChanged: (Boolean) -> Unit,
+    onTransform: (pan: Offset, zoom: Float) -> Unit,
+    onDoubleTap: () -> Unit,
+) {
+    if (parts.size > 1) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = scale <= MIN_ZOOM_SCALE,
+            key = { page -> "$page:${parts[page].partUri}" },
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .testTag("mms_photo_viewer_pager"),
+        ) { page ->
+            val isCurrentPage = page == pagerState.currentPage
+            MmsPhotoViewerPage(
+                part = parts[page],
+                scale = if (isCurrentPage) scale else MIN_ZOOM_SCALE,
+                offset = if (isCurrentPage) offset else Offset.Zero,
+                viewportSize = viewportSize,
+                isCurrentPage = isCurrentPage,
+                onLoadedStateChanged = { loaded -> if (isCurrentPage) onActivePageLoadedChanged(loaded) },
+                onTransform = { pan, zoom -> if (isCurrentPage) onTransform(pan, zoom) },
+                onDoubleTap = { if (isCurrentPage) onDoubleTap() },
+            )
+        }
+    } else {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .testTag("mms_photo_viewer_pager"),
+        ) {
+            MmsPhotoViewerPage(
+                part = parts[0],
+                scale = scale,
+                offset = offset,
+                viewportSize = viewportSize,
+                isCurrentPage = true,
+                onLoadedStateChanged = onActivePageLoadedChanged,
+                onTransform = onTransform,
+                onDoubleTap = onDoubleTap,
+            )
         }
     }
 }

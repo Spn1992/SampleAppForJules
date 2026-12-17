@@ -42,6 +42,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -271,7 +274,16 @@ internal fun ComposeRecipientChipsField(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .padding(vertical = 12.dp)
-                                    .testTag(ComposeTestTags.RECIPIENTS_INPUT),
+                                    .semantics {
+                                        if (selectedRecipients.isNotEmpty()) {
+                                            text =
+                                                AnnotatedString(
+                                                    selectedRecipients.joinToString(separator = ", ") {
+                                                        it.phoneNumber
+                                                    },
+                                                )
+                                        }
+                                    }.testTag(ComposeTestTags.RECIPIENTS_INPUT),
                         )
                     }
                 }
