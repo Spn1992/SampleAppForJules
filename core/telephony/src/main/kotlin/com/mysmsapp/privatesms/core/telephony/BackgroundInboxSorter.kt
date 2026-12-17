@@ -509,6 +509,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             var processed = 0
             var estimatedTotal = 0
             var ingestedOrModifiedCount = 0
+            val passResolvedContacts = HashMap<String, ContactSummary?>()
 
             val smsCompleted =
                 streamSmsPages(
@@ -525,6 +526,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             evaluateWithPersistedRules = false,
                             nowMs = nowMs,
                             dirtyThreadKeys = dirtyThreadKeys,
+                            passResolvedContacts = passResolvedContacts,
                         )
                     val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
                     if (maxRowId > 0L) {
@@ -552,6 +554,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             evaluateWithPersistedRules = false,
                             nowMs = nowMs,
                             dirtyThreadKeys = dirtyThreadKeys,
+                            passResolvedContacts = passResolvedContacts,
                         )
                     val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
                     if (maxRowId > 0L) {
@@ -577,6 +580,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 rebuildThreadAccumulatorsFromProvider(
                     pageSize = effectivePageSize,
                     nowMs = nowMs,
+                    passResolvedContacts = passResolvedContacts,
                 )
                 if (!accessGuard.canReadHistoricalTelephony()) {
                     return@withContext emptyList()
@@ -616,7 +620,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 }.getOrDefault(emptyMap())
             cachedTriageByThreadKey = triageByThreadKey
 
-            snapshotSortedThreads(nowMs, triageByThreadKey)
+            snapshotSortedThreads(nowMs, triageByThreadKey, passResolvedContacts)
         }
 
     private data class HydrationState(
@@ -758,6 +762,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         evaluateWithPersistedRules: Boolean,
         nowMs: Long,
         dirtyThreadKeys: MutableSet<String>? = null,
+        passResolvedContacts: MutableMap<String, ContactSummary?>? = null,
     ): Int {
         if (page.isEmpty()) return 0
         val cachedDecisions = HashMap<String, ClassificationDecision>(page.size)
@@ -782,6 +787,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 uncachedIngested = uncachedIngested,
                 persistedDecisions = persistedDecisions,
                 pageDecisions = pageDecisions,
+                passResolvedContacts = passResolvedContacts,
             )
 
         mergePageIntoAccumulators(page, pageDecisions, newCacheEntries)
@@ -800,6 +806,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     ) {
         synchronized(threadCacheLock) {
             for (msg in page) {
+                trackedMessageIds += msg.stableSmsId
                 val cached = classificationCache[msg.cacheKey]
                 if (cached != null) {
                     cachedDecisions[msg.stableSmsId] = cached
@@ -830,11 +837,39 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         uncachedIngested: List<IngestedTelephonyMessage>,
         persistedDecisions: Map<String, ClassificationDecision>,
         pageDecisions: MutableMap<String, ClassificationDecision>,
+        passResolvedContacts: MutableMap<String, ContactSummary?>? = null,
     ): List<Pair<MessageCacheKey, ClassificationDecision>> {
+        val sendersToResolve =
+            uncachedIngested
+                .filter { item -> !persistedDecisions.containsKey(item.smsId) }
+                .map { it.senderAddress }
+                .distinct()
+        val missingSenders =
+            if (passResolvedContacts == null) {
+                sendersToResolve
+            } else {
+                sendersToResolve.filterNot { passResolvedContacts.containsKey(it) }
+            }
+        val newlyResolvedContacts =
+            if (missingSenders.isNotEmpty()) {
+                runCatching { contactsResolver.lookupBatchByPhoneNumbers(missingSenders) }
+                    .getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+        if (passResolvedContacts != null && newlyResolvedContacts.isNotEmpty()) {
+            passResolvedContacts.putAll(newlyResolvedContacts)
+        }
         val newCacheEntries = ArrayList<Pair<MessageCacheKey, ClassificationDecision>>(uncachedMessages.size)
         for (index in uncachedMessages.indices) {
             val msg = uncachedMessages[index]
             val item = uncachedIngested[index]
+            val resolvedContact =
+                if (passResolvedContacts != null) {
+                    passResolvedContacts[item.senderAddress]
+                } else {
+                    newlyResolvedContacts[item.senderAddress]
+                }
             val decision =
                 persistedDecisions[item.smsId] ?: scorer.classify(
                     sms =
@@ -844,6 +879,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             body = item.body,
                             timestampEpochMs = item.timestampEpochMs,
                             formattedTime = item.formattedTime,
+                            isSavedContact = resolvedContact != null,
                         ),
                     includeTemplateHash = false,
                 )
@@ -878,6 +914,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private suspend fun rebuildThreadAccumulatorsFromProvider(
         pageSize: Int,
         nowMs: Long,
+        passResolvedContacts: MutableMap<String, ContactSummary?>? = null,
     ) {
         synchronized(threadCacheLock) {
             threadAccumulators.clear()
@@ -896,6 +933,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     ingestIntoStore = false,
                     evaluateWithPersistedRules = true,
                     nowMs = nowMs,
+                    passResolvedContacts = passResolvedContacts,
                 )
             }
         if (!smsOk) return
@@ -908,6 +946,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 ingestIntoStore = false,
                 evaluateWithPersistedRules = true,
                 nowMs = nowMs,
+                passResolvedContacts = passResolvedContacts,
             )
         }
     }
@@ -997,6 +1036,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun snapshotSortedThreads(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap(),
+        passResolvedContacts: Map<String, ContactSummary?> = emptyMap(),
     ): List<InboxThreadSummary> {
         val hasContactsPermission = contactsResolver.hasReadContactsPermission()
         val cacheGenerationBefore = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration
@@ -1013,7 +1053,8 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 }
             }
 
-        val resolvedBySender = resolveUncachedContacts(snapshotInputs, hasContactsPermission)
+        val resolvedBySender =
+            resolveUncachedContacts(snapshotInputs, hasContactsPermission, passResolvedContacts)
         val activeSims =
             if (activeSimProvider.hasReadPhoneStatePermission()) {
                 activeSimProvider.getActiveSims()
@@ -1052,6 +1093,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun resolveUncachedContacts(
         snapshotInputs: List<ThreadSnapshotInput>,
         hasContactsPermission: Boolean,
+        passResolvedContacts: Map<String, ContactSummary?> = emptyMap(),
     ): Map<String, ContactSummary?> {
         if (!hasContactsPermission) {
             return emptyMap()
@@ -1059,7 +1101,12 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val resolvedBySender = HashMap<String, ContactSummary?>()
         for (input in snapshotInputs) {
             if (!input.hasValidCachedContact && !resolvedBySender.containsKey(input.rawSender)) {
-                resolvedBySender[input.rawSender] = contactsResolver.lookupByPhoneNumber(input.rawSender)
+                resolvedBySender[input.rawSender] =
+                    if (passResolvedContacts.containsKey(input.rawSender)) {
+                        passResolvedContacts[input.rawSender]
+                    } else {
+                        contactsResolver.lookupByPhoneNumber(input.rawSender)
+                    }
             }
         }
         return resolvedBySender

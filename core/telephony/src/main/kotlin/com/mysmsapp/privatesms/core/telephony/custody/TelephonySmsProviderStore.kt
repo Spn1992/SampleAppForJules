@@ -37,6 +37,7 @@ class TelephonySmsProviderStore
             body: String,
             subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
             timestampEpochMs: Long = System.currentTimeMillis(),
+            requestDeliveryReport: Boolean = false,
         ): Uri? =
             insertProviderSmsRow(
                 targetUri = Telephony.Sms.Outbox.CONTENT_URI,
@@ -45,6 +46,7 @@ class TelephonySmsProviderStore
                 body = body,
                 subId = subId,
                 timestampEpochMs = timestampEpochMs,
+                requestDeliveryReport = requestDeliveryReport,
             )
 
         fun insertFailedRow(
@@ -66,13 +68,21 @@ class TelephonySmsProviderStore
             smsUri: Uri,
             subId: Int,
             timestampEpochMs: Long = System.currentTimeMillis(),
+            requestDeliveryReport: Boolean = false,
         ): Int {
             val resetValues =
                 ContentValues().apply {
                     put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
                     put(Telephony.Sms.DATE, timestampEpochMs)
                     put(Telephony.Sms.DATE_SENT, 0L)
-                    put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_PENDING)
+                    put(
+                        Telephony.Sms.STATUS,
+                        if (requestDeliveryReport) {
+                            Telephony.Sms.STATUS_PENDING
+                        } else {
+                            Telephony.Sms.STATUS_NONE
+                        },
+                    )
                     put(Telephony.Sms.SUBSCRIPTION_ID, subId)
                 }
             return runCatching {
@@ -165,6 +175,7 @@ class TelephonySmsProviderStore
             }.getOrDefault(0)
         }
 
+        @Suppress("LongParameterList")
         private fun insertProviderSmsRow(
             targetUri: Uri,
             messageType: Int,
@@ -172,6 +183,7 @@ class TelephonySmsProviderStore
             body: String,
             subId: Int,
             timestampEpochMs: Long,
+            requestDeliveryReport: Boolean = false,
         ): Uri? {
             val values =
                 ContentValues().apply {
@@ -193,7 +205,7 @@ class TelephonySmsProviderStore
                     put(Telephony.Sms.TYPE, messageType)
                     put(
                         Telephony.Sms.STATUS,
-                        if (messageType == Telephony.Sms.MESSAGE_TYPE_OUTBOX) {
+                        if (messageType == Telephony.Sms.MESSAGE_TYPE_OUTBOX && requestDeliveryReport) {
                             Telephony.Sms.STATUS_PENDING
                         } else {
                             Telephony.Sms.STATUS_NONE
