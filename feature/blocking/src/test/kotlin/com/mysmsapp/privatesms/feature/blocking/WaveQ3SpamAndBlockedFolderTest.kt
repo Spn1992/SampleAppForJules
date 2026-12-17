@@ -1,0 +1,312 @@
+package com.mysmsapp.privatesms.feature.blocking
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class WaveQ3SpamAndBlockedFolderTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    private lateinit var database: PrivateSmsDatabase
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private suspend fun seedQuarantinedFixture() {
+        val now = 1_740_000_000_000L
+        database.blockRuleDao().upsertRule(
+            BlockRuleEntity(
+                ruleId = "rule-spam-sender",
+                ruleType = BlockRuleType.SENDER.name,
+                pattern = "+919999000111",
+                normalizedPattern = "+919999000111",
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+        )
+        database.passbookDao().upsertSmsMessages(
+            listOf(
+                SmsMessageMetaEntity(
+                    smsId = "sms-spam",
+                    senderAddress = "VM-LOANAD-P",
+                    previewBody = "Pre-approved instant loan offer! Click now",
+                    timestampEpochMillis = now + 2_000L,
+                    simSlot = 0,
+                    category = SmsCategory.SPAM.name,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+                SmsMessageMetaEntity(
+                    smsId = "sms-blocked",
+                    senderAddress = "+919999000111",
+                    previewBody = "Hello from blocked number",
+                    timestampEpochMillis = now + 1_000L,
+                    simSlot = 0,
+                    category = SmsCategory.PERSONAL.name,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+                SmsMessageMetaEntity(
+                    smsId = "sms-normal",
+                    senderAddress = "+919876543210",
+                    previewBody = "See you at dinner tonight!",
+                    timestampEpochMillis = now + 3_000L,
+                    simSlot = 0,
+                    category = SmsCategory.PERSONAL.name,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            ),
+        )
+    }
+
+    private fun createViewModel(dispatcher: kotlinx.coroutines.CoroutineDispatcher): BlockingViewModel {
+        val repository =
+            BlockingRepository(
+                blockRuleDao = database.blockRuleDao(),
+                passbookDao = database.passbookDao(),
+                singleMessageOverrideDao = database.singleMessageOverrideDao(),
+                blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+            )
+        return BlockingViewModel(
+            repository = repository,
+            report1909Dispatcher = { Report1909DispatchResult.Queued },
+            ioDispatcher = dispatcher,
+        )
+    }
+
+    @Test
+    fun repositoryAndViewModel_observeAndRestoreQuarantinedMessage() =
+        runBlocking {
+            val dispatcher = UnconfinedTestDispatcher()
+            Dispatchers.setMain(dispatcher)
+            try {
+                seedQuarantinedFixture()
+                val viewModel = createViewModel(dispatcher)
+
+                val populated =
+                    withTimeout(5_000L) {
+                        viewModel.uiState
+                            .first { it.quarantinedState is QuarantinedContentState.Populated }
+                            .quarantinedState as QuarantinedContentState.Populated
+                    }
+                assertEquals(listOf("sms-spam", "sms-blocked"), populated.messages.map { it.smsId })
+                assertEquals(QuarantineReason.Spam, populated.messages[0].reason)
+                assertTrue(populated.messages[1].reason is QuarantineReason.BlockedRule)
+
+                viewModel.restoreQuarantinedMessage(populated.messages[1])
+
+                val afterRestore =
+                    withTimeout(5_000L) {
+                        viewModel.uiState
+                            .first { state ->
+                                val q = state.quarantinedState as? QuarantinedContentState.Populated
+                                q != null && q.messages.size == 1
+                            }.quarantinedState as QuarantinedContentState.Populated
+                    }
+                assertEquals(listOf("sms-spam"), afterRestore.messages.map { it.smsId })
+                assertEquals("Message restored to inbox.", viewModel.uiState.value.statusBannerMessage)
+                assertFalse(viewModel.uiState.value.statusBannerIsError)
+                assertEquals(
+                    SmsCategory.PERSONAL.name,
+                    database
+                        .singleMessageOverrideDao()
+                        .getAllOverrides()
+                        .firstOrNull { it.messageId == "sms-blocked" }
+                        ?.targetCategory,
+                )
+                assertTrue(
+                    database
+                        .blockRuleDao()
+                        .observeAllRules()
+                        .first()
+                        .isEmpty(),
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun repositoryAndViewModel_report1909AndDeleteQuarantinedMessage() =
+        runBlocking {
+            val dispatcher = UnconfinedTestDispatcher()
+            Dispatchers.setMain(dispatcher)
+            try {
+                seedQuarantinedFixture()
+                val viewModel = createViewModel(dispatcher)
+
+                val populated =
+                    withTimeout(5_000L) {
+                        viewModel.uiState
+                            .first { it.quarantinedState is QuarantinedContentState.Populated }
+                            .quarantinedState as QuarantinedContentState.Populated
+                    }
+                val spamMessage = populated.messages.first { it.smsId == "sms-spam" }
+
+                viewModel.reportQuarantinedMessageTo1909(spamMessage)
+                assertEquals(
+                    "VM-LOANAD-P",
+                    viewModel.uiState.value.report1909Draft
+                        ?.senderAddress,
+                )
+                viewModel.dismissReport1909Dialog()
+
+                viewModel.deleteQuarantinedMessage(spamMessage)
+
+                val afterDelete =
+                    withTimeout(5_000L) {
+                        viewModel.uiState
+                            .first { state ->
+                                val q = state.quarantinedState as? QuarantinedContentState.Populated
+                                q != null && q.messages.none { it.smsId == "sms-spam" }
+                            }.quarantinedState as QuarantinedContentState.Populated
+                    }
+                assertEquals(listOf("sms-blocked"), afterDelete.messages.map { it.smsId })
+                assertEquals("Quarantined message deleted.", viewModel.uiState.value.statusBannerMessage)
+                assertNull(database.passbookDao().getSmsById("sms-spam"))
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun blockingScreen_rendersTwoTabs_quarantinedReviewModal_andAssertiveErrorBanner() {
+        val spamItem =
+            QuarantinedMessageItem(
+                smsId = "sms-1",
+                senderAddress = "VM-SPAMCO-P",
+                body = "Win a free prize today by clicking this link!",
+                timestampEpochMillis = 1_740_000_000_000L,
+                reason = QuarantineReason.Spam,
+            )
+        var selectedTab: BlockingTab? = null
+        var restoredId: String? = null
+        var deletedId: String? = null
+        var reviewDismissed = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state =
+                        BlockingUiState(
+                            selectedTab = BlockingTab.QUARANTINED,
+                            contentState = BlockingContentState.Empty,
+                            quarantinedState = QuarantinedContentState.Populated(listOf(spamItem)),
+                            reviewingQuarantinedMessage = spamItem,
+                            statusBannerMessage = "Could not restore message. Please try again.",
+                            statusBannerIsError = true,
+                        ),
+                    onSelectTab = { selectedTab = it },
+                    onRestoreQuarantinedMessage = { restoredId = it.smsId },
+                    onDeleteQuarantinedMessage = { deletedId = it.smsId },
+                    onDismissQuarantinedReview = { reviewDismissed = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Review modal renders inside a true modal Dialog window
+        composeRule
+            .onNode(hasTestTag("quarantined_review_dialog") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("quarantined_review_restore_button").performClick()
+        assertEquals("sms-1", restoredId)
+
+        composeRule.onNodeWithTag("quarantined_review_delete_button").performClick()
+        assertEquals("sms-1", deletedId)
+
+        composeRule.onNodeWithTag("quarantined_review_dialog").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+        assertTrue(reviewDismissed)
+
+        // Verify error status banner has Assertive liveRegion semantics
+        composeRule
+            .onNodeWithTag("blocking_status_banner")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+
+        // Verify tab row is present with Quarantined count badge and Block rules tab
+        composeRule.onNodeWithText("Quarantined (1)").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_tab_rules").performClick()
+        assertEquals(BlockingTab.BLOCK_RULES, selectedTab)
+    }
+}

@@ -2,7 +2,12 @@ package com.mysmsapp.privatesms.feature.blocking
 
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import dagger.Module
@@ -10,6 +15,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.Locale
 import java.util.UUID
@@ -21,6 +28,24 @@ data class BlockRuleItem(
     val type: BlockRuleType,
     val pattern: String,
     val createdAtEpochMillis: Long,
+)
+
+sealed interface QuarantineReason {
+    data object Spam : QuarantineReason
+
+    data class BlockedRule(
+        val ruleId: String,
+        val ruleType: BlockRuleType,
+        val pattern: String,
+    ) : QuarantineReason
+}
+
+data class QuarantinedMessageItem(
+    val smsId: String,
+    val senderAddress: String,
+    val body: String,
+    val timestampEpochMillis: Long,
+    val reason: QuarantineReason,
 )
 
 sealed interface Report1909DispatchResult {
@@ -59,70 +84,175 @@ class TelephonyReport1909Dispatcher
     }
 
 @Singleton
-class BlockingRepository
+class BlockingRepository private constructor(
+    private val blockRuleDao: BlockRuleDao,
+    private val passbookDao: PassbookDao?,
+    private val singleMessageOverrideDao: SingleMessageOverrideDao?,
+    private val blockRuleMatcher: BlockRuleMatcher,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Boolean,
+) {
     @Inject
     constructor(
-        private val blockRuleDao: BlockRuleDao,
-    ) {
-        fun observeRules(): Flow<List<BlockRuleItem>> =
-            blockRuleDao.observeAllRules().map { entities ->
-                entities.mapNotNull { entity -> entity.toDomainOrNull() }
-            }
+        blockRuleDao: BlockRuleDao,
+        passbookDao: PassbookDao,
+        singleMessageOverrideDao: SingleMessageOverrideDao,
+        blockRuleMatcher: BlockRuleMatcher,
+    ) : this(
+        blockRuleDao = blockRuleDao,
+        passbookDao = passbookDao,
+        singleMessageOverrideDao = singleMessageOverrideDao,
+        blockRuleMatcher = blockRuleMatcher,
+        internalMarker = true,
+    )
 
-        suspend fun addRule(
-            type: BlockRuleType,
-            rawPattern: String,
-            nowEpochMillis: Long = System.currentTimeMillis(),
-        ): BlockRuleItem {
-            val cleaned = rawPattern.trim()
-            require(cleaned.isNotEmpty()) { "Pattern cannot be blank" }
-            val normalized = normalizePattern(type, cleaned)
-            val existing =
-                blockRuleDao
-                    .getRulesByType(type.name)
-                    .firstOrNull { it.normalizedPattern == normalized }
-            val entity =
-                BlockRuleEntity(
-                    ruleId = existing?.ruleId ?: UUID.randomUUID().toString(),
-                    ruleType = type.name,
-                    pattern = cleaned,
-                    normalizedPattern = normalized,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
-                    updatedAtEpochMillis = nowEpochMillis,
-                )
-            blockRuleDao.upsertRule(entity)
-            return BlockRuleItem(
-                ruleId = entity.ruleId,
-                type = type,
-                pattern = entity.pattern,
-                createdAtEpochMillis = entity.createdAtEpochMillis,
-            )
+    constructor(
+        blockRuleDao: BlockRuleDao,
+    ) : this(
+        blockRuleDao = blockRuleDao,
+        passbookDao = null,
+        singleMessageOverrideDao = null,
+        blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
+        internalMarker = true,
+    )
+
+    fun observeRules(): Flow<List<BlockRuleItem>> =
+        blockRuleDao.observeAllRules().map { entities ->
+            entities.mapNotNull { entity -> entity.toDomainOrNull() }
         }
 
-        suspend fun removeRule(ruleId: String) {
-            blockRuleDao.deleteRuleById(ruleId)
-        }
+    fun observeQuarantinedMessages(): Flow<List<QuarantinedMessageItem>> {
+        val messageDao = passbookDao ?: return flowOf(emptyList())
+        return combine(
+            messageDao.observeAllMessages(),
+            blockRuleDao.observeAllRules(),
+        ) { messages, rules ->
+            messages
+                .mapNotNull { message ->
+                    val matchedRule =
+                        blockRuleMatcher.findMatchingRule(
+                            rules = rules,
+                            senderAddress = message.senderAddress,
+                            messageBody = message.previewBody,
+                        )
+                    val reason =
+                        when {
+                            matchedRule != null -> {
+                                val parsedType =
+                                    runCatching { BlockRuleType.valueOf(matchedRule.ruleType) }
+                                        .getOrDefault(BlockRuleType.SENDER)
+                                QuarantineReason.BlockedRule(
+                                    ruleId = matchedRule.ruleId,
+                                    ruleType = parsedType,
+                                    pattern = matchedRule.pattern,
+                                )
+                            }
 
-        private fun normalizePattern(
-            type: BlockRuleType,
-            value: String,
-        ): String =
-            when (type) {
-                BlockRuleType.SENDER, BlockRuleType.PREFIX -> value.replace(Regex("[\\s-]+"), "").uppercase(Locale.US)
-                BlockRuleType.HEADER -> value.trim().uppercase(Locale.US)
-                BlockRuleType.KEYWORD -> value.trim().lowercase(Locale.US)
-            }
+                            message.category.equals(SmsCategory.SPAM.name, ignoreCase = true) -> {
+                                QuarantineReason.Spam
+                            }
 
-        private fun BlockRuleEntity.toDomainOrNull(): BlockRuleItem? {
-            val parsedType = runCatching { BlockRuleType.valueOf(ruleType) }.getOrNull() ?: return null
-            return BlockRuleItem(
-                ruleId = ruleId,
-                type = parsedType,
-                pattern = pattern,
-                createdAtEpochMillis = createdAtEpochMillis,
-            )
+                            else -> null
+                        }
+                    reason?.let {
+                        QuarantinedMessageItem(
+                            smsId = message.smsId,
+                            senderAddress = message.senderAddress,
+                            body = message.previewBody,
+                            timestampEpochMillis = message.timestampEpochMillis,
+                            reason = it,
+                        )
+                    }
+                }.sortedByDescending { it.timestampEpochMillis }
         }
     }
+
+    suspend fun restoreQuarantinedMessage(
+        item: QuarantinedMessageItem,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        singleMessageOverrideDao?.upsertOverride(
+            SingleMessageOverrideEntity(
+                messageId = item.smsId,
+                targetCategory = SmsCategory.PERSONAL.name,
+                customFolderName = null,
+                updatedAtEpochMs = nowEpochMillis,
+            ),
+        )
+        val existing = passbookDao?.getSmsById(item.smsId)
+        if (existing != null) {
+            passbookDao.upsertSmsMessages(
+                listOf(
+                    existing.copy(
+                        category = SmsCategory.PERSONAL.name,
+                        updatedAt = nowEpochMillis,
+                    ),
+                ),
+            )
+        }
+        val reason = item.reason
+        if (reason is QuarantineReason.BlockedRule) {
+            blockRuleDao.deleteRuleById(reason.ruleId)
+        }
+    }
+
+    suspend fun deleteQuarantinedMessage(smsId: String) {
+        passbookDao?.deleteMessagesAndDerivedByIds(listOf(smsId))
+    }
+
+    suspend fun addRule(
+        type: BlockRuleType,
+        rawPattern: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): BlockRuleItem {
+        val cleaned = rawPattern.trim()
+        require(cleaned.isNotEmpty()) { "Pattern cannot be blank" }
+        val normalized = normalizePattern(type, cleaned)
+        val existing =
+            blockRuleDao
+                .getRulesByType(type.name)
+                .firstOrNull { it.normalizedPattern == normalized }
+        val entity =
+            BlockRuleEntity(
+                ruleId = existing?.ruleId ?: UUID.randomUUID().toString(),
+                ruleType = type.name,
+                pattern = cleaned,
+                normalizedPattern = normalized,
+                createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        blockRuleDao.upsertRule(entity)
+        return BlockRuleItem(
+            ruleId = entity.ruleId,
+            type = type,
+            pattern = entity.pattern,
+            createdAtEpochMillis = entity.createdAtEpochMillis,
+        )
+    }
+
+    suspend fun removeRule(ruleId: String) {
+        blockRuleDao.deleteRuleById(ruleId)
+    }
+
+    private fun normalizePattern(
+        type: BlockRuleType,
+        value: String,
+    ): String =
+        when (type) {
+            BlockRuleType.SENDER, BlockRuleType.PREFIX -> value.replace(Regex("[\\s-]+"), "").uppercase(Locale.US)
+            BlockRuleType.HEADER -> value.trim().uppercase(Locale.US)
+            BlockRuleType.KEYWORD -> value.trim().lowercase(Locale.US)
+        }
+
+    private fun BlockRuleEntity.toDomainOrNull(): BlockRuleItem? {
+        val parsedType = runCatching { BlockRuleType.valueOf(ruleType) }.getOrNull() ?: return null
+        return BlockRuleItem(
+            ruleId = ruleId,
+            type = parsedType,
+            pattern = pattern,
+            createdAtEpochMillis = createdAtEpochMillis,
+        )
+    }
+}
 
 @Module
 @InstallIn(SingletonComponent::class)

@@ -2,10 +2,7 @@ package com.mysmsapp.privatesms.feature.scheduler
 
 import android.content.Context
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -36,6 +32,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,12 +63,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
@@ -239,13 +237,6 @@ fun SchedulerRoute(
         val attentionUuid = needsAttentionSheetUuid
         if (attentionUuid != null) {
             val attentionItem = state.needsAttentionItems.firstOrNull { it.scheduleUuid == attentionUuid }
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
-                        .clickable { needsAttentionSheetUuid = null },
-            )
             NeedsAttentionActionSheet(
                 recipientTitle = attentionItem?.recipientTitle ?: "Scheduled SMS",
                 onEditScheduleClick = {
@@ -257,7 +248,6 @@ fun SchedulerRoute(
                     pendingCancelUuid = attentionUuid
                 },
                 onDismiss = { needsAttentionSheetUuid = null },
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
@@ -266,14 +256,7 @@ fun SchedulerRoute(
         if (activeEditUuid != null && activeEditMeta != null) {
             val simPrefix = activeEditMeta.simLabel?.takeIf { it.isNotBlank() } ?: "Default SIM"
             val partLabel = if (activeEditMeta.partCount == 1) "1 SMS part" else "${activeEditMeta.partCount} SMS parts"
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
-                        .clickable { editingUuid = null },
-            )
-            ScheduleSendBottomSheet(
+            ScheduleSendModalBottomSheet(
                 title = "Edit schedule",
                 selectedPreset = editPreset,
                 customScheduledEpochMillis = editCustomEpochMillis,
@@ -341,7 +324,7 @@ fun SchedulerRoute(
                         )
                     if (!ScheduleSendTimeCalculator.isFutureTimestamp(target, now)) {
                         editValidationError = "Choose a future date and time"
-                        return@ScheduleSendBottomSheet
+                        return@ScheduleSendModalBottomSheet
                     }
                     viewModel.onEditScheduledMessage(
                         scheduleUuid = activeEditUuid,
@@ -352,7 +335,6 @@ fun SchedulerRoute(
                     editingUuid = null
                 },
                 onCancelClick = { editingUuid = null },
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
@@ -400,6 +382,7 @@ fun SchedulerRoute(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NeedsAttentionActionSheet(
     recipientTitle: String,
@@ -408,18 +391,12 @@ private fun NeedsAttentionActionSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onDismiss)
     val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag("scheduler_needs_attention_action_sheet"),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = colors.surfaceContainerLowest,
-        tonalElevation = 4.dp,
-        shadowElevation = 10.dp,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceContainerLowest,
+        testTag = "scheduler_needs_attention_action_sheet",
+        modifier = modifier,
     ) {
         Column(
             modifier =
@@ -430,14 +407,6 @@ private fun NeedsAttentionActionSheet(
                     .padding(horizontal = 24.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier =
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(32.dp)
-                        .height(4.dp)
-                        .background(color = colors.outlineVariant, shape = CircleShape),
-            )
             Text(
                 text = recipientTitle,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),

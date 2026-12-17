@@ -1,15 +1,10 @@
 package com.mysmsapp.privatesms.feature.reminders
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -18,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -32,7 +26,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -48,11 +41,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.model.ReminderType
 import java.time.Instant
 import java.time.LocalDate
@@ -91,6 +85,7 @@ private const val ONE_HOUR_MILLIS = 3_600_000L
 private const val ONE_MINUTE_MILLIS = 60_000L
 private const val FIFTEEN_MINUTES_MILLIS = 15L * 60_000L
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod")
 @Composable
 internal fun ReminderEditorBottomSheet(
@@ -162,103 +157,88 @@ internal fun ReminderEditorBottomSheet(
             Instant.ofEpochMilli(triggerMillis).atZone(zone).format(TRIGGER_FORMATTER)
         }
 
-    BackHandler(onBack = onDismiss)
-
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        testTag = "new_reminder_sheet",
     ) {
-        Surface(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = false, onClick = {})
-                    .testTag("new_reminder_sheet"),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
+            SheetHeaderRow(title = sheetTitle, closeTestTag = "new_reminder_close_button", onDismiss = onDismiss)
+
+            OutlinedTextField(
+                value = titleInput,
+                onValueChange = { titleInput = it },
+                label = { Text("Reminder title") },
+                placeholder = { Text("e.g. Pay electricity bill") },
+                singleLine = true,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .imePadding()
-                        .navigationBarsPadding()
-                        .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SheetHeaderRow(title = sheetTitle, closeTestTag = "new_reminder_close_button", onDismiss = onDismiss)
+                        .testTag("new_reminder_title_input"),
+            )
 
-                OutlinedTextField(
-                    value = titleInput,
-                    onValueChange = { titleInput = it },
-                    label = { Text("Reminder title") },
-                    placeholder = { Text("e.g. Pay electricity bill") },
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("new_reminder_title_input"),
+            ReminderTypeChipRow(
+                selectedType = selectedType,
+                onSelectType = { selectedTypeName = it.name },
+            )
+
+            ReminderPresetChipRow(
+                presets = availablePresets,
+                selectedPreset = selectedPreset,
+                onSelectPreset = { selectedPresetName = it.name },
+            )
+
+            if (selectedPreset == ReminderTimePreset.CUSTOM) {
+                CustomDateTimeControls(
+                    customEpochDay = customEpochDay,
+                    customHour = customHour,
+                    customMinute = customMinute,
+                    onUpdateDateTime = { epochDay, hour, minute ->
+                        customEpochDay = epochDay
+                        customHour = hour
+                        customMinute = minute
+                    },
+                    onOpenDatePicker = { showDatePicker = true },
+                    onOpenTimePicker = { showTimePicker = true },
                 )
+            }
 
-                ReminderTypeChipRow(
-                    selectedType = selectedType,
-                    onSelectType = { selectedTypeName = it.name },
-                )
+            Text(
+                text = "Rings at $formattedTrigger · Direct Boot ready",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("new_reminder_trigger_preview"),
+            )
 
-                ReminderPresetChipRow(
-                    presets = availablePresets,
-                    selectedPreset = selectedPreset,
-                    onSelectPreset = { selectedPresetName = it.name },
-                )
-
-                if (selectedPreset == ReminderTimePreset.CUSTOM) {
-                    CustomDateTimeControls(
-                        customEpochDay = customEpochDay,
-                        customHour = customHour,
-                        customMinute = customMinute,
-                        onUpdateDateTime = { epochDay, hour, minute ->
-                            customEpochDay = epochDay
-                            customHour = hour
-                            customMinute = minute
-                        },
-                        onOpenDatePicker = { showDatePicker = true },
-                        onOpenTimePicker = { showTimePicker = true },
-                    )
-                }
-
+            if (!isTimestampValid) {
                 Text(
-                    text = "Rings at $formattedTrigger · Direct Boot ready",
+                    text = "Choose a future date and time to arm this reminder.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("new_reminder_trigger_preview"),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("new_reminder_past_time_error"),
                 )
+            }
 
-                if (!isTimestampValid) {
-                    Text(
-                        text = "Choose a future date and time to arm this reminder.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("new_reminder_past_time_error"),
-                    )
-                }
-
-                Button(
-                    onClick = { onSave(titleInput.trim(), selectedType, triggerMillis) },
-                    enabled = titleInput.isNotBlank() && isTimestampValid,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("new_reminder_save_button"),
-                ) {
-                    Text("Save Reminder")
-                }
+            Button(
+                onClick = { onSave(titleInput.trim(), selectedType, triggerMillis) },
+                enabled = titleInput.isNotBlank() && isTimestampValid,
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("new_reminder_save_button"),
+            ) {
+                Text("Save Reminder")
             }
         }
     }
@@ -288,6 +268,7 @@ internal fun ReminderEditorBottomSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SnoozeDurationBottomSheet(
     reminderTitle: String,
@@ -322,109 +303,94 @@ internal fun SnoozeDurationBottomSheet(
             Instant.ofEpochMilli(customTargetMillis).atZone(zone).format(TRIGGER_FORMATTER)
         }
 
-    BackHandler(onBack = onDismiss)
-
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        testTag = "snooze_duration_sheet",
     ) {
-        Surface(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = false, onClick = {})
-                    .testTag("snooze_duration_sheet"),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .navigationBarsPadding()
-                        .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SheetHeaderRow(title = "Snooze reminder", closeTestTag = "snooze_sheet_close_button", onDismiss = onDismiss)
-                Text(
-                    text = reminderTitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            SheetHeaderRow(title = "Snooze reminder", closeTestTag = "snooze_sheet_close_button", onDismiss = onDismiss)
+            Text(
+                text = reminderTitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-                SnoozeDurationOption.entries.forEach { option ->
-                    OutlinedButton(
-                        onClick = {
-                            when (option) {
-                                SnoozeDurationOption.CUSTOM -> showCustomPicker = !showCustomPicker
-                                SnoozeDurationOption.TOMORROW_9_AM -> {
-                                    val nowMillis = nowProvider()
-                                    val target = ReminderScheduleMath.computeTomorrowNineAmMillis(nowMillis, zone)
-                                    val duration = (target - nowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
-                                    onSelectSnooze(duration, option.label)
-                                }
-                                else -> onSelectSnooze(option.durationMillis ?: ONE_HOUR_MILLIS, option.label)
+            SnoozeDurationOption.entries.forEach { option ->
+                OutlinedButton(
+                    onClick = {
+                        when (option) {
+                            SnoozeDurationOption.CUSTOM -> showCustomPicker = !showCustomPicker
+                            SnoozeDurationOption.TOMORROW_9_AM -> {
+                                val nowMillis = nowProvider()
+                                val target = ReminderScheduleMath.computeTomorrowNineAmMillis(nowMillis, zone)
+                                val duration = (target - nowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
+                                onSelectSnooze(duration, option.label)
                             }
-                        },
-                        shape = CircleShape,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("snooze_option_${option.testTagSuffix}"),
-                    ) {
-                        Text(option.label, style = MaterialTheme.typography.labelLarge)
-                    }
+                            else -> onSelectSnooze(option.durationMillis ?: ONE_HOUR_MILLIS, option.label)
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("snooze_option_${option.testTagSuffix}"),
+                ) {
+                    Text(option.label, style = MaterialTheme.typography.labelLarge)
                 }
+            }
 
-                if (showCustomPicker) {
-                    CustomDateTimeControls(
-                        customEpochDay = customEpochDay,
-                        customHour = customHour,
-                        customMinute = customMinute,
-                        onUpdateDateTime = { epochDay, hour, minute ->
-                            customEpochDay = epochDay
-                            customHour = hour
-                            customMinute = minute
-                        },
-                        onOpenDatePicker = { showDatePicker = true },
-                        onOpenTimePicker = { showTimePicker = true },
-                    )
+            if (showCustomPicker) {
+                CustomDateTimeControls(
+                    customEpochDay = customEpochDay,
+                    customHour = customHour,
+                    customMinute = customMinute,
+                    onUpdateDateTime = { epochDay, hour, minute ->
+                        customEpochDay = epochDay
+                        customHour = hour
+                        customMinute = minute
+                    },
+                    onOpenDatePicker = { showDatePicker = true },
+                    onOpenTimePicker = { showTimePicker = true },
+                )
+                Text(
+                    text = "Snooze until $formattedCustom",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("snooze_custom_preview"),
+                )
+                if (!isCustomValid) {
                     Text(
-                        text = "Snooze until $formattedCustom",
+                        text = "Choose a future snooze time.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("snooze_custom_preview"),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("snooze_custom_past_error"),
                     )
-                    if (!isCustomValid) {
-                        Text(
-                            text = "Choose a future snooze time.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.testTag("snooze_custom_past_error"),
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            val nowMillis = nowProvider()
-                            val duration = (customTargetMillis - nowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
-                            onSelectSnooze(duration, formattedCustom)
-                        },
-                        enabled = isCustomValid,
-                        shape = CircleShape,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("snooze_custom_confirm_button"),
-                    ) {
-                        Text("Snooze to custom time")
-                    }
+                }
+                Button(
+                    onClick = {
+                        val nowMillis = nowProvider()
+                        val duration = (customTargetMillis - nowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
+                        onSelectSnooze(duration, formattedCustom)
+                    },
+                    enabled = isCustomValid,
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("snooze_custom_confirm_button"),
+                ) {
+                    Text("Snooze to custom time")
                 }
             }
         }
@@ -681,50 +647,37 @@ private fun ReminderTimePickerModal(
     onConfirmTime: (Int, Int) -> Unit,
 ) {
     val timePickerState = rememberTimePickerState(initialHour = initialHour, initialMinute = initialMinute)
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.5f))
-                .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center,
+    MySmsModalDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        testTag = "reminder_time_picker_modal",
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier =
-                Modifier
-                    .padding(24.dp)
-                    .clickable(enabled = false, onClick = {})
-                    .testTag("reminder_time_picker_modal"),
+        Column(
+            modifier = Modifier.padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Text(
+                text = "Select time",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            TimePicker(state = timePickerState)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
             ) {
-                Text(
-                    text = "Select time",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                TimePicker(state = timePickerState)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text("Cancel")
-                    }
-                    TextButton(
-                        onClick = { onConfirmTime(timePickerState.hour, timePickerState.minute) },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_time_picker_confirm"),
-                    ) {
-                        Text("OK")
-                    }
+                    Text("Cancel")
+                }
+                TextButton(
+                    onClick = { onConfirmTime(timePickerState.hour, timePickerState.minute) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_time_picker_confirm"),
+                ) {
+                    Text("OK")
                 }
             }
         }
