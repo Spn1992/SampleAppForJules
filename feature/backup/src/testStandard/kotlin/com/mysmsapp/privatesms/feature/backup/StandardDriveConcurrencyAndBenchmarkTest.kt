@@ -302,7 +302,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             val seqStartNs = System.nanoTime()
             val seqPruned =
                 sequentialClient.pruneUnreferencedBlobs(
-                    accessToken = "ya29.prune-seq",
+                    accessToken = "tok-seq",
                     scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
                     referencedBlobShas = setOf(keepSha),
                 )
@@ -315,7 +315,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             val concStartNs = System.nanoTime()
             val concPruned =
                 concurrentClient.pruneUnreferencedBlobs(
-                    accessToken = "ya29.prune-conc",
+                    accessToken = "tok-conc",
                     scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
                     referencedBlobShas = setOf(keepSha),
                 )
