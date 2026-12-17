@@ -4,9 +4,12 @@ import android.telephony.PhoneNumberUtils
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import kotlinx.coroutines.Deferred
 
 /**
  * Snapshot of `PROVIDER_BACKED` threads that contain at least one message starred in
@@ -142,8 +145,9 @@ internal fun selectConversationMetaIdsForVaultTrash(
 
 /**
  * Looks up an existing 1:1 thread ID for [participantAddress] without creating a new thread.
- * Excludes [excludeThreadId] (the active group MMS thread) and ignores multi-recipient group
- * thread summaries.
+ * Excludes [excludeThreadId] (the active group MMS thread). The [cachedThreads] fast-path is
+ * restricted to non-MMS (`!thread.isMms`) 1:1 SMS threads because group MMS summaries only store
+ * the latest single `FROM` address; 1:1 MMS threads fall through to [boundedMessageQueryDao].
  */
 internal suspend fun findExistingOneToOneThreadId(
     participantAddress: String,
@@ -156,11 +160,10 @@ internal suspend fun findExistingOneToOneThreadId(
 
     val fromCachedThreads =
         cachedThreads
-            .firstOrNull { thread ->
-                thread.threadId > 0L &&
-                    thread.threadId != excludeThreadId &&
-                    isSingleAddressMatch(thread.senderAddress, normalizedTarget)
-            }?.threadId
+            .asSequence()
+            .filter { !it.isMms && it.threadId > 0L && it.threadId != excludeThreadId }
+            .firstOrNull { isSingleAddressMatch(it.senderAddress, normalizedTarget) }
+            ?.threadId
     if (fromCachedThreads != null) {
         return fromCachedThreads
     }
@@ -171,6 +174,34 @@ internal suspend fun findExistingOneToOneThreadId(
             .firstOrNull { meta -> meta.threadId > 0L && meta.threadId != excludeThreadId }
             ?.threadId
     }.getOrNull()
+}
+
+/**
+ * Resolves the `TRASH_OWNED` [MessageMetaEntity.messageMetaId]s to restore when Undo is tapped
+ * after deleting a single message. Awaits any in-flight delete [Deferred] first so rapid Undo
+ * taps do not race against `moveSingleMessageToTrash`; if unavailable or empty, falls back to
+ * `suppression_tombstone` lookup (since `VaultTrashStateMachine.moveToTrash` clears
+ * `providerMessageId` on `message_meta` and records it in `suppression_tombstone`).
+ */
+internal suspend fun resolveTrashedMetaIdsForUndo(
+    messageId: String,
+    inFlightTrashDeferred: Deferred<List<Long>>?,
+    vaultTrashDao: VaultTrashDao,
+): List<Long> {
+    val movedIds =
+        inFlightTrashDeferred?.let { deferred ->
+            runCatching { deferred.await() }.getOrDefault(emptyList())
+        }
+    if (!movedIds.isNullOrEmpty()) {
+        return movedIds
+    }
+    val (protocol, providerId) = parseCanonicalProviderMessageId(messageId) ?: return emptyList()
+    return vaultTrashDao
+        .findTombstoneByProviderId(protocol, providerId)
+        ?.let { vaultTrashDao.getMessageMetaById(it.messageMetaId) }
+        ?.takeIf { it.storageState == MessageStorageState.TRASH_OWNED }
+        ?.let { listOf(it.messageMetaId) }
+        .orEmpty()
 }
 
 private fun isSingleAddressMatch(

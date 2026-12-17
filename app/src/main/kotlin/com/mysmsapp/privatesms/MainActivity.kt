@@ -87,6 +87,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -225,11 +226,14 @@ import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
 import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -821,7 +825,12 @@ class MainActivity : FragmentActivity() {
                                         initialValue = StarredMessageThreadIndex.Empty,
                                     ) {
                                         val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
-                                        db.starredMessageDao().observeStarredMessageIds().collect { starredIds ->
+                                        combine(
+                                            db.starredMessageDao().observeStarredMessageIds(),
+                                            snapshotFlow { vaultInventory },
+                                        ) { starredIds, _ ->
+                                            starredIds
+                                        }.collect { starredIds ->
                                             if (starredIds.isEmpty()) {
                                                 withContext(Dispatchers.Main.immediate) {
                                                     if (value != StarredMessageThreadIndex.Empty) {
@@ -1349,7 +1358,8 @@ class MainActivity : FragmentActivity() {
                                     val conversationViewModel: LiveConversationViewModel = hiltViewModel()
                                     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
                                     val conversationScope = rememberCoroutineScope()
-                                    val trashedMetaIdsByMessageId = remember { ConcurrentHashMap<String, List<Long>>() }
+                                    val trashedMetaIdsByMessageId =
+                                        remember { ConcurrentHashMap<String, Deferred<List<Long>>>() }
 
                                     val phoneStatePermissionLauncher =
                                         androidx.activity.compose.rememberLauncherForActivityResult(
@@ -1414,31 +1424,23 @@ class MainActivity : FragmentActivity() {
                                         onToggleStarMessage = conversationViewModel::toggleStarMessage,
                                         onDeleteMessage = { msg ->
                                             conversationViewModel.dismissSheet()
-                                            preLockScope.launch(Dispatchers.IO) {
-                                                val movedIds = moveSingleMessageToTrash(msg.sms.messageId)
-                                                if (movedIds.isNotEmpty()) {
-                                                    trashedMetaIdsByMessageId[msg.sms.messageId] = movedIds
+                                            val trashJob =
+                                                preLockScope.async(Dispatchers.IO) {
+                                                    val movedIds = moveSingleMessageToTrash(msg.sms.messageId)
+                                                    conversationViewModel.refreshThreadAfterMutation()
+                                                    movedIds
                                                 }
-                                                conversationViewModel.refreshThreadAfterMutation()
-                                            }
+                                            trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
                                         },
                                         onUndoDeleteMessage = { msg ->
                                             preLockScope.launch(Dispatchers.IO) {
-                                                val cachedIds = trashedMetaIdsByMessageId.remove(msg.sms.messageId)
+                                                val inFlightTrash = trashedMetaIdsByMessageId.remove(msg.sms.messageId)
                                                 val idsToRestore =
-                                                    if (!cachedIds.isNullOrEmpty()) {
-                                                        cachedIds
-                                                    } else {
-                                                        parseCanonicalProviderMessageId(msg.sms.messageId)
-                                                            ?.let { (protocol, providerId) ->
-                                                                privateSmsDatabase
-                                                                    .get()
-                                                                    .vaultTrashDao()
-                                                                    .findByProviderMessage(protocol, providerId)
-                                                                    ?.takeIf { it.storageState == MessageStorageState.TRASH_OWNED }
-                                                                    ?.let { listOf(it.messageMetaId) }
-                                                            }.orEmpty()
-                                                    }
+                                                    resolveTrashedMetaIdsForUndo(
+                                                        messageId = msg.sms.messageId,
+                                                        inFlightTrashDeferred = inFlightTrash,
+                                                        vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
+                                                    )
                                                 if (idsToRestore.isNotEmpty()) {
                                                     runCatching {
                                                         vaultTrashStateMachine.get().restoreFromTrash(idsToRestore)

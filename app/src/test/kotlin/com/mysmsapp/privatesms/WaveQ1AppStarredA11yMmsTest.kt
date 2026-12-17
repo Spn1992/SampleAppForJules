@@ -19,6 +19,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -30,6 +31,8 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +48,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.io.path.createTempDirectory
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -391,6 +395,117 @@ class WaveQ1AppStarredA11yMmsTest {
         }
 
     @Test
+    fun findExistingOneToOneThreadId_ignoresGroupMmsCachedThreadsWithSingleFromAddress() =
+        runBlocking {
+            val db = buildInMemoryDatabase()
+            try {
+                val groupMmsWithSingleFrom =
+                    listOf(
+                        InboxThreadSummary(
+                            threadKey = "group_mms_88",
+                            threadId = 88L,
+                            senderAddress = "+919822223333",
+                            displayTitle = "Weekend Trip",
+                            avatarInitials = "WT",
+                            snippet = "Photo",
+                            isMms = true,
+                            timestampEpochMs = 1_796_405_000_000L,
+                            formattedTimestamp = "8:00 PM",
+                            unreadCount = 0,
+                            simBadgeLabel = null,
+                            isOtp = false,
+                            category = SmsCategory.PERSONAL,
+                        ),
+                    )
+                // Must NOT match the Group MMS cached thread even though senderAddress is a single number.
+                assertNull(
+                    findExistingOneToOneThreadId(
+                        participantAddress = "+919822223333",
+                        excludeThreadId = 50L,
+                        cachedThreads = groupMmsWithSingleFrom,
+                        boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    ),
+                )
+
+                // Falls through to BoundedMessageQueryDao for an actual 1:1 thread.
+                db.vaultTrashDao().insertMessageMeta(
+                    testMetaEntity(
+                        threadId = 91L,
+                        address = "+919822223333",
+                        providerMessageId = 901L,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = 1_796_405_500_000L,
+                    ),
+                )
+                assertEquals(
+                    91L,
+                    findExistingOneToOneThreadId(
+                        participantAddress = "+919822223333",
+                        excludeThreadId = 50L,
+                        cachedThreads = groupMmsWithSingleFrom,
+                        boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    ),
+                )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun resolveTrashedMetaIdsForUndo_awaitsInFlightDeferredAndFallsBackToSuppressionTombstone() =
+        runBlocking {
+            val db = buildInMemoryDatabase()
+            try {
+                val inFlight = CompletableDeferred<List<Long>>()
+                val undoDeferred =
+                    async {
+                        resolveTrashedMetaIdsForUndo(
+                            messageId = "sms:501",
+                            inFlightTrashDeferred = inFlight,
+                            vaultTrashDao = db.vaultTrashDao(),
+                        )
+                    }
+                inFlight.complete(listOf(42L))
+                assertEquals(listOf(42L), undoDeferred.await())
+
+                // When moveToTrash clears providerMessageId and records suppression_tombstone, fallback resolves it.
+                val trashedMetaId =
+                    insertTombstonedMessageMeta(
+                        db = db,
+                        providerId = 502L,
+                        storageState = MessageStorageState.TRASH_OWNED,
+                        timestampMillis = 1_796_406_000_000L,
+                    )
+                assertEquals(
+                    listOf(trashedMetaId),
+                    resolveTrashedMetaIdsForUndo(
+                        messageId = "sms:502",
+                        inFlightTrashDeferred = null,
+                        vaultTrashDao = db.vaultTrashDao(),
+                    ),
+                )
+
+                // Non-TRASH_OWNED tombstones (e.g. VAULT_OWNED) must not be restored by Trash Undo.
+                insertTombstonedMessageMeta(
+                    db = db,
+                    providerId = 503L,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = 1_796_406_100_000L,
+                )
+                assertEquals(
+                    emptyList<Long>(),
+                    resolveTrashedMetaIdsForUndo(
+                        messageId = "sms:503",
+                        inFlightTrashDeferred = null,
+                        vaultTrashDao = db.vaultTrashDao(),
+                    ),
+                )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
     fun parseCanonicalProviderMessageId_handlesSmsMmsAndRejectsInvalid() {
         assertEquals(MessageProtocol.SMS to 42L, parseCanonicalProviderMessageId("sms:42"))
         assertEquals(MessageProtocol.MMS to 99L, parseCanonicalProviderMessageId("mms:99"))
@@ -401,9 +516,14 @@ class WaveQ1AppStarredA11yMmsTest {
 
     @Test
     fun inboxHomeScreen_capturesContrastScreenshotsAcrossLightDarkAndAmoledThemes() {
-        captureInboxScreenshot(ThemePreference.LIGHT, "/tmp/wave_q1_inbox_light.png")
-        captureInboxScreenshot(ThemePreference.DARK, "/tmp/wave_q1_inbox_dark.png")
-        captureInboxScreenshot(ThemePreference.AMOLED, "/tmp/wave_q1_inbox_amoled.png")
+        val tempDir = createTempDirectory("wave_q1_inbox_contrast").toFile()
+        try {
+            captureInboxScreenshot(ThemePreference.LIGHT, File(tempDir, "wave_q1_inbox_light.png").absolutePath)
+            captureInboxScreenshot(ThemePreference.DARK, File(tempDir, "wave_q1_inbox_dark.png").absolutePath)
+            captureInboxScreenshot(ThemePreference.AMOLED, File(tempDir, "wave_q1_inbox_amoled.png").absolutePath)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 
     private fun captureInboxScreenshot(
@@ -444,58 +564,6 @@ class WaveQ1AppStarredA11yMmsTest {
         }
     }
 
-    private fun sampleThreadsForStarredTab(): List<InboxThreadSummary> =
-        listOf(
-            InboxThreadSummary(
-                threadKey = "hdfc",
-                threadId = 10L,
-                senderAddress = "VM-HDFCBK-T",
-                displayTitle = "HDFC Bank",
-                avatarInitials = "HB",
-                snippet = "Rs. 1,499 debited from A/c XX4321 at Swiggy.",
-                isMms = false,
-                timestampEpochMs = 1_796_405_000_000L,
-                formattedTimestamp = "10:15 AM",
-                unreadCount = 2,
-                simBadgeLabel = "SIM 1",
-                isOtp = false,
-                category = SmsCategory.TRANSACTIONS,
-                isStarred = true,
-            ),
-            InboxThreadSummary(
-                threadKey = "aarav",
-                threadId = 11L,
-                senderAddress = "+919876543210",
-                displayTitle = "Aarav Sharma",
-                avatarInitials = "AS",
-                snippet = "Reached home safely, talk tomorrow!",
-                isMms = false,
-                timestampEpochMs = 1_796_404_000_000L,
-                formattedTimestamp = "9:42 AM",
-                unreadCount = 0,
-                simBadgeLabel = null,
-                isOtp = false,
-                category = SmsCategory.PERSONAL,
-                isStarred = false,
-            ),
-            InboxThreadSummary(
-                threadKey = "promo",
-                threadId = 12L,
-                senderAddress = "JD-ZOMATO-P",
-                displayTitle = "Zomato Deals",
-                avatarInitials = "ZD",
-                snippet = "Flat 40% off on dinner orders tonight.",
-                isMms = false,
-                timestampEpochMs = 1_796_403_000_000L,
-                formattedTimestamp = "Yesterday",
-                unreadCount = 0,
-                simBadgeLabel = null,
-                isOtp = false,
-                category = SmsCategory.PROMOTIONS,
-                isStarred = false,
-            ),
-        )
-
     private fun buildInMemoryDatabase(): PrivateSmsDatabase =
         Room
             .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
@@ -503,61 +571,6 @@ class WaveQ1AppStarredA11yMmsTest {
             .setQueryExecutor(Runnable::run)
             .setTransactionExecutor(Runnable::run)
             .build()
-
-    private fun testMetaEntity(
-        threadId: Long,
-        address: String,
-        providerMessageId: Long,
-        storageState: MessageStorageState,
-        timestampMillis: Long,
-    ): MessageMetaEntity =
-        MessageMetaEntity(
-            threadId = threadId,
-            address = address,
-            protocol = MessageProtocol.SMS,
-            providerMessageId = providerMessageId,
-            storageState = storageState,
-            timestampMillis = timestampMillis,
-            isRead = false,
-            displayTitle = address,
-            previewSummary = "Test message $providerMessageId",
-            createdAtMillis = timestampMillis,
-            updatedAtMillis = timestampMillis,
-        )
-
-    private fun sampleGroupAndDirectThreads(): List<InboxThreadSummary> =
-        listOf(
-            InboxThreadSummary(
-                threadKey = "group_50",
-                threadId = 50L,
-                senderAddress = "+919876543210,+919811112222",
-                displayTitle = "Family Group",
-                avatarInitials = "FG",
-                snippet = "See you at 7",
-                isMms = true,
-                timestampEpochMs = 1_796_405_000_000L,
-                formattedTimestamp = "7:00 PM",
-                unreadCount = 0,
-                simBadgeLabel = null,
-                isOtp = false,
-                category = SmsCategory.PERSONAL,
-            ),
-            InboxThreadSummary(
-                threadKey = "direct_77",
-                threadId = 77L,
-                senderAddress = "+919876543210",
-                displayTitle = "Aarav Sharma",
-                avatarInitials = "AS",
-                snippet = "Direct message",
-                isMms = false,
-                timestampEpochMs = 1_796_404_000_000L,
-                formattedTimestamp = "6:30 PM",
-                unreadCount = 0,
-                simBadgeLabel = null,
-                isOtp = false,
-                category = SmsCategory.PERSONAL,
-            ),
-        )
 
     private fun saveActivityScreenshot(
         scenario: ActivityScenario<ComponentActivity>,
@@ -576,3 +589,140 @@ class WaveQ1AppStarredA11yMmsTest {
         }
     }
 }
+
+private fun sampleThreadsForStarredTab(): List<InboxThreadSummary> =
+    listOf(
+        InboxThreadSummary(
+            threadKey = "hdfc",
+            threadId = 10L,
+            senderAddress = "VM-HDFCBK-T",
+            displayTitle = "HDFC Bank",
+            avatarInitials = "HB",
+            snippet = "Rs. 1,499 debited from A/c XX4321 at Swiggy.",
+            isMms = false,
+            timestampEpochMs = 1_796_405_000_000L,
+            formattedTimestamp = "10:15 AM",
+            unreadCount = 2,
+            simBadgeLabel = "SIM 1",
+            isOtp = false,
+            category = SmsCategory.TRANSACTIONS,
+            isStarred = true,
+        ),
+        InboxThreadSummary(
+            threadKey = "aarav",
+            threadId = 11L,
+            senderAddress = "+919876543210",
+            displayTitle = "Aarav Sharma",
+            avatarInitials = "AS",
+            snippet = "Reached home safely, talk tomorrow!",
+            isMms = false,
+            timestampEpochMs = 1_796_404_000_000L,
+            formattedTimestamp = "9:42 AM",
+            unreadCount = 0,
+            simBadgeLabel = null,
+            isOtp = false,
+            category = SmsCategory.PERSONAL,
+            isStarred = false,
+        ),
+        InboxThreadSummary(
+            threadKey = "promo",
+            threadId = 12L,
+            senderAddress = "JD-ZOMATO-P",
+            displayTitle = "Zomato Deals",
+            avatarInitials = "ZD",
+            snippet = "Flat 40% off on dinner orders tonight.",
+            isMms = false,
+            timestampEpochMs = 1_796_403_000_000L,
+            formattedTimestamp = "Yesterday",
+            unreadCount = 0,
+            simBadgeLabel = null,
+            isOtp = false,
+            category = SmsCategory.PROMOTIONS,
+            isStarred = false,
+        ),
+    )
+
+private suspend fun insertTombstonedMessageMeta(
+    db: PrivateSmsDatabase,
+    providerId: Long,
+    storageState: MessageStorageState,
+    timestampMillis: Long,
+): Long {
+    val metaId =
+        db.vaultTrashDao().insertMessageMeta(
+            testMetaEntity(
+                threadId = 10L,
+                address = "+919876543210",
+                providerMessageId = null,
+                storageState = storageState,
+                timestampMillis = timestampMillis,
+            ),
+        )
+    db.vaultTrashDao().upsertSuppressionTombstone(
+        SuppressionTombstoneEntity(
+            messageMetaId = metaId,
+            protocol = MessageProtocol.SMS,
+            suppressedProviderId = providerId,
+            suppressedProviderUri = "content://sms/$providerId",
+            envelopeFingerprint = "fp-$providerId",
+            ownershipState = storageState,
+            createdAtMillis = timestampMillis,
+        ),
+    )
+    return metaId
+}
+
+private fun testMetaEntity(
+    threadId: Long,
+    address: String,
+    providerMessageId: Long?,
+    storageState: MessageStorageState,
+    timestampMillis: Long,
+): MessageMetaEntity =
+    MessageMetaEntity(
+        threadId = threadId,
+        address = address,
+        protocol = MessageProtocol.SMS,
+        providerMessageId = providerMessageId,
+        storageState = storageState,
+        timestampMillis = timestampMillis,
+        isRead = false,
+        displayTitle = address,
+        previewSummary = "Test message ${providerMessageId ?: "trashed"}",
+        createdAtMillis = timestampMillis,
+        updatedAtMillis = timestampMillis,
+    )
+
+private fun sampleGroupAndDirectThreads(): List<InboxThreadSummary> =
+    listOf(
+        InboxThreadSummary(
+            threadKey = "group_50",
+            threadId = 50L,
+            senderAddress = "+919876543210,+919811112222",
+            displayTitle = "Family Group",
+            avatarInitials = "FG",
+            snippet = "See you at 7",
+            isMms = true,
+            timestampEpochMs = 1_796_405_000_000L,
+            formattedTimestamp = "7:00 PM",
+            unreadCount = 0,
+            simBadgeLabel = null,
+            isOtp = false,
+            category = SmsCategory.PERSONAL,
+        ),
+        InboxThreadSummary(
+            threadKey = "direct_77",
+            threadId = 77L,
+            senderAddress = "+919876543210",
+            displayTitle = "Aarav Sharma",
+            avatarInitials = "AS",
+            snippet = "Direct message",
+            isMms = false,
+            timestampEpochMs = 1_796_404_000_000L,
+            formattedTimestamp = "6:30 PM",
+            unreadCount = 0,
+            simBadgeLabel = null,
+            isOtp = false,
+            category = SmsCategory.PERSONAL,
+        ),
+    )
