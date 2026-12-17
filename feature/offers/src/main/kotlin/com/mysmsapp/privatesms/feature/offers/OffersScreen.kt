@@ -32,20 +32,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -72,7 +68,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -81,6 +76,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -231,12 +230,11 @@ fun OffersScreen(
 
             when {
                 state.isLoading -> {
-                    Box(
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Loading,
+                        message = "Loading offers...",
                         modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
+                    )
                 }
 
                 state.expiringTonightFeatured == null && state.visibleOffers.isEmpty() -> {
@@ -297,6 +295,7 @@ fun OffersScreen(
 
 @Composable
 private fun OffersTopBar(onBackClick: () -> Unit) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     Row(
         modifier =
             Modifier
@@ -321,18 +320,17 @@ private fun OffersTopBar(onBackClick: () -> Unit) {
         }
         Spacer(modifier = Modifier.width(4.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Offers",
+            SectionHeader(
+                title = "Offers",
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = "Offline · Mined from Promotions SMS",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = extendedColors.subtleText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -346,43 +344,20 @@ private fun OffersSearchBar(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    PrivateSmsSearchField(
         value = query,
         onValueChange = onQueryChange,
-        singleLine = true,
+        label = "Search offers",
+        placeholder = "Search brand or coupon code",
+        clearButtonContentDescription = "Clear search",
+        onClear = { onQueryChange("") },
         shape = CircleShape,
-        placeholder = {
-            Text(
-                text = "Search brand or coupon code",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Outlined.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        trailingIcon = {
-            if (query.isNotEmpty()) {
-                IconButton(
-                    onClick = { onQueryChange("") },
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Clear search",
-                    )
-                }
-            }
-        },
         colors =
             OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                unfocusedBorderColor = extendedColors.controlBorder,
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
             ),
         modifier =
@@ -458,7 +433,7 @@ private fun OffersFilterRow(
                     FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = isSelected,
-                        borderColor = MaterialTheme.colorScheme.outline,
+                        borderColor = extendedColors.controlBorder,
                         selectedBorderColor = extendedColors.primaryAction.container,
                     ),
                 modifier =
@@ -520,14 +495,11 @@ private fun OffersContentGrid(
             key = "section_header",
             span = { GridItemSpan(maxLineSpan) },
         ) {
-            Text(
-                text = sectionTitle,
+            SectionHeader(
+                title = sectionTitle,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier =
-                    Modifier
-                        .padding(top = 4.dp, bottom = 2.dp)
-                        .semantics { heading() },
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
             )
         }
 
@@ -679,7 +651,7 @@ private fun CouponGridCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, extendedColors.controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -729,7 +701,7 @@ private fun CouponGridCard(
                             if (offer.isExpiringTonight) {
                                 extendedColors.onAutoPayBadgeContainer
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                extendedColors.subtleText
                             },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -759,7 +731,7 @@ private fun CouponGridCard(
             }
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                color = extendedColors.controlBorder,
             )
 
             Row(
@@ -778,7 +750,7 @@ private fun CouponGridCard(
                     Text(
                         text = if (offer.isUsed) "Restore" else "Mark Used",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = extendedColors.subtleText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
