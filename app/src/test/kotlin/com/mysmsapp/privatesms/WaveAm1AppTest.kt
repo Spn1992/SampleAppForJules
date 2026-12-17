@@ -11,7 +11,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -34,6 +37,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
@@ -117,6 +121,63 @@ class WaveAm1AppTest {
             IncomingComposeUriValidator.isValidContentAttachmentUri(
                 rawUri = "file:///etc/passwd",
                 ownPackageName = ownPkg,
+            ),
+        )
+    }
+
+    @Test
+    fun `IncomingComposeUriValidator rejects telephony and contacts authorities`() {
+        val ownPkg = "com.mysmsapp.privatesms"
+        listOf(
+            "content://sms/1",
+            "content://mms/1",
+            "content://mms-sms/conversations",
+            "content://contacts/people",
+            "content://com.android.contacts/data/1",
+        ).forEach { sensitiveUri ->
+            assertFalse(
+                "Sensitive system authority must be rejected: $sensitiveUri",
+                IncomingComposeUriValidator.isValidContentAttachmentUri(
+                    rawUri = sensitiveUri,
+                    ownPackageName = ownPkg,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `IncomingComposeUriValidator requires FLAG_GRANT_READ_URI_PERMISSION and strips telephony and contacts URIs`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val rawUris =
+            listOf(
+                "content://com.example.gallery/media/photo1.jpg",
+                "content://sms/1",
+                "content://mms/2",
+                "content://mms-sms/conversations",
+                "content://contacts/people",
+                "content://com.android.contacts/contacts/1",
+            )
+        val ungrantedIntent = Intent(Intent.ACTION_SEND)
+        assertTrue(
+            "Ungranted share intents must not stage any attachment URIs",
+            IncomingComposeUriValidator
+                .filterValidIncomingAttachmentUris(
+                    context = context,
+                    sourceIntent = ungrantedIntent,
+                    rawUris = rawUris,
+                ).isEmpty(),
+        )
+
+        val grantedIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        assertEquals(
+            listOf("content://com.example.gallery/media/photo1.jpg"),
+            IncomingComposeUriValidator.filterValidIncomingAttachmentUris(
+                context = context,
+                sourceIntent = grantedIntent,
+                rawUris = rawUris,
             ),
         )
     }
@@ -255,7 +316,7 @@ class WaveAm1AppTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `InboxThreadRow supports single-tap avatar selection, custom accessibility action, and Spacebar shortcut`() {
+    fun `InboxThreadRow supports single-tap avatar selection, custom accessibility action, and Key X shortcut`() {
         val thread =
             InboxThreadSummary(
                 threadKey = "thread:am1",
@@ -273,6 +334,10 @@ class WaveAm1AppTest {
         var selectionToggles = 0
 
         composeRule.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(inputModeManager) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
             MySmsTheme {
                 InboxThreadRow(
                     thread = thread,
@@ -297,15 +362,65 @@ class WaveAm1AppTest {
         composeRule.runOnIdle { selectAction!!.action() }
         assertEquals(2, selectionToggles)
 
-        // 3. Hardware keyboard Spacebar toggles selection
+        // 3. Hardware keyboard Key.X on focused row toggles selection
         composeRule
             .onNodeWithTag(InboxTestTags.threadRow(thread.threadKey))
+            .requestFocus()
+            .performKeyInput {
+                pressKey(Key.X)
+            }
+        composeRule.waitForIdle()
+        assertEquals(3, selectionToggles)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `InboxThreadRow lets focused Retry MMS button handle Spacebar without toggling selection`() {
+        val thread =
+            InboxThreadSummary(
+                threadKey = "thread:mms-retry",
+                threadId = 44L,
+                senderAddress = "+15550003333",
+                displayTitle = "Jordan",
+                avatarInitials = "J",
+                snippet = "Photo message",
+                timestampEpochMs = 1_765_500_000_000L,
+                formattedTimestamp = "3m",
+                unreadCount = 0,
+                isMms = true,
+                mmsDownloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                category = SmsCategory.PERSONAL,
+            )
+        var selectionToggles = 0
+        var retryClicks = 0
+
+        composeRule.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(inputModeManager) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
+            MySmsTheme {
+                InboxThreadRow(
+                    thread = thread,
+                    paletteIndex = 1,
+                    isSelected = false,
+                    onClick = {},
+                    onLongClick = { selectionToggles++ },
+                    onRetryMmsClick = { retryClicks++ },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(InboxTestTags.retryMmsBadge(thread.threadKey))
             .requestFocus()
             .performKeyInput {
                 pressKey(Key.Spacebar)
             }
         composeRule.waitForIdle()
-        assertEquals(3, selectionToggles)
+
+        assertEquals(1, retryClicks)
+        assertEquals(0, selectionToggles)
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
