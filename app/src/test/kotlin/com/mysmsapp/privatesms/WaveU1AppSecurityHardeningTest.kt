@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
@@ -23,6 +25,8 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -66,7 +71,7 @@ class WaveU1AppSecurityHardeningTest {
             .clear()
             .commit()
 
-        val firstStore = SharedPreferencesAppSecurityPreferencesStore(context)
+        val firstStore = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
         assertFalse(firstStore.isWholeAppFlagSecureEnabled())
         assertFalse(firstStore.wholeAppFlagSecureEnabled.value)
 
@@ -74,11 +79,114 @@ class WaveU1AppSecurityHardeningTest {
         assertTrue(firstStore.isWholeAppFlagSecureEnabled())
         assertTrue(firstStore.wholeAppFlagSecureEnabled.value)
 
-        val reloadedStore = SharedPreferencesAppSecurityPreferencesStore(context)
+        val reloadedStore = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
         assertTrue(reloadedStore.isWholeAppFlagSecureEnabled())
 
         reloadedStore.setWholeAppFlagSecureEnabled(false)
-        assertFalse(SharedPreferencesAppSecurityPreferencesStore(context).isWholeAppFlagSecureEnabled())
+        assertFalse(
+            SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined).isWholeAppFlagSecureEnabled(),
+        )
+    }
+
+    @Test
+    fun sharedPreferencesAppSecurityPreferencesStore_hydratesAsynchronously_andPreservesPreHydrationWrites() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        baseContext
+            .getSharedPreferences(
+                SharedPreferencesAppSecurityPreferencesStore.PREFS_NAME,
+                Context.MODE_PRIVATE,
+            ).edit()
+            .putBoolean(SharedPreferencesAppSecurityPreferencesStore.KEY_WHOLE_APP_FLAG_SECURE_ENABLED, true)
+            .commit()
+
+        val getPrefsCalls = AtomicInteger(0)
+        val spyContext =
+            object : ContextWrapper(baseContext) {
+                override fun getApplicationContext(): Context = this
+
+                override fun getSharedPreferences(
+                    name: String?,
+                    mode: Int,
+                ): SharedPreferences {
+                    getPrefsCalls.incrementAndGet()
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+
+        val hydrationDispatcher = StandardTestDispatcher()
+        val hydratingStore = SharedPreferencesAppSecurityPreferencesStore(spyContext, hydrationDispatcher)
+        assertEquals(
+            "Constructor must not call getSharedPreferences synchronously",
+            0,
+            getPrefsCalls.get(),
+        )
+        assertFalse(hydratingStore.isWholeAppFlagSecureEnabled())
+
+        hydrationDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, getPrefsCalls.get())
+        assertTrue(hydratingStore.isWholeAppFlagSecureEnabled())
+
+        // Pre-hydration write must win over older persisted true value once hydration completes.
+        val preWriteDispatcher = StandardTestDispatcher()
+        val preWriteStore = SharedPreferencesAppSecurityPreferencesStore(spyContext, preWriteDispatcher)
+        preWriteStore.setWholeAppFlagSecureEnabled(false)
+        preWriteDispatcher.scheduler.advanceUntilIdle()
+        assertFalse(preWriteStore.isWholeAppFlagSecureEnabled())
+        assertFalse(
+            baseContext
+                .getSharedPreferences(
+                    SharedPreferencesAppSecurityPreferencesStore.PREFS_NAME,
+                    Context.MODE_PRIVATE,
+                ).getBoolean(SharedPreferencesAppSecurityPreferencesStore.KEY_WHOLE_APP_FLAG_SECURE_ENABLED, true),
+        )
+    }
+
+    @Test
+    fun sharedPreferencesAppSecurityPreferencesStore_handlesReadErrorsSafely() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val failingContext =
+            object : ContextWrapper(baseContext) {
+                override fun getApplicationContext(): Context = this
+
+                override fun getSharedPreferences(
+                    name: String?,
+                    mode: Int,
+                ): SharedPreferences = throw SecurityException("simulated direct-boot read failure")
+            }
+        val failingDispatcher = StandardTestDispatcher()
+        val failingStore = SharedPreferencesAppSecurityPreferencesStore(failingContext, failingDispatcher)
+        failingDispatcher.scheduler.advanceUntilIdle()
+        assertFalse(failingStore.isWholeAppFlagSecureEnabled())
+    }
+
+    @Test
+    fun localDeviceIntegrityDetector_cachesAssessment_andAvoidsRepeatedSyscallsAndIpc() {
+        val fileChecks = AtomicInteger(0)
+        val packageChecks = AtomicInteger(0)
+        val detector =
+            buildDetector(
+                fileExists = {
+                    fileChecks.incrementAndGet()
+                    false
+                },
+                isPackageInstalled = {
+                    packageChecks.incrementAndGet()
+                    false
+                },
+            )
+
+        val first = detector.assess()
+        val firstFileChecks = fileChecks.get()
+        val firstPackageChecks = packageChecks.get()
+        assertTrue(firstFileChecks > 0)
+        assertTrue(firstPackageChecks > 0)
+
+        val second = detector.assess()
+        val third = detector.assess()
+        assertEquals(first, second)
+        assertEquals(first, third)
+        assertEquals(firstFileChecks, fileChecks.get())
+        assertEquals(firstPackageChecks, packageChecks.get())
     }
 
     @Test
