@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -50,6 +52,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -489,6 +492,74 @@ fun ScheduleSendBottomSheet(
                 }
             }
         }
+    }
+}
+
+/**
+ * Modal-hosted variant of [ScheduleSendBottomSheet] rendered inside [MySmsModalBottomSheet]
+ * so TalkBack and hardware keyboard focus remain trapped inside the sheet window with
+ * Escape/Back dismissal and optional [securePolicy] enforcement.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScheduleSendModalBottomSheet(
+    selectedPreset: ScheduleSendPreset,
+    customScheduledEpochMillis: Long?,
+    simAndPartSummary: String,
+    canScheduleExactAlarms: Boolean,
+    onSelectPreset: (ScheduleSendPreset) -> Unit,
+    onAdjustCustomSchedule: (deltaDays: Long, deltaMinutes: Long) -> Unit,
+    onConfirmClick: () -> Unit,
+    onCancelClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = "Schedule send",
+    laterTodayLabel: String = "Later today",
+    laterTodayTimeText: String = "6:00 PM",
+    tomorrowMorningLabel: String = "Tomorrow morning",
+    tomorrowMorningTimeText: String = "8:00 AM",
+    confirmButtonText: String = "Schedule SMS",
+    validationError: String? = null,
+    confirmEnabled: Boolean = true,
+    editableBodyText: String? = null,
+    onEditableBodyChanged: ((String) -> Unit)? = null,
+    bodyLockedNote: String? = null,
+    testTags: ScheduleSendSheetTestTags = ScheduleSendSheetTestTags.Default,
+    allowScrimDismiss: Boolean = true,
+    securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
+    modalTestTag: String? = null,
+) {
+    MySmsModalBottomSheet(
+        onDismissRequest = onCancelClick,
+        allowScrimDismiss = allowScrimDismiss,
+        testTag = modalTestTag,
+        containerColor = Color.Transparent,
+        dragHandle = null,
+        securePolicy = securePolicy,
+    ) {
+        ScheduleSendBottomSheet(
+            selectedPreset = selectedPreset,
+            customScheduledEpochMillis = customScheduledEpochMillis,
+            simAndPartSummary = simAndPartSummary,
+            canScheduleExactAlarms = canScheduleExactAlarms,
+            onSelectPreset = onSelectPreset,
+            onAdjustCustomSchedule = onAdjustCustomSchedule,
+            onConfirmClick = onConfirmClick,
+            onCancelClick = onCancelClick,
+            modifier = modifier,
+            title = title,
+            laterTodayLabel = laterTodayLabel,
+            laterTodayTimeText = laterTodayTimeText,
+            tomorrowMorningLabel = tomorrowMorningLabel,
+            tomorrowMorningTimeText = tomorrowMorningTimeText,
+            confirmButtonText = confirmButtonText,
+            validationError = validationError,
+            confirmEnabled = confirmEnabled,
+            editableBodyText = editableBodyText,
+            onEditableBodyChanged = onEditableBodyChanged,
+            bodyLockedNote = bodyLockedNote,
+            testTags = testTags,
+            handleBackPress = false,
+        )
     }
 }
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,7 @@ enum class AccessibleStatusBannerSeverity(
     Info(LiveRegionMode.Polite),
     Progress(LiveRegionMode.Polite),
     Warning(LiveRegionMode.Polite),
+    Error(LiveRegionMode.Assertive),
     SecurityAlert(LiveRegionMode.Assertive),
 }
 
@@ -70,6 +72,14 @@ private fun colorsFor(severity: AccessibleStatusBannerSeverity): AccessibleStatu
                 border = null,
             )
 
+        AccessibleStatusBannerSeverity.Error ->
+            AccessibleStatusBannerColors(
+                containerColor = scheme.errorContainer,
+                contentColor = scheme.onErrorContainer,
+                iconTint = scheme.error,
+                border = null,
+            )
+
         AccessibleStatusBannerSeverity.SecurityAlert ->
             AccessibleStatusBannerColors(
                 containerColor = scheme.errorContainer,
@@ -94,16 +104,18 @@ fun AccessibleStatusBanner(
     leadingIconContentDescription: String? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     progressContent: (@Composable () -> Unit)? = null,
+    actionsContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val bannerColors = colorsFor(severity)
     val hasTitle = !title.isNullOrBlank()
     val cornerRadius = if (severity == AccessibleStatusBannerSeverity.SecurityAlert) 14.dp else 12.dp
+    val hasActions = actionsContent != null
 
     Surface(
         modifier =
             modifier
                 .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
+                .semantics(mergeDescendants = !hasActions) {
                     liveRegion = severity.liveRegionMode
                 },
         shape = RoundedCornerShape(cornerRadius),
@@ -114,48 +126,69 @@ fun AccessibleStatusBanner(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = if (hasTitle) Alignment.Top else Alignment.CenterVertically,
+            Column(
+                modifier =
+                    if (hasActions) {
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {}
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (leadingIcon != null) {
-                    Icon(
-                        imageVector = leadingIcon,
-                        contentDescription = leadingIconContentDescription,
-                        tint = bannerColors.iconTint,
-                        modifier =
-                            Modifier
-                                .size(if (hasTitle) 22.dp else 18.dp)
-                                .padding(top = if (hasTitle) 1.dp else 0.dp),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = if (hasTitle) Alignment.Top else Alignment.CenterVertically,
                 ) {
-                    if (hasTitle) {
+                    if (leadingIcon != null) {
+                        Icon(
+                            imageVector = leadingIcon,
+                            contentDescription = leadingIconContentDescription,
+                            tint = bannerColors.iconTint,
+                            modifier =
+                                Modifier
+                                    .size(if (hasTitle) 22.dp else 18.dp)
+                                    .padding(top = if (hasTitle) 1.dp else 0.dp),
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (hasTitle) {
+                            Text(
+                                text = title.orEmpty(),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = bannerColors.contentColor,
+                            )
+                        }
                         Text(
-                            text = title.orEmpty(),
-                            style = MaterialTheme.typography.titleSmall,
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
                             color = bannerColors.contentColor,
                         )
                     }
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = bannerColors.contentColor,
-                    )
+
+                    if (trailingContent != null) {
+                        trailingContent()
+                    }
                 }
 
-                if (trailingContent != null) {
-                    trailingContent()
+                if (progressContent != null) {
+                    progressContent()
                 }
             }
 
-            if (progressContent != null) {
-                progressContent()
+            if (actionsContent != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actionsContent,
+                )
             }
         }
     }
