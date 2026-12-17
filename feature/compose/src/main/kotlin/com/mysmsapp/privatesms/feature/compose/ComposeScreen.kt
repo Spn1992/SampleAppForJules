@@ -98,10 +98,13 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
-import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetEstimator
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
+import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
+import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
+import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
@@ -749,45 +752,39 @@ class ComposeViewModel(
         viewModelScope.launch {
             val attachment =
                 withContext(ioDispatcher) {
-                    loader?.inspectUri(uri) ?: DraftMmsAttachment(
-                        uri = uri.toString(),
-                        contentType = "image/jpeg",
-                        displayName =
-                            uri.lastPathSegment
-                                ?.substringAfterLast('/')
-                                .orEmpty()
-                                .ifBlank { "attachment" },
-                    )
+                    inspectDraftAttachmentWithFallback(uri, loader)
                 }
-            var updatedAttachments: List<DraftMmsAttachment>? = null
+            var shouldRecalculate = false
             _uiState.update { current ->
-                if (current.pendingAttachments.any { it.uri == attachment.uri }) {
+                val transition = appendDraftAttachmentIfAbsent(current.pendingAttachments, attachment)
+                if (!transition.changed) {
                     current
                 } else {
-                    val nextList = current.pendingAttachments + attachment
-                    updatedAttachments = nextList
+                    shouldRecalculate = transition.shouldRecalculateBudget
                     current.copy(
-                        pendingAttachments = nextList,
+                        pendingAttachments = transition.attachments,
                         statusMessage = null,
                     )
                 }
             }
-            if (updatedAttachments != null) {
+            if (shouldRecalculate) {
                 recalculateMmsBudget()
             }
         }
     }
 
     fun onRemoveAttachment(uriString: String) {
+        var shouldRecalculate = false
         _uiState.update { current ->
-            val remaining = current.pendingAttachments.filterNot { it.uri == uriString }
+            val transition = removeDraftAttachmentByUri(current.pendingAttachments, uriString)
+            shouldRecalculate = transition.shouldRecalculateBudget
             current.copy(
-                pendingAttachments = remaining,
-                mmsBudget = if (remaining.isEmpty()) null else current.mmsBudget,
+                pendingAttachments = transition.attachments,
+                mmsBudget = if (transition.attachments.isEmpty()) null else current.mmsBudget,
                 statusMessage = null,
             )
         }
-        if (_uiState.value.pendingAttachments.isNotEmpty()) {
+        if (shouldRecalculate) {
             recalculateMmsBudget()
         }
     }
@@ -804,10 +801,10 @@ class ComposeViewModel(
         viewModelScope.launch {
             val budget =
                 withContext(ioDispatcher) {
-                    ComposeViewModelHelpers.estimateComposeMmsBudget(
+                    estimateDraftMmsBudget(
                         attachments = attachments,
-                        body = body,
-                        subId = subId,
+                        textBody = body,
+                        subscriptionId = subId,
                         carrierConfigResolver = mmsCarrierConfigResolver,
                         attachmentUriLoader = mmsAttachmentUriLoader,
                         attachmentPreparer = mmsAttachmentPreparer,
@@ -1166,38 +1163,6 @@ private object ComposeViewModelHelpers {
                     lastFailedAction = ComposeRetryAction.SEND,
                 )
         }
-
-    @Suppress("LongParameterList")
-    fun estimateComposeMmsBudget(
-        attachments: List<DraftMmsAttachment>,
-        body: String,
-        subId: Int,
-        carrierConfigResolver: MmsCarrierConfigResolver?,
-        attachmentUriLoader: MmsAttachmentUriLoader?,
-        attachmentPreparer: MmsAttachmentPreparer,
-    ): MmsDraftBudgetState {
-        if (carrierConfigResolver != null && attachmentUriLoader != null) {
-            return MmsDraftBudgetEstimator(
-                attachmentPreparer = attachmentPreparer,
-                carrierConfigResolver = carrierConfigResolver,
-                attachmentUriLoader = attachmentUriLoader,
-            ).estimateBudget(
-                attachments = attachments,
-                textBody = body,
-                subscriptionId = subId,
-            )
-        }
-        val maxBytes =
-            carrierConfigResolver?.let { r ->
-                val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-                runCatching { r.resolveForSubscription(effectiveSubId).maxMessageSizeBytes }.getOrNull()
-            } ?: com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
-        return MmsDraftBudgetState.fromFallbackSizes(
-            attachments = attachments,
-            textBody = body,
-            maxMessageSizeBytes = maxBytes,
-        )
-    }
 
     @Suppress("LongParameterList")
     suspend fun scheduleRecipientsInLedger(

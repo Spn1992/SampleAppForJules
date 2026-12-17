@@ -16,14 +16,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -195,34 +203,76 @@ class MmsMediaViewerAndRetryTest {
             }
         }
         composeRule.waitForIdle()
-
-        // Capture/verify golden screenshot of the conversation with interactive MMS media + failed MMS banner
         captureGoldenScreenshot("src/test/screenshots/mms_conversation_interactive_media.png")
 
-        // Tap video, vCard, and PDF chip -> all must consume click without triggering IncomingSmsBubble.onSelectMessage
+        assertNonImageMediaViewTaps(launchedMedia) { selectedMessageId }
+        assertPhotoLightboxActions(launchedMedia) { selectedMessageId }
+        assertNonImageMediaSaveTaps(launchedMedia) { selectedMessageId }
+    }
+
+    private fun assertNonImageMediaViewTaps(
+        launchedMedia: List<Pair<Long, MmsMediaAction>>,
+        selectedMessageId: () -> String?,
+    ) {
         composeRule.onNodeWithTag("mms_video_part_202").performClick()
         composeRule.onNodeWithTag("mms_attachment_chip_203").performClick()
         composeRule.onNodeWithTag("mms_attachment_chip_204").performClick()
         composeRule.waitForIdle()
-
         assertEquals(
-            listOf(
-                202L to MmsMediaAction.VIEW,
-                203L to MmsMediaAction.VIEW,
-                204L to MmsMediaAction.VIEW,
-            ),
+            listOf(202L to MmsMediaAction.VIEW, 203L to MmsMediaAction.VIEW, 204L to MmsMediaAction.VIEW),
             launchedMedia,
         )
-        assertEquals("Media taps must not open the bubble move sheet", null, selectedMessageId)
+        assertEquals("Media taps must not open the bubble move sheet", null, selectedMessageId())
+    }
 
-        // Tap incoming MMS photo -> opens in-app full-screen photo lightbox without opening move sheet
+    private fun assertPhotoLightboxActions(
+        launchedMedia: List<Pair<Long, MmsMediaAction>>,
+        selectedMessageId: () -> String?,
+    ) {
         composeRule.onNodeWithTag("mms_image_part_201").performClick()
         composeRule.waitForIdle()
-
-        assertEquals("Photo tap must not open the bubble move sheet", null, selectedMessageId)
+        assertEquals("Photo tap must not open the bubble move sheet", null, selectedMessageId())
         composeRule.onNodeWithTag("mms_photo_viewer_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("mms_photo_viewer_close").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        composeRule.onNodeWithTag("mms_photo_viewer_save").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         composeRule.onNodeWithTag("mms_photo_viewer_share").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        waitForPhotoViewerImage()
+        composeRule.onNodeWithTag("mms_photo_viewer_image").assertIsDisplayed()
+        captureGoldenScreenshot("src/test/screenshots/mms_photo_viewer_lightbox.png")
+
+        composeRule.onNodeWithTag("mms_photo_viewer_save").performClick()
+        composeRule.waitForIdle()
+        assertEquals(201L to MmsMediaAction.SAVE, launchedMedia.last())
+
+        composeRule.onNodeWithTag("mms_photo_viewer_share").performClick()
+        composeRule.waitForIdle()
+        assertEquals(201L to MmsMediaAction.SHARE, launchedMedia.last())
+
+        composeRule.onNodeWithTag("mms_photo_viewer_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mms_photo_viewer_dialog").assertDoesNotExist()
+    }
+
+    private fun assertNonImageMediaSaveTaps(
+        launchedMedia: List<Pair<Long, MmsMediaAction>>,
+        selectedMessageId: () -> String?,
+    ) {
+        listOf("mms_save_part_202", "mms_save_part_203", "mms_save_part_204").forEach { tag ->
+            composeRule
+                .onNodeWithTag(tag)
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+                .performClick()
+        }
+        composeRule.waitForIdle()
+        assertEquals(
+            listOf(202L to MmsMediaAction.SAVE, 203L to MmsMediaAction.SAVE, 204L to MmsMediaAction.SAVE),
+            launchedMedia.takeLast(3),
+        )
+        assertEquals("Save taps must not open the bubble move sheet", null, selectedMessageId())
+    }
+
+    private fun waitForPhotoViewerImage() {
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             ShadowLooper.idleMainLooper()
             val loaded =
@@ -235,19 +285,111 @@ class MmsMediaViewerAndRetryTest {
             }
             loaded
         }
-        composeRule.onNodeWithTag("mms_photo_viewer_image").assertIsDisplayed()
-        captureGoldenScreenshot("src/test/screenshots/mms_photo_viewer_lightbox.png")
-
-        // Tap Share inside lightbox -> triggers SHARE action
-        composeRule.onNodeWithTag("mms_photo_viewer_share").performClick()
-        composeRule.waitForIdle()
-        assertEquals(201L to MmsMediaAction.SHARE, launchedMedia.last())
-
-        // Close lightbox
-        composeRule.onNodeWithTag("mms_photo_viewer_close").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("mms_photo_viewer_dialog").assertDoesNotExist()
     }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `MmsPhotoViewerDialog exposes 48dp accessible zoom pan controls and keyboard shortcuts`() {
+        val photoFile = createSamplePng(File(context.cacheDir, "zoom_controls_photo.png"), 320, 200, 0xFF335577.toInt())
+        val part = ThreadMmsPart(901L, Uri.fromFile(photoFile), "image/png", "zoom_controls_photo.png")
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                MmsPhotoViewerDialog(part = part, onDismiss = {}, onShareClick = {}, onSaveClick = {})
+            }
+        }
+        waitForPhotoViewerImage()
+        assertInitialZoomControlsState()
+        assertZoomedInControlsAndPanButtons()
+        assertZoomKeyboardShortcuts()
+    }
+
+    private fun assertInitialZoomControlsState() {
+        composeRule.onNodeWithTag("mms_photo_viewer_zoom_controls").assertIsDisplayed()
+        composeRule.onNodeWithTag("mms_photo_viewer_zoom_level").assertIsDisplayed()
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("mms_photo_viewer_zoom_out")
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("mms_photo_viewer_zoom_reset")
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("mms_photo_viewer_zoom_in")
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .assertIsEnabled()
+        composeRule.onNodeWithTag("mms_photo_viewer_pan_up").assertDoesNotExist()
+    }
+
+    private fun assertZoomedInControlsAndPanButtons() {
+        composeRule.onNodeWithTag("mms_photo_viewer_zoom_in").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("150%").assertIsDisplayed()
+        composeRule.onNodeWithTag("mms_photo_viewer_zoom_out").assertIsEnabled()
+        composeRule.onNodeWithTag("mms_photo_viewer_zoom_reset").assertIsEnabled()
+        listOf(
+            "mms_photo_viewer_pan_left",
+            "mms_photo_viewer_pan_up",
+            "mms_photo_viewer_pan_down",
+            "mms_photo_viewer_pan_right",
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun assertZoomKeyboardShortcuts() {
+        composeRule.onNodeWithTag("mms_photo_viewer_dialog").performKeyInput { pressKey(Key.Equals) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("200%").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("mms_photo_viewer_dialog").performKeyInput {
+            pressKey(Key.DirectionRight)
+            pressKey(Key.Minus)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("150%").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("mms_photo_viewer_dialog").performKeyInput { pressKey(Key.Zero) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
+        composeRule.onNodeWithTag("mms_photo_viewer_pan_up").assertDoesNotExist()
+    }
+
+    @Test
+    fun `zoom helpers clamp scale and offset and MediaStore save helpers map collections and sanitize filenames`() =
+        runBlocking {
+            assertEquals(1.5f, stepZoomScale(1f, ZOOM_STEP))
+            assertEquals(MIN_ZOOM_SCALE, stepZoomScale(1f, -ZOOM_STEP))
+            assertEquals(MAX_ZOOM_SCALE, stepZoomScale(MAX_ZOOM_SCALE, ZOOM_STEP))
+            assertEquals(Offset.Zero, clampZoomOffset(Offset(100f, 100f), MIN_ZOOM_SCALE, IntSize(400, 800)))
+            assertEquals(Offset(200f, -400f), clampZoomOffset(Offset(500f, -900f), 2f, IntSize(400, 800)))
+            assertEquals("150%", formatZoomPercentage(1.5f))
+
+            assertEquals("Gallery", resolveMediaStoreDestination("image/jpeg").destinationLabel)
+            assertEquals("Gallery", resolveMediaStoreDestination("video/mp4").destinationLabel)
+            assertEquals("Music", resolveMediaStoreDestination("audio/mp4").destinationLabel)
+            assertEquals("Downloads", resolveMediaStoreDestination("application/pdf").destinationLabel)
+
+            assertEquals("safe_name.pdf", resolveSaveFilename("../unsafe/safe name", "application/pdf", 1234L))
+            assertEquals("mms_photo_1234.jpg", resolveSaveFilename("   ", "image/jpeg", 1234L))
+            assertEquals("contact.vcf", resolveSaveFilename("contact", "text/x-vcard", 1234L))
+
+            val missingPart =
+                ThreadMmsPart(
+                    partId = 950L,
+                    partUri = Uri.fromFile(File(context.cacheDir, "does_not_exist_save.jpg")),
+                    contentType = "image/jpeg",
+                    filename = "missing.jpg",
+                )
+            val saveResult = saveMmsMediaToDevice(context, missingPart)
+            assertTrue("Expected error when source stream is missing", saveResult is MmsMediaSaveResult.Error)
+        }
 
     private fun buildInteractiveMediaConversationState(): ConversationMoveUiState {
         val evaluatedMessages =

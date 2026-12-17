@@ -227,6 +227,16 @@ class ConversationMessageActionsAndOtpTest {
         assertTrue(harness.longPressedOutbound)
         composeRule.onNodeWithTag("message_action_delete").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("delete_message_confirmation_dialog").assertIsDisplayed()
+        assertTrue("Delete must not trigger before confirmation", harness.deletedIds.isEmpty())
+        composeRule.onNodeWithTag("delete_message_cancel_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue("Cancelling confirmation must not delete message", harness.deletedIds.isEmpty())
+
+        composeRule.onNodeWithTag("message_action_delete").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("delete_message_confirm_button").performClick()
+        composeRule.waitForIdle()
         assertEquals(listOf("msg-outbound-today"), harness.deletedIds)
 
         composeRule.onNodeWithTag("sms_bubble_msg-debit-today").performTouchInput { longClick() }

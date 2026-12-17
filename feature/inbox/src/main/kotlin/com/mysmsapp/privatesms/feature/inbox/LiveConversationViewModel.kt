@@ -36,13 +36,14 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
-import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetEstimator
-import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
+import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
+import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
+import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -1630,44 +1631,39 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val attachment =
                 withContext(ioDispatcher) {
-                    loader?.inspectUri(uri) ?: DraftMmsAttachment(
-                        uri = uri.toString(),
-                        contentType = "image/jpeg",
-                        displayName =
-                            uri.lastPathSegment
-                                ?.substringAfterLast('/')
-                                .orEmpty()
-                                .ifBlank { "attachment" },
-                    )
+                    inspectDraftAttachmentWithFallback(uri, loader)
                 }
-            var added = false
+            var shouldRecalculate = false
             _uiState.update { current ->
-                if (current.pendingAttachments.any { it.uri == attachment.uri }) {
+                val transition = appendDraftAttachmentIfAbsent(current.pendingAttachments, attachment)
+                if (!transition.changed) {
                     current
                 } else {
-                    added = true
+                    shouldRecalculate = transition.shouldRecalculateBudget
                     current.copy(
-                        pendingAttachments = current.pendingAttachments + attachment,
+                        pendingAttachments = transition.attachments,
                         mmsStatusMessage = null,
                     )
                 }
             }
-            if (added) {
+            if (shouldRecalculate) {
                 recalculateMmsBudget()
             }
         }
     }
 
     fun onRemoveAttachment(uriString: String) {
+        var shouldRecalculate = false
         _uiState.update { current ->
-            val remaining = current.pendingAttachments.filterNot { it.uri == uriString }
+            val transition = removeDraftAttachmentByUri(current.pendingAttachments, uriString)
+            shouldRecalculate = transition.shouldRecalculateBudget
             current.copy(
-                pendingAttachments = remaining,
-                mmsBudget = if (remaining.isEmpty()) null else current.mmsBudget,
+                pendingAttachments = transition.attachments,
+                mmsBudget = if (transition.attachments.isEmpty()) null else current.mmsBudget,
                 mmsStatusMessage = null,
             )
         }
-        if (_uiState.value.pendingAttachments.isNotEmpty()) {
+        if (shouldRecalculate) {
             recalculateMmsBudget()
         }
     }
@@ -1726,30 +1722,14 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val budget =
                 withContext(ioDispatcher) {
-                    val resolver = mmsCarrierConfigResolver
-                    val loader = mmsAttachmentUriLoader
-                    if (resolver != null && loader != null) {
-                        MmsDraftBudgetEstimator(
-                            attachmentPreparer = mmsAttachmentPreparer,
-                            carrierConfigResolver = resolver,
-                            attachmentUriLoader = loader,
-                        ).estimateBudget(
-                            attachments = attachments,
-                            textBody = draft,
-                            subscriptionId = subId,
-                        )
-                    } else {
-                        val maxBytes =
-                            resolver?.let { r ->
-                                val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-                                runCatching { r.resolveForSubscription(effectiveSubId).maxMessageSizeBytes }.getOrNull()
-                            } ?: MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
-                        MmsDraftBudgetState.fromFallbackSizes(
-                            attachments = attachments,
-                            textBody = draft,
-                            maxMessageSizeBytes = maxBytes,
-                        )
-                    }
+                    estimateDraftMmsBudget(
+                        attachments = attachments,
+                        textBody = draft,
+                        subscriptionId = subId,
+                        carrierConfigResolver = mmsCarrierConfigResolver,
+                        attachmentUriLoader = mmsAttachmentUriLoader,
+                        attachmentPreparer = mmsAttachmentPreparer,
+                    )
                 }
             _uiState.update { current ->
                 if (current.pendingAttachments == attachments) {
