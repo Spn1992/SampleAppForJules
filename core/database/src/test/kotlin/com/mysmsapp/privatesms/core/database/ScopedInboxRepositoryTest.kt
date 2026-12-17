@@ -436,4 +436,67 @@ class ScopedInboxRepositoryTest {
             assertTrue(chatDecision.visibleInAllMessages)
             assertEquals(3, repository.filterAllMessagesView(evaluated).size)
         }
+
+    @Test
+    fun `outboundMessageIds skip local scam and OTP enrichment in batch evaluation`() =
+        runTest {
+            val nowMs = 1_764_933_000_000L
+            val outboundKycReply =
+                IncomingSms(
+                    messageId = "sms:outbound-kyc-reply",
+                    sender = "+919876543210",
+                    body = "Please update your KYC at the bank branch, not by SMS.",
+                    timestampEpochMs = nowMs - 3_000L,
+                )
+            val outboundOtpReply =
+                IncomingSms(
+                    messageId = "sms:outbound-otp-reply",
+                    sender = "+919876543210",
+                    body = "Use verification code B4N8Q2 to sign in. Valid for 5 minutes.",
+                    timestampEpochMs = nowMs - 2_000L,
+                )
+            val inboundPhishing =
+                IncomingSms(
+                    messageId = "sms:inbound-phish-1",
+                    sender = "+919876543210",
+                    body =
+                        "Urgent: Your SBI bank account KYC will be blocked today. " +
+                            "Update your KYC now at http://bit.ly/fake-sbi-kyc",
+                    timestampEpochMs = nowMs - 1_000L,
+                )
+            val outboundIds = setOf(outboundKycReply.messageId, outboundOtpReply.messageId)
+            val batch = listOf(outboundKycReply, outboundOtpReply, inboundPhishing)
+
+            val ruleEval =
+                repository.evaluateBatchWithPersistedRules(
+                    messages = batch,
+                    outboundMessageIds = outboundIds,
+                )
+            assertNull(ruleEval.getValue(outboundKycReply.messageId).phishingBanner)
+            assertFalse(MessageLabel.OTP in ruleEval.getValue(outboundKycReply.messageId).labels)
+            assertNull(ruleEval.getValue(outboundOtpReply.messageId).phishingBanner)
+            assertFalse(MessageLabel.OTP in ruleEval.getValue(outboundOtpReply.messageId).labels)
+            assertNotNull(ruleEval.getValue(inboundPhishing.messageId).phishingBanner)
+
+            val persisted =
+                repository.evaluateAndPersistBatch(
+                    messages = batch,
+                    nowEpochMs = nowMs,
+                    outboundMessageIds = outboundIds,
+                )
+            val byId = persisted.associateBy { it.sms.messageId }
+            assertNull(byId.getValue(outboundKycReply.messageId).decision.phishingBanner)
+            assertFalse(MessageLabel.OTP in byId.getValue(outboundKycReply.messageId).decision.labels)
+            assertNull(byId.getValue(outboundOtpReply.messageId).decision.phishingBanner)
+            assertFalse(MessageLabel.OTP in byId.getValue(outboundOtpReply.messageId).decision.labels)
+            assertNotNull(byId.getValue(inboundPhishing.messageId).decision.phishingBanner)
+
+            val outboundKycAudit = db.classificationAuditDao().getByMessageId(outboundKycReply.messageId)!!
+            assertFalse(outboundKycAudit.phishingFlagged)
+            assertFalse(outboundKycAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
+
+            val outboundOtpAudit = db.classificationAuditDao().getByMessageId(outboundOtpReply.messageId)!!
+            assertFalse(outboundOtpAudit.phishingFlagged)
+            assertFalse(outboundOtpAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
+        }
 }

@@ -55,6 +55,7 @@ class ScopedInboxRepository(
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
         nowEpochMs: Long = System.currentTimeMillis(),
+        outboundMessageIds: Set<String> = emptySet(),
     ): List<EvaluatedSmsMessage> =
         withContext(ioDispatcher) {
             if (messages.isEmpty()) {
@@ -76,7 +77,13 @@ class ScopedInboxRepository(
                 )
             val decisions =
                 messages.zip(batchDecisions) { sms, decision ->
-                    sms to enrichDecisionWithLocalEngines(sms, decision)
+                    val resolvedDecision =
+                        if (sms.messageId in outboundMessageIds) {
+                            sanitizeOutboundDecision(decision)
+                        } else {
+                            enrichDecisionWithLocalEngines(sms, decision)
+                        }
+                    sms to resolvedDecision
                 }
 
             val auditRecords =
@@ -318,7 +325,10 @@ class ScopedInboxRepository(
             )
         }
 
-    suspend fun evaluateBatchWithPersistedRules(messages: List<IncomingSms>): Map<String, ClassificationDecision> =
+    suspend fun evaluateBatchWithPersistedRules(
+        messages: List<IncomingSms>,
+        outboundMessageIds: Set<String> = emptySet(),
+    ): Map<String, ClassificationDecision> =
         withContext(ioDispatcher) {
             if (messages.isEmpty()) return@withContext emptyMap()
             val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
@@ -341,7 +351,12 @@ class ScopedInboxRepository(
                     for (i in messages.indices) {
                         val sms = messages[i]
                         val base = batchDecisions[i]
-                        val enriched = enrichDecisionWithLocalEngines(sms, base)
+                        val enriched =
+                            if (sms.messageId in outboundMessageIds) {
+                                sanitizeOutboundDecision(base)
+                            } else {
+                                enrichDecisionWithLocalEngines(sms, base)
+                            }
                         put(sms.messageId, enriched)
                         if (enriched !== base) {
                             enrichedAuditDecisions += enriched
@@ -380,6 +395,19 @@ class ScopedInboxRepository(
                 newOffers = emptyList(),
             )
             passbookRepository.deleteTransactionsBySourceSmsIds(scamFlaggedIds)
+        }
+    }
+
+    private fun sanitizeOutboundDecision(decision: ClassificationDecision): ClassificationDecision {
+        val hasPhishing = decision.phishingBanner != null
+        val hasOtp = MessageLabel.OTP in decision.labels
+        return if (!hasPhishing && !hasOtp) {
+            decision
+        } else {
+            decision.copy(
+                phishingBanner = null,
+                labels = decision.labels - MessageLabel.OTP,
+            )
         }
     }
 

@@ -1170,7 +1170,12 @@ class LiveConversationViewModel(
     ): List<EvaluatedSmsMessage> {
         if (messages.isEmpty()) return emptyList()
         val nowMs = System.currentTimeMillis()
-        val evaluated = scopedInboxRepository.evaluateAndPersistBatch(messages, nowEpochMs = nowMs)
+        val evaluated =
+            scopedInboxRepository.evaluateAndPersistBatch(
+                messages,
+                nowEpochMs = nowMs,
+                outboundMessageIds = outboundMessageIds,
+            )
         val enrichedAuditDecisions = ArrayList<ClassificationDecision>()
         val scamFlaggedIds = ArrayList<String>()
         val enriched =
