@@ -1,19 +1,16 @@
 package com.mysmsapp.privatesms.core.telephony.notifications
 
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.PersistableBundle
 import android.os.UserManager
 import android.telephony.SubscriptionManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
+import com.mysmsapp.privatesms.core.common.ClipboardClearScheduler
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleType
@@ -177,6 +174,7 @@ class NotificationActionReceiver(
     private val scheduledSmsRadioDispatcherOverride: ScheduledSmsRadioDispatcher? = null,
     private val backgroundInboxSorterOverride: BackgroundInboxSorter? = null,
     private val userUnlockedOverride: (() -> Boolean)? = null,
+    private val clipboardClearSchedulerOverride: ClipboardClearScheduler? = null,
 ) : BroadcastReceiver() {
     constructor() : this(
         outboundSmsHandlerOverride = null,
@@ -353,13 +351,18 @@ class NotificationActionReceiver(
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
+        val autoClearDelaySeconds = readClipboardAutoClearDelaySeconds(intent)
         val pendingResult = goAsync()
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
                     if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    copySensitiveCodeToClipboard(context = context, code = verificationCode)
+                    copySensitiveCodeToClipboard(
+                        context = context,
+                        code = verificationCode,
+                        autoClearDelaySeconds = autoClearDelaySeconds,
+                    )
                     val resolved =
                         if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
                             null
@@ -397,13 +400,14 @@ class NotificationActionReceiver(
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         val messageUriString = intent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI)?.trim()
+        val autoClearDelaySeconds = readClipboardAutoClearDelaySeconds(intent)
         val pendingResult = goAsync()
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
                     if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    copySensitiveCodeToClipboard(context = context, code = verificationCode)
+                    copySensitiveCodeToClipboard(context, verificationCode, autoClearDelaySeconds)
                     val resolved =
                         if (
                             threadRepositoryOverride != null &&
@@ -606,23 +610,37 @@ class NotificationActionReceiver(
             }
     }
 
+    private fun readClipboardAutoClearDelaySeconds(intent: Intent): Int =
+        intent
+            .getIntExtra(
+                NotificationActionContract.EXTRA_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+            ).coerceAtLeast(NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS)
+
     private fun copySensitiveCodeToClipboard(
         context: Context,
         code: String,
+        autoClearDelaySeconds: Int = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
     ) {
-        val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return
-        val clip = ClipData.newPlainText(OTP_CLIP_LABEL, code)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            clip.description.extras =
-                PersistableBundle().apply {
-                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                }
+        val sanitizedDelaySeconds =
+            autoClearDelaySeconds.coerceAtLeast(NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS)
+        if (clipboardClearSchedulerOverride != null) {
+            SensitiveClipboardCopier.copyOtp(
+                context = context,
+                otpCode = code,
+                autoClearDelaySeconds = sanitizedDelaySeconds,
+                clearScheduler = clipboardClearSchedulerOverride,
+            )
+        } else {
+            SensitiveClipboardCopier.copyOtp(
+                context = context,
+                otpCode = code,
+                autoClearDelaySeconds = sanitizedDelaySeconds,
+            )
         }
-        clipboardManager.setPrimaryClip(clip)
     }
 
     companion object {
-        private const val OTP_CLIP_LABEL = "Verification code"
         const val DEFAULT_REMINDER_SNOOZE_MILLIS = 60L * 60L * 1000L
     }
 }
