@@ -102,10 +102,12 @@ class PassbookMonthAndCategoryFilterTest {
         assertFalse(initial.canNavigateNextMonth)
         assertEquals(listOf("SMS-NOV-1", "SMS-NOV-2"), initial.filteredSettledActivity.map { it.sourceSmsId }.sorted())
 
+        val expectedOctLabel = initial.availableMonths.first()
         vm.previousMonth()
         composeRule.waitUntil(3_000L) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            vm.uiState.value.summary.monthLabel != initial.summary.monthLabel
+            val state = vm.uiState.value
+            state.summary.monthLabel == expectedOctLabel && state.availableMonths.size == 2
         }
         val octState = vm.uiState.value
         assertFalse(octState.canNavigatePreviousMonth)
@@ -115,7 +117,8 @@ class PassbookMonthAndCategoryFilterTest {
         vm.nextMonth()
         composeRule.waitUntil(3_000L) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            vm.uiState.value.summary.monthLabel == initial.summary.monthLabel
+            val state = vm.uiState.value
+            state.summary.monthLabel == initial.summary.monthLabel && state.availableMonths.size == 2
         }
         assertEquals(initial.summary.monthLabel, vm.uiState.value.summary.monthLabel)
     }
