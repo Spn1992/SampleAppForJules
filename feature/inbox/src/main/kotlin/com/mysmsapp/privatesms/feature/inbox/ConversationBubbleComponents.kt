@@ -47,7 +47,6 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
-import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 
 @Composable
 internal fun IncomingMmsDownloadStatusCard(
@@ -63,7 +62,6 @@ internal fun IncomingMmsDownloadStatusCard(
     val simText =
         mmsMeta.simLabel
             ?.takeIf { it.isNotBlank() }
-            ?: SubscriptionIdExtractor.formatSimBadgeLabel(mmsMeta.subscriptionId)
             ?: "your SIM"
     val cardTitle =
         when {
