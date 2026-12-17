@@ -1,0 +1,858 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
+import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+enum class ThreadGalleryTab {
+    MEDIA,
+    LINKS,
+    FILES,
+}
+
+data class ThreadGalleryMediaItem(
+    val messageId: String,
+    val part: ThreadMmsPart,
+    val timestampEpochMs: Long,
+    val isVideo: Boolean,
+)
+
+data class ThreadGalleryLinkItem(
+    val messageId: String,
+    val rawUrl: String,
+    val normalizedUrl: String,
+    val displayUrl: String,
+    val timestampEpochMs: Long,
+    val isOtpMessage: Boolean,
+    val requiresConfirmation: Boolean,
+)
+
+data class ThreadGalleryFileItem(
+    val messageId: String,
+    val part: ThreadMmsPart,
+    val timestampEpochMs: Long,
+    val displayName: String,
+    val typeLabel: String,
+)
+
+data class ThreadGalleryContent(
+    val media: List<ThreadGalleryMediaItem> = emptyList(),
+    val links: List<ThreadGalleryLinkItem> = emptyList(),
+    val files: List<ThreadGalleryFileItem> = emptyList(),
+)
+
+internal object ThreadGalleryExtractor {
+    private val otpExtractor = DeterministicOtpExtractor()
+    private val ignoredFileMimeTypes = setOf("text/plain", "application/smil")
+    private const val GALLERY_DATE_PATTERN = "d MMM yyyy"
+
+    private data class LinkSafetyFlags(
+        val isSavedContact: Boolean,
+        val hasPhishingBanner: Boolean,
+    )
+
+    fun extractFromRecords(
+        records: List<ThreadSmsRecord>,
+        isSavedContact: Boolean,
+        hasPhishingBanner: Boolean,
+    ): ThreadGalleryContent {
+        val sortedNewestFirst =
+            records.sortedWith(
+                compareByDescending<ThreadSmsRecord> { it.timestampEpochMs }
+                    .thenByDescending { it.providerId },
+            )
+        val media = ArrayList<ThreadGalleryMediaItem>()
+        val links = ArrayList<ThreadGalleryLinkItem>()
+        val files = ArrayList<ThreadGalleryFileItem>()
+        val safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner)
+
+        for (record in sortedNewestFirst) {
+            val isOtp = otpExtractor.extract(record.body) != null
+            links +=
+                extractLinksForMessage(
+                    messageId = record.stableMessageId,
+                    body = record.body,
+                    timestampEpochMs = record.timestampEpochMs,
+                    isOtpMessage = isOtp,
+                    safetyFlags = safetyFlags,
+                )
+            extractPartsForMessage(
+                messageId = record.stableMessageId,
+                parts = record.mmsParts,
+                timestampEpochMs = record.timestampEpochMs,
+                outMedia = media,
+                outFiles = files,
+            )
+        }
+        return ThreadGalleryContent(media = media, links = links, files = files)
+    }
+
+    fun extractFromUiState(state: ConversationMoveUiState): ThreadGalleryContent {
+        val safetyFlags =
+            LinkSafetyFlags(
+                isSavedContact = !state.contactDisplayName.isNullOrBlank() || !state.contactLookupKey.isNullOrBlank(),
+                hasPhishingBanner = state.messages.any { it.decision.phishingBanner != null },
+            )
+        val sortedNewestFirst = state.messages.sortedByDescending { it.sms.timestampEpochMs }
+        val media = ArrayList<ThreadGalleryMediaItem>()
+        val links = ArrayList<ThreadGalleryLinkItem>()
+        val files = ArrayList<ThreadGalleryFileItem>()
+
+        for (item in sortedNewestFirst) {
+            val messageId = item.sms.messageId
+            val isOtp = MessageLabel.OTP in item.decision.labels
+            links +=
+                extractLinksForMessage(
+                    messageId = messageId,
+                    body = item.sms.body,
+                    timestampEpochMs = item.sms.timestampEpochMs,
+                    isOtpMessage = isOtp,
+                    safetyFlags = safetyFlags,
+                )
+            val parts = state.mmsMetaByMessageId[messageId]?.parts.orEmpty()
+            extractPartsForMessage(
+                messageId = messageId,
+                parts = parts,
+                timestampEpochMs = item.sms.timestampEpochMs,
+                outMedia = media,
+                outFiles = files,
+            )
+        }
+        return ThreadGalleryContent(media = media, links = links, files = files)
+    }
+
+    private fun extractLinksForMessage(
+        messageId: String,
+        body: String,
+        timestampEpochMs: Long,
+        isOtpMessage: Boolean,
+        safetyFlags: LinkSafetyFlags,
+    ): List<ThreadGalleryLinkItem> {
+        if (body.isBlank()) return emptyList()
+        val detected = ConversationLinkDetector.detectLinks(body)
+        val result = ArrayList<ThreadGalleryLinkItem>()
+        for (span in detected) {
+            if (span.kind != DetectedLinkKind.URL) continue
+            val assessment =
+                ConversationLinkDetector.assessUrlSafety(
+                    url = span.normalizedTarget,
+                    isSavedContact = safetyFlags.isSavedContact,
+                    isOtpMessage = isOtpMessage,
+                    hasPhishingBanner = safetyFlags.hasPhishingBanner,
+                )
+            result +=
+                ThreadGalleryLinkItem(
+                    messageId = messageId,
+                    rawUrl = span.rawText,
+                    normalizedUrl = assessment.normalizedUrl,
+                    displayUrl = assessment.displayUrl,
+                    timestampEpochMs = timestampEpochMs,
+                    isOtpMessage = isOtpMessage,
+                    requiresConfirmation = assessment.requiresConfirmation,
+                )
+        }
+        return result
+    }
+
+    private fun extractPartsForMessage(
+        messageId: String,
+        parts: List<ThreadMmsPart>,
+        timestampEpochMs: Long,
+        outMedia: MutableList<ThreadGalleryMediaItem>,
+        outFiles: MutableList<ThreadGalleryFileItem>,
+    ) {
+        for (part in parts) {
+            val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(part.contentType)
+            when {
+                normalizedMime.startsWith("image/") -> {
+                    outMedia +=
+                        ThreadGalleryMediaItem(
+                            messageId = messageId,
+                            part = part,
+                            timestampEpochMs = timestampEpochMs,
+                            isVideo = false,
+                        )
+                }
+
+                normalizedMime.startsWith("video/") -> {
+                    outMedia +=
+                        ThreadGalleryMediaItem(
+                            messageId = messageId,
+                            part = part,
+                            timestampEpochMs = timestampEpochMs,
+                            isVideo = true,
+                        )
+                }
+
+                normalizedMime !in ignoredFileMimeTypes && normalizedMime.isNotBlank() -> {
+                    val label = friendlyMediaTypeLabel(normalizedMime)
+                    outFiles +=
+                        ThreadGalleryFileItem(
+                            messageId = messageId,
+                            part = part,
+                            timestampEpochMs = timestampEpochMs,
+                            displayName = part.filename?.takeIf { it.isNotBlank() } ?: "Attachment ($label)",
+                            typeLabel = label.replaceFirstChar { it.titlecase(Locale.getDefault()) },
+                        )
+                }
+            }
+        }
+    }
+
+    internal fun formatShortDate(
+        timestampEpochMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        if (timestampEpochMs <= 0L) return ""
+        return runCatching {
+            Instant
+                .ofEpochMilli(timestampEpochMs)
+                .atZone(zoneId)
+                .format(DateTimeFormatter.ofPattern(GALLERY_DATE_PATTERN, locale))
+        }.getOrDefault("")
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ConversationThreadGalleryDialog(
+    threadTitle: String,
+    content: ThreadGalleryContent,
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+    onOpenPhoto: (List<ThreadMmsPart>, Int) -> Unit,
+    onOpenMediaFile: (ThreadMmsPart) -> Unit,
+    onOpenLink: (ThreadGalleryLinkItem) -> Unit,
+    onShowInChat: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var selectedTab by remember { mutableStateOf(ThreadGalleryTab.MEDIA) }
+    val imageParts =
+        remember(content.media) {
+            content.media.filterNot { it.isVideo }.map { it.part }
+        }
+
+    MySmsModalDialog(
+        onDismissRequest = onDismiss,
+        fullScreen = true,
+        containerColor = colors.surface,
+        contentColor = colors.onSurface,
+        testTag = "thread_gallery_dialog",
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(colors.surface)
+                    .navigationBarsPadding(),
+        ) {
+            Surface(
+                color = colors.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("thread_gallery_close"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.inbox_gallery_close_cd),
+                            tint = colors.onSurface,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Text(
+                            text = stringResource(R.string.inbox_menu_media_links_files),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        if (threadTitle.isNotBlank()) {
+                            Text(
+                                text = threadTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab.ordinal,
+                containerColor = colors.surfaceContainerLow,
+            ) {
+                Tab(
+                    selected = selectedTab == ThreadGalleryTab.MEDIA,
+                    onClick = { selectedTab = ThreadGalleryTab.MEDIA },
+                    text = {
+                        Text(
+                            text =
+                                if (content.media.isNotEmpty()) {
+                                    "Media (${content.media.size})"
+                                } else {
+                                    "Media"
+                                },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("thread_gallery_tab_media"),
+                )
+                Tab(
+                    selected = selectedTab == ThreadGalleryTab.LINKS,
+                    onClick = { selectedTab = ThreadGalleryTab.LINKS },
+                    text = {
+                        Text(
+                            text =
+                                if (content.links.isNotEmpty()) {
+                                    "Links (${content.links.size})"
+                                } else {
+                                    "Links"
+                                },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("thread_gallery_tab_links"),
+                )
+                Tab(
+                    selected = selectedTab == ThreadGalleryTab.FILES,
+                    onClick = { selectedTab = ThreadGalleryTab.FILES },
+                    text = {
+                        Text(
+                            text =
+                                if (content.files.isNotEmpty()) {
+                                    "Files (${content.files.size})"
+                                } else {
+                                    "Files"
+                                },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("thread_gallery_tab_files"),
+                )
+            }
+
+            if (isLoading) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AccessibleProgressIndicator(
+                        contentDescription = stringResource(R.string.inbox_gallery_loading_cd),
+                        modifier = Modifier.testTag("thread_gallery_loading"),
+                    )
+                }
+            } else {
+                when (selectedTab) {
+                    ThreadGalleryTab.MEDIA ->
+                        ThreadGalleryMediaTab(
+                            items = content.media,
+                            onMediaClick = { item ->
+                                if (item.isVideo) {
+                                    onOpenMediaFile(item.part)
+                                } else {
+                                    val idx =
+                                        imageParts
+                                            .indexOfFirst { it.partUri == item.part.partUri }
+                                            .coerceAtLeast(0)
+                                    onOpenPhoto(imageParts, idx)
+                                }
+                            },
+                            onShowInChat = onShowInChat,
+                        )
+
+                    ThreadGalleryTab.LINKS ->
+                        ThreadGalleryLinksTab(
+                            items = content.links,
+                            onLinkClick = onOpenLink,
+                            onShowInChat = onShowInChat,
+                        )
+
+                    ThreadGalleryTab.FILES ->
+                        ThreadGalleryFilesTab(
+                            items = content.files,
+                            onFileClick = { onOpenMediaFile(it.part) },
+                            onShowInChat = onShowInChat,
+                        )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadGalleryMediaTab(
+    items: List<ThreadGalleryMediaItem>,
+    onMediaClick: (ThreadGalleryMediaItem) -> Unit,
+    onShowInChat: (String) -> Unit,
+) {
+    if (items.isEmpty()) {
+        ThreadGalleryEmptyState(
+            icon = Icons.Outlined.Image,
+            message = stringResource(R.string.inbox_gallery_empty_media),
+            testTag = "thread_gallery_empty_media",
+        )
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .testTag("thread_gallery_media_grid"),
+    ) {
+        itemsIndexed(
+            items = items,
+            key = { index, item -> "${item.messageId}:${item.part.partUri}:$index" },
+        ) { index, item ->
+            ThreadGalleryMediaTile(
+                item = item,
+                index = index,
+                onClick = { onMediaClick(item) },
+                onShowInChat = { onShowInChat(item.messageId) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreadGalleryMediaTile(
+    item: ThreadGalleryMediaItem,
+    index: Int,
+    onClick: () -> Unit,
+    onShowInChat: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val thumbnail by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = item.part.partUri.toString(),
+        key2 = item.isVideo,
+    ) {
+        value =
+            if (item.isVideo) {
+                null
+            } else {
+                withContext(Dispatchers.IO) {
+                    decodeSampledLocalImage(
+                        context = context,
+                        uriString = item.part.partUri.toString(),
+                        maxDimensionPx = 360,
+                    )
+                }
+            }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = item.part.filename ?: if (item.isVideo) "Open video" else "Open photo",
+                    onClick = onClick,
+                ).testTag("thread_gallery_media_item_$index"),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (thumbnail != null) {
+                Image(
+                    bitmap = thumbnail!!,
+                    contentDescription = item.part.filename ?: "Shared photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = if (item.isVideo) Icons.Outlined.PlayCircleOutline else Icons.Outlined.BrokenImage,
+                    contentDescription = if (item.isVideo) "Video attachment" else "Photo preview unavailable",
+                    tint = colors.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .size(32.dp)
+                            .align(Alignment.Center),
+                )
+            }
+
+            if (item.isVideo) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayCircleOutline,
+                            contentDescription = "Play video",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                color = Color.Black.copy(alpha = 0.55f),
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .size(48.dp),
+            ) {
+                IconButton(
+                    onClick = onShowInChat,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("thread_gallery_media_show_in_chat_$index"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                        contentDescription = stringResource(R.string.inbox_gallery_show_in_chat),
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadGalleryLinksTab(
+    items: List<ThreadGalleryLinkItem>,
+    onLinkClick: (ThreadGalleryLinkItem) -> Unit,
+    onShowInChat: (String) -> Unit,
+) {
+    if (items.isEmpty()) {
+        ThreadGalleryEmptyState(
+            icon = Icons.Outlined.Link,
+            message = stringResource(R.string.inbox_gallery_empty_links),
+            testTag = "thread_gallery_empty_links",
+        )
+        return
+    }
+    val colors = MaterialTheme.colorScheme
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .testTag("thread_gallery_links_list"),
+    ) {
+        itemsIndexed(
+            items = items,
+            key = { index, item -> "${item.messageId}:${item.normalizedUrl}:$index" },
+        ) { index, item ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceContainerLow,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("thread_gallery_link_item_$index"),
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open link ${item.displayUrl}",
+                                onClick = { onLinkClick(item) },
+                            ).padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (item.requiresConfirmation) Icons.Outlined.WarningAmber else Icons.Outlined.Link,
+                            contentDescription = null,
+                            tint = if (item.requiresConfirmation) colors.error else colors.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = item.displayUrl,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = colors.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        Text(
+                            text =
+                                if (item.requiresConfirmation && dateText.isNotEmpty()) {
+                                    "$dateText · Verify before opening"
+                                } else if (item.requiresConfirmation) {
+                                    "Verify before opening"
+                                } else {
+                                    dateText
+                                },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (item.requiresConfirmation) colors.error else colors.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = { onShowInChat(item.messageId) },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("thread_gallery_link_show_in_chat_$index"),
+                        ) {
+                            Text(stringResource(R.string.inbox_gallery_show_in_chat))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadGalleryFilesTab(
+    items: List<ThreadGalleryFileItem>,
+    onFileClick: (ThreadGalleryFileItem) -> Unit,
+    onShowInChat: (String) -> Unit,
+) {
+    if (items.isEmpty()) {
+        ThreadGalleryEmptyState(
+            icon = Icons.Outlined.AttachFile,
+            message = stringResource(R.string.inbox_gallery_empty_files),
+            testTag = "thread_gallery_empty_files",
+        )
+        return
+    }
+    val colors = MaterialTheme.colorScheme
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .testTag("thread_gallery_files_list"),
+    ) {
+        itemsIndexed(
+            items = items,
+            key = { index, item -> "${item.messageId}:${item.part.partUri}:$index" },
+        ) { index, item ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceContainerLow,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("thread_gallery_file_item_$index"),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open ${item.displayName}",
+                                onClick = { onFileClick(item) },
+                            ).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.displayName,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        val subtitle =
+                            if (dateText.isNotEmpty()) "${item.typeLabel} · $dateText" else item.typeLabel
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(
+                        onClick = { onShowInChat(item.messageId) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("thread_gallery_file_show_in_chat_$index"),
+                    ) {
+                        Text(stringResource(R.string.inbox_gallery_show_in_chat))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadGalleryEmptyState(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    message: String,
+    testTag: String,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .semantics(mergeDescendants = true) {}
+                    .testTag(testTag),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(40.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}

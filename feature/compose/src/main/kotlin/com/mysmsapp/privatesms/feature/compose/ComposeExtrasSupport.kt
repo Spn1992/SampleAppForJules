@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import android.content.Context
+import android.net.Uri
+import android.provider.ContactsContract
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
@@ -97,11 +100,23 @@ internal object ComposeAttachmentValidator {
                 ?.lowercase(Locale.ROOT)
                 .orEmpty()
         if (authority.isBlank() || authority.contains('@')) return false
-        if (authority in blockedSystemAuthorities) return false
-        if (isInternalAppAuthority(authority, appPackageName)) return false
         val path = parsed.path.orEmpty()
         if (path.split('/').any { it == ".." }) return false
+        if (isAllowedContactsVCardUri(authority, path)) return true
+        if (authority in blockedSystemAuthorities) return false
+        if (isInternalAppAuthority(authority, appPackageName)) return false
         return true
+    }
+
+    private fun isAllowedContactsVCardUri(
+        authority: String,
+        path: String,
+    ): Boolean {
+        if (authority != "com.android.contacts") return false
+        val prefix = "/contacts/as_vcard/"
+        if (!path.startsWith(prefix)) return false
+        val encodedLookupKey = path.removePrefix(prefix)
+        return encodedLookupKey.isNotBlank() && !encodedLookupKey.contains('/')
     }
 
     private fun isInternalAppAuthority(
@@ -195,3 +210,34 @@ internal fun applyInitialComposeRouteInputs(
         viewModel.stageSharedAttachmentUriStrings(initialAttachmentUris)
     }
 }
+
+internal fun resolveContactVCardUri(
+    context: Context,
+    contactUri: Uri,
+): Uri? =
+    runCatching {
+        val lookupKey =
+            context.contentResolver
+                .query(
+                    contactUri,
+                    arrayOf(ContactsContract.Contacts.LOOKUP_KEY),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val columnIndex = cursor.getColumnIndex(ContactsContract.Contacts.LOOKUP_KEY)
+                        if (columnIndex >= 0) cursor.getString(columnIndex)?.trim() else null
+                    } else {
+                        null
+                    }
+                }
+        lookupKey
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { key ->
+                Uri.withAppendedPath(
+                    ContactsContract.Contacts.CONTENT_VCARD_URI,
+                    Uri.encode(key),
+                )
+            }
+    }.getOrNull()

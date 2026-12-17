@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -160,7 +161,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
-import com.mysmsapp.privatesms.core.designsystem.component.SplitAttachPickerMenu
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
@@ -200,6 +200,7 @@ enum class ActiveSheetMode {
     NONE,
     MESSAGE_ACTION_BAR,
     MESSAGE_ACTIONS,
+    MESSAGE_DETAILS,
     MOVE_AND_SET_RULE,
     WHY_IS_THIS_HERE,
     GROUP_PARTICIPANTS,
@@ -289,6 +290,11 @@ data class ConversationMoveUiState(
     val actionFeedbackMessage: String? = null,
     val outboundMetaByMessageId: Map<String, OutboundMessageMeta> = emptyMap(),
     val mmsMetaByMessageId: Map<String, MmsMessageMeta> = emptyMap(),
+    val messageSimLabelByMessageId: Map<String, String> = emptyMap(),
+    val messageSubIdByMessageId: Map<String, Int> = emptyMap(),
+    val isThreadGalleryOpen: Boolean = false,
+    val isThreadGalleryLoading: Boolean = false,
+    val threadGalleryContent: ThreadGalleryContent = ThreadGalleryContent(),
     val starredMessageIds: Set<String> = emptySet(),
     val replyDraft: String = "",
     val isDraftSaved: Boolean = false,
@@ -443,7 +449,9 @@ fun ConversationMoveRuleScreen(
     onRetryMmsDownload: (Long) -> Unit = {},
     onAttachClick: () -> Unit = {},
     onAttachVisualMediaClick: (() -> Unit)? = null,
+    onAttachContactClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)? = null,
+    onAddAttachments: ((List<Uri>) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
     onDismissMmsStatus: () -> Unit = {},
     onReportMmsStatus: (String) -> Unit = {},
@@ -499,6 +507,12 @@ fun ConversationMoveRuleScreen(
     onForwardMessageWithAttachments: ((EvaluatedSmsMessage, List<String>) -> Unit)? = null,
     onLockConversationToVaultResult: (suspend () -> Result<Unit>)? = null,
     onEnterSelectionMode: (() -> Unit)? = null,
+    smartRepliesEnabled: Boolean = true,
+    smartReplyProvider: ((List<EvaluatedSmsMessage>) -> List<String>)? = null,
+    onOpenMessageDetails: (() -> Unit)? = null,
+    onOpenThreadGallery: (() -> Unit)? = null,
+    onCloseThreadGallery: (() -> Unit)? = null,
+    onJumpToMessageFromGallery: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -506,7 +520,7 @@ fun ConversationMoveRuleScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val selectedItem = remember(state.messages, state.selectedMessageId) { state.selectedItem }
-    var viewerPhotoPart by remember { mutableStateOf<ThreadMmsPart?>(null) }
+    var viewerPhotoSession by remember { mutableStateOf<Pair<List<ThreadMmsPart>, Int>?>(null) }
     var pendingDeleteMessage by remember { mutableStateOf<EvaluatedSmsMessage?>(null) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
     var showLockToVaultDialog by remember { mutableStateOf(false) }
@@ -519,6 +533,9 @@ fun ConversationMoveRuleScreen(
     var showLocalGroupParticipantsSheet by remember(state.threadHeader.rawSender, state.isGroupMmsThread) {
         mutableStateOf(false)
     }
+    var showLocalMessageDetailsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var showLocalThreadGallery by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localThreadSearchQuery by remember(state.threadHeader.rawSender) { mutableStateOf("") }
     var localThreadSearchMatchIndex by remember(state.threadHeader.rawSender) { mutableStateOf(-1) }
@@ -559,10 +576,11 @@ fun ConversationMoveRuleScreen(
             }
         }
     val effectiveHighlightedMessageId =
-        if (effectiveSearchOpen && effectiveSearchQuery.isNotBlank()) {
-            effectiveSearchMatchIds.getOrNull(effectiveActiveSearchIndex)
-        } else {
-            state.highlightedMessageId
+        when {
+            effectiveSearchOpen && effectiveSearchQuery.isNotBlank() ->
+                effectiveSearchMatchIds.getOrNull(effectiveActiveSearchIndex)
+            localGalleryHighlightedMessageId != null -> localGalleryHighlightedMessageId
+            else -> state.highlightedMessageId
         }
 
     val handleOpenThreadSearch: () -> Unit = {
@@ -678,10 +696,91 @@ fun ConversationMoveRuleScreen(
             showLocalGroupParticipantsSheet = true
         }
     }
+    val handleOpenMessageDetails: () -> Unit = {
+        if (onOpenMessageDetails != null) {
+            onOpenMessageDetails()
+        } else {
+            showLocalMessageDetailsSheet = true
+        }
+    }
+    val handleOpenThreadGallery: () -> Unit = {
+        if (onOpenThreadGallery != null) {
+            onOpenThreadGallery()
+        } else {
+            showLocalThreadGallery = true
+        }
+    }
+    val handleCloseThreadGallery: () -> Unit = {
+        showLocalThreadGallery = false
+        onCloseThreadGallery?.invoke()
+    }
+    val handleJumpToMessageFromGallery: (String) -> Unit = { messageId ->
+        showLocalThreadGallery = false
+        if (onJumpToMessageFromGallery != null) {
+            onJumpToMessageFromGallery(messageId)
+        } else {
+            localGalleryHighlightedMessageId = messageId
+        }
+    }
     val handleDismissSheet: () -> Unit = {
         showLocalGroupParticipantsSheet = false
+        showLocalMessageDetailsSheet = false
         onDismissSheet()
     }
+
+    val contactVcardErrorText = stringResource(R.string.inbox_attach_contact_vcard_error)
+    val localMultiMediaPickerLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CONVERSATION_MULTI_PHOTO_ITEMS),
+        ) { uris ->
+            if (uris.isNotEmpty()) {
+                onAddAttachments?.invoke(uris)
+            }
+        }
+    val localContactVCardLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { contactUri ->
+            if (contactUri != null) {
+                coroutineScope.launch {
+                    val vcardUri = resolveInboxContactVCardUri(context, contactUri)
+                    if (vcardUri != null) {
+                        onAddAttachments?.invoke(listOf(vcardUri))
+                    } else {
+                        reportActionFeedback(contactVcardErrorText)
+                    }
+                }
+            }
+        }
+    val effectiveAttachVisualMediaClick: (() -> Unit)? =
+        onAttachVisualMediaClick
+            ?: onAddAttachments?.let {
+                {
+                    localMultiMediaPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                    )
+                }
+            }
+    val effectiveAttachContactClick: (() -> Unit)? =
+        onAttachContactClick
+            ?: onAddAttachments?.let { { localContactVCardLauncher.launch(null) } }
+
+    val contextualSmartReplies =
+        remember(state.messages, state.outboundMetaByMessageId, smartRepliesEnabled, smartReplyProvider) {
+            ContextualSmartReplyEngine.resolveContextualSmartReplies(
+                messages = state.messages,
+                outboundMetaByMessageId = state.outboundMetaByMessageId,
+                smartRepliesEnabled = smartRepliesEnabled,
+                smartReplyProvider = smartReplyProvider,
+            )
+        }
+    val allThreadImageParts =
+        remember(state.messages, state.mmsMetaByMessageId) {
+            state.messages.flatMap { item ->
+                state.mmsMetaByMessageId[item.sms.messageId]
+                    ?.parts
+                    .orEmpty()
+                    .filter { MmsPduStagingStore.normalizeBaseMimeType(it.contentType).startsWith("image/") }
+            }
+        }
 
     val createDocumentLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { destinationUri ->
@@ -736,12 +835,37 @@ fun ConversationMoveRuleScreen(
         }
     }
 
-    viewerPhotoPart?.let { activePhoto ->
+    val effectiveThreadGalleryOpen = state.isThreadGalleryOpen || showLocalThreadGallery
+    if (effectiveThreadGalleryOpen) {
+        val galleryContent =
+            if (state.isThreadGalleryOpen) {
+                state.threadGalleryContent
+            } else {
+                remember(state.messages, state.mmsMetaByMessageId, state.contactDisplayName, state.contactLookupKey) {
+                    ThreadGalleryExtractor.extractFromUiState(state)
+                }
+            }
+        ConversationThreadGalleryDialog(
+            threadTitle = state.headerDisplayTitle,
+            content = galleryContent,
+            isLoading = state.isThreadGalleryOpen && state.isThreadGalleryLoading,
+            onDismiss = handleCloseThreadGallery,
+            onOpenPhoto = { parts, initialIndex ->
+                viewerPhotoSession = parts to initialIndex
+            },
+            onOpenMediaFile = { part -> handleMediaLaunch(part, MmsMediaAction.VIEW) },
+            onOpenLink = { linkItem -> handleBubbleUrlClick(linkItem.normalizedUrl, linkItem.isOtpMessage) },
+            onShowInChat = handleJumpToMessageFromGallery,
+        )
+    }
+
+    viewerPhotoSession?.let { (photoParts, initialIndex) ->
         MmsPhotoViewerDialog(
-            part = activePhoto,
-            onDismiss = { viewerPhotoPart = null },
-            onShareClick = { handleMediaLaunch(activePhoto, MmsMediaAction.SHARE) },
-            onSaveClick = { handleMediaLaunch(activePhoto, MmsMediaAction.SAVE) },
+            parts = photoParts,
+            initialIndex = initialIndex,
+            onDismiss = { viewerPhotoSession = null },
+            onShareClick = { activePhoto -> handleMediaLaunch(activePhoto, MmsMediaAction.SHARE) },
+            onSaveClick = { activePhoto -> handleMediaLaunch(activePhoto, MmsMediaAction.SAVE) },
         )
     }
 
@@ -983,6 +1107,7 @@ fun ConversationMoveRuleScreen(
                         onCallSender = handleCallSender,
                         onOpenOrAddContact = handleOpenOrAddContact,
                         onOpenThreadSearch = handleOpenThreadSearch,
+                        onOpenThreadGallery = handleOpenThreadGallery,
                         onOpenGroupParticipants = handleOpenGroupParticipants,
                         onBackClick = onBackClick,
                         canSelectMessages = state.messages.isNotEmpty(),
@@ -1181,7 +1306,15 @@ fun ConversationMoveRuleScreen(
                                 },
                                 onRetryFailedMessage = onRetryFailedMessage,
                                 onRetryMmsDownload = onRetryMmsDownload,
-                                onOpenMmsImage = { part -> viewerPhotoPart = part },
+                                onOpenMmsImage = { part ->
+                                    val idx = allThreadImageParts.indexOfFirst { it.partUri == part.partUri }
+                                    viewerPhotoSession =
+                                        if (idx >= 0 && allThreadImageParts.isNotEmpty()) {
+                                            allThreadImageParts to idx
+                                        } else {
+                                            listOf(part) to 0
+                                        }
+                                },
                                 onOpenMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.VIEW) },
                                 onSaveMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.SAVE) },
                                 onUrlClick = { url ->
@@ -1225,6 +1358,7 @@ fun ConversationMoveRuleScreen(
                     onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
                     onDeleteClick = { pendingDeleteMessage = selectedItem },
                     onMoveToClick = onMoveSelectedMessage,
+                    onInfoClick = handleOpenMessageDetails,
                 )
             }
 
@@ -1348,11 +1482,13 @@ fun ConversationMoveRuleScreen(
                 groupTotalPeopleCount = state.groupTotalPeopleCount,
                 activeSignature = state.activeSignature,
                 quickReplyTemplates = state.quickReplyTemplates,
+                contextualSmartReplies = contextualSmartReplies,
                 onDraftChanged = onReplyDraftChanged,
                 onSendClick = onSendReply,
                 onScheduleClick = onOpenScheduleSheet,
                 onAttachClick = onAttachClick,
-                onAttachVisualMediaClick = onAttachVisualMediaClick,
+                onAttachVisualMediaClick = effectiveAttachVisualMediaClick,
+                onAttachContactClick = effectiveAttachContactClick,
                 onAttachDocumentClick = onAttachDocumentClick,
                 onRemoveAttachment = onRemoveAttachment,
                 onSelectSim = onSelectSim,
@@ -1400,7 +1536,9 @@ fun ConversationMoveRuleScreen(
                 state = state,
                 selectedItem = selectedItem,
                 showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
+                showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
                 onDismissSheet = handleDismissSheet,
+                onOpenMessageDetails = handleOpenMessageDetails,
                 onOpenWhyIsThisHere = onOpenWhyIsThisHere,
                 onSelectDestination = onSelectDestination,
                 onSelectScope = onSelectScope,
@@ -1454,7 +1592,9 @@ private fun ConversationModalSheetOverlay(
     state: ConversationMoveUiState,
     selectedItem: EvaluatedSmsMessage?,
     showLocalGroupParticipantsSheet: Boolean = false,
+    showLocalMessageDetailsSheet: Boolean = false,
     onDismissSheet: () -> Unit,
+    onOpenMessageDetails: () -> Unit = {},
     onOpenWhyIsThisHere: () -> Unit,
     onSelectDestination: (SmsCategory) -> Unit,
     onSelectScope: (RuleScope) -> Unit,
@@ -1476,6 +1616,7 @@ private fun ConversationModalSheetOverlay(
         resolveEffectiveModalSheetMode(
             activeSheetMode = state.activeSheetMode,
             showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
+            showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
             hasSelectedItem = selectedItem != null,
         ) ?: return
     val colors = MaterialTheme.colorScheme
@@ -1510,6 +1651,7 @@ private fun ConversationModalSheetOverlay(
                     showBlockAndReportActions = !state.isGroupMmsThread || groupSenderAddress != null,
                     onCopyOtp = { detectedOtp?.let(onCopyOtp) },
                     onCopyMessage = { onCopyMessage(item.sms.body) },
+                    onMessageDetailsClick = onOpenMessageDetails,
                     onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
                     onBlockSenderClick = {
                         onDismissSheet()
@@ -1524,6 +1666,30 @@ private fun ConversationModalSheetOverlay(
                         onMoveConversationToTrash()
                     },
                 )
+            }
+
+            ActiveSheetMode.MESSAGE_DETAILS -> {
+                val item = checkNotNull(selectedItem)
+                val details =
+                    remember(
+                        item,
+                        state.outboundMetaByMessageId,
+                        state.mmsMetaByMessageId,
+                        state.messageSimLabelByMessageId,
+                        state.threadHeader.rawSender,
+                    ) {
+                        MessageDetailsFormatter.build(
+                            item = item,
+                            metadata =
+                                MessageDetailsMetadata(
+                                    outboundMeta = state.outboundMetaByMessageId[item.sms.messageId],
+                                    mmsMeta = state.mmsMetaByMessageId[item.sms.messageId],
+                                    resolvedSimLabel = state.messageSimLabelByMessageId[item.sms.messageId],
+                                    fallbackAddress = state.threadHeader.rawSender,
+                                ),
+                        )
+                    }
+                MessageDetailsBottomSheetContent(details = details)
             }
 
             ActiveSheetMode.MOVE_AND_SET_RULE -> {
@@ -1745,13 +1911,16 @@ private data class ConversationMessageListState(
 private fun resolveEffectiveModalSheetMode(
     activeSheetMode: ActiveSheetMode,
     showLocalGroupParticipantsSheet: Boolean,
+    showLocalMessageDetailsSheet: Boolean = false,
     hasSelectedItem: Boolean,
 ): ActiveSheetMode? {
     val candidate =
-        if (showLocalGroupParticipantsSheet && activeSheetMode == ActiveSheetMode.NONE) {
-            ActiveSheetMode.GROUP_PARTICIPANTS
-        } else {
-            activeSheetMode
+        when {
+            showLocalMessageDetailsSheet && activeSheetMode != ActiveSheetMode.MESSAGE_DETAILS ->
+                ActiveSheetMode.MESSAGE_DETAILS
+            showLocalGroupParticipantsSheet && activeSheetMode == ActiveSheetMode.NONE ->
+                ActiveSheetMode.GROUP_PARTICIPANTS
+            else -> activeSheetMode
         }
     return when {
         candidate == ActiveSheetMode.NONE || candidate == ActiveSheetMode.MESSAGE_ACTION_BAR -> null
@@ -1763,6 +1932,7 @@ private fun resolveEffectiveModalSheetMode(
 private fun resolveModalSheetTestTag(sheetMode: ActiveSheetMode): String? =
     when (sheetMode) {
         ActiveSheetMode.MESSAGE_ACTIONS -> "message_actions_bottom_sheet"
+        ActiveSheetMode.MESSAGE_DETAILS -> "message_details_bottom_sheet"
         ActiveSheetMode.MOVE_AND_SET_RULE -> "move_message_bottom_sheet"
         ActiveSheetMode.WHY_IS_THIS_HERE -> "why_is_this_here_sheet"
         ActiveSheetMode.GROUP_PARTICIPANTS -> "group_participants_bottom_sheet"
@@ -1959,6 +2129,7 @@ private fun ConversationTopBar(
     onCallSender: () -> Unit = {},
     onOpenOrAddContact: () -> Unit = {},
     onOpenThreadSearch: () -> Unit = {},
+    onOpenThreadGallery: () -> Unit = {},
     onOpenGroupParticipants: () -> Unit = {},
     onBackClick: () -> Unit,
     canSelectMessages: Boolean = false,
@@ -2152,6 +2323,23 @@ private fun ConversationTopBar(
                                             .testTag("conversation_menu_select_messages"),
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.inbox_menu_media_links_files)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Folder,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onOpenThreadGallery()
+                                },
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("conversation_menu_media_links_files"),
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.inbox_menu_lock_to_vault)) },
                                 leadingIcon = {
@@ -3342,11 +3530,13 @@ private fun ConversationMessageListItem(
 private fun ConversationReplyAttachButton(
     onAttachClick: () -> Unit,
     onAttachVisualMediaClick: (() -> Unit)?,
+    onAttachContactClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     var attachMenuExpanded by remember { mutableStateOf(false) }
-    val hasSplitPickers = onAttachVisualMediaClick != null || onAttachDocumentClick != null
+    val hasSplitPickers =
+        onAttachVisualMediaClick != null || onAttachContactClick != null || onAttachDocumentClick != null
     Box {
         Surface(
             color = colors.surfaceContainerLow,
@@ -3375,14 +3565,13 @@ private fun ConversationReplyAttachButton(
         }
 
         if (hasSplitPickers) {
-            SplitAttachPickerMenu(
+            ConversationAttachPickerMenu(
                 expanded = attachMenuExpanded,
                 onDismissRequest = { attachMenuExpanded = false },
                 onFallbackAttachClick = onAttachClick,
                 onAttachVisualMediaClick = onAttachVisualMediaClick,
+                onAttachContactClick = onAttachContactClick,
                 onAttachDocumentClick = onAttachDocumentClick,
-                mediaItemTestTag = "conversation_attach_menu_media",
-                filesItemTestTag = "conversation_attach_menu_files",
             )
         }
     }
@@ -3396,6 +3585,7 @@ private fun MessageActionBar(
     onStarClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onMoveToClick: () -> Unit,
+    onInfoClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -3418,7 +3608,9 @@ private fun MessageActionBar(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MessageActionButton(
@@ -3427,7 +3619,7 @@ private fun MessageActionBar(
                     tint = colors.onSurfaceVariant,
                     testTag = "message_action_copy",
                     onClick = onCopyClick,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(min = 54.dp),
                 )
                 MessageActionButton(
                     icon = Icons.AutoMirrored.Outlined.Forward,
@@ -3435,7 +3627,7 @@ private fun MessageActionBar(
                     tint = colors.onSurfaceVariant,
                     testTag = "message_action_forward",
                     onClick = onForwardClick,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(min = 54.dp),
                 )
                 MessageActionButton(
                     icon = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
@@ -3443,7 +3635,7 @@ private fun MessageActionBar(
                     tint = if (isStarred) LocalPrivateSmsExtendedColors.current.starAccent else colors.onSurfaceVariant,
                     testTag = "message_action_star",
                     onClick = onStarClick,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(min = 54.dp),
                 )
                 MessageActionButton(
                     icon = Icons.Outlined.Delete,
@@ -3451,7 +3643,7 @@ private fun MessageActionBar(
                     tint = colors.onSurfaceVariant,
                     testTag = "message_action_delete",
                     onClick = onDeleteClick,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(min = 54.dp),
                 )
                 MessageActionButton(
                     icon = Icons.AutoMirrored.Outlined.DriveFileMove,
@@ -3459,8 +3651,18 @@ private fun MessageActionBar(
                     tint = colors.onSurfaceVariant,
                     testTag = "message_action_move_to",
                     onClick = onMoveToClick,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(min = 54.dp),
                 )
+                if (onInfoClick != null) {
+                    MessageActionButton(
+                        icon = Icons.Outlined.Info,
+                        label = "Info",
+                        tint = colors.onSurfaceVariant,
+                        testTag = "message_action_info",
+                        onClick = onInfoClick,
+                        modifier = Modifier.widthIn(min = 54.dp),
+                    )
+                }
             }
         }
     }
@@ -3645,11 +3847,13 @@ private fun ConversationReplyBar(
     groupTotalPeopleCount: Int = 0,
     activeSignature: String? = null,
     quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
+    contextualSmartReplies: List<String> = emptyList(),
     onDraftChanged: (String) -> Unit,
     onSendClick: () -> Unit,
     onScheduleClick: () -> Unit,
     onAttachClick: () -> Unit,
     onAttachVisualMediaClick: (() -> Unit)? = null,
+    onAttachContactClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit,
     onSelectSim: (Int) -> Unit,
@@ -3753,20 +3957,25 @@ private fun ConversationReplyBar(
                     )
                 }
 
+                val visibleSmartReplies =
+                    if (draft.isBlank()) contextualSmartReplies else emptyList()
+                val applySuggestedText: (String) -> Unit = { suggestion ->
+                    if (onInsertQuickReplyTemplate != null) {
+                        onInsertQuickReplyTemplate(suggestion)
+                    } else {
+                        val next = QuickReplyDefaults.insertTemplate(draft, suggestion)
+                        updateLocalDraft(next)
+                        onDraftChanged(next)
+                    }
+                }
                 ConversationReplyExtrasSection(
                     activeSignature = activeSignature,
                     onDisableSignatureClick = onDisableSignatureClick,
                     showQuickReplyStrip = showQuickReplyStrip,
                     quickReplyTemplates = quickReplyTemplates,
-                    onSelectTemplate = { template ->
-                        if (onInsertQuickReplyTemplate != null) {
-                            onInsertQuickReplyTemplate(template)
-                        } else {
-                            val next = QuickReplyDefaults.insertTemplate(draft, template)
-                            updateLocalDraft(next)
-                            onDraftChanged(next)
-                        }
-                    },
+                    onSelectTemplate = applySuggestedText,
+                    contextualSmartReplies = visibleSmartReplies,
+                    onSelectSmartReply = applySuggestedText,
                 )
 
                 // Middle Strip: Removable draft attachment thumbnails / file chips
@@ -3788,6 +3997,7 @@ private fun ConversationReplyBar(
                     ConversationReplyAttachButton(
                         onAttachClick = onAttachClick,
                         onAttachVisualMediaClick = onAttachVisualMediaClick,
+                        onAttachContactClick = onAttachContactClick,
                         onAttachDocumentClick = onAttachDocumentClick,
                     )
 
@@ -3965,6 +4175,7 @@ fun MessageActionsBottomSheetContent(
     onReportSpam1909Click: () -> Unit,
     onMoveToTrashClick: () -> Unit,
     showBlockAndReportActions: Boolean = true,
+    onMessageDetailsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -4065,6 +4276,16 @@ fun MessageActionsBottomSheetContent(
         )
         Spacer(modifier = Modifier.height(4.dp))
 
+        if (onMessageDetailsClick != null) {
+            MessageActionRow(
+                icon = Icons.Outlined.Info,
+                title = "Message details",
+                subtitle = "Timestamp, type, SIM, and delivery info",
+                tint = colors.onSurface,
+                testTag = "message_action_details",
+                onClick = onMessageDetailsClick,
+            )
+        }
         MessageActionRow(
             icon = Icons.AutoMirrored.Outlined.DriveFileMove,
             title = "Move & Set Rule",
@@ -4915,3 +5136,5 @@ private fun extractSenderInitials(rawSender: String): String? {
         else -> lettersOnly.take(2).uppercase(locale)
     }
 }
+
+private const val MAX_CONVERSATION_MULTI_PHOTO_ITEMS = 10

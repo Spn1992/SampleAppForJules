@@ -188,6 +188,7 @@ class LiveConversationViewModel(
     private var draftSaveJob: Job? = null
     private var loadOlderJob: Job? = null
     private var simRefreshJob: Job? = null
+    private var galleryLoadJob: Job? = null
     private var manualSelectedSubscriptionId: Int? = null
     private var persistedThreadSubscriptionId: Int? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
@@ -398,6 +399,7 @@ class LiveConversationViewModel(
         draftSaveJob?.cancel()
         loadOlderJob?.cancel()
         simRefreshJob?.cancel()
+        galleryLoadJob?.cancel()
         manualSelectedSubscriptionId = null
         persistedThreadSubscriptionId = null
         loadedThreadRecords = emptyList()
@@ -418,6 +420,11 @@ class LiveConversationViewModel(
                 messages = emptyList(),
                 outboundMetaByMessageId = emptyMap(),
                 mmsMetaByMessageId = emptyMap(),
+                messageSimLabelByMessageId = emptyMap(),
+                messageSubIdByMessageId = emptyMap(),
+                isThreadGalleryOpen = false,
+                isThreadGalleryLoading = false,
+                threadGalleryContent = ThreadGalleryContent(),
                 selectedMessageId = null,
                 activeSheetMode = ActiveSheetMode.NONE,
                 replyDraft = "",
@@ -802,6 +809,8 @@ class LiveConversationViewModel(
                 messages = emptyList(),
                 outboundMetaByMessageId = emptyMap(),
                 mmsMetaByMessageId = emptyMap(),
+                messageSimLabelByMessageId = emptyMap(),
+                messageSubIdByMessageId = emptyMap(),
                 selectedMessageId = null,
                 hasMoreOlderMessages = false,
                 isLoadingOlderMessages = false,
@@ -922,6 +931,8 @@ class LiveConversationViewModel(
         _uiState.update { current ->
             val outboundMeta = buildOutboundMetaMap(threadRecords, current.availableSims)
             val mmsMeta = buildMmsMetaMap(threadRecords, current.availableSims)
+            val messageSubIds = buildMessageSubIdMap(threadRecords)
+            val messageSimLabels = buildMessageSimLabelMap(messageSubIds, current.availableSims)
             val resolvedSubId =
                 resolveEffectiveSubscriptionId(
                     availableSims = current.availableSims,
@@ -950,6 +961,8 @@ class LiveConversationViewModel(
                 messages = evaluated,
                 outboundMetaByMessageId = outboundMeta,
                 mmsMetaByMessageId = mmsMeta,
+                messageSimLabelByMessageId = messageSimLabels,
+                messageSubIdByMessageId = messageSubIds,
                 selectedSubscriptionId = resolvedSubId,
                 selectedMessageId = selected?.sms?.messageId,
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
@@ -1133,6 +1146,7 @@ class LiveConversationViewModel(
                         body = rec.body,
                         timestampEpochMs = rec.timestampEpochMs,
                         formattedTime = formatBubbleTime(rec.timestampEpochMs),
+                        simSlot = if (rec.subId >= 0) rec.subId else 0,
                         isSavedContact = savedStatusBySender[effectiveSender] == true,
                     )
                 }
@@ -1472,6 +1486,7 @@ class LiveConversationViewModel(
             current.mmsMetaByMessageId.mapValues { (_, meta) ->
                 meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
             }
+        val updatedMessageSimLabels = buildMessageSimLabelMap(current.messageSubIdByMessageId, sims)
         val filteredParticipants = filterGroupParticipantsForSims(current, sims)
         val nextIsGroup = current.isGroupMmsThread && filteredParticipants.size > 1
         val groupMmsSupported = !nextIsGroup || resolveCarrierGroupMmsEnabled(resolvedSubId)
@@ -1488,6 +1503,7 @@ class LiveConversationViewModel(
             showSimPermissionRationale = simState.showSimPermissionRationale,
             outboundMetaByMessageId = updatedOutboundMeta,
             mmsMetaByMessageId = updatedMmsMeta,
+            messageSimLabelByMessageId = updatedMessageSimLabels,
             isSmsRoleHeld = roleHeld,
             isGroupMmsThread = nextIsGroup,
             groupParticipants = filteredParticipants,
@@ -1891,21 +1907,37 @@ class LiveConversationViewModel(
     }
 
     fun onAddAttachment(uri: Uri) {
+        onAddAttachments(listOf(uri))
+    }
+
+    fun onAddAttachments(uris: List<Uri>) {
+        val distinctUris = uris.distinctBy { it.toString() }
+        if (distinctUris.isEmpty()) return
         val loader = mmsAttachmentUriLoader
         viewModelScope.launch {
-            val attachment =
+            val inspected =
                 withContext(ioDispatcher) {
-                    inspectDraftAttachmentWithFallback(uri, loader)
+                    distinctUris.map { uri -> inspectDraftAttachmentWithFallback(uri, loader) }
                 }
             var shouldRecalculate = false
             _uiState.update { current ->
-                val transition = appendDraftAttachmentIfAbsent(current.pendingAttachments, attachment)
-                if (!transition.changed) {
+                var attachments = current.pendingAttachments
+                var changed = false
+                for (attachment in inspected) {
+                    val transition = appendDraftAttachmentIfAbsent(attachments, attachment)
+                    if (transition.changed) {
+                        attachments = transition.attachments
+                        changed = true
+                        if (transition.shouldRecalculateBudget) {
+                            shouldRecalculate = true
+                        }
+                    }
+                }
+                if (!changed) {
                     current
                 } else {
-                    shouldRecalculate = transition.shouldRecalculateBudget
                     current.copy(
-                        pendingAttachments = transition.attachments,
+                        pendingAttachments = attachments,
                         mmsStatusMessage = null,
                     )
                 }
@@ -3123,6 +3155,122 @@ class LiveConversationViewModel(
             }
             onRulesUpdated()
         }
+    }
+
+    fun openMessageDetails(messageId: String? = null) {
+        _uiState.update { current ->
+            val targetId =
+                messageId ?: current.selectedMessageId ?: current.messages
+                    .lastOrNull()
+                    ?.sms
+                    ?.messageId
+            if (targetId == null) {
+                current
+            } else {
+                current.copy(
+                    selectedMessageId = targetId,
+                    activeSheetMode = ActiveSheetMode.MESSAGE_DETAILS,
+                )
+            }
+        }
+    }
+
+    fun openThreadGallery() {
+        val expectedGeneration = bindGeneration.get()
+        val targetThreadId = boundThreadId
+        val targetSender = boundSenderAddress.orEmpty()
+        galleryLoadJob?.cancel()
+        _uiState.update { current ->
+            current.copy(
+                isThreadGalleryOpen = true,
+                isThreadGalleryLoading = true,
+            )
+        }
+        galleryLoadJob =
+            viewModelScope.launch {
+                val content =
+                    withContext(ioDispatcher) {
+                        val allRecords =
+                            runCatching {
+                                telephonyThreadRepository.loadMessagesForThread(
+                                    threadId = targetThreadId,
+                                    fallbackAddress = targetSender,
+                                )
+                            }.getOrElse { loadedThreadRecords }
+                        val snapshot = _uiState.value
+                        val isSavedContact =
+                            !snapshot.contactDisplayName.isNullOrBlank() ||
+                                !snapshot.contactLookupKey.isNullOrBlank()
+                        val hasPhishingBanner = snapshot.messages.any { it.decision.phishingBanner != null }
+                        ThreadGalleryExtractor.extractFromRecords(
+                            records = allRecords,
+                            isSavedContact = isSavedContact,
+                            hasPhishingBanner = hasPhishingBanner,
+                        )
+                    }
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                _uiState.update { current ->
+                    if (!current.isThreadGalleryOpen) {
+                        current
+                    } else {
+                        current.copy(
+                            isThreadGalleryLoading = false,
+                            threadGalleryContent = content,
+                        )
+                    }
+                }
+            }
+    }
+
+    fun closeThreadGallery() {
+        galleryLoadJob?.cancel()
+        _uiState.update { current ->
+            current.copy(
+                isThreadGalleryOpen = false,
+                isThreadGalleryLoading = false,
+            )
+        }
+    }
+
+    fun jumpToMessageFromGallery(messageId: String) {
+        galleryLoadJob?.cancel()
+        deepLinkHighlightedMessageId = messageId
+        _uiState.update { current ->
+            current.copy(
+                isThreadGalleryOpen = false,
+                isThreadGalleryLoading = false,
+                highlightedMessageId = messageId,
+            )
+        }
+    }
+
+    private fun buildMessageSubIdMap(records: List<ThreadSmsRecord>): Map<String, Int> {
+        val result = LinkedHashMap<String, Int>(records.size)
+        for (rec in records) {
+            if (rec.subId >= 0) {
+                result[rec.stableMessageId] = rec.subId
+            }
+        }
+        return result
+    }
+
+    private fun buildMessageSimLabelMap(
+        subIdByMessageId: Map<String, Int>,
+        activeSims: List<ActiveSimSlot>,
+    ): Map<String, String> {
+        if (subIdByMessageId.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, String>(subIdByMessageId.size)
+        for ((messageId, subId) in subIdByMessageId) {
+            resolveSimLabel(subId, activeSims)?.let { label ->
+                result[messageId] = label
+            }
+        }
+        return result
+    }
+
+    override fun onCleared() {
+        galleryLoadJob?.cancel()
+        super.onCleared()
     }
 
     companion object {
