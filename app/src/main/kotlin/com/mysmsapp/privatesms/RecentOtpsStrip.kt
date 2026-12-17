@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import kotlinx.coroutines.delay
@@ -229,10 +230,11 @@ private fun RecentOtpCard(
     ageLabel: String,
     onCopyClick: () -> Unit,
 ) {
+    val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, extended.controlBorder),
         modifier =
             Modifier
                 .widthIn(min = 216.dp, max = 264.dp)
@@ -264,7 +266,7 @@ private fun RecentOtpCard(
                 Text(
                     text = ageLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = extended.subtleText,
                     maxLines = 1,
                 )
             }

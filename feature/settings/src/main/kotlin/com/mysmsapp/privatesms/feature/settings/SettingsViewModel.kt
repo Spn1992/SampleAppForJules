@@ -67,6 +67,7 @@ data class SettingsUiState(
     val retentionPreferences: RetentionPreferences = RetentionPreferences(),
     val savedMoveRules: List<SavedMoveRuleSummary> = emptyList(),
     val customFolders: List<CustomFolderSummary> = emptyList(),
+    val smsDeliveryReportsEnabled: Boolean = SmsDeliveryReportPreferencesStore.DEFAULT_ENABLED,
 )
 
 sealed interface SettingsEffect {
@@ -106,6 +107,7 @@ class SettingsViewModel private constructor(
     private val distributionFlavor: DistributionFlavor = defaultDistributionFlavor(),
     private val contactsResolver: ContactsResolver? = null,
     private val refreshContactDisplayTitlesAction: (suspend (Boolean) -> Int)? = null,
+    private val smsDeliveryReportPreferencesStore: SmsDeliveryReportPreferencesStore? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -122,6 +124,7 @@ class SettingsViewModel private constructor(
         retentionCleanupTrigger: RetentionCleanupTrigger,
         contactsResolver: ContactsResolver,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        smsDeliveryReportPreferencesStore: SmsDeliveryReportPreferencesStore,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -138,6 +141,7 @@ class SettingsViewModel private constructor(
         refreshContactDisplayTitlesAction = { force ->
             telephonySyncReconciler.get().refreshContactDisplayTitlesIfNeeded(force = force)
         },
+        smsDeliveryReportPreferencesStore = smsDeliveryReportPreferencesStore,
     )
 
     constructor(
@@ -208,6 +212,7 @@ class SettingsViewModel private constructor(
         telephonySyncReconciler: TelephonySyncReconciler? = null,
         refreshContactDisplayTitlesAction: (suspend (Boolean) -> Int)? = null,
         distributionFlavor: DistributionFlavor = defaultDistributionFlavor(),
+        smsDeliveryReportPreferencesStore: SmsDeliveryReportPreferencesStore? = null,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -227,6 +232,7 @@ class SettingsViewModel private constructor(
                 ?: telephonySyncReconciler?.let { reconciler ->
                     { force -> reconciler.refreshContactDisplayTitlesIfNeeded(force = force) }
                 },
+        smsDeliveryReportPreferencesStore = smsDeliveryReportPreferencesStore,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -297,6 +303,13 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 retentionPreferencesStore.observePreferences().collect { prefs ->
                     _uiState.update { it.copy(retentionPreferences = prefs) }
+                }
+            }
+        }
+        if (smsDeliveryReportPreferencesStore != null) {
+            viewModelScope.launch {
+                smsDeliveryReportPreferencesStore.observeEnabled().collect { enabled ->
+                    _uiState.update { it.copy(smsDeliveryReportsEnabled = enabled) }
                 }
             }
         }
@@ -592,6 +605,23 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             swipeGesturePreferencesStore?.setRightSwipeAction(action)
+        }
+    }
+
+    fun onToggleSmsDeliveryReports(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                smsDeliveryReportsEnabled = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "SMS delivery reports enabled."
+                    } else {
+                        "SMS delivery reports disabled."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            smsDeliveryReportPreferencesStore?.setEnabled(enabled)
         }
     }
 

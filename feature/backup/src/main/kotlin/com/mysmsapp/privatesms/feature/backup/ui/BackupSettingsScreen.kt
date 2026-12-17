@@ -11,7 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -57,10 +55,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -82,12 +80,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -104,8 +100,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
@@ -487,20 +486,20 @@ fun BackupSettingsRoute(
 
         if (showRecoveryPinSheet) {
             FlagSecureScreenEffect(enabled = true)
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        }.testTag("recovery_key_pin_gate_overlay"),
-                contentAlignment = Alignment.BottomCenter,
+            val dismissRecoveryPinSheet = {
+                pendingAuthAction = null
+                showRecoveryPinSheet = false
+                isCreatingPinForRecovery = false
+                recoveryAuthError = null
+            }
+            @OptIn(ExperimentalMaterial3Api::class)
+            MySmsModalBottomSheet(
+                onDismissRequest = dismissRecoveryPinSheet,
+                allowScrimDismiss = false,
+                securePolicy = SecureFlagPolicy.SecureOn,
+                testTag = "recovery_key_pin_gate_overlay",
+                dragHandle = null,
+                containerColor = MaterialTheme.colorScheme.surface,
             ) {
                 SharedVaultPinSheet(
                     isPinConfigured = !isCreatingPinForRecovery,
@@ -508,12 +507,7 @@ fun BackupSettingsRoute(
                     errorMessage = recoveryAuthError,
                     isBusy = authOrchestrator.isBusy,
                     isBiometricAvailable = isBiometricAvailable,
-                    onClose = {
-                        pendingAuthAction = null
-                        showRecoveryPinSheet = false
-                        isCreatingPinForRecovery = false
-                        recoveryAuthError = null
-                    },
+                    onClose = dismissRecoveryPinSheet,
                     onRequestBiometricUnlock = {
                         pendingAuthAction?.let(::launchBackupAuth)
                     },
@@ -645,7 +639,7 @@ fun BackupSettingsScreen(
                         message = state.statusMessage,
                         severity =
                             if (isErrorStatus) {
-                                AccessibleStatusBannerSeverity.Warning
+                                AccessibleStatusBannerSeverity.Error
                             } else {
                                 AccessibleStatusBannerSeverity.Info
                             },
@@ -1108,10 +1102,11 @@ private fun PrimarySafBackupCard(
                 }
             }
 
+            val extendedColors = LocalPrivateSmsExtendedColors.current
             Text(
                 text = state.lastVerifiedLabel,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = extendedColors.subtleText,
                 modifier = Modifier.testTag("saf_metadata_text"),
             )
 
@@ -1145,7 +1140,7 @@ private fun PrimarySafBackupCard(
                 OutlinedButton(
                     onClick = onChangeSafFolder,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(1.dp, extendedColors.controlBorder),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.primary,
@@ -1209,7 +1204,7 @@ private fun OptionalDriveSyncCard(
                                 "Disabled in offline flavor (no INTERNET permission)"
                             },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = LocalPrivateSmsExtendedColors.current.subtleText,
                     )
                 }
 
@@ -1255,40 +1250,12 @@ private fun OptionalDriveSyncCard(
 
             val alert = state.driveBannerAlert
             if (alert != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("drive_oauth_warning_banner"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Warning,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier =
-                                    Modifier
-                                        .padding(top = 2.dp)
-                                        .size(20.dp),
-                            )
-                            Text(
-                                text = alert.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                        }
-
+                AccessibleStatusBanner(
+                    message = alert.message,
+                    severity = AccessibleStatusBannerSeverity.Warning,
+                    leadingIcon = Icons.Filled.Warning,
+                    modifier = Modifier.testTag("drive_oauth_warning_banner"),
+                    trailingContent = {
                         TextButton(
                             onClick = onReconnectDriveOAuth,
                             modifier =
@@ -1299,11 +1266,11 @@ private fun OptionalDriveSyncCard(
                             Text(
                                 text = alert.actionLabel,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                         }
-                    }
-                }
+                    },
+                )
             }
         }
     }
@@ -1342,11 +1309,12 @@ private fun ScheduleAndEncryptionSection(
     onClickRestoreFolder: () -> Unit = {},
     onClickRestoreDrive: () -> Unit = {},
 ) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(
             title = "Schedule & Encryption",
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = extendedColors.subtleText,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
 
@@ -1423,6 +1391,7 @@ private fun ScheduleAndEncryptionSection(
             onClick = onClickRestoreFolder,
             enabled = !state.isRestoring,
             shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, extendedColors.controlBorder),
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -1446,6 +1415,7 @@ private fun ScheduleAndEncryptionSection(
                 onClick = onClickRestoreDrive,
                 enabled = !state.isRestoring,
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, extendedColors.controlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -1466,12 +1436,14 @@ private fun ScheduleAndEncryptionSection(
         }
 
         if (state.isRestoring) {
-            LinearProgressIndicator(
+            AccessibleProgressIndicator(
+                contentDescription = "Restoring encrypted backup archive",
+                variant = AccessibleProgressIndicatorVariant.Linear,
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .testTag("restore_progress_indicator"),
-                color = LocalPrivateSmsExtendedColors.current.accentForeground,
+                color = extendedColors.accentForeground,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             )
         }
@@ -1484,37 +1456,12 @@ private fun CredentialRecoveryNoticeBanner(
     onViewRecoveryKey: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        shape = RoundedCornerShape(12.dp),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("credential_recovery_notice_banner"),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier =
-                        Modifier
-                            .padding(top = 2.dp)
-                            .size(20.dp),
-                )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-            }
+    AccessibleStatusBanner(
+        message = message,
+        severity = AccessibleStatusBannerSeverity.Warning,
+        leadingIcon = Icons.Filled.Warning,
+        modifier = Modifier.testTag("credential_recovery_notice_banner"),
+        actionsContent = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -1528,7 +1475,7 @@ private fun CredentialRecoveryNoticeBanner(
                 ) {
                     Text(
                         text = "Dismiss",
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
                 TextButton(
@@ -1540,15 +1487,16 @@ private fun CredentialRecoveryNoticeBanner(
                 ) {
                     Text(
                         text = "View recovery key",
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
-        }
-    }
+        },
+    )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RestoreUnlockBottomSheet(
     pendingUnlock: PendingRestoreUnlock,
@@ -1571,109 +1519,80 @@ private fun RestoreUnlockBottomSheet(
         secretInput = ""
         onDismiss()
     }
-    BackHandler(enabled = true) {
-        if (!isRestoring) {
-            dismissAndClear()
-        }
+    BackHandler(enabled = !isRestoring) {
+        dismissAndClear()
     }
 
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.40f))
-                .clickable(
-                    enabled = !isRestoring,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = dismissAndClear,
-                ).testTag("restore_unlock_modal"),
-        contentAlignment = Alignment.BottomCenter,
+    MySmsModalBottomSheet(
+        onDismissRequest = {
+            if (!isRestoring) {
+                dismissAndClear()
+            }
+        },
+        allowScrimDismiss = !isRestoring,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        testTag = "restore_unlock_modal",
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            shadowElevation = 12.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .imePadding()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                RestoreUnlockArchiveHeader(pendingUnlock = pendingUnlock)
-                RestoreUnlockModeToggle(
-                    mode = mode,
-                    enabled = !isRestoring && !useSavedDeviceKey,
-                    onSelectMode = { mode = it },
-                )
-                RestoreUnlockCredentialInput(
-                    mode = mode,
-                    secretInput = secretInput,
-                    showSecret = showSecret,
-                    enabled = !isRestoring && !useSavedDeviceKey,
-                    errorText = pendingUnlock.errorMessage,
-                    onSecretChange = { secretInput = it },
-                    onToggleShowSecret = { showSecret = !showSecret },
-                )
-                RestoreUnlockSavedKeyRow(
-                    useSavedDeviceKey = useSavedDeviceKey,
-                    isRestoring = isRestoring,
-                    onCheckedChange = { useSavedDeviceKey = it },
-                )
-                if (isRestoring) {
-                    LinearProgressIndicator(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag("unlock_progress_indicator"),
-                        color = LocalPrivateSmsExtendedColors.current.accentForeground,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    )
-                }
-                RestoreUnlockActionButtons(
-                    isRestoring = isRestoring,
-                    useSavedDeviceKey = useSavedDeviceKey,
-                    secretInput = secretInput,
-                    mode = mode,
-                    onUseSavedDeviceKey = onUseSavedDeviceKey,
-                    onConfirmUnlock = onConfirmUnlock,
-                    onDismiss = dismissAndClear,
+            RestoreUnlockArchiveHeader(pendingUnlock = pendingUnlock)
+            RestoreUnlockModeToggle(
+                mode = mode,
+                enabled = !isRestoring && !useSavedDeviceKey,
+                onSelectMode = { mode = it },
+            )
+            RestoreUnlockCredentialInput(
+                mode = mode,
+                secretInput = secretInput,
+                showSecret = showSecret,
+                enabled = !isRestoring && !useSavedDeviceKey,
+                errorText = pendingUnlock.errorMessage,
+                onSecretChange = { secretInput = it },
+                onToggleShowSecret = { showSecret = !showSecret },
+            )
+            RestoreUnlockSavedKeyRow(
+                useSavedDeviceKey = useSavedDeviceKey,
+                isRestoring = isRestoring,
+                onCheckedChange = { useSavedDeviceKey = it },
+            )
+            if (isRestoring) {
+                AccessibleProgressIndicator(
+                    contentDescription = "Unlocking and restoring encrypted backup archive",
+                    variant = AccessibleProgressIndicatorVariant.Linear,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("unlock_progress_indicator"),
+                    color = LocalPrivateSmsExtendedColors.current.accentForeground,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 )
             }
+            RestoreUnlockActionButtons(
+                isRestoring = isRestoring,
+                useSavedDeviceKey = useSavedDeviceKey,
+                secretInput = secretInput,
+                mode = mode,
+                onUseSavedDeviceKey = onUseSavedDeviceKey,
+                onConfirmUnlock = onConfirmUnlock,
+                onDismiss = dismissAndClear,
+            )
         }
     }
 }
 
 @Composable
 private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        )
-    }
-
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(
             title = "Unlock .psmsbak archive",
@@ -1694,14 +1613,14 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
                 Icon(
                     imageVector = Icons.Outlined.Description,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = extendedColors.subtleText,
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
                     text = pendingUnlock.displayName,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = extendedColors.subtleText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -1712,7 +1631,7 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
                         text = "· ${formatArchiveSize(sizeBytes)}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = extendedColors.subtleText,
                         maxLines = 1,
                     )
                 }
@@ -1727,10 +1646,11 @@ private fun RestoreUnlockModeToggle(
     enabled: Boolean,
     onSelectMode: (RestoreUnlockMode) -> Unit,
 ) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = CircleShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, extendedColors.controlBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -2020,6 +1940,7 @@ private fun validateNewPassphrase(
         else -> null
     }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SetBackupPassphraseDialog(
     errorMessage: String?,
@@ -2045,140 +1966,122 @@ private fun SetBackupPassphraseDialog(
         onDismiss()
     }
 
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.40f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = clearAndDismiss,
-                ).padding(horizontal = 24.dp)
-                .testTag("set_passphrase_dialog"),
-        contentAlignment = Alignment.Center,
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    MySmsModalBottomSheet(
+        onDismissRequest = clearAndDismiss,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        testTag = "set_passphrase_dialog",
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(28.dp),
-            shadowElevation = 12.dp,
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
+            SectionHeader(
+                title = "Set backup passphrase",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Text(
+                text = "This passphrase encrypts future .psmsbak archives alongside your 256-bit recovery key.",
+                style = MaterialTheme.typography.bodySmall,
+                color = extendedColors.subtleText,
+            )
+
+            OutlinedTextField(
+                value = newPassphrase,
+                onValueChange = {
+                    newPassphrase = it
+                    localError = null
+                },
+                singleLine = true,
+                label = { Text("New passphrase") },
+                visualTransformation = passwordTransformation,
+                trailingIcon = {
+                    PassphraseVisibilityToggleButton(
+                        showSecret = showPassphrase,
+                        enabled = true,
+                        onToggle = { showPassphrase = !showPassphrase },
+                    )
+                },
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "Set backup passphrase",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.semantics { heading() },
-                )
+                        .testTag("new_passphrase_input"),
+            )
 
+            OutlinedTextField(
+                value = confirmPassphrase,
+                onValueChange = {
+                    confirmPassphrase = it
+                    localError = null
+                },
+                singleLine = true,
+                label = { Text("Confirm passphrase") },
+                visualTransformation = passwordTransformation,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_passphrase_input"),
+            )
+
+            Text(
+                text = strengthLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = extendedColors.subtleText,
+                modifier = Modifier.testTag("passphrase_strength_label"),
+            )
+
+            val displayError = localError ?: errorMessage
+            if (displayError != null) {
                 Text(
-                    text = "This passphrase encrypts future .psmsbak archives alongside your 256-bit recovery key.",
+                    text = displayError,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                OutlinedTextField(
-                    value = newPassphrase,
-                    onValueChange = {
-                        newPassphrase = it
-                        localError = null
-                    },
-                    singleLine = true,
-                    label = { Text("New passphrase") },
-                    visualTransformation = passwordTransformation,
-                    trailingIcon = {
-                        PassphraseVisibilityToggleButton(
-                            showSecret = showPassphrase,
-                            enabled = true,
-                            onToggle = { showPassphrase = !showPassphrase },
-                        )
-                    },
+                    color = MaterialTheme.colorScheme.error,
                     modifier =
                         Modifier
-                            .fillMaxWidth()
-                            .testTag("new_passphrase_input"),
+                            .semantics { liveRegion = LiveRegionMode.Assertive }
+                            .testTag("passphrase_error_text"),
                 )
+            }
 
-                OutlinedTextField(
-                    value = confirmPassphrase,
-                    onValueChange = {
-                        confirmPassphrase = it
-                        localError = null
-                    },
-                    singleLine = true,
-                    label = { Text("Confirm passphrase") },
-                    visualTransformation = passwordTransformation,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("confirm_passphrase_input"),
-                )
-
-                Text(
-                    text = strengthLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("passphrase_strength_label"),
-                )
-
-                val displayError = localError ?: errorMessage
-                if (displayError != null) {
-                    Text(
-                        text = displayError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag("passphrase_error_text"),
-                    )
-                }
-
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrivateSmsAccentTextButton(
+                    onClick = clearAndDismiss,
+                    modifier = Modifier.testTag("cancel_passphrase_btn"),
                 ) {
-                    PrivateSmsAccentTextButton(
-                        onClick = clearAndDismiss,
-                        modifier = Modifier.testTag("cancel_passphrase_btn"),
-                    ) {
-                        Text("Cancel")
-                    }
-                    PrivateSmsPrimaryButton(
-                        onClick = {
-                            val validationError = validateNewPassphrase(newPassphrase, confirmPassphrase)
-                            if (validationError != null) {
-                                localError = validationError
-                            } else {
-                                val chars = newPassphrase.toCharArray()
-                                newPassphrase = ""
-                                confirmPassphrase = ""
-                                onSave(chars)
-                            }
-                        },
-                        modifier = Modifier.testTag("save_passphrase_btn"),
-                    ) {
-                        Text("Save passphrase")
-                    }
+                    Text("Cancel")
+                }
+                PrivateSmsPrimaryButton(
+                    onClick = {
+                        val validationError = validateNewPassphrase(newPassphrase, confirmPassphrase)
+                        if (validationError != null) {
+                            localError = validationError
+                        } else {
+                            val chars = newPassphrase.toCharArray()
+                            newPassphrase = ""
+                            confirmPassphrase = ""
+                            onSave(chars)
+                        }
+                    },
+                    modifier = Modifier.testTag("save_passphrase_btn"),
+                ) {
+                    Text("Save passphrase")
                 }
             }
         }
@@ -2193,7 +2096,8 @@ private fun UnlockModeSegmentButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val selectedColors = LocalPrivateSmsExtendedColors.current.primaryAction
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val selectedColors = extendedColors.primaryAction
     Surface(
         color = if (selected) selectedColors.container else Color.Transparent,
         shape = CircleShape,
@@ -2228,7 +2132,7 @@ private fun UnlockModeSegmentButton(
                     if (selected) {
                         selectedColors.content
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        extendedColors.subtleText
                     },
             )
         }
@@ -2280,53 +2184,44 @@ private fun RecoveryAuthErrorBanner(
     recoveryAuthError: String,
     onSetupVaultPinForRecovery: (() -> Unit)?,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        shape = RoundedCornerShape(12.dp),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite }
-                .testTag("recovery_auth_error_banner"),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = recoveryAuthError,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
+    AccessibleStatusBanner(
+        message = recoveryAuthError,
+        severity = AccessibleStatusBannerSeverity.Error,
+        leadingIcon = Icons.Filled.Warning,
+        modifier = Modifier.testTag("recovery_auth_error_banner"),
+        actionsContent =
             if (onSetupVaultPinForRecovery != null) {
-                OutlinedButton(
-                    onClick = onSetupVaultPinForRecovery,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
-                    colors =
-                        ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("backup_setup_vault_pin_btn"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Set up Vault PIN",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                {
+                    OutlinedButton(
+                        onClick = onSetupVaultPinForRecovery,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("backup_setup_vault_pin_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Set up Vault PIN",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
-            }
-        }
-    }
+            } else {
+                null
+            },
+    )
 }
 
 internal fun formatBackupScheduleSummary(

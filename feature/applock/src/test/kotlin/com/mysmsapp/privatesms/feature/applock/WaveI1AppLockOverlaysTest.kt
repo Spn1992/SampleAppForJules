@@ -3,12 +3,19 @@ package com.mysmsapp.privatesms.feature.applock
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -27,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w640dp-h320dp-xxhdpi")
 class WaveI1AppLockOverlaysTest {
@@ -128,10 +136,12 @@ class WaveI1AppLockOverlaysTest {
             .performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        composeRule
+            .onNode(hasTestTag("vault_pin_sheet") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
 
-        composeRule.runOnUiThread {
-            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        composeRule.onNodeWithTag("app_lock_pin_sheet_overlay").performKeyInput {
+            pressKey(Key.Escape)
         }
         composeRule.waitForIdle()
 

@@ -148,7 +148,7 @@ class InboxHeadingSemanticsTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
-            .onNodeWithText("System Telephony source of truth · Every SMS preserved")
+            .onNodeWithText("Every text message on this device, safely preserved")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }

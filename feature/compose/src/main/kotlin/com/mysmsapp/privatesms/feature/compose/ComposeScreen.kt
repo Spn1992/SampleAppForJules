@@ -34,7 +34,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,11 +71,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
@@ -1582,7 +1583,7 @@ fun ComposeScreen(
                         message = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
                         severity = AccessibleStatusBannerSeverity.Warning,
                         modifier = Modifier.testTag(ComposeTestTags.ROLE_WARNING_BANNER),
-                        progressContent = {
+                        actionsContent = {
                             OutlinedButton(
                                 onClick = onRequestDefaultSmsRoleClick,
                                 shape = CircleShape,
@@ -1677,12 +1678,12 @@ fun ComposeScreen(
                         message = message,
                         severity =
                             if (uiState.isStatusError) {
-                                AccessibleStatusBannerSeverity.Warning
+                                AccessibleStatusBannerSeverity.Error
                             } else {
                                 AccessibleStatusBannerSeverity.Info
                             },
                         modifier = Modifier.testTag(ComposeTestTags.STATUS_BANNER),
-                        progressContent =
+                        actionsContent =
                             if (uiState.isStatusError && uiState.lastFailedAction != null) {
                                 {
                                     OutlinedButton(
@@ -1740,13 +1741,15 @@ fun ComposeScreen(
                                 .testTag(ComposeTestTags.SEND_BUTTON),
                     ) {
                         if (uiState.isSending) {
-                            CircularProgressIndicator(
+                            AccessibleProgressIndicator(
+                                contentDescription = "Sending message",
+                                variant = AccessibleProgressIndicatorVariant.Circular,
+                                strokeWidth = 2.dp,
                                 modifier =
                                     Modifier
                                         .padding(end = 8.dp)
                                         .size(18.dp)
                                         .testTag(ComposeTestTags.SEND_LOADING_INDICATOR),
-                                strokeWidth = 2.dp,
                             )
                             Text("Sending…")
                         } else {
@@ -1766,14 +1769,7 @@ fun ComposeScreen(
         if (uiState.showScheduleSheet) {
             val segmentMetrics = remember(uiState.body) { SmsSegmentCounter.calculate(uiState.body) }
             val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
-                        .clickable(onClick = onDismissScheduleSheet),
-            )
-            ScheduleSendBottomSheet(
+            ScheduleSendModalBottomSheet(
                 selectedPreset = uiState.selectedPreset.toSharedPreset(),
                 customScheduledEpochMillis = uiState.customScheduledEpochMillis,
                 simAndPartSummary = "${uiState.selectedSimChipLabel} · $partLabel",
@@ -1798,7 +1794,6 @@ fun ComposeScreen(
                         customPlusHour = ComposeTestTags.CUSTOM_TIME_PLUS_HOUR,
                         confirmButton = ComposeTestTags.CONFIRM_SCHEDULE_BUTTON,
                     ),
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }

@@ -49,8 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -61,10 +59,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
-import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinModalSheet
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -427,37 +427,20 @@ private fun AppLockPinSheetOverlay(
     onConfigureNewPin: (CharArray) -> Unit,
 ) {
     FlagSecureScreenEffect(enabled = true)
-    BackHandler(onBack = onClose)
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .navigationBarsPadding()
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                }.testTag("app_lock_pin_sheet_overlay"),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        SharedVaultPinSheet(
-            isPinConfigured = purpose == AppLockPinSheetPurpose.DISABLE_APP_LOCK,
-            remainingThrottleSeconds = remainingThrottleSeconds,
-            errorMessage = pinError,
-            isBusy = isBusy,
-            isBiometricAvailable = isBiometricAvailable,
-            onClose = onClose,
-            onRequestBiometricUnlock = onRequestBiometricAuth,
-            onRequestDeviceLockRecovery = onRequestBiometricAuth,
-            onSubmitPinForUnlock = onSubmitPinForUnlock,
-            onConfigureNewPin = onConfigureNewPin,
-            handleBackPress = false,
-        )
-    }
+    SharedVaultPinModalSheet(
+        isPinConfigured = purpose == AppLockPinSheetPurpose.DISABLE_APP_LOCK,
+        remainingThrottleSeconds = remainingThrottleSeconds,
+        errorMessage = pinError,
+        isBusy = isBusy,
+        isBiometricAvailable = isBiometricAvailable,
+        onClose = onClose,
+        onRequestBiometricUnlock = onRequestBiometricAuth,
+        onRequestDeviceLockRecovery = onRequestBiometricAuth,
+        onSubmitPinForUnlock = onSubmitPinForUnlock,
+        onConfigureNewPin = onConfigureNewPin,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        modalTestTag = "app_lock_pin_sheet_overlay",
+    )
 }
 
 @Composable
@@ -853,193 +836,176 @@ fun AppLockGateOverlay(
         )
     }
 
-    Box(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface)
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                }.testTag(AppLockTestTags.GATE_OVERLAY),
-        contentAlignment = Alignment.Center,
+    MySmsModalDialog(
+        onDismissRequest = {},
+        allowDismiss = false,
+        fullScreen = true,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        containerColor = MaterialTheme.colorScheme.surface,
+        testTag = AppLockTestTags.GATE_OVERLAY,
+        modifier = modifier,
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Text(
-                    text = "$appName Locked",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.semantics { heading() },
-                )
-
-                Text(
-                    text = "Authenticate with biometrics or your Vault PIN to access messages, reminders, and financial records.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-
-                if (!feedbackMessage.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag(AppLockTestTags.GATE_FEEDBACK),
-                    ) {
-                        Text(
-                            text = feedbackMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                PrivateSmsPrimaryButton(
-                    onClick = ::launchBiometricPrompt,
-                    shape = CircleShape,
+                Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .testTag(AppLockTestTags.GATE_BIOMETRIC_BTN),
+                            .verticalScroll(rememberScrollState())
+                            .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Fingerprint,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Unlock with Biometrics",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
 
-                if (isPinConfigured) {
-                    OutlinedButton(
-                        onClick = {
-                            feedbackMessage = null
-                            showPinSheet = true
-                        },
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = "$appName Locked",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { heading() },
+                    )
+
+                    Text(
+                        text = "Authenticate with biometrics or your Vault PIN to access messages, reminders, and financial records.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    if (!feedbackMessage.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag(AppLockTestTags.GATE_FEEDBACK),
+                        ) {
+                            Text(
+                                text = feedbackMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    PrivateSmsPrimaryButton(
+                        onClick = ::launchBiometricPrompt,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        colors =
-                            ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                contentColor = MaterialTheme.colorScheme.primary,
-                            ),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(AppLockTestTags.GATE_PIN_BTN),
+                                .testTag(AppLockTestTags.GATE_BIOMETRIC_BTN),
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Fingerprint,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Use Vault PIN",
+                            text = "Unlock with Biometrics",
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
-                }
 
-                Text(
-                    text = "Auto-locks when you leave the app · Screenshots blocked",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-
-        if (showPinSheet) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        },
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                SharedVaultPinSheet(
-                    isPinConfigured = true,
-                    remainingThrottleSeconds = orchestrator.remainingThrottleSeconds,
-                    errorMessage = feedbackMessage,
-                    isBusy = orchestrator.isBusy,
-                    isBiometricAvailable = orchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true),
-                    onClose = { showPinSheet = false },
-                    onRequestBiometricUnlock = ::launchBiometricPrompt,
-                    onRequestDeviceLockRecovery = ::launchBiometricPrompt,
-                    onSubmitPinForUnlock = { pin ->
-                        orchestrator.submitPin(
-                            pin = pin,
-                            verify = authSessionManager::unlockAppWithPin,
-                            onSuccess = {
+                    if (isPinConfigured) {
+                        OutlinedButton(
+                            onClick = {
                                 feedbackMessage = null
-                                showPinSheet = false
+                                showPinSheet = true
                             },
-                            onFailure = {
-                                feedbackMessage = "Incorrect Vault PIN. Try again."
-                            },
-                        )
-                    },
-                    onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
-                    handleBackPress = false,
-                )
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            colors =
+                                ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                ),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(AppLockTestTags.GATE_PIN_BTN),
+                        ) {
+                            Text(
+                                text = "Use Vault PIN",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Auto-locks when you leave the app · Screenshots blocked",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
+    }
+
+    if (showPinSheet) {
+        SharedVaultPinModalSheet(
+            isPinConfigured = true,
+            remainingThrottleSeconds = orchestrator.remainingThrottleSeconds,
+            errorMessage = feedbackMessage,
+            isBusy = orchestrator.isBusy,
+            isBiometricAvailable = orchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true),
+            onClose = { showPinSheet = false },
+            onRequestBiometricUnlock = ::launchBiometricPrompt,
+            onRequestDeviceLockRecovery = ::launchBiometricPrompt,
+            onSubmitPinForUnlock = { pin ->
+                orchestrator.submitPin(
+                    pin = pin,
+                    verify = authSessionManager::unlockAppWithPin,
+                    onSuccess = {
+                        feedbackMessage = null
+                        showPinSheet = false
+                    },
+                    onFailure = {
+                        feedbackMessage = "Incorrect Vault PIN. Try again."
+                    },
+                )
+            },
+            onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
+            securePolicy = SecureFlagPolicy.SecureOn,
+        )
     }
 }

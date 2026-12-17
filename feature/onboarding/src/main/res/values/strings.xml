@@ -1,0 +1,27 @@
+<resources>
+    <string name="onboarding_set_default_sms_cta">Set %1$s as default SMS</string>
+    <string name="onboarding_role_headline">Make %1$s your default SMS app</string>
+    <string name="onboarding_role_body">Android requires your default SMS app to receive, send, and organize messages on this device before any SMS permissions are used.</string>
+    <string name="onboarding_promise_offline_title">100% On-device &amp; Offline</string>
+    <string name="onboarding_promise_offline_body">Zero cloud servers, zero ads, and zero network permissions. OTPs, bank alerts, and personal chats stay on your phone.</string>
+    <string name="onboarding_promise_untouched_title">Existing messages stay untouched</string>
+    <string name="onboarding_promise_untouched_body">Your Android SMS history is never read, modified, or deleted during setup. Organization runs locally after setup completes.</string>
+    <string name="onboarding_promise_extra_unlock_title">Extra unlock step needed (%1$s)</string>
+    <string name="onboarding_promise_extra_unlock_body">Because %1$s was installed outside an app store, tap below first so Android makes \'Allow restricted settings\' available in App Info.</string>
+    <string name="onboarding_notifications_allow_cta">Allow notifications</string>
+    <string name="onboarding_notifications_finish_cta">Finish setup &amp; sort inbox</string>
+    <string name="onboarding_skip_for_now_cta">Skip for now</string>
+    <string name="onboarding_notifications_headline">Instant OTP &amp; personal alerts</string>
+    <string name="onboarding_notifications_body">Default SMS access is active. Enable notifications so personal chats and one-tap OTP cards alert you immediately while promotions stay silent.</string>
+    <string name="onboarding_notifications_role_active_title">Default SMS access active</string>
+    <string name="onboarding_notifications_role_active_body">%1$s is ready to organize Personal, Transactions, and Promotions offline.</string>
+    <string name="onboarding_notifications_lockscreen_title">Lock-screen OTP privacy</string>
+    <string name="onboarding_notifications_lockscreen_body">Verification codes stay hidden on your lock screen by default and promotions never ring.</string>
+    <string name="onboarding_contacts_allow_cta">Allow contacts</string>
+    <string name="onboarding_contacts_headline">See names instead of numbers</string>
+    <string name="onboarding_contacts_body">Allow contacts access to display saved contact names across your inbox, notifications, offline search, and new messages.</string>
+    <string name="onboarding_contacts_search_title">Search &amp; compose by name</string>
+    <string name="onboarding_contacts_search_body">Find messages and pick recipients by contact name without memorizing phone numbers.</string>
+    <string name="onboarding_contacts_private_title">100% private &amp; on-device</string>
+    <string name="onboarding_contacts_private_body">Contacts are read locally only to match numbers and never leave your phone.</string>
+</resources>

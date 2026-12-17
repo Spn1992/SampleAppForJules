@@ -183,8 +183,9 @@ object InrCurrencyFormatter {
 object SmsDateFormatter {
     private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
     private val MULTI_SPACE: Regex = Regex("\\s+")
-    private val SHORT_DAY_MONTH_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-    private val MONTH_YEAR_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
+    private const val SHORT_DAY_MONTH_PATTERN = "d MMM"
+    private const val MONTH_YEAR_PATTERN = "MMM yyyy"
+    private val MONTH_YEAR_ENGLISH_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern(MONTH_YEAR_PATTERN, Locale.ENGLISH)
     private val DD_MM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH)
     private val D_M_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d-M-yyyy", Locale.ENGLISH)
     private val DD_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH)
@@ -197,11 +198,7 @@ object SmsDateFormatter {
         epochMillis: Long,
         compactPrefix: Boolean = false,
     ): String {
-        val dateText =
-            Instant
-                .ofEpochMilli(epochMillis)
-                .atZone(INDIA_ZONE)
-                .format(SHORT_DAY_MONTH_FMT)
+        val dateText = formatDayMonth(epochMillis)
         return if (compactPrefix) {
             "as per SMS on $dateText"
         } else {
@@ -209,14 +206,26 @@ object SmsDateFormatter {
         }
     }
 
-    fun formatDayMonth(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE).format(SHORT_DAY_MONTH_FMT)
+    fun formatDayMonth(epochMillis: Long): String =
+        Instant
+            .ofEpochMilli(epochMillis)
+            .atZone(INDIA_ZONE)
+            .format(DateTimeFormatter.ofPattern(SHORT_DAY_MONTH_PATTERN, Locale.getDefault()))
 
-    fun formatMonthYear(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE).format(MONTH_YEAR_FMT)
+    fun formatMonthYear(epochMillis: Long): String =
+        Instant
+            .ofEpochMilli(epochMillis)
+            .atZone(INDIA_ZONE)
+            .format(DateTimeFormatter.ofPattern(MONTH_YEAR_PATTERN, Locale.getDefault()))
 
     fun yearMonthOf(epochMillis: Long): YearMonth = YearMonth.from(Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE))
 
-    fun parseMonthYearOrNull(monthLabel: String): YearMonth? =
-        runCatching { YearMonth.parse(monthLabel.trim(), MONTH_YEAR_FMT) }.getOrNull()
+    fun parseMonthYearOrNull(monthLabel: String): YearMonth? {
+        val trimmed = monthLabel.trim()
+        val localeFormatter = DateTimeFormatter.ofPattern(MONTH_YEAR_PATTERN, Locale.getDefault())
+        return runCatching { YearMonth.parse(trimmed, localeFormatter) }.getOrNull()
+            ?: runCatching { YearMonth.parse(trimmed, MONTH_YEAR_ENGLISH_FMT) }.getOrNull()
+    }
 
     fun monthEpochBounds(yearMonth: YearMonth): Pair<Long, Long> {
         val startInclusive =

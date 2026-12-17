@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.reminders
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.mysmsapp.privatesms.core.common.ScheduleTimeFormatter
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
@@ -31,6 +30,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
@@ -280,8 +283,8 @@ private fun mapNeedsAttentionMessages(
                             )
                         },
                 ),
-            formatDateTime = ScheduleTimeFormatter::formatDateTime,
-            formatTimeOnly = ScheduleTimeFormatter::formatTimeOnly,
+            formatDateTime = ::formatReminderDateTime,
+            formatTimeOnly = ::formatReminderTimeOnly,
             fallbackOnBlankFailureReason = false,
         )
     }
@@ -314,7 +317,7 @@ private fun mapReminderCard(
         reminderType = type,
         title = reminder.title,
         subtitle = buildReminderSubtitle(reminder.providerName, reminder.referenceCode, reminder.eventEpochMillis, isSuggested),
-        scheduleSummary = "${ScheduleTimeFormatter.formatDateTime(triggerTime)} · $modeSuffix",
+        scheduleSummary = "${formatReminderDateTime(triggerTime)} · $modeSuffix",
         hydratedFromDirectBoot = hydrated,
         providerName = reminder.providerName,
         amountPaise = reminder.amountPaise,
@@ -341,7 +344,7 @@ private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCar
         reminderType = type,
         title = reminder.title,
         subtitle = buildReminderSubtitle(reminder.providerName, reminder.referenceCode, reminder.eventEpochMillis, isSuggested = false),
-        scheduleSummary = "$completedLabel · ${ScheduleTimeFormatter.formatDateTime(reminder.updatedAtEpochMillis)}",
+        scheduleSummary = "$completedLabel · ${formatReminderDateTime(reminder.updatedAtEpochMillis)}",
         providerName = reminder.providerName,
         amountPaise = reminder.amountPaise,
         eventEpochMillis = reminder.eventEpochMillis,
@@ -359,8 +362,28 @@ private fun buildReminderSubtitle(
     isSuggested: Boolean,
 ): String {
     if (isSuggested) {
-        return "Detected from SMS · ${ScheduleTimeFormatter.formatDateTime(eventEpochMillis)} · Confirm to arm alert"
+        return "Detected from SMS · ${formatReminderDateTime(eventEpochMillis)} · Confirm to arm alert"
     }
     val parts = listOfNotNull(providerName?.takeIf { it.isNotBlank() }, referenceCode?.takeIf { it.isNotBlank() })
     return if (parts.isEmpty()) "Private local reminder" else parts.joinToString(" · ")
 }
+
+internal fun formatReminderTimeOnly(
+    epochMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(zoneId)
+        .format(DateTimeFormatter.ofPattern("h:mm a", locale))
+
+internal fun formatReminderDateTime(
+    epochMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(zoneId)
+        .format(DateTimeFormatter.ofPattern("MMM d, h:mm a", locale))

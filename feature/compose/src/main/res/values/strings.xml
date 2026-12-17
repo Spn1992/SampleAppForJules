@@ -1,0 +1,11 @@
+<resources>
+    <string name="compose_contacts_rationale_title">Access contacts to find recipients</string>
+    <string name="compose_contacts_rationale_body">Allow contacts access so MySMSApp can suggest saved contacts as you type and resolve names and photos in your inbox. You can still enter phone numbers manually if you decline.</string>
+    <string name="compose_contacts_rationale_allow">Allow</string>
+    <string name="compose_contacts_rationale_not_now">Not now</string>
+    <string name="compose_choose_phone_number_title">Choose phone number</string>
+    <string name="compose_cancel_action">Cancel</string>
+    <string name="compose_back_cd">Back</string>
+    <string name="compose_edit_scheduled_sms_title">Edit scheduled SMS</string>
+    <string name="compose_new_message_title">New message</string>
+</resources>

@@ -2,11 +2,18 @@ package com.mysmsapp.privatesms.feature.reminders
 
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Rule
@@ -19,6 +26,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -67,15 +75,17 @@ class WaveI1RemindersUiTest {
 
         composeRule.onNodeWithTag("reminders_new_reminder_fab").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("new_reminder_sheet").assertIsDisplayed()
+        composeRule
+            .onNode(hasTestTag("new_reminder_sheet") and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed()
 
         composeRule
             .onNodeWithTag("new_reminder_save_button")
             .performScrollTo()
             .assertIsDisplayed()
 
-        composeRule.runOnUiThread {
-            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        composeRule.onNodeWithTag("new_reminder_sheet").performKeyInput {
+            pressKey(Key.Escape)
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_sheet").assertDoesNotExist()

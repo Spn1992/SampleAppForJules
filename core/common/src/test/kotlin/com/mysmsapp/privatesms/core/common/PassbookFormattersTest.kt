@@ -2,11 +2,16 @@ package com.mysmsapp.privatesms.core.common
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class PassbookFormattersTest {
     private val indiaZone = ZoneId.of("Asia/Kolkata")
@@ -76,5 +81,32 @@ class PassbookFormattersTest {
         assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("not-a-date"))
         assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("32-12-2026"))
         assertNull(SmsDateFormatter.parseIndianDateToEpochMillis("10-Foo-2026"))
+    }
+
+    @Test
+    fun `SmsDateFormatter display methods respect default locale while parseMonthYearOrNull preserves English fallback`() {
+        val originalLocale = Locale.getDefault()
+        val feb11 = expectedIst9Am(2026, 2, 11)
+        try {
+            Locale.setDefault(Locale.US)
+            val usDayMonth = SmsDateFormatter.formatDayMonth(feb11)
+            val usMonthYear = SmsDateFormatter.formatMonthYear(feb11)
+
+            Locale.setDefault(Locale.FRANCE)
+            val frDayMonth = SmsDateFormatter.formatDayMonth(feb11)
+            val frMonthYear = SmsDateFormatter.formatMonthYear(feb11)
+            val expectedFrDayMonth =
+                Instant
+                    .ofEpochMilli(feb11)
+                    .atZone(indiaZone)
+                    .format(DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE))
+
+            assertEquals(expectedFrDayMonth, frDayMonth)
+            assertNotEquals(usDayMonth, frDayMonth)
+            assertEquals(YearMonth.of(2026, 2), SmsDateFormatter.parseMonthYearOrNull(frMonthYear))
+            assertEquals(YearMonth.of(2026, 2), SmsDateFormatter.parseMonthYearOrNull(usMonthYear))
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
     }
 }

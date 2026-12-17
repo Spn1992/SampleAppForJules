@@ -18,7 +18,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Done
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
@@ -32,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -40,7 +44,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 
 @Composable
@@ -209,7 +215,7 @@ internal fun IncomingBubbleFooter(
                 Icon(
                     imageVector = Icons.Filled.Star,
                     contentDescription = "Starred message",
-                    tint = colors.primary,
+                    tint = LocalPrivateSmsExtendedColors.current.starAccent,
                     modifier =
                         Modifier
                             .size(15.dp)
@@ -339,6 +345,58 @@ internal fun OutboundFailedFooter(
     }
 }
 
+private data class OutboundDeliveryIndicatorSpec(
+    val label: String,
+    val icon: ImageVector,
+    val contentDescription: String,
+    val isError: Boolean = false,
+)
+
+private fun resolveOutboundDeliveryIndicator(meta: OutboundMessageMeta): OutboundDeliveryIndicatorSpec =
+    when (meta.status) {
+        OutboundMessageStatus.SENDING ->
+            OutboundDeliveryIndicatorSpec(
+                label = "Sending…",
+                icon = Icons.Outlined.Schedule,
+                contentDescription = "Sending message",
+            )
+        OutboundMessageStatus.FAILED ->
+            OutboundDeliveryIndicatorSpec(
+                label = "Failed to send",
+                icon = Icons.Outlined.ErrorOutline,
+                contentDescription = "Failed to send",
+                isError = true,
+            )
+        OutboundMessageStatus.SENT ->
+            when (meta.deliveryReportStatus) {
+                SmsDeliveryReportStatus.DELIVERED ->
+                    OutboundDeliveryIndicatorSpec(
+                        label = "Delivered",
+                        icon = Icons.Outlined.DoneAll,
+                        contentDescription = "Message delivered",
+                    )
+                SmsDeliveryReportStatus.PENDING ->
+                    OutboundDeliveryIndicatorSpec(
+                        label = "Sent · Pending",
+                        icon = Icons.Outlined.Done,
+                        contentDescription = "Message sent, delivery pending",
+                    )
+                SmsDeliveryReportStatus.FAILED ->
+                    OutboundDeliveryIndicatorSpec(
+                        label = "Delivery failed",
+                        icon = Icons.Outlined.ErrorOutline,
+                        contentDescription = "Delivery failed",
+                        isError = true,
+                    )
+                SmsDeliveryReportStatus.NONE ->
+                    OutboundDeliveryIndicatorSpec(
+                        label = "Sent",
+                        icon = Icons.Outlined.Done,
+                        contentDescription = "Message sent",
+                    )
+            }
+    }
+
 @Composable
 internal fun OutboundSentFooter(
     item: EvaluatedSmsMessage,
@@ -347,17 +405,12 @@ internal fun OutboundSentFooter(
     metaColor: Color,
 ) {
     val colors = MaterialTheme.colorScheme
-    val statusWord =
-        when (meta.status) {
-            OutboundMessageStatus.SENDING -> "Sending…"
-            OutboundMessageStatus.SENT -> "Sent"
-            OutboundMessageStatus.FAILED -> "Failed to send"
-        }
+    val deliverySpec = resolveOutboundDeliveryIndicator(meta)
     val metaParts =
         buildList {
             if (item.sms.formattedTime.isNotBlank()) add(item.sms.formattedTime)
             if (!meta.simLabel.isNullOrBlank()) add(meta.simLabel)
-            add(statusWord)
+            add(deliverySpec.label)
         }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -379,7 +432,17 @@ internal fun OutboundSentFooter(
         Text(
             text = metaParts.joinToString(separator = " · "),
             style = MaterialTheme.typography.labelSmall,
-            color = metaColor,
+            color = if (deliverySpec.isError) colors.error else metaColor,
+        )
+        Icon(
+            imageVector = deliverySpec.icon,
+            contentDescription = deliverySpec.contentDescription,
+            tint = if (deliverySpec.isError) colors.error else metaColor,
+            modifier =
+                Modifier
+                    .padding(start = 4.dp)
+                    .size(14.dp)
+                    .testTag("delivery_status_indicator_${item.sms.messageId}"),
         )
     }
 }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,8 +75,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
@@ -157,14 +157,24 @@ internal fun MmsPhotoViewerDialog(
         runCatching { focusRequester.requestFocus() }
     }
 
-    Dialog(
+    MySmsModalDialog(
         onDismissRequest = onDismiss,
-        properties =
-            DialogProperties(
-                usePlatformDefaultWidth = false,
-                dismissOnBackPress = true,
-                dismissOnClickOutside = false,
-            ),
+        fullScreen = true,
+        containerColor = Color.Black,
+        contentColor = Color.White,
+        testTag = "mms_photo_viewer_dialog",
+        modifier =
+            Modifier.onPreviewKeyEvent { event ->
+                handlePhotoViewerKeyEvent(
+                    event = event,
+                    isLoaded = photoState is PhotoLoadState.Loaded,
+                    isZoomed = scale > MIN_ZOOM_SCALE,
+                    onZoomIn = zoomIn,
+                    onZoomOut = zoomOut,
+                    onResetZoom = resetZoom,
+                    onPan = { dxSign, dySign -> panBy(dxSign * panStepX, dySign * panStepY) },
+                )
+            },
     ) {
         Box(
             modifier =
@@ -173,45 +183,32 @@ internal fun MmsPhotoViewerDialog(
                     .background(Color.Black)
                     .onSizeChanged { viewportSize = it }
                     .focusRequester(focusRequester)
-                    .focusable()
-                    .onPreviewKeyEvent { event ->
-                        handlePhotoViewerKeyEvent(
-                            event = event,
-                            isLoaded = photoState is PhotoLoadState.Loaded,
-                            isZoomed = scale > MIN_ZOOM_SCALE,
-                            onZoomIn = zoomIn,
-                            onZoomOut = zoomOut,
-                            onResetZoom = resetZoom,
-                            onPan = { dxSign, dySign -> panBy(dxSign * panStepX, dySign * panStepY) },
-                        )
-                    }.testTag("mms_photo_viewer_dialog"),
+                    .focusable(),
         ) {
             when (val current = photoState) {
                 PhotoLoadState.Loading -> {
-                    CircularProgressIndicator(
+                    AccessibleProgressIndicator(
+                        contentDescription = "Loading photo",
                         color = Color.White,
                         modifier = Modifier.align(Alignment.Center),
                     )
                 }
 
                 PhotoLoadState.Failed -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.BrokenImage,
-                            contentDescription = "Unable to load photo",
-                            tint = Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier.size(48.dp),
-                        )
-                        Text(
-                            text = "Unable to load photo",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
-                        )
-                    }
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Error,
+                        message = "Unable to load photo",
+                        icon = Icons.Outlined.BrokenImage,
+                        iconContentDescription = "Unable to load photo",
+                        containerColor = Color.Black,
+                        contentColor = Color.White,
+                        secondaryContentColor = Color.White.copy(alpha = 0.85f),
+                        iconTint = Color.White.copy(alpha = 0.8f),
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                    )
                 }
 
                 is PhotoLoadState.Loaded -> {

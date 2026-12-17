@@ -1,24 +1,16 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +20,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -102,6 +95,7 @@ private const val ONE_HOUR_MILLIS = 60L * 60L * 1_000L
  * Material 3 bottom sheet for managing queued or needs-attention scheduled SMS messages,
  * matching approved Stitch mockup `0c27aba3f1de4cde903bbe187e7b63d4`.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduledMessageActionSheet(
     target: ScheduledMessageActionSheetTarget,
@@ -117,104 +111,68 @@ fun ScheduledMessageActionSheet(
     var draftBody by remember(target.scheduleUuid, target.bodyText) { mutableStateOf(target.bodyText) }
     var selectedPreset by remember(target.scheduleUuid) { mutableStateOf(ReschedulePreset.KEEP_CURRENT) }
 
-    BackHandler(enabled = !showCancelConfirmDialog) {
-        if (mode == ActionSheetMode.EDIT) {
-            mode = ActionSheetMode.ACTIONS
-        } else {
-            onDismiss()
-        }
-    }
-
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter,
+    MySmsModalBottomSheet(
+        onDismissRequest = {
+            if (!showCancelConfirmDialog) {
+                if (mode == ActionSheetMode.EDIT) {
+                    mode = ActionSheetMode.ACTIONS
+                } else {
+                    onDismiss()
+                }
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        testTag = ScheduledMessageActionSheetTestTags.SHEET,
+        modifier = modifier,
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
-                    .testTag(ScheduledMessageActionSheetTestTags.SCRIM)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-        )
-
-        Surface(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag(ScheduledMessageActionSheetTestTags.SHEET),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            shadowElevation = 8.dp,
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .imePadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .width(32.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                    )
-                }
-
-                if (mode == ActionSheetMode.ACTIONS) {
-                    ActionSheetMainContent(
-                        target = target,
-                        onEditClick = {
-                            if (onSaveEdit != null) {
-                                mode = ActionSheetMode.EDIT
-                            } else {
-                                onEditInComposer?.invoke(target.scheduleUuid)
-                                onDismiss()
-                            }
-                        },
-                        onCancelClick = {
-                            showCancelConfirmDialog = true
-                        },
-                        onDismiss = onDismiss,
-                    )
-                } else {
-                    ActionSheetEditContent(
-                        target = target,
-                        draftBody = draftBody,
-                        onDraftBodyChange = { draftBody = it },
-                        selectedPreset = selectedPreset,
-                        onSelectPreset = { selectedPreset = it },
-                        onBack = { mode = ActionSheetMode.ACTIONS },
-                        onSave = {
-                            val trimmed = draftBody.trim()
-                            if (trimmed.isNotEmpty()) {
-                                val updatedEpochMillis =
-                                    resolveRescheduleEpochMillis(
-                                        preset = selectedPreset,
-                                        currentScheduledEpochMillis = target.scheduledForEpochMillis,
-                                        nowEpochMillis = clockMillis(),
-                                    )
-                                onSaveEdit?.invoke(target.scheduleUuid, trimmed, updatedEpochMillis)
-                                onDismiss()
-                            }
-                        },
-                    )
-                }
+            if (mode == ActionSheetMode.ACTIONS) {
+                ActionSheetMainContent(
+                    target = target,
+                    onEditClick = {
+                        if (onSaveEdit != null) {
+                            mode = ActionSheetMode.EDIT
+                        } else {
+                            onEditInComposer?.invoke(target.scheduleUuid)
+                            onDismiss()
+                        }
+                    },
+                    onCancelClick = {
+                        showCancelConfirmDialog = true
+                    },
+                    onDismiss = onDismiss,
+                )
+            } else {
+                ActionSheetEditContent(
+                    target = target,
+                    draftBody = draftBody,
+                    onDraftBodyChange = { draftBody = it },
+                    selectedPreset = selectedPreset,
+                    onSelectPreset = { selectedPreset = it },
+                    onBack = { mode = ActionSheetMode.ACTIONS },
+                    onSave = {
+                        val trimmed = draftBody.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val updatedEpochMillis =
+                                resolveRescheduleEpochMillis(
+                                    preset = selectedPreset,
+                                    currentScheduledEpochMillis = target.scheduledForEpochMillis,
+                                    nowEpochMillis = clockMillis(),
+                                )
+                            onSaveEdit?.invoke(target.scheduleUuid, trimmed, updatedEpochMillis)
+                            onDismiss()
+                        }
+                    },
+                )
             }
         }
     }

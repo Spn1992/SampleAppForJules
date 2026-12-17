@@ -17,15 +17,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,8 +41,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 
@@ -143,7 +142,9 @@ fun OfflineSearchTab(
         )
 
         if (isLoading) {
-            LinearProgressIndicator(
+            AccessibleProgressIndicator(
+                contentDescription = "Searching inbox messages",
+                variant = AccessibleProgressIndicatorVariant.Linear,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -238,46 +239,21 @@ private fun OfflineSearchInputField(
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
 ) {
-    OutlinedTextField(
+    PrivateSmsSearchField(
         value = query,
         onValueChange = onQueryChange,
+        label = "Search inbox",
+        placeholder = "Search inbox messages offline…",
+        isLoading = isLoading,
+        loadingContentDescription = "Searching inbox messages",
+        clearButtonContentDescription = "Clear search query",
+        clearButtonTestTag = "offline_search_clear_button",
+        onClear = onClearQuery,
+        shape = RoundedCornerShape(24.dp),
         modifier =
             Modifier
                 .fillMaxWidth()
                 .testTag("offline_search_input"),
-        singleLine = true,
-        shape = RoundedCornerShape(24.dp),
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = "Search inbox",
-            )
-        },
-        trailingIcon = {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    modifier =
-                        Modifier
-                            .size(20.dp)
-                            .testTag("offline_search_loading"),
-                )
-            } else if (query.isNotEmpty()) {
-                IconButton(
-                    onClick = onClearQuery,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("offline_search_clear_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Clear search query",
-                    )
-                }
-            }
-        },
-        placeholder = { Text("Search inbox messages offline…") },
     )
 }
 
@@ -288,7 +264,7 @@ private fun OfflineSearchErrorBanner(
 ) {
     AccessibleStatusBanner(
         message = errorMessage,
-        severity = AccessibleStatusBannerSeverity.Warning,
+        severity = AccessibleStatusBannerSeverity.Error,
         modifier = Modifier.testTag("offline_search_error_state"),
         trailingContent = {
             Button(

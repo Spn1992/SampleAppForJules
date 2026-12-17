@@ -30,6 +30,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
@@ -37,8 +38,10 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,6 +54,11 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -300,5 +308,85 @@ class WaveI1SheetsA11yTest {
         }
         composeRule.waitForIdle()
         assertTrue("Escape must dismiss SharedVaultPinModalSheet", closed)
+    }
+
+    @Test
+    fun scheduleSendTimeCalculator_usesSystemDefaultLocaleDynamically() {
+        val originalLocale = Locale.getDefault()
+        val utc = ZoneId.of("UTC")
+        val epochMillis = ZonedDateTime.of(2026, 2, 11, 18, 30, 0, 0, utc).toInstant().toEpochMilli()
+        try {
+            Locale.setDefault(Locale.US)
+            val usFormatted = ScheduleSendTimeCalculator.formatDateTime(epochMillis, utc)
+            val expectedUs =
+                Instant
+                    .ofEpochMilli(epochMillis)
+                    .atZone(utc)
+                    .format(DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.US))
+            assertEquals(expectedUs, usFormatted)
+
+            Locale.setDefault(Locale.FRANCE)
+            val frFormatted = ScheduleSendTimeCalculator.formatDateTime(epochMillis, utc)
+            val expectedFr =
+                Instant
+                    .ofEpochMilli(epochMillis)
+                    .atZone(utc)
+                    .format(DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.FRANCE))
+            assertEquals(expectedFr, frFormatted)
+            assertNotEquals(usFormatted, frFormatted)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun sheets_resolveLocalizedResourcesByDefault() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    ScheduleSendBottomSheet(
+                        selectedPreset = ScheduleSendPreset.CUSTOM,
+                        customScheduledEpochMillis = 1_800_000_000_000L,
+                        simAndPartSummary = "SIM 1 · 1 SMS part",
+                        canScheduleExactAlarms = true,
+                        onSelectPreset = {},
+                        onAdjustCustomSchedule = { _, _ -> },
+                        onConfirmClick = {},
+                        onCancelClick = {},
+                    )
+                    SharedVaultPinSheet(
+                        isPinConfigured = false,
+                        remainingThrottleSeconds = 0L,
+                        errorMessage = null,
+                        isBusy = false,
+                        isBiometricAvailable = false,
+                        onClose = {},
+                        onRequestBiometricUnlock = {},
+                        onRequestDeviceLockRecovery = {},
+                        onSubmitPinForUnlock = {},
+                        onConfigureNewPin = {},
+                    )
+                }
+            }
+        }
+
+        composeRule
+            .onNodeWithText(context.getString(R.string.schedule_send_title))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.schedule_send_pick_date_time))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.schedule_send_exact_timing_enabled))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.vault_pin_title_create))
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.vault_pin_submit_continue))
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }

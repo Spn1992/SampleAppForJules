@@ -266,13 +266,14 @@ class AndroidSmsNotificationDispatcher private constructor(
 
         val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, body, category)
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
+        val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
         if (isWholeAppLocked()) {
             threadStates.remove(notificationId)
             val notification =
                 buildRedactedLockedNotification(
                     notificationId = notificationId,
                     channelId = channelId,
-                    redactedText = "New message",
+                    redactedText = redactedNewMessage,
                     silentOverride = false,
                 )
             postGroupSummaryNotification(channelId = channelId)
@@ -280,7 +281,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             return
         }
         val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-        val displayTitle = cleanDisplayName ?: sender.ifBlank { "New message" }
+        val displayTitle = cleanDisplayName ?: sender.ifBlank { redactedNewMessage }
         val otpCode = NotificationChannelRouter.extractOtpCode(body)
 
         val entries =
@@ -306,7 +307,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 sender = sender,
                 displayTitle = displayTitle,
                 previewText = body,
-                redactedText = "New message",
+                redactedText = redactedNewMessage,
                 threadId = threadId,
                 subId = subId,
                 entries = entries,
@@ -357,13 +358,14 @@ class AndroidSmsNotificationDispatcher private constructor(
         val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, subject, category)
         val normalizedSender = sender.orEmpty().trim()
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
+        val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
         if (isWholeAppLocked()) {
             threadStates.remove(notificationId)
             val notification =
                 buildRedactedLockedNotification(
                     notificationId = notificationId,
                     channelId = channelId,
-                    redactedText = "New multimedia message",
+                    redactedText = redactedNewMms,
                     silentOverride = false,
                 )
             postGroupSummaryNotification(channelId = channelId)
@@ -371,12 +373,15 @@ class AndroidSmsNotificationDispatcher private constructor(
             return
         }
         val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
-        val displayTitle = cleanDisplayName ?: normalizedSender.ifBlank { "New MMS" }
+        val displayTitle =
+            cleanDisplayName ?: normalizedSender.ifBlank {
+                context.getString(R.string.notification_default_mms_title)
+            }
         val preview =
             when {
-                retryableDownloadPending -> "MMS ready to download when mobile data is available"
-                !subject.isNullOrBlank() -> "MMS · $subject"
-                else -> "New multimedia message"
+                retryableDownloadPending -> context.getString(R.string.notification_mms_download_pending)
+                !subject.isNullOrBlank() -> context.getString(R.string.notification_mms_subject_format, subject)
+                else -> redactedNewMms
             }
         val otpCode = subject?.let(NotificationChannelRouter::extractOtpCode)
 
@@ -403,7 +408,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 sender = normalizedSender,
                 displayTitle = displayTitle,
                 previewText = preview,
-                redactedText = "New multimedia message",
+                redactedText = redactedNewMms,
                 threadId = threadId,
                 subId = subId,
                 entries = entries,
@@ -430,13 +435,14 @@ class AndroidSmsNotificationDispatcher private constructor(
 
         val existing = threadStates[notificationId]
         val channelId = existing?.channelId ?: NotificationChannelRouter.CHANNEL_PERSONAL
+        val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
         if (isWholeAppLocked()) {
             threadStates.remove(notificationId)
             val notification =
                 buildRedactedLockedNotification(
                     notificationId = notificationId,
                     channelId = channelId,
-                    redactedText = "New message",
+                    redactedText = redactedNewMessage,
                     silentOverride = true,
                 )
             postSafely(notificationId, notification)
@@ -448,7 +454,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         val effectiveDisplayName =
             senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: existing?.senderDisplayName?.takeIf { it.isNotBlank() }
-        val displayTitle = effectiveDisplayName ?: effectiveSender.ifBlank { "Conversation" }
+        val fallbackTitle = context.getString(R.string.notification_default_conversation_title)
+        val displayTitle = effectiveDisplayName ?: effectiveSender.ifBlank { fallbackTitle }
 
         val entries =
             recordThreadMessage(
@@ -473,7 +480,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 sender = effectiveSender,
                 displayTitle = displayTitle,
                 previewText = replyText,
-                redactedText = "New message",
+                redactedText = redactedNewMessage,
                 threadId = effectiveThreadId,
                 subId = effectiveSubId,
                 entries = entries,
@@ -550,21 +557,23 @@ class AndroidSmsNotificationDispatcher private constructor(
         val displayRecipient =
             recipientDisplayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: recipient.trim()
+        val failedTitle = context.getString(R.string.notification_failed_message_title)
         val publicRedacted =
             buildRedactedPublicNotification(
                 channelId = channelId,
-                redactedText = "Message not sent",
+                redactedText = failedTitle,
             )
         val notification =
             NotificationCompat
                 .Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle(if (isLocked) AppBrandConfig.DEFAULT_APP_NAME else "Message not sent")
+                .setContentTitle(if (isLocked) AppBrandConfig.DEFAULT_APP_NAME else failedTitle)
                 .setContentText(
                     when {
-                        isLocked -> "Message not sent"
-                        displayRecipient.isNotBlank() -> "Tap to review failed reply to $displayRecipient"
-                        else -> "Tap to review failed message"
+                        isLocked -> failedTitle
+                        displayRecipient.isNotBlank() ->
+                            context.getString(R.string.notification_failed_reply_to_recipient, displayRecipient)
+                        else -> context.getString(R.string.notification_failed_message_body)
                     },
                 ).setCategory(NotificationCompat.CATEGORY_ERROR)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -643,7 +652,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val selfPerson =
             Person
                 .Builder()
-                .setName("Me")
+                .setName(context.getString(R.string.notification_self_person_name))
                 .setKey("self")
                 .build()
         val messagingStyle = NotificationCompat.MessagingStyle(selfPerson)
@@ -731,21 +740,22 @@ class AndroidSmsNotificationDispatcher private constructor(
     }
 
     private fun postGroupSummaryNotification(channelId: String) {
+        val summaryText = context.getString(R.string.notification_group_summary_text)
         val publicRedacted =
             buildRedactedPublicNotification(
                 channelId = channelId,
-                redactedText = "New messages",
+                redactedText = summaryText,
             )
         val summary =
             NotificationCompat
                 .Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.sym_action_chat)
                 .setContentTitle(AppBrandConfig.DEFAULT_APP_NAME)
-                .setContentText("New messages")
+                .setContentText(summaryText)
                 .setStyle(
                     NotificationCompat
                         .InboxStyle()
-                        .setSummaryText("New messages"),
+                        .setSummaryText(summaryText),
                 ).setGroup(NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -769,10 +779,11 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         subId: Int,
     ): NotificationCompat.Action {
+        val replyLabel = context.getString(R.string.notification_action_reply)
         val remoteInput =
             RemoteInput
                 .Builder(NotificationActionContract.KEY_TEXT_REPLY)
-                .setLabel("Reply")
+                .setLabel(replyLabel)
                 .build()
         val replyIntent =
             Intent(NotificationActionContract.ACTION_REPLY).apply {
@@ -802,7 +813,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         return NotificationCompat.Action
             .Builder(
                 android.R.drawable.ic_menu_send,
-                "Reply",
+                replyLabel,
                 replyPendingIntent,
             ).addRemoteInput(remoteInput)
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
@@ -836,7 +847,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         return NotificationCompat.Action
             .Builder(
                 android.R.drawable.ic_menu_view,
-                "Mark as read",
+                context.getString(R.string.notification_action_mark_as_read),
                 markReadPendingIntent,
             ).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
             .setShowsUserInterface(false)
@@ -871,7 +882,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         return NotificationCompat.Action
             .Builder(
                 android.R.drawable.ic_menu_save,
-                "Copy OTP",
+                context.getString(R.string.notification_action_copy_otp),
                 copyPendingIntent,
             ).setShowsUserInterface(false)
             .build()
@@ -909,7 +920,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         return NotificationCompat.Action
             .Builder(
                 android.R.drawable.ic_menu_delete,
-                "Copy & Delete",
+                context.getString(R.string.notification_action_copy_and_delete),
                 copyAndDeletePendingIntent,
             ).setShowsUserInterface(false)
             .build()
@@ -941,7 +952,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         return NotificationCompat.Action
             .Builder(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                "Block sender",
+                context.getString(R.string.notification_action_block_sender),
                 blockPendingIntent,
             ).setShowsUserInterface(false)
             .build()
