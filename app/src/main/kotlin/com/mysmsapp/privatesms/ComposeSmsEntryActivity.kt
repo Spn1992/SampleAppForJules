@@ -22,6 +22,8 @@ class ComposeSmsEntryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val draft = ComposeSmsUriParser.parseComposeIntent(intent)
         val attachmentUris = ComposeSmsUriParser.parseComposeAttachmentUris(intent)
+        val hasIncomingReadGrant =
+            ((intent?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
         takePersistableReadGrantsIfOffered(intent, attachmentUris)
 
         val launch =
@@ -35,12 +37,24 @@ class ComposeSmsEntryActivity : ComponentActivity() {
                         ComposeDestination.EXTRA_ATTACHMENT_URIS,
                         ArrayList(attachmentUris),
                     )
-                    clipData = buildReadGrantClipData(attachmentUris)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (hasIncomingReadGrant) {
+                        clipData = buildReadGrantClipData(attachmentUris)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
                 }
             }
-        startActivity(launch)
+        startMainActivitySafely(launch)
         finish()
+    }
+
+    private fun startMainActivitySafely(launch: Intent) {
+        try {
+            startActivity(launch)
+        } catch (_: SecurityException) {
+            launch.clipData = null
+            launch.flags = launch.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION.inv()
+            startActivity(launch)
+        }
     }
 
     private fun takePersistableReadGrantsIfOffered(
@@ -65,7 +79,7 @@ class ComposeSmsEntryActivity : ComponentActivity() {
     private fun buildReadGrantClipData(attachmentUris: List<String>): ClipData? {
         val parsed = attachmentUris.map { Uri.parse(it) }
         val first = parsed.firstOrNull() ?: return null
-        val clip = ClipData.newUri(contentResolver, "Shared MMS attachments", first)
+        val clip = ClipData.newRawUri("Shared MMS attachments", first)
         for (index in 1 until parsed.size) {
             clip.addItem(ClipData.Item(parsed[index]))
         }

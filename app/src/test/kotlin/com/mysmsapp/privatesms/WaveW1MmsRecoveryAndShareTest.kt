@@ -282,6 +282,94 @@ class WaveW1MmsRecoveryAndShareTest {
         )
     }
 
+    @Test
+    fun `ComposeSmsEntryActivity safely forwards content share intent without FLAG_GRANT_READ_URI_PERMISSION`() {
+        val imageUri = Uri.parse("content://com.example.gallery/media/ungranted.jpg")
+        val ungrantedShareIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(Intent.EXTRA_STREAM, imageUri)
+                putExtra(Intent.EXTRA_TEXT, "Ungranted share")
+            }
+
+        lateinit var forwarded: Intent
+        ActivityScenario.launch<ComposeSmsEntryActivity>(ungrantedShareIntent).use {
+            forwarded = requireNotNull(shadowOf(context as Application).nextStartedActivity)
+        }
+
+        assertEquals(MainActivity::class.java.name, forwarded.component?.className)
+        assertEquals(
+            listOf(imageUri.toString()),
+            forwarded.getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS),
+        )
+        assertNull(
+            "Forwarded intent must not attach clipData when incoming intent lacked read grant",
+            forwarded.clipData,
+        )
+        assertEquals(
+            "Forwarded intent must not set FLAG_GRANT_READ_URI_PERMISSION without incoming grant",
+            0,
+            forwarded.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+    }
+
+    @Test
+    fun `MainActivity extractComposeDraftFromActivityIntent rejects file and blank-authority URIs in list extra`() {
+        val listIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+                putExtra(ComposeDestination.EXTRA_RECIPIENTS, "+919820144110")
+                putExtra(ComposeDestination.EXTRA_BODY, "Draft")
+                putStringArrayListExtra(
+                    ComposeDestination.EXTRA_ATTACHMENT_URIS,
+                    arrayListOf(
+                        "content://com.example.gallery/media/ok1.jpg",
+                        "CONTENT://com.example.gallery/media/ok2.jpg",
+                        "file:///etc/passwd",
+                        "content:///missing-authority/photo.jpg",
+                        "content://   /blank-authority/photo.jpg",
+                        "https://example.com/remote.jpg",
+                        "   ",
+                    ),
+                )
+            }
+
+        val draft = requireNotNull(extractComposeDraftFromActivityIntent(listIntent))
+
+        assertEquals(
+            listOf(
+                "content://com.example.gallery/media/ok1.jpg",
+                "CONTENT://com.example.gallery/media/ok2.jpg",
+            ),
+            draft.attachmentUris,
+        )
+    }
+
+    @Test
+    fun `MainActivity extractComposeDraftFromActivityIntent rejects file and blank-authority URIs in encoded extra`() {
+        val encodedPayload =
+            ComposeDestination.encodeAttachmentUris(
+                listOf(
+                    "content://com.example.files/doc/receipt.png",
+                    "file:///data/data/com.mysmsapp.privatesms/databases/private.db",
+                    "content:///no-authority.png",
+                    "content://\t/blank-authority.png",
+                ),
+            )
+        val encodedIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+                putExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS, encodedPayload)
+            }
+
+        val draft = requireNotNull(extractComposeDraftFromActivityIntent(encodedIntent))
+
+        assertEquals(
+            listOf("content://com.example.files/doc/receipt.png"),
+            draft.attachmentUris,
+        )
+    }
+
     private fun createStagingStore(nowMs: Long): MmsPduStagingStore =
         MmsPduStagingStore(
             context = context,

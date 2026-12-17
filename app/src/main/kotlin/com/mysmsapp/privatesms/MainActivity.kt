@@ -244,6 +244,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -2546,32 +2547,6 @@ class MainActivity : FragmentActivity() {
         backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
-    private fun extractComposeDraftFromActivityIntent(source: Intent?): PendingComposeLaunchDraft? {
-        if (source == null) return null
-        if (!source.getBooleanExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, false)) {
-            return null
-        }
-        val extraAttachmentList =
-            source
-                .getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS)
-                .orEmpty()
-        val extraAttachmentEncoded =
-            ComposeDestination.decodeAttachmentUris(
-                source.getStringExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS),
-            )
-        val parsedIntentAttachments = ComposeSmsUriParser.parseComposeAttachmentUris(source)
-        val attachmentUris =
-            (extraAttachmentList + extraAttachmentEncoded + parsedIntentAttachments)
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-        return PendingComposeLaunchDraft(
-            recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
-            body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
-            attachmentUris = attachmentUris,
-        )
-    }
-
     private fun clearComposeExtras(target: Intent?) {
         target?.removeExtra(ComposeDestination.EXTRA_OPEN_COMPOSE)
         target?.removeExtra(ComposeDestination.EXTRA_RECIPIENTS)
@@ -2614,6 +2589,45 @@ class MainActivity : FragmentActivity() {
     private fun clearNotificationDestinationExtras(target: Intent?) {
         target?.removeExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION)
     }
+}
+
+private const val SAFE_ATTACHMENT_URI_SCHEME = "content"
+
+internal fun extractComposeDraftFromActivityIntent(source: Intent?): MainActivity.PendingComposeLaunchDraft? {
+    if (source == null) return null
+    if (!source.getBooleanExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, false)) {
+        return null
+    }
+    val extraAttachmentList =
+        source
+            .getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS)
+            .orEmpty()
+    val extraAttachmentEncoded =
+        if (extraAttachmentList.isEmpty()) {
+            ComposeDestination.decodeAttachmentUris(
+                source.getStringExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS),
+            )
+        } else {
+            emptyList()
+        }
+    val parsedIntentAttachments = ComposeSmsUriParser.parseComposeAttachmentUris(source)
+    val attachmentUris =
+        (extraAttachmentList + extraAttachmentEncoded + parsedIntentAttachments)
+            .map { it.trim() }
+            .filter(::isSafeContentAttachmentUri)
+            .distinct()
+    return MainActivity.PendingComposeLaunchDraft(
+        recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
+        body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
+        attachmentUris = attachmentUris,
+    )
+}
+
+private fun isSafeContentAttachmentUri(rawUri: String): Boolean {
+    if (rawUri.isEmpty()) return false
+    val parsed = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return false
+    val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return false
+    return scheme == SAFE_ATTACHMENT_URI_SCHEME && !parsed.authority.isNullOrBlank()
 }
 
 private sealed interface PendingVaultLockAction {
