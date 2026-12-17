@@ -1,0 +1,26 @@
+<resources>
+    <string name="inbox_multiselect_clear_cd">Clear selection</string>
+    <string name="inbox_multiselect_count_format">%1$d selected</string>
+    <string name="inbox_multiselect_deselect_all_cd">Deselect all messages</string>
+    <string name="inbox_multiselect_select_all_cd">Select all messages</string>
+    <string name="inbox_multiselect_unstar_cd">Unstar selected messages</string>
+    <string name="inbox_multiselect_star_cd">Star selected messages</string>
+    <string name="inbox_multiselect_delete_cd">Delete selected messages</string>
+    <string name="inbox_batch_delete_title_single">Delete 1 message?</string>
+    <string name="inbox_batch_delete_title_plural_format">Delete %1$d messages?</string>
+    <string name="inbox_batch_delete_body">Selected messages will be removed from this thread. You can undo this action immediately.</string>
+    <string name="inbox_batch_delete_cancel">Cancel</string>
+    <string name="inbox_batch_delete_confirm">Delete</string>
+    <string name="inbox_undo_action">Undo</string>
+    <string name="inbox_undo_dismiss">Dismiss</string>
+    <string name="inbox_thread_search_close_cd">Close search</string>
+    <string name="inbox_thread_search_placeholder">Search in thread</string>
+    <string name="inbox_thread_search_clear_cd">Clear search</string>
+    <string name="inbox_thread_search_prev_cd">Previous match</string>
+    <string name="inbox_thread_search_next_cd">Next match</string>
+    <string name="inbox_thread_search_loaded_hint">Searching loaded messages</string>
+    <string name="inbox_thread_search_loading_older">Loading older…</string>
+    <string name="inbox_thread_search_load_older">Load older</string>
+    <string name="inbox_mms_status_retry">Retry</string>
+    <string name="inbox_mms_status_dismiss">Dismiss</string>
+</resources>

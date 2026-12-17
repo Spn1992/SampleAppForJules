@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -59,7 +60,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -81,8 +84,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val QUARANTINE_DATE_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d · h:mm a", Locale.US)
+internal fun formatQuarantineTimestamp(
+    epochMillis: Long,
+    locale: Locale = Locale.getDefault(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(zoneId)
+        .format(DateTimeFormatter.ofPattern("MMM d · h:mm a", locale))
 
 @Composable
 fun BlockingRoute(
@@ -189,13 +199,13 @@ fun BlockingScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
+                                    contentDescription = stringResource(R.string.blocking_back_cd),
                                     tint = colors.onSurface,
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Spam & Blocked",
+                                    text = stringResource(R.string.blocking_title),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.onSurface,
                                     maxLines = 1,
@@ -203,7 +213,7 @@ fun BlockingScreen(
                                     modifier = Modifier.semantics { heading() },
                                 )
                                 Text(
-                                    text = "Quarantined messages, block rules & 1909 reporting",
+                                    text = stringResource(R.string.blocking_subtitle),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.onSurfaceVariant,
                                     maxLines = 1,
@@ -219,7 +229,7 @@ fun BlockingScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Report,
-                                    contentDescription = "Report spam to 1909",
+                                    contentDescription = stringResource(R.string.blocking_report_1909_cd),
                                     tint = colors.primary,
                                 )
                             }
@@ -241,9 +251,12 @@ fun BlockingScreen(
                                     Text(
                                         text =
                                             if (quarantinedCount > 0) {
-                                                "Quarantined ($quarantinedCount)"
+                                                stringResource(
+                                                    R.string.blocking_tab_quarantined_count_format,
+                                                    quarantinedCount,
+                                                )
                                             } else {
-                                                "Quarantined"
+                                                stringResource(R.string.blocking_tab_quarantined)
                                             },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -256,7 +269,7 @@ fun BlockingScreen(
                                 modifier = Modifier.testTag("blocking_tab_rules"),
                                 text = {
                                     Text(
-                                        text = "Block rules",
+                                        text = stringResource(R.string.blocking_tab_rules),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -280,7 +293,7 @@ fun BlockingScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
-                            contentDescription = "Add block rule",
+                            contentDescription = stringResource(R.string.blocking_add_rule_cd),
                         )
                     }
                 }
@@ -311,7 +324,7 @@ fun BlockingScreen(
                                 onClick = onDismissStatusBanner,
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
-                                Text("Dismiss")
+                                Text(stringResource(R.string.blocking_dismiss))
                             }
                         },
                     )
@@ -388,7 +401,7 @@ private fun QuarantinedMessagesTabContent(
         QuarantinedContentState.Loading -> {
             AccessibleStatePlaceholder(
                 kind = AccessibleStatePlaceholderKind.Loading,
-                message = "Loading quarantined messages…",
+                message = stringResource(R.string.blocking_loading_quarantined),
                 modifier =
                     Modifier
                         .fillMaxSize()
@@ -401,7 +414,7 @@ private fun QuarantinedMessagesTabContent(
                 kind = AccessibleStatePlaceholderKind.Error,
                 message = quarantinedState.message,
                 icon = Icons.Outlined.ErrorOutline,
-                actionLabel = "Retry",
+                actionLabel = stringResource(R.string.blocking_retry),
                 onActionClick = onRetryLoad,
                 actionTestTag = "blocking_quarantined_retry_button",
                 modifier =
@@ -436,15 +449,13 @@ private fun QuarantinedMessagesTabContent(
                         modifier = Modifier.size(42.dp),
                     )
                     Text(
-                        text = "No quarantined messages",
+                        text = stringResource(R.string.blocking_empty_quarantined_title),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSurface,
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text =
-                            "Spam and messages matching your block rules are held here so you can review, " +
-                                "restore to inbox, or delete them safely.",
+                        text = stringResource(R.string.blocking_empty_quarantined_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -489,17 +500,20 @@ private fun QuarantinedMessageCard(
     onDeleteClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val locale = LocalLocale.current.platformLocale
     val formattedTime =
-        remember(item.timestampEpochMillis) {
-            Instant
-                .ofEpochMilli(item.timestampEpochMillis)
-                .atZone(ZoneId.systemDefault())
-                .format(QUARANTINE_DATE_FORMATTER)
+        remember(item.timestampEpochMillis, locale) {
+            formatQuarantineTimestamp(item.timestampEpochMillis, locale = locale)
         }
     val reasonLabel =
         when (val reason = item.reason) {
-            QuarantineReason.Spam -> "Spam"
-            is QuarantineReason.BlockedRule -> "Blocked · ${reason.ruleType.displayLabel}: ${reason.pattern}"
+            QuarantineReason.Spam -> stringResource(R.string.blocking_reason_spam)
+            is QuarantineReason.BlockedRule ->
+                stringResource(
+                    R.string.blocking_reason_blocked_rule_format,
+                    reason.ruleType.displayLabel,
+                    reason.pattern,
+                )
         }
 
     Surface(
@@ -524,7 +538,7 @@ private fun QuarantinedMessageCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = item.senderAddress.ifBlank { "Unknown sender" },
+                    text = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.onSurface,
                     maxLines = 1,
@@ -580,7 +594,7 @@ private fun QuarantinedMessageCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Review")
+                    Text(stringResource(R.string.blocking_review))
                 }
 
                 OutlinedButton(
@@ -597,7 +611,7 @@ private fun QuarantinedMessageCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Restore")
+                    Text(stringResource(R.string.blocking_restore))
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
@@ -611,7 +625,8 @@ private fun QuarantinedMessageCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Delete quarantined message from ${item.senderAddress}",
+                        contentDescription =
+                            stringResource(R.string.blocking_delete_quarantined_cd_format, item.senderAddress),
                         tint = colors.error,
                     )
                 }
@@ -630,17 +645,20 @@ private fun QuarantinedMessageReviewModal(
 ) {
     val colors = MaterialTheme.colorScheme
     val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 112).coerceAtLeast(160).dp
+    val locale = LocalLocale.current.platformLocale
     val formattedTime =
-        remember(item.timestampEpochMillis) {
-            Instant
-                .ofEpochMilli(item.timestampEpochMillis)
-                .atZone(ZoneId.systemDefault())
-                .format(QUARANTINE_DATE_FORMATTER)
+        remember(item.timestampEpochMillis, locale) {
+            formatQuarantineTimestamp(item.timestampEpochMillis, locale = locale)
         }
     val reasonDescription =
         when (val reason = item.reason) {
-            QuarantineReason.Spam -> "Marked as spam"
-            is QuarantineReason.BlockedRule -> "Matched ${reason.ruleType.displayLabel.lowercase(Locale.US)} rule: ${reason.pattern}"
+            QuarantineReason.Spam -> stringResource(R.string.blocking_reason_marked_spam)
+            is QuarantineReason.BlockedRule ->
+                stringResource(
+                    R.string.blocking_reason_matched_rule_format,
+                    reason.ruleType.displayLabel.lowercase(locale),
+                    reason.pattern,
+                )
         }
 
     MySmsModalDialog(
@@ -659,7 +677,7 @@ private fun QuarantinedMessageReviewModal(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = item.senderAddress.ifBlank { "Unknown sender" },
+                text = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) },
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurface,
                 modifier = Modifier.semantics { heading() },
@@ -690,7 +708,7 @@ private fun QuarantinedMessageReviewModal(
                         .heightIn(min = 48.dp)
                         .testTag("quarantined_review_restore_button"),
             ) {
-                Text("Restore to inbox")
+                Text(stringResource(R.string.blocking_restore_to_inbox))
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -705,7 +723,7 @@ private fun QuarantinedMessageReviewModal(
                             .heightIn(min = 48.dp)
                             .testTag("quarantined_review_report_button"),
                 ) {
-                    Text("Report 1909")
+                    Text(stringResource(R.string.blocking_report_1909))
                 }
                 OutlinedButton(
                     onClick = onDeleteClick,
@@ -717,7 +735,7 @@ private fun QuarantinedMessageReviewModal(
                             .heightIn(min = 48.dp)
                             .testTag("quarantined_review_delete_button"),
                 ) {
-                    Text("Delete")
+                    Text(stringResource(R.string.blocking_delete))
                 }
             }
             TextButton(
@@ -728,7 +746,7 @@ private fun QuarantinedMessageReviewModal(
                         .heightIn(min = 48.dp)
                         .testTag("quarantined_review_close_button"),
             ) {
-                Text("Close")
+                Text(stringResource(R.string.blocking_close))
             }
         }
     }
@@ -767,9 +785,7 @@ private fun BlockRulesTabContent(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text =
-                        "Blocking suppresses notifications and hides matching messages on this device. " +
-                            "No SMS app can stop your mobile carrier from delivering messages at the network level.",
+                    text = stringResource(R.string.blocking_carrier_honesty_notice),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -788,7 +804,7 @@ private fun BlockRulesTabContent(
             FilterChip(
                 selected = state.selectedFilter == null,
                 onClick = { onSelectFilter(null) },
-                label = { Text("All") },
+                label = { Text(stringResource(R.string.blocking_filter_all)) },
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -813,7 +829,7 @@ private fun BlockRulesTabContent(
             BlockingContentState.Loading -> {
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Loading,
-                    message = "Loading block rules…",
+                    message = stringResource(R.string.blocking_loading_rules),
                     modifier =
                         Modifier
                             .fillMaxSize()
@@ -826,7 +842,7 @@ private fun BlockRulesTabContent(
                     kind = AccessibleStatePlaceholderKind.Error,
                     message = content.message,
                     icon = Icons.Outlined.ErrorOutline,
-                    actionLabel = "Retry",
+                    actionLabel = stringResource(R.string.blocking_retry),
                     onActionClick = onRetryLoad,
                     actionTestTag = "blocking_retry_button",
                     modifier =
@@ -864,13 +880,13 @@ private fun BlockRulesTabContent(
                                 modifier = Modifier.size(42.dp),
                             )
                             Text(
-                                text = "No block rules yet",
+                                text = stringResource(R.string.blocking_empty_rules_title),
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.onSurface,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "Add a sender number, TRAI header, prefix, or spam keyword to silence unwanted alerts.",
+                                text = stringResource(R.string.blocking_empty_rules_body),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -884,7 +900,7 @@ private fun BlockRulesTabContent(
                                     .heightIn(min = 48.dp)
                                     .testTag("blocking_empty_add_button"),
                         ) {
-                            Text("Add block rule")
+                            Text(stringResource(R.string.blocking_add_rule_cta))
                         }
                     }
                 }
@@ -972,7 +988,7 @@ private fun BlockRuleCard(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Delete,
-                    contentDescription = "Remove block rule for ${rule.pattern}",
+                    contentDescription = stringResource(R.string.blocking_remove_rule_cd_format, rule.pattern),
                     tint = colors.error,
                 )
             }
@@ -1003,13 +1019,14 @@ private fun AddBlockRuleOverlay(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp)
                     .navigationBarsPadding()
                     .testTag("add_block_rule_card"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Add block rule",
+                text = stringResource(R.string.blocking_add_rule_title),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurface,
                 modifier = Modifier.semantics { heading() },
@@ -1036,14 +1053,14 @@ private fun AddBlockRuleOverlay(
             OutlinedTextField(
                 value = pattern,
                 onValueChange = onPatternChanged,
-                label = { Text("${selectedType.displayLabel} value") },
+                label = { Text(stringResource(R.string.blocking_rule_value_label_format, selectedType.displayLabel)) },
                 placeholder = {
                     Text(
                         when (selectedType) {
-                            BlockRuleType.SENDER -> "e.g., +919876543210"
-                            BlockRuleType.HEADER -> "e.g., VM-SPAMCO-P"
-                            BlockRuleType.PREFIX -> "e.g., 140"
-                            BlockRuleType.KEYWORD -> "e.g., instant loan"
+                            BlockRuleType.SENDER -> stringResource(R.string.blocking_placeholder_sender)
+                            BlockRuleType.HEADER -> stringResource(R.string.blocking_placeholder_header)
+                            BlockRuleType.PREFIX -> stringResource(R.string.blocking_placeholder_prefix)
+                            BlockRuleType.KEYWORD -> stringResource(R.string.blocking_placeholder_keyword)
                         },
                     )
                 },
@@ -1067,7 +1084,7 @@ private fun AddBlockRuleOverlay(
                             .heightIn(min = 48.dp)
                             .testTag("add_block_rule_cancel"),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.blocking_cancel))
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
@@ -1078,7 +1095,7 @@ private fun AddBlockRuleOverlay(
                             .heightIn(min = 48.dp)
                             .testTag("add_block_rule_save"),
                 ) {
-                    Text("Save rule")
+                    Text(stringResource(R.string.blocking_save_rule))
                 }
             }
         }
@@ -1111,28 +1128,27 @@ private fun Report1909ConfirmationOverlay(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp)
                     .navigationBarsPadding()
                     .testTag("report_1909_confirmation_card"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Confirm spam report to 1909",
+                text = stringResource(R.string.blocking_report_1909_title),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurface,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text =
-                    "This will queue an outbound SMS from your SIM to India TRAI DND short code 1909. " +
-                        "Standard carrier policies apply; no data is sent over the internet.",
+                text = stringResource(R.string.blocking_report_1909_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
             OutlinedTextField(
                 value = draft.senderAddress,
                 onValueChange = onSenderChanged,
-                label = { Text("Spam sender / header") },
+                label = { Text(stringResource(R.string.blocking_report_1909_sender_label)) },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier =
@@ -1143,7 +1159,7 @@ private fun Report1909ConfirmationOverlay(
             OutlinedTextField(
                 value = draft.messageExcerpt,
                 onValueChange = onExcerptChanged,
-                label = { Text("Complaint description") },
+                label = { Text(stringResource(R.string.blocking_report_1909_excerpt_label)) },
                 maxLines = 3,
                 shape = RoundedCornerShape(12.dp),
                 modifier =
@@ -1163,7 +1179,7 @@ private fun Report1909ConfirmationOverlay(
                             .heightIn(min = 48.dp)
                             .testTag("report_1909_cancel_button"),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.blocking_cancel))
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
@@ -1180,7 +1196,13 @@ private fun Report1909ConfirmationOverlay(
                             .heightIn(min = 48.dp)
                             .testTag("report_1909_confirm_send_button"),
                 ) {
-                    Text(if (isSubmitting) "Queuing…" else "Send SMS to 1909")
+                    Text(
+                        if (isSubmitting) {
+                            stringResource(R.string.blocking_report_1909_queuing)
+                        } else {
+                            stringResource(R.string.blocking_report_1909_send_cta)
+                        },
+                    )
                 }
             }
         }
