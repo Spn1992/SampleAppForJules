@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,23 +14,41 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.ColorPair
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
@@ -101,13 +120,20 @@ fun PrivateSmsSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     thumbContent: (@Composable () -> Unit)? = null,
+    contentDescription: String? = null,
 ) {
     val actionColors = LocalPrivateSmsExtendedColors.current.primaryAction
     val scheme = MaterialTheme.colorScheme
+    val switchModifier =
+        if (contentDescription != null) {
+            modifier.semantics { this.contentDescription = contentDescription }
+        } else {
+            modifier
+        }
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
-        modifier = modifier,
+        modifier = switchModifier,
         enabled = enabled,
         thumbContent = thumbContent,
         colors =
@@ -120,6 +146,166 @@ fun PrivateSmsSwitch(
                 uncheckedBorderColor = scheme.outline,
             ),
     )
+}
+
+/**
+ * Shared accessible Material 3 [OutlinedButton] enforcing >= 48.dp touch target height and
+ * >= 3:1 border contrast via `controlBorder` (standard variant) or opaque `error` (destructive
+ * variant, safe on both neutral surfaces and `errorContainer`).
+ */
+@Composable
+fun PrivateSmsOutlinedButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isError: Boolean = false,
+    shape: Shape = CircleShape,
+    border: BorderStroke? = null,
+    colors: ButtonColors? = null,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val resolvedBorder =
+        border ?: BorderStroke(
+            width = 1.dp,
+            color = if (isError) scheme.error else LocalPrivateSmsExtendedColors.current.controlBorder,
+        )
+    val resolvedColors =
+        colors ?: ButtonDefaults.outlinedButtonColors(
+            contentColor = if (isError) scheme.error else scheme.primary,
+        )
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        enabled = enabled,
+        shape = shape,
+        border = resolvedBorder,
+        colors = resolvedColors,
+        contentPadding = contentPadding,
+        content = content,
+    )
+}
+
+/**
+ * Shared accessible Material 3 [FilterChip] whose unselected border defaults to opaque
+ * `LocalPrivateSmsExtendedColors.current.controlBorder` (>= 3:1 across Light, Dark, and AMOLED),
+ * preserving `minimumInteractiveComponentSize()` and optional [Role] semantics (e.g. [Role.RadioButton]).
+ */
+@Composable
+fun PrivateSmsFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    role: Role? = null,
+    shape: Shape = FilterChipDefaults.shape,
+    colors: SelectableChipColors = FilterChipDefaults.filterChipColors(),
+    border: BorderStroke? =
+        FilterChipDefaults.filterChipBorder(
+            enabled = enabled,
+            selected = selected,
+            borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
+            borderWidth = 1.dp,
+        ),
+) {
+    val chipModifier =
+        modifier
+            .minimumInteractiveComponentSize()
+            .let { base ->
+                if (role != null) base.semantics { this.role = role } else base
+            }
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = label,
+        modifier = chipModifier,
+        enabled = enabled,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        shape = shape,
+        colors = colors,
+        border = border,
+    )
+}
+
+/**
+ * Shared Material 3 [ExtendedFloatingActionButton] binding container and content colors
+ * atomically via [ColorPair] (`primaryAction` by default) for WCAG 2.2 AA contrast across
+ * Light, Dark, AMOLED, and Dynamic Color themes.
+ */
+@Composable
+fun PrivateSmsExtendedFab(
+    text: @Composable () -> Unit,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    expanded: Boolean = true,
+    shape: Shape = FloatingActionButtonDefaults.extendedFabShape,
+    colorPair: ColorPair = LocalPrivateSmsExtendedColors.current.primaryAction,
+) {
+    ExtendedFloatingActionButton(
+        text = text,
+        icon = icon,
+        onClick = onClick,
+        modifier = modifier,
+        expanded = expanded,
+        shape = shape,
+        containerColor = colorPair.container,
+        contentColor = colorPair.content,
+    )
+}
+
+/**
+ * Shared Material 3 [Checkbox] binding checked container and checkmark colors atomically via
+ * [ColorPair] (`primaryAction` by default) and using opaque `controlBorder` when unchecked.
+ */
+@Composable
+fun PrivateSmsCheckbox(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colorPair: ColorPair = LocalPrivateSmsExtendedColors.current.primaryAction,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    Checkbox(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        colors =
+            CheckboxDefaults.colors(
+                checkedColor = colorPair.container,
+                checkmarkColor = colorPair.content,
+                uncheckedColor = extended.controlBorder,
+            ),
+    )
+}
+
+/**
+ * Shared text-field color defaults enforcing >= 3:1 unfocused border contrast via `controlBorder`
+ * and clear focused border indication via `primary` (WCAG 2.2 SC 1.4.11 / Technique G195).
+ */
+object PrivateSmsTextFieldDefaults {
+    @Composable
+    fun outlinedColors(
+        focusedBorderColor: Color = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor: Color = LocalPrivateSmsExtendedColors.current.controlBorder,
+        errorBorderColor: Color = MaterialTheme.colorScheme.error,
+        focusedContainerColor: Color = Color.Transparent,
+        unfocusedContainerColor: Color = Color.Transparent,
+    ): TextFieldColors =
+        OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = focusedBorderColor,
+            unfocusedBorderColor = unfocusedBorderColor,
+            errorBorderColor = errorBorderColor,
+            focusedContainerColor = focusedContainerColor,
+            unfocusedContainerColor = unfocusedContainerColor,
+        )
 }
 
 /**
@@ -180,12 +366,12 @@ fun PrivateSmsSelectionTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
-                            contentDescription = "Close selection",
+                            contentDescription = stringResource(R.string.selection_top_bar_close_cd),
                             tint = barColors.content,
                         )
                     }
                     Text(
-                        text = "$selectedCount selected",
+                        text = stringResource(R.string.selection_top_bar_count_format, selectedCount),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = barColors.content,
                         modifier = countTextModifier,

@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -197,5 +198,85 @@ class AccessibleProgressAndStatePlaceholderTest {
             .performClick()
 
         assertEquals(1, customActionClicks)
+    }
+
+    @Test
+    fun `AccessibleStatePlaceholder Empty kind exposes Polite liveRegion and heading title`() {
+        var actionClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Empty,
+                    title = "No archived conversations",
+                    message = "Archived threads appear here.",
+                    actionLabel = "Go to inbox",
+                    onActionClick = { actionClicks += 1 },
+                    actionTestTag = "empty_action_btn",
+                    modifier = Modifier.testTag("empty_placeholder"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("empty_placeholder")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithText("No archived conversations")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule
+            .onNodeWithTag("empty_action_btn")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(1, actionClicks)
+    }
+
+    @Test
+    fun `ScheduleEmptyStateCard exposes Polite liveRegion, heading title, and optional actionContent`() {
+        var actionClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduleEmptyStateCard(
+                    title = "No scheduled messages",
+                    body = "Queue a text to send later.",
+                    cardTestTag = "schedule_empty_card",
+                    actionContent = {
+                        PrivateSmsOutlinedButton(
+                            onClick = { actionClicks += 1 },
+                            modifier = Modifier.testTag("schedule_empty_cta"),
+                        ) {
+                            Text("Schedule message")
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("schedule_empty_card")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithText("No scheduled messages")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule
+            .onNodeWithTag("schedule_empty_cta")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(1, actionClicks)
     }
 }

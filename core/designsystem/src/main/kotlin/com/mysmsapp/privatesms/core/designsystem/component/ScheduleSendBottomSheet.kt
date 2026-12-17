@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,12 +31,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -186,6 +186,7 @@ object ScheduleSendTimeCalculator {
  * Used across Conversation, Compose, and Scheduler edit flows with >= 48dp touch targets,
  * TalkBack labels, SIM/part context, exact vs. approximate alarm notice, and past-date validation.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScheduleSendBottomSheet(
     selectedPreset: ScheduleSendPreset,
@@ -340,64 +341,66 @@ fun ScheduleSendBottomSheet(
                     val plusDayCd = stringResource(R.string.schedule_send_add_day_cd)
                     val minus15MinCd = stringResource(R.string.schedule_send_subtract_15_min_cd)
                     val plusHourCd = stringResource(R.string.schedule_send_add_hour_cd)
-                    Row(
+                    val adjustPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedButton(
+                        PrivateSmsOutlinedButton(
                             onClick = { onAdjustCustomSchedule(-1L, 0L) },
                             modifier =
                                 Modifier
-                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag(testTags.customMinusDay)
                                     .semantics { contentDescription = minusDayCd },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = adjustPadding,
                         ) {
                             Text(
                                 text = stringResource(R.string.schedule_send_subtract_day_label),
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                        OutlinedButton(
+                        PrivateSmsOutlinedButton(
                             onClick = { onAdjustCustomSchedule(1L, 0L) },
                             modifier =
                                 Modifier
-                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag(testTags.customPlusDay)
                                     .semantics { contentDescription = plusDayCd },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = adjustPadding,
                         ) {
                             Text(
                                 text = stringResource(R.string.schedule_send_add_day_label),
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                        OutlinedButton(
+                        PrivateSmsOutlinedButton(
                             onClick = { onAdjustCustomSchedule(0L, -15L) },
                             modifier =
                                 Modifier
-                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag(testTags.customMinus15Min)
                                     .semantics { contentDescription = minus15MinCd },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = adjustPadding,
                         ) {
                             Text(
                                 text = stringResource(R.string.schedule_send_subtract_15_min_label),
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                        OutlinedButton(
+                        PrivateSmsOutlinedButton(
                             onClick = { onAdjustCustomSchedule(0L, 60L) },
                             modifier =
                                 Modifier
-                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag(testTags.customPlusHour)
                                     .semantics { contentDescription = plusHourCd },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = adjustPadding,
                         ) {
                             Text(
                                 text = stringResource(R.string.schedule_send_add_hour_label),
@@ -474,21 +477,15 @@ fun ScheduleSendBottomSheet(
                 Spacer(modifier = Modifier.height(2.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = onConfirmClick,
                         enabled = confirmEnabled && validationError.isNullOrBlank(),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .testTag(testTags.confirmButton)
                                 .semantics { contentDescription = confirmButtonText },
                         shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = colors.primaryContainer,
-                                contentColor = colors.onPrimary,
-                            ),
                     ) {
                         Text(
                             text = confirmButtonText,

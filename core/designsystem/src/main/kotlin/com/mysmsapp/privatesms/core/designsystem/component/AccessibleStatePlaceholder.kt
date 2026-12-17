@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -31,6 +32,7 @@ enum class AccessibleStatePlaceholderKind(
 ) {
     Loading(LiveRegionMode.Polite),
     Error(LiveRegionMode.Assertive),
+    Empty(LiveRegionMode.Polite),
 }
 
 /**
@@ -100,7 +102,9 @@ fun AccessibleStatePlaceholder(
                             )
                         }
 
-                        AccessibleStatePlaceholderKind.Error -> {
+                        AccessibleStatePlaceholderKind.Error,
+                        AccessibleStatePlaceholderKind.Empty,
+                        -> {
                             if (icon != null) {
                                 Icon(
                                     imageVector = icon,
@@ -118,6 +122,7 @@ fun AccessibleStatePlaceholder(
                             style = MaterialTheme.typography.titleMedium,
                             color = contentColor,
                             textAlign = TextAlign.Center,
+                            modifier = Modifier.semantics { heading() },
                         )
                     }
 
