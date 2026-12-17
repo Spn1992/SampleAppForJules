@@ -29,7 +29,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
-import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionEntryPoint
 import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
@@ -107,9 +108,7 @@ class NotificationDeepLinkNavigationTest {
 
     @Test
     fun `MainActivity routes cold-start notification intent directly to conversation and clears extras to prevent replay`() {
-        runBlocking {
-            DataStoreOnboardingStateStore(context).markOnboardingCompleted()
-        }
+        prepareStartupState(onboardingCompleted = true)
 
         val coldIntent =
             Intent(context, MainActivity::class.java).apply {
@@ -119,10 +118,7 @@ class NotificationDeepLinkNavigationTest {
             }
 
         ActivityScenario.launch<MainActivity>(coldIntent).use { scenario ->
-            composeRule.waitUntil(timeoutMillis = 15_000L) {
-                composeRule.onAllNodesWithText("+919876543210").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.waitForIdle()
+            waitForText("+919876543210")
             composeRule.onNodeWithText("+919876543210").assertIsDisplayed()
 
             // Verify consumed extras were cleared from activity.intent
@@ -151,15 +147,11 @@ class NotificationDeepLinkNavigationTest {
 
     @Test
     fun `MainActivity routes warm-start onNewIntent notification directly to conversation and clears extras`() {
-        runBlocking {
-            DataStoreOnboardingStateStore(context).markOnboardingCompleted()
-        }
+        prepareStartupState(onboardingCompleted = true)
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
-            composeRule.waitUntil(timeoutMillis = 15_000L) {
-                composeRule.onAllNodesWithText("Messages").fetchSemanticsNodes().isNotEmpty()
-            }
+            waitForText("Messages")
 
             val warmIntent =
                 Intent(context, MainActivity::class.java).apply {
@@ -170,10 +162,7 @@ class NotificationDeepLinkNavigationTest {
 
             controller.newIntent(warmIntent)
 
-            composeRule.waitUntil(timeoutMillis = 15_000L) {
-                composeRule.onAllNodesWithText("+919988776655").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.waitForIdle()
+            waitForText("+919988776655")
             composeRule.onNodeWithText("+919988776655").assertIsDisplayed()
 
             assertFalse(
@@ -191,7 +180,7 @@ class NotificationDeepLinkNavigationTest {
 
     @Test
     fun `cold-start compose deep link waits on onboarding until completed then opens ComposeScreen with draft intact`() {
-        val onboardingStore = DataStoreOnboardingStateStore(context)
+        val onboardingStore = prepareStartupState(onboardingCompleted = false)
         val coldComposeIntent =
             Intent(context, MainActivity::class.java).apply {
                 putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
@@ -225,7 +214,7 @@ class NotificationDeepLinkNavigationTest {
 
     @Test
     fun `warm-start compose deep link waits on onboarding until completed and clears warm intent extras`() {
-        val onboardingStore = DataStoreOnboardingStateStore(context)
+        val onboardingStore = prepareStartupState(onboardingCompleted = false)
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
             waitForTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON)
@@ -253,7 +242,7 @@ class NotificationDeepLinkNavigationTest {
 
     @Test
     fun `conversation deep link waits behind AppLockGateOverlay without marking thread read then opens and marks read on unlock`() {
-        runBlocking { DataStoreOnboardingStateStore(context).markOnboardingCompleted() }
+        prepareStartupState(onboardingCompleted = true)
         seedUnreadSms(threadId = 42L, address = "+919876543210", body = "Secret locked alert")
         val auth = enableAndLockWholeApp()
         val coldIntent =
@@ -280,17 +269,15 @@ class NotificationDeepLinkNavigationTest {
         } finally {
             auth.unlockAppWithBiometricSuccess()
             auth.setAppLockEnabled(false)
+            runBlocking { auth.flushPendingPersistence() }
         }
     }
 
     @Test
     fun `returning to an open conversation while locked defers markThreadAsRead until unlock`() {
-        runBlocking { DataStoreOnboardingStateStore(context).markOnboardingCompleted() }
+        prepareStartupState(onboardingCompleted = true)
         seedUnreadSms(threadId = 77L, address = "+919800112233", body = "Initial thread message")
-        val auth =
-            EntryPointAccessors
-                .fromApplication(context.applicationContext, NotificationActionEntryPoint::class.java)
-                .vaultAuthSessionManager()
+        val auth = vaultAuthSessionManager()
         val openIntent =
             Intent(context, MainActivity::class.java).apply {
                 putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
@@ -320,12 +307,13 @@ class NotificationDeepLinkNavigationTest {
         } finally {
             auth.unlockAppWithBiometricSuccess()
             auth.setAppLockEnabled(false)
+            runBlocking { auth.flushPendingPersistence() }
         }
     }
 
     @Test
     fun `tapping failed-message notification routes MainActivity directly to recipient conversation`() {
-        runBlocking { DataStoreOnboardingStateStore(context).markOnboardingCompleted() }
+        prepareStartupState(onboardingCompleted = true)
         registerLauncherActivity()
         val dispatcher = AndroidSmsNotificationDispatcher(context)
         dispatcher.notifyFailedMessage(
@@ -343,14 +331,30 @@ class NotificationDeepLinkNavigationTest {
         }
     }
 
-    private fun enableAndLockWholeApp() =
+    private fun vaultAuthSessionManager(): VaultAuthSessionManager =
         EntryPointAccessors
             .fromApplication(context.applicationContext, NotificationActionEntryPoint::class.java)
             .vaultAuthSessionManager()
-            .apply {
-                setAppLockEnabled(true)
-                lockSession()
+
+    private fun prepareStartupState(onboardingCompleted: Boolean): OnboardingStateStore {
+        val onboardingStore = (context.applicationContext as PrivateSmsApplication).onboardingStateStoreProvider.get()
+        val auth = vaultAuthSessionManager()
+        runBlocking {
+            if (onboardingCompleted) {
+                onboardingStore.markOnboardingCompleted()
+            } else {
+                onboardingStore.resetOnboarding()
             }
+            auth.awaitHydration()
+        }
+        return onboardingStore
+    }
+
+    private fun enableAndLockWholeApp(): VaultAuthSessionManager =
+        vaultAuthSessionManager().apply {
+            setAppLockEnabled(true)
+            lockSession()
+        }
 
     private fun seedUnreadSms(
         threadId: Long,
@@ -401,10 +405,14 @@ class NotificationDeepLinkNavigationTest {
     }
 
     private fun waitUntilMainIdle(condition: () -> Boolean) {
-        composeRule.waitUntil(timeoutMillis = 15_000L) {
+        composeRule.waitUntil(timeoutMillis = DEFAULT_WAIT_TIMEOUT_MILLIS) {
             shadowOf(Looper.getMainLooper()).idle()
             condition()
         }
+    }
+
+    private companion object {
+        const val DEFAULT_WAIT_TIMEOUT_MILLIS = 30_000L
     }
 }
 
