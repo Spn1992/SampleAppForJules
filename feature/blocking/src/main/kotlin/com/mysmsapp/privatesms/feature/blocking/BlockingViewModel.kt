@@ -80,6 +80,7 @@ data class BlockingUiState(
     val isSubmittingReport: Boolean = false,
     val statusBannerMessage: String? = null,
     val statusBannerIsError: Boolean = false,
+    val quarantineUnknownSenders: Boolean = false,
 )
 
 @HiltViewModel
@@ -104,11 +105,56 @@ class BlockingViewModel(
 
     private var observeJob: Job? = null
     private var observeQuarantinedJob: Job? = null
+    private var observeUnknownSenderPolicyJob: Job? = null
     private var allRules: List<BlockRuleItem> = emptyList()
 
     init {
         startObservingRules()
         startObservingQuarantinedMessages()
+        startObservingUnknownSenderPolicy()
+    }
+
+    private fun startObservingUnknownSenderPolicy() {
+        observeUnknownSenderPolicyJob?.cancel()
+        observeUnknownSenderPolicyJob =
+            viewModelScope.launch {
+                repository
+                    .observeQuarantineUnknownSenders()
+                    .catch { /* keep last known toggle state */ }
+                    .collect { enabled ->
+                        _uiState.update { it.copy(quarantineUnknownSenders = enabled) }
+                    }
+            }
+    }
+
+    fun setQuarantineUnknownSenders(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.setQuarantineUnknownSenders(enabled)
+                }
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        quarantineUnknownSenders = enabled,
+                        statusBannerMessage =
+                            if (enabled) {
+                                "Unknown senders will be quarantined for review."
+                            } else {
+                                "Unknown-sender quarantine turned off."
+                            },
+                        statusBannerIsError = false,
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Could not update unknown-sender quarantine setting. Please try again.",
+                        statusBannerIsError = true,
+                    )
+                }
+            }
+        }
     }
 
     fun selectTab(tab: BlockingTab) {

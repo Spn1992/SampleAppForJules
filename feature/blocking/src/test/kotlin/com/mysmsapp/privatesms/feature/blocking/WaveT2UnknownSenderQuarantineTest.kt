@@ -1,0 +1,218 @@
+package com.mysmsapp.privatesms.feature.blocking
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleDao
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class WaveT2UnknownSenderQuarantineTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private class InMemoryBlockRuleDao : BlockRuleDao {
+        private val rules = MutableStateFlow<List<BlockRuleEntity>>(emptyList())
+
+        override fun observeAllRules(): Flow<List<BlockRuleEntity>> = rules
+
+        override suspend fun getAllRules(): List<BlockRuleEntity> = rules.value
+
+        override suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity> = rules.value.filter { it.ruleType == ruleType }
+
+        override suspend fun upsertRule(entity: BlockRuleEntity) {
+            rules.value = rules.value.filterNot { it.ruleId == entity.ruleId } + entity
+        }
+
+        override suspend fun deleteRuleById(ruleId: String) {
+            rules.value = rules.value.filterNot { it.ruleId == ruleId }
+        }
+
+        override suspend fun deleteByTypeAndPattern(
+            ruleType: String,
+            normalizedPattern: String,
+        ) {
+            rules.value =
+                rules.value.filterNot {
+                    it.ruleType == ruleType && it.normalizedPattern == normalizedPattern
+                }
+        }
+    }
+
+    private class InMemoryAppMetadataDao : AppMetadataDao {
+        private val entries = MutableStateFlow<Map<String, AppMetadataEntity>>(emptyMap())
+
+        override fun observeByKey(key: String): Flow<AppMetadataEntity?> = entries.map { it[key] }
+
+        override suspend fun getByKey(key: String): AppMetadataEntity? = entries.value[key]
+
+        override suspend fun upsert(entity: AppMetadataEntity) {
+            entries.value = entries.value + (entity.metadataKey to entity)
+        }
+
+        override suspend fun deleteByKey(key: String) {
+            entries.value = entries.value - key
+        }
+    }
+
+    @Test
+    fun repository_persistsUnknownSenderQuarantineToggleInAppMetadata() =
+        runTest(testDispatcher) {
+            val metadataDao = InMemoryAppMetadataDao()
+            val blockRuleDao = InMemoryBlockRuleDao()
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = blockRuleDao,
+                    passbookDao = dummyPassbookDao(),
+                    singleMessageOverrideDao = dummyOverrideDao(),
+                    blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
+                    appMetadataDao = metadataDao,
+                )
+
+            assertFalse(repository.observeQuarantineUnknownSenders().first())
+
+            repository.setQuarantineUnknownSenders(true)
+            assertTrue(repository.observeQuarantineUnknownSenders().first())
+            assertEquals(
+                "true",
+                metadataDao.getByKey(BlockingRepository.KEY_QUARANTINE_UNKNOWN_SENDERS)?.metadataValue,
+            )
+
+            repository.setQuarantineUnknownSenders(false)
+            assertFalse(repository.observeQuarantineUnknownSenders().first())
+            assertEquals(
+                "false",
+                metadataDao.getByKey(BlockingRepository.KEY_QUARANTINE_UNKNOWN_SENDERS)?.metadataValue,
+            )
+        }
+
+    @Test
+    fun viewModel_updatesQuarantineUnknownSendersStateAndStatusBanner() =
+        runTest(testDispatcher) {
+            val repository = BlockingRepository(InMemoryBlockRuleDao())
+            val viewModel =
+                BlockingViewModel(
+                    repository = repository,
+                    report1909Dispatcher = Report1909Dispatcher { Report1909DispatchResult.Queued },
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.quarantineUnknownSenders)
+
+            viewModel.setQuarantineUnknownSenders(true)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.quarantineUnknownSenders)
+            assertTrue(
+                viewModel.uiState.value.statusBannerMessage
+                    .orEmpty()
+                    .contains("quarantined", ignoreCase = true),
+            )
+
+            viewModel.setQuarantineUnknownSenders(false)
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.quarantineUnknownSenders)
+        }
+
+    @Test
+    fun blockingScreen_rendersUnknownSenderQuarantineSwitchAndInvokesToggleCallback() {
+        var toggledValue: Boolean? = null
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state =
+                        BlockingUiState(
+                            contentState = BlockingContentState.Empty,
+                            quarantineUnknownSenders = false,
+                        ),
+                    onToggleQuarantineUnknownSenders = { toggledValue = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("blocking_unknown_sender_quarantine_card").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("blocking_unknown_sender_quarantine_switch")
+            .assertIsDisplayed()
+            .assertIsOff()
+            .performClick()
+
+        assertEquals(true, toggledValue)
+    }
+
+    @Test
+    fun blockingScreen_reflectsEnabledUnknownSenderQuarantineSwitch() {
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state =
+                        BlockingUiState(
+                            contentState = BlockingContentState.Empty,
+                            quarantineUnknownSenders = true,
+                        ),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("blocking_unknown_sender_quarantine_switch")
+            .assertIsDisplayed()
+            .assertIsOn()
+    }
+
+    private fun dummyPassbookDao(): PassbookDao =
+        java.lang.reflect.Proxy.newProxyInstance(
+            PassbookDao::class.java.classLoader,
+            arrayOf(PassbookDao::class.java),
+        ) { _, _, _ -> kotlinx.coroutines.flow.flowOf(emptyList<Any>()) } as PassbookDao
+
+    private fun dummyOverrideDao(): SingleMessageOverrideDao =
+        java.lang.reflect.Proxy.newProxyInstance(
+            SingleMessageOverrideDao::class.java.classLoader,
+            arrayOf(SingleMessageOverrideDao::class.java),
+        ) { _, _, _ -> kotlinx.coroutines.flow.flowOf(emptyList<Any>()) } as SingleMessageOverrideDao
+}

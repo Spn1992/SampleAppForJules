@@ -23,4 +23,10 @@
     <string name="inbox_thread_search_load_older">Load older</string>
     <string name="inbox_mms_status_retry">Retry</string>
     <string name="inbox_mms_status_dismiss">Dismiss</string>
+    <string name="inbox_signature_preview_format">Signature: %1$s</string>
+    <string name="inbox_signature_hide_cta">Hide</string>
+    <string name="inbox_templates_toggle_cd">Toggle quick-reply templates</string>
+    <string name="inbox_voice_typing_cd">Voice typing</string>
+    <string name="inbox_voice_typing_prompt">Speak your reply</string>
+    <string name="inbox_voice_typing_unavailable_hint">No system voice typing service is installed on this device. You can use your keyboard microphone or type your reply.</string>
 </resources>

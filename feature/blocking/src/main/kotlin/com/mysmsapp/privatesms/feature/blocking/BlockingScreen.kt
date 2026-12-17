@@ -137,6 +137,7 @@ fun BlockingRoute(
         onDeleteQuarantinedMessage = viewModel::deleteQuarantinedMessage,
         onReportQuarantinedMessage = viewModel::reportQuarantinedMessageTo1909,
         onRetryQuarantinedLoad = viewModel::retryQuarantinedLoad,
+        onToggleQuarantineUnknownSenders = viewModel::setQuarantineUnknownSenders,
         modifier = modifier,
     )
 }
@@ -168,6 +169,7 @@ fun BlockingScreen(
     onDeleteQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
     onReportQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
     onRetryQuarantinedLoad: () -> Unit = {},
+    onToggleQuarantineUnknownSenders: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -348,6 +350,7 @@ fun BlockingScreen(
                             onOpenAddRule = onOpenAddRule,
                             onRemoveRule = onRemoveRule,
                             onRetryLoad = onRetryLoad,
+                            onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                         )
                     }
                 }
@@ -759,6 +762,7 @@ private fun BlockRulesTabContent(
     onOpenAddRule: () -> Unit,
     onRemoveRule: (String) -> Unit,
     onRetryLoad: () -> Unit,
+    onToggleQuarantineUnknownSenders: (Boolean) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier = Modifier.fillMaxSize()) {
@@ -770,11 +774,11 @@ private fun BlockRulesTabContent(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
                     .testTag("blocking_carrier_honesty_card"),
         ) {
             Row(
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
@@ -782,7 +786,7 @@ private fun BlockRulesTabContent(
                     imageVector = Icons.Outlined.Info,
                     contentDescription = null,
                     tint = colors.primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = stringResource(R.string.blocking_carrier_honesty_notice),
@@ -790,6 +794,13 @@ private fun BlockRulesTabContent(
                     color = colors.onSurfaceVariant,
                 )
             }
+        }
+
+        if (state.contentState !is BlockingContentState.Error) {
+            UnknownSenderQuarantineCard(
+                enabled = state.quarantineUnknownSenders,
+                onToggle = onToggleQuarantineUnknownSenders,
+            )
         }
 
         // Rule type filter row
@@ -823,7 +834,7 @@ private fun BlockRulesTabContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         when (val content = state.contentState) {
             BlockingContentState.Loading -> {

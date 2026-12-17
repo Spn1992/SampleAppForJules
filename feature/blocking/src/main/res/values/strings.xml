@@ -45,4 +45,6 @@
     <string name="blocking_report_1909_excerpt_label">Complaint description</string>
     <string name="blocking_report_1909_queuing">Queuing…</string>
     <string name="blocking_report_1909_send_cta">Send SMS to 1909</string>
+    <string name="blocking_quarantine_unknown_title">Quarantine unknown senders</string>
+    <string name="blocking_quarantine_unknown_subtitle">Hold messages from numbers not saved in your contacts for review in the Quarantined tab.</string>
 </resources>
