@@ -83,4 +83,60 @@ class OtpCodeExtractorTest {
         assertNull(OtpCodeExtractor.extractOtpCode("   "))
         assertNull(OtpCodeExtractor.extractOtpCode("Hey, are we still meeting at 1234 Main Street?"))
     }
+
+    @Test
+    fun `does not reject OTPs preceded by ordinary words ending in ac, ending, or inv`() {
+        assertEquals("482915", OtpCodeExtractor.extractOtpCode("Your verification code for Mac: 482915"))
+        assertEquals("482915", OtpCodeExtractor.extractOtpCode("We are sending 482915 as your verification code."))
+        assertEquals("614829", OtpCodeExtractor.extractOtpCode("Your login code for Calvin: 614829"))
+        assertEquals("739104", OtpCodeExtractor.extractOtpCode("Use passcode for Isaac: 739104 to sign in."))
+    }
+
+    @Test
+    fun `ignores mixed-case brand, service, and device tokens preceding OTP keywords`() {
+        assertEquals("482915", OtpCodeExtractor.extractOtpCode("Airtel5G OTP is 482915. Do not share."))
+        assertEquals("739104", OtpCodeExtractor.extractOtpCode("Jio5G verification code is 739104."))
+        assertEquals("849201", OtpCodeExtractor.extractOtpCode("OAuth2 login code is 849201."))
+        assertEquals("K9M2P4", OtpCodeExtractor.extractOtpCode("iPhone15 sign-in code is K9M2P4."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Do not share your Airtel5G OTP with anyone."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Your OAuth2 verification code was not requested."))
+    }
+
+    @Test
+    fun `rejects tokens inside long URLs exceeding 28-char lookbehind and schemeless domains`() {
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Do not share OTP. Visit https://example.com/very/long/support/path/exceeding/chars/482915 for help.",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Your verification code was not requested. Visit app123.example.com/help for support.",
+            ),
+        )
+        assertEquals(
+            "739104",
+            OtpCodeExtractor.extractOtpCode(
+                "Visit https://example.com/very/long/support/path/exceeding/chars/482915 — your OTP is 739104.",
+            ),
+        )
+        assertEquals(
+            "9K4M2P",
+            OtpCodeExtractor.extractOtpCode(
+                "Visit app123.example.com/help after entering verification code 9K4M2P.",
+            ),
+        )
+    }
+
+    @Test
+    fun `rejects 4-digit years in month-name dates such as 14-Jun-2026 or 14 Jun 2026`() {
+        assertNull(OtpCodeExtractor.extractOtpCode("Your verification code request dated 14-Jun-2026 expired."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Your OTP request on 14 Jun 2026 was cancelled."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Do not share your passcode. Notice dated June 14, 2026."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Security code alert for 2026-Jun-14."))
+        assertEquals(
+            "482915",
+            OtpCodeExtractor.extractOtpCode("Your OTP on 14-Jun-2026 is 482915. Valid for 5 mins."),
+        )
+    }
 }

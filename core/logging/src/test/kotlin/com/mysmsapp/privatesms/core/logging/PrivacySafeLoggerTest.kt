@@ -307,7 +307,7 @@ class PrivacySafeLoggerTest {
 
     @Test
     fun `runtime log ring buffer evicts FIFO redacts sensitive content across all overloads and exports snapshots`() {
-        var nowMs = 1_765_000_000_000L
+        var nowMs = 1_764_000_000_000L
         val logger =
             PrivacySafeLogger(
                 maxClassificationEntries = 3,
@@ -413,5 +413,87 @@ class PrivacySafeLoggerTest {
         assertEquals("0.05", ClassificationAuditLogEntry.formatScoreTwoDecimals(0.05))
         assertEquals("0.92", ClassificationAuditLogEntry.formatScoreTwoDecimals(0.92))
         assertEquals("1.00", ClassificationAuditLogEntry.formatScoreTwoDecimals(1.0))
+    }
+
+    @Test
+    fun `runtime log formatLine preserves 13-digit epoch timestamps`() {
+        val timestamp = 1_765_000_123_456L
+        val logger = PrivacySafeLogger(clockMillis = { timestamp })
+
+        logger.info("SyncWorker", "event=inbox_sort_completed")
+        val lines = logger.exportRedactedLogLines()
+        assertEquals(1, lines.size)
+        assertTrue(
+            "Expected 13-digit epoch timestamp to be preserved, got: ${lines.single()}",
+            lines.single().startsWith("$timestamp [INFO] SyncWorker: "),
+        )
+        assertFalse(lines.single().contains("[REDACTED_NUMBER]"))
+    }
+
+    @Test
+    fun `tags named Message or Body do not trigger key-value redaction that wipes the log message`() {
+        val timestamp = 1_765_000_987_654L
+        val logger = PrivacySafeLogger(clockMillis = { timestamp })
+
+        logger.info("Message", "event=inbound_sms_persisted count=1")
+        logger.warn("Body", "event=mms_wap_push_rejected reason=invalid_pdu")
+
+        val lines = logger.exportRedactedLogLines()
+        assertEquals(2, lines.size)
+        assertEquals(
+            "$timestamp [INFO] Message: event=inbound_sms_persisted count=1",
+            lines[0],
+        )
+        assertEquals(
+            "$timestamp [WARN] Body: event=mms_wap_push_rejected reason=invalid_pdu",
+            lines[1],
+        )
+
+        val directEntry =
+            RuntimeLogEntry(
+                timestampEpochMs = timestamp,
+                level = SafeLogEntry.LogLevel.INFO,
+                tag = "Message",
+                message = "event=app_bootstrap",
+            )
+        assertEquals("$timestamp [INFO] Message: event=app_bootstrap", directEntry.formatLine())
+    }
+
+    @Test
+    fun `multiline sensitive values are normalized before redaction without leaking trailing lines or injecting log lines`() {
+        val timestamp = 1_765_000_555_000L
+        val logger = PrivacySafeLogger(clockMillis = { timestamp })
+
+        logger.warn(
+            tag = "Sync\nInjectedTag",
+            event = "body=First secret line\r\nSecond secret line\nThird secret line",
+        )
+
+        val lines = logger.exportRedactedLogLines()
+        assertEquals(1, lines.size)
+        val formatted = lines.single()
+        assertFalse("Formatted line must not contain LF: $formatted", formatted.contains('\n'))
+        assertFalse("Formatted line must not contain CR: $formatted", formatted.contains('\r'))
+        assertFalse("First secret line leaked: $formatted", formatted.contains("First secret line"))
+        assertFalse("Second secret line leaked: $formatted", formatted.contains("Second secret line"))
+        assertFalse("Third secret line leaked: $formatted", formatted.contains("Third secret line"))
+        assertTrue(formatted.startsWith("$timestamp [WARN] Sync InjectedTag: "))
+        assertTrue(formatted.contains("body=[REDACTED_TEXT]"))
+
+        val directMultilineEntry =
+            RuntimeLogEntry(
+                timestampEpochMs = timestamp,
+                level = SafeLogEntry.LogLevel.ERROR,
+                tag = "Body\r\nFake",
+                message = "message=Top secret\nTrailing secret line\rFinal secret",
+            )
+        val directFormatted = directMultilineEntry.formatLine()
+        assertFalse(directFormatted.contains('\n'))
+        assertFalse(directFormatted.contains('\r'))
+        assertFalse(directFormatted.contains("Top secret"))
+        assertFalse(directFormatted.contains("Trailing secret line"))
+        assertFalse(directFormatted.contains("Final secret"))
+        assertTrue(directFormatted.startsWith("$timestamp [ERROR] Body Fake: "))
+        assertTrue(directFormatted.contains("message=[REDACTED_TEXT]"))
     }
 }

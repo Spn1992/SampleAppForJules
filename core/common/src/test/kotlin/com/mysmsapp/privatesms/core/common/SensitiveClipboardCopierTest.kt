@@ -1,0 +1,246 @@
+package com.mysmsapp.privatesms.core.common
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class SensitiveClipboardCopierTest {
+    private class FakeClipboardPlatform(
+        override val sdkInt: Int,
+    ) : ClipboardPlatform {
+        val createdClips = mutableListOf<Pair<String, String>>()
+        val sensitiveClips = mutableListOf<ClipData>()
+
+        override fun newPlainText(
+            label: String,
+            text: String,
+        ): ClipData {
+            createdClips += label to text
+            val item = mockk<ClipData.Item>(relaxed = true)
+            every { item.text } returns text
+            val clip = mockk<ClipData>(relaxed = true)
+            every { clip.itemCount } returns 1
+            every { clip.getItemAt(0) } returns item
+            return clip
+        }
+
+        override fun applySensitiveExtra(clip: ClipData) {
+            sensitiveClips += clip
+        }
+    }
+
+    private class RecordingScheduler : ClipboardClearScheduler {
+        var scheduledDelayMillis: Long? = null
+        var scheduledAction: (() -> Unit)? = null
+        var scheduleCount: Int = 0
+
+        override fun schedule(
+            delayMillis: Long,
+            action: () -> Unit,
+        ) {
+            scheduleCount++
+            scheduledDelayMillis = delayMillis
+            scheduledAction = action
+        }
+
+        fun runScheduled() {
+            scheduledAction?.invoke()
+        }
+    }
+
+    private fun mockContextWithClipboard(clipboardManager: ClipboardManager?): Context {
+        val context = mockk<Context>()
+        every { context.getSystemService(ClipboardManager::class.java) } returns clipboardManager
+        return context
+    }
+
+    @Test
+    fun `copyOtp marks clip sensitive on API 33 plus and clears matching clip via clearPrimaryClip`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val scheduler = RecordingScheduler()
+        var currentClip: ClipData? = null
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+        every { clipboardManager.setPrimaryClip(any()) } answers {
+            currentClip = firstArg()
+        }
+        every { clipboardManager.primaryClip } answers { currentClip }
+        val context = mockContextWithClipboard(clipboardManager)
+
+        val copied =
+            SensitiveClipboardCopier.copyOtpInternal(
+                context = context,
+                otpCode = "482915",
+                autoClearDelaySeconds = 60,
+                clearScheduler = scheduler,
+                platform = platform,
+            )
+
+        assertTrue(copied)
+        assertEquals(1, platform.sensitiveClips.size)
+        assertEquals(1, scheduler.scheduleCount)
+        assertEquals(60_000L, scheduler.scheduledDelayMillis)
+        verify(exactly = 0) { clipboardManager.clearPrimaryClip() }
+
+        scheduler.runScheduled()
+        verify(exactly = 1) { clipboardManager.clearPrimaryClip() }
+    }
+
+    @Test
+    fun `copyOtp uses empty ClipData fallback when clearing matching clip on API below 28`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.O_MR1)
+        val scheduler = RecordingScheduler()
+        var currentClip: ClipData? = null
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+        every { clipboardManager.setPrimaryClip(any()) } answers {
+            currentClip = firstArg()
+        }
+        every { clipboardManager.primaryClip } answers { currentClip }
+        val context = mockContextWithClipboard(clipboardManager)
+
+        val copied =
+            SensitiveClipboardCopier.copyOtpInternal(
+                context = context,
+                otpCode = "739104",
+                autoClearDelaySeconds = 30,
+                clearScheduler = scheduler,
+                platform = platform,
+            )
+
+        assertTrue(copied)
+        assertTrue(platform.sensitiveClips.isEmpty())
+        assertEquals(30_000L, scheduler.scheduledDelayMillis)
+
+        scheduler.runScheduled()
+        verify(exactly = 0) { clipboardManager.clearPrimaryClip() }
+        assertEquals(2, platform.createdClips.size)
+        assertEquals("" to "", platform.createdClips[1])
+        verify(exactly = 2) { clipboardManager.setPrimaryClip(any()) }
+    }
+
+    @Test
+    fun `delayed clear preserves overwritten clipboard content`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        val scheduler = RecordingScheduler()
+        var currentClip: ClipData? = null
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+        every { clipboardManager.setPrimaryClip(any()) } answers {
+            currentClip = firstArg()
+        }
+        every { clipboardManager.primaryClip } answers { currentClip }
+        val context = mockContextWithClipboard(clipboardManager)
+
+        assertTrue(
+            SensitiveClipboardCopier.copyOtpInternal(
+                context = context,
+                otpCode = "482915",
+                autoClearDelaySeconds = 45,
+                clearScheduler = scheduler,
+                platform = platform,
+            ),
+        )
+
+        // Simulate user copying something else before the timer fires
+        currentClip = platform.newPlainText("Other", "Something else")
+        scheduler.runScheduled()
+
+        verify(exactly = 0) { clipboardManager.clearPrimaryClip() }
+        verify(exactly = 1) { clipboardManager.setPrimaryClip(any()) }
+    }
+
+    @Test
+    fun `does not schedule delayed clear when autoClearDelaySeconds is zero or negative`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val scheduler = RecordingScheduler()
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+        val context = mockContextWithClipboard(clipboardManager)
+
+        assertTrue(
+            SensitiveClipboardCopier.copyOtpInternal(
+                context = context,
+                otpCode = "482915",
+                autoClearDelaySeconds = 0,
+                clearScheduler = scheduler,
+                platform = platform,
+            ),
+        )
+        assertTrue(
+            SensitiveClipboardCopier.copyOtpInternal(
+                context = context,
+                otpCode = "482915",
+                autoClearDelaySeconds = -10,
+                clearScheduler = scheduler,
+                platform = platform,
+            ),
+        )
+
+        assertEquals(0, scheduler.scheduleCount)
+        assertEquals(2, platform.sensitiveClips.size)
+    }
+
+    @Test
+    fun `handles SecurityException safely on Android 10 plus background restrictions`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        val readRestrictedScheduler = RecordingScheduler()
+        val readRestrictedManager = mockk<ClipboardManager>(relaxed = true)
+        every { readRestrictedManager.primaryClip } throws SecurityException("Background clipboard read denied")
+
+        assertTrue(
+            SensitiveClipboardCopier.copyOtpInternal(
+                context = mockContextWithClipboard(readRestrictedManager),
+                otpCode = "482915",
+                autoClearDelaySeconds = 15,
+                clearScheduler = readRestrictedScheduler,
+                platform = platform,
+            ),
+        )
+        readRestrictedScheduler.runScheduled()
+        verify(exactly = 0) { readRestrictedManager.clearPrimaryClip() }
+
+        val clearRestrictedScheduler = RecordingScheduler()
+        var currentClip: ClipData? = null
+        val clearRestrictedManager = mockk<ClipboardManager>(relaxed = true)
+        every { clearRestrictedManager.setPrimaryClip(any()) } answers { currentClip = firstArg() }
+        every { clearRestrictedManager.primaryClip } answers { currentClip }
+        every { clearRestrictedManager.clearPrimaryClip() } throws SecurityException("Background clear denied")
+
+        assertTrue(
+            SensitiveClipboardCopier.copyOtpInternal(
+                context = mockContextWithClipboard(clearRestrictedManager),
+                otpCode = "482915",
+                autoClearDelaySeconds = 15,
+                clearScheduler = clearRestrictedScheduler,
+                platform = platform,
+            ),
+        )
+        clearRestrictedScheduler.runScheduled()
+        verify(exactly = 1) { clearRestrictedManager.clearPrimaryClip() }
+    }
+
+    @Test
+    fun `returns false and does not schedule clear when ClipboardManager is unavailable`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val scheduler = RecordingScheduler()
+        val context = mockContextWithClipboard(null)
+
+        val copied =
+            SensitiveClipboardCopier.copyOtpInternal(
+                context = context,
+                otpCode = "482915",
+                autoClearDelaySeconds = 30,
+                clearScheduler = scheduler,
+                platform = platform,
+            )
+
+        assertFalse(copied)
+        assertEquals(0, scheduler.scheduleCount)
+        assertTrue(platform.createdClips.isEmpty())
+    }
+}
