@@ -170,7 +170,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
                 }
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isLoading }
+        waitUntilState { !viewModel.uiState.value.isLoading }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(OffersTestTags.EXPIRING_BANNER).assertIsDisplayed()
@@ -186,7 +186,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
             lifecycleOwner.moveTo(Lifecycle.State.RESUMED)
         }
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.expiringTonightFeatured == null &&
                 viewModel.uiState.value.visibleOffers
                     .none { it.offerId == "offer-swiggy" }
@@ -221,7 +221,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.expiringTonightFeatured
                 ?.offerId == "offer-swiggy"
         }
@@ -232,7 +232,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
             ShadowLooper.idleMainLooper(100L, TimeUnit.MILLISECONDS)
         }
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.expiringTonightFeatured == null &&
                 viewModel.uiState.value.visibleOffers
                     .none { it.offerId == "offer-swiggy" }
@@ -256,14 +256,14 @@ class WaveAo3OffersExpiryAndRecoveryTest {
 
         // 1. Mark Used from CouponGridCard -> Undo restores ACTIVE
         composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-myntra")).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             runBlocking { database.extractedOfferDao().getById("offer-myntra")?.status == ExtractedOfferStatus.USED }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Offer marked as used").assertIsDisplayed()
         composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             runBlocking { database.extractedOfferDao().getById("offer-myntra")?.status == ExtractedOfferStatus.ACTIVE } &&
                 viewModel.uiState.value.visibleOffers
                     .any { it.offerId == "offer-myntra" }
@@ -275,21 +275,21 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         composeRule.onNodeWithTag(OffersTestTags.couponCard("offer-zomato")).performTouchInput {
             click(Offset(width * 0.5f, height * 0.15f))
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.selectedOffer
                 ?.offerId == "offer-zomato"
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("offer_sheet_mark_used").performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.USED }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Offer marked as used").assertIsDisplayed()
         composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.ACTIVE } &&
                 viewModel.uiState.value.visibleOffers
                     .any { it.offerId == "offer-zomato" }
@@ -311,7 +311,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
 
         // Failed Mark Used must NOT show undo snackbar
         composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-myntra")).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.errorMessage != null
         }
         composeRule.waitForIdle()
@@ -324,7 +324,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         composeRule.onNodeWithTag(OffersTestTags.couponCard("offer-zomato")).performTouchInput {
             click(Offset(width * 0.5f, height * 0.15f))
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.selectedOffer
                 ?.offerId == "offer-zomato"
         }
@@ -340,7 +340,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         // Retry succeeds -> clears error, persists DISMISSED, and emits confirmed undo snackbar
         failingDao.shouldFailUpdate = false
         composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.errorMessage == null &&
                 runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.DISMISSED }
         }
@@ -349,7 +349,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         composeRule.onNodeWithText("Offer dismissed").assertIsDisplayed()
         composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.ACTIVE }
         }
     }
@@ -383,7 +383,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
                 }
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             !viewModel.uiState.value.isLoading && viewModel.uiState.value.hasLoadError
         }
         composeRule.waitForIdle()
@@ -400,7 +400,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         flakyDao.shouldFailLoad = false
         composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).performClick()
         composeRule.waitForIdle()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             !viewModel.uiState.value.isLoading &&
                 !viewModel.uiState.value.hasLoadError &&
                 viewModel.uiState.value.activeCount == 3
@@ -448,8 +448,18 @@ class WaveAo3OffersExpiryAndRecoveryTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isLoading }
+        waitUntilState { !viewModel.uiState.value.isLoading }
         composeRule.waitForIdle()
+    }
+
+    private fun waitUntilState(
+        timeoutMillis: Long = 5_000L,
+        condition: () -> Boolean,
+    ) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            ShadowLooper.idleMainLooper()
+            condition()
+        }
     }
 
     private fun seedOffers() =

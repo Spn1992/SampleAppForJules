@@ -7,6 +7,8 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -23,7 +26,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import javax.inject.Inject
 
@@ -95,11 +100,13 @@ data class OffersUiState(
  */
 @HiltViewModel
 @Suppress("TooManyFunctions")
-class OffersViewModel(
+class OffersViewModel internal constructor(
     private val extractedOfferDao: ExtractedOfferDao,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val zoneId: () -> ZoneId = { ZoneId.systemDefault() },
     private val clockRefreshIntervalMillis: Long = DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS,
+    private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val mapper: OffersStateMapper = OffersUiStateMapper,
 ) : ViewModel() {
     @Inject
     constructor(extractedOfferDao: ExtractedOfferDao) : this(
@@ -107,6 +114,8 @@ class OffersViewModel(
         clockMillis = { System.currentTimeMillis() },
         zoneId = { ZoneId.systemDefault() },
         clockRefreshIntervalMillis = DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS,
+        computationDispatcher = Dispatchers.Default,
+        mapper = OffersUiStateMapper,
     )
 
     private data class FailedStatusMutation(
@@ -139,6 +148,32 @@ class OffersViewModel(
         data object Failed : OffersStreamState
     }
 
+    private sealed interface MappedOffersStreamState {
+        data object Loading : MappedOffersStreamState
+
+        data class Loaded(
+            val snapshot: MappedOffersSnapshot,
+        ) : MappedOffersStreamState
+
+        data object Failed : MappedOffersStreamState
+    }
+
+    private sealed interface FilteredOffersStreamState {
+        data class Loading(
+            val query: String,
+            val selectedFilter: OfferFilterTab,
+        ) : FilteredOffersStreamState
+
+        data class Loaded(
+            val filtered: FilteredOffersSnapshot,
+        ) : FilteredOffersStreamState
+
+        data class Failed(
+            val query: String,
+            val selectedFilter: OfferFilterTab,
+        ) : FilteredOffersStreamState
+    }
+
     private val queryFlow = MutableStateFlow("")
     private val selectedFilterFlow = MutableStateFlow(OfferFilterTab.ALL_ACTIVE)
     private val selectedOfferIdFlow = MutableStateFlow<String?>(null)
@@ -160,25 +195,8 @@ class OffersViewModel(
             }
         }
 
-    private val activeClockFlow: Flow<Long> = merge(clockTickFlow, clockRefreshTickerFlow)
-
-    private val filterInputsFlow =
-        combine(
-            queryFlow,
-            selectedFilterFlow,
-            selectedOfferIdFlow,
-            activeClockFlow,
-            errorFlow,
-        ) { query, selectedFilter, selectedOfferId, nowMillis, errorState ->
-            OffersFilterInputs(
-                query = query,
-                selectedFilter = selectedFilter,
-                selectedOfferId = selectedOfferId,
-                nowMillis = nowMillis,
-                errorMessage = errorState?.message,
-                canRetryLastMutation = errorState is OffersErrorState.MutationFailure,
-            )
-        }
+    private val activeClockFlow: Flow<Long> =
+        merge(clockTickFlow, clockRefreshTickerFlow).distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val offersStreamFlow: Flow<OffersStreamState> =
@@ -190,8 +208,8 @@ class OffersViewModel(
                         .observeAllOffers()
                         .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
                             latestStatusByOfferId = entities.associate { it.offerId to it.status }
-                            if (errorFlow.value is OffersErrorState.LoadFailure) {
-                                errorFlow.value = null
+                            errorFlow.update { current ->
+                                if (current is OffersErrorState.LoadFailure) null else current
                             }
                             OffersStreamState.Loaded(entities)
                         },
@@ -203,44 +221,114 @@ class OffersViewModel(
             }
         }
 
-    val uiState: StateFlow<OffersUiState> =
+    private val mappedOffersFlow: Flow<MappedOffersStreamState> =
         combine(
             offersStreamFlow,
-            filterInputsFlow,
-        ) { streamState, inputs ->
+            activeClockFlow,
+        ) { streamState, nowMillis ->
             when (streamState) {
-                OffersStreamState.Loading ->
+                OffersStreamState.Loading -> MappedOffersStreamState.Loading
+                OffersStreamState.Failed -> MappedOffersStreamState.Failed
+                is OffersStreamState.Loaded ->
+                    MappedOffersStreamState.Loaded(
+                        snapshot =
+                            withContext(computationDispatcher) {
+                                mapper.mapEntities(
+                                    entities = streamState.entities,
+                                    nowMillis = nowMillis,
+                                    zoneId = zoneId(),
+                                )
+                            },
+                    )
+            }
+        }.distinctUntilChanged()
+
+    private val filteredOffersFlow: Flow<FilteredOffersStreamState> =
+        combine(
+            mappedOffersFlow,
+            queryFlow,
+            selectedFilterFlow,
+        ) { mappedState, query, selectedFilter ->
+            when (mappedState) {
+                MappedOffersStreamState.Loading ->
+                    FilteredOffersStreamState.Loading(
+                        query = query,
+                        selectedFilter = selectedFilter,
+                    )
+
+                MappedOffersStreamState.Failed ->
+                    FilteredOffersStreamState.Failed(
+                        query = query,
+                        selectedFilter = selectedFilter,
+                    )
+
+                is MappedOffersStreamState.Loaded ->
+                    FilteredOffersStreamState.Loaded(
+                        filtered =
+                            withContext(computationDispatcher) {
+                                mapper.filterSnapshot(
+                                    snapshot = mappedState.snapshot,
+                                    query = query,
+                                    selectedFilter = selectedFilter,
+                                )
+                            },
+                    )
+            }
+        }.distinctUntilChanged()
+
+    val uiState: StateFlow<OffersUiState> =
+        combine(
+            filteredOffersFlow,
+            selectedOfferIdFlow,
+            errorFlow,
+        ) { filteredState, selectedOfferId, errorState ->
+            val errorMessage = errorState?.message
+            val canRetryLastMutation = errorState is OffersErrorState.MutationFailure
+            when (filteredState) {
+                is FilteredOffersStreamState.Loading ->
                     OffersUiState(
                         isLoading = true,
-                        query = inputs.query,
-                        selectedFilter = inputs.selectedFilter,
-                        errorMessage = inputs.errorMessage,
-                        canRetryLastMutation = inputs.canRetryLastMutation,
+                        query = filteredState.query,
+                        selectedFilter = filteredState.selectedFilter,
+                        errorMessage = errorMessage,
+                        canRetryLastMutation = canRetryLastMutation,
                         hasLoadError = false,
                     )
 
-                OffersStreamState.Failed ->
+                is FilteredOffersStreamState.Failed ->
                     OffersUiState(
                         isLoading = false,
-                        query = inputs.query,
-                        selectedFilter = inputs.selectedFilter,
-                        errorMessage = inputs.errorMessage,
-                        canRetryLastMutation = inputs.canRetryLastMutation,
+                        query = filteredState.query,
+                        selectedFilter = filteredState.selectedFilter,
+                        errorMessage = errorMessage,
+                        canRetryLastMutation = canRetryLastMutation,
                         hasLoadError = true,
                     )
 
-                is OffersStreamState.Loaded ->
-                    OffersUiStateMapper.map(
-                        entities = streamState.entities,
-                        inputs = inputs,
-                        zoneId = zoneId(),
+                is FilteredOffersStreamState.Loaded -> {
+                    val filtered = filteredState.filtered
+                    OffersUiState(
+                        isLoading = false,
+                        query = filtered.query,
+                        selectedFilter = filtered.selectedFilter,
+                        expiringTonightFeatured = filtered.expiringTonightFeatured,
+                        visibleOffers = filtered.visibleOffers,
+                        activeCount = filtered.snapshot.activeCount,
+                        expiringSoonCount = filtered.snapshot.expiringSoonCount,
+                        usedCount = filtered.snapshot.usedCount,
+                        selectedOffer = mapper.resolveSelectedOffer(filtered.snapshot, selectedOfferId),
+                        errorMessage = errorMessage,
+                        canRetryLastMutation = canRetryLastMutation,
+                        hasLoadError = false,
                     )
+                }
             }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = OffersUiState(isLoading = true),
-        )
+        }.distinctUntilChanged()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = OffersUiState(isLoading = true),
+            )
 
     fun onQueryChange(query: String) {
         queryFlow.value = query
@@ -248,7 +336,6 @@ class OffersViewModel(
 
     fun onSelectFilter(filter: OfferFilterTab) {
         selectedFilterFlow.value = filter
-        clockTickFlow.value = clockMillis()
     }
 
     fun onSelectOffer(offerId: String?) {
