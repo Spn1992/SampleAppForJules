@@ -18,13 +18,17 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
+import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
+import com.mysmsapp.privatesms.feature.backup.export.PlaintextMessageExporter
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +38,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import javax.inject.Inject
 
 fun interface BackupScheduleApplier {
@@ -49,6 +54,7 @@ fun interface RestoreStagingDirectoryProvider {
 }
 
 @HiltViewModel
+@Suppress("LargeClass")
 class BackupSettingsViewModel
     @Suppress("LongParameterList")
     constructor(
@@ -108,6 +114,7 @@ class BackupSettingsViewModel
         private var isExchangingOAuthCode: Boolean = false
 
         private val authGate = BackupSensitiveActionAuthGate()
+        private var activePlaintextExportJob: Job? = null
 
         init {
             loadCredentialsAsync()
@@ -349,8 +356,14 @@ class BackupSettingsViewModel
         fun onUpdateSchedule(
             frequency: ScheduleFrequency,
             wifiOnlyForDriveMirror: Boolean,
+            chargingOnly: Boolean = configRepository.getScheduleConfig().chargingOnly,
         ) {
-            val updated = configRepository.getScheduleConfig().copy(frequency = frequency, wifiOnlyForDriveMirror = wifiOnlyForDriveMirror)
+            val updated =
+                configRepository.getScheduleConfig().copy(
+                    frequency = frequency,
+                    wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
+                    chargingOnly = chargingOnly,
+                )
             configRepository.updateScheduleConfig(updated)
             onScheduleUpdated(updated)
             _uiState.update { it.copy(showScheduleDialog = false) }
@@ -362,6 +375,267 @@ class BackupSettingsViewModel
             configRepository.updateScheduleConfig(updated)
             onScheduleUpdated(updated)
             refreshState()
+        }
+
+        fun onToggleChargingOnly(chargingOnly: Boolean) {
+            val updated = configRepository.getScheduleConfig().copy(chargingOnly = chargingOnly)
+            configRepository.updateScheduleConfig(updated)
+            onScheduleUpdated(updated)
+            refreshState()
+        }
+
+        fun onUpdateContentSelection(selection: BackupContentSelection) {
+            configRepository.updateContentSelection(selection)
+            _uiState.update {
+                it.copy(
+                    contentSelection = selection,
+                    statusMessage = "Backup content updated: ${selection.summaryLabel()}",
+                )
+            }
+        }
+
+        fun onDeleteDriveArchive(archive: DriveRemoteArchive) {
+            if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) return
+            _uiState.update {
+                it.copy(
+                    isDeletingDriveBackups = true,
+                    isLoadingDriveArchives = true,
+                    statusMessage = null,
+                )
+            }
+            viewModelScope.launch {
+                val result =
+                    deleteSingleDriveArchiveWithSafeBlobPruning(
+                        archive = archive,
+                        configRepository = configRepository,
+                        driveOAuthClient = driveOAuthClient,
+                        driveSyncClient = driveSyncClient,
+                        nowEpochMs = clockEpochMs(),
+                        ioDispatcher = effectiveIoDispatcher,
+                    )
+                when (result) {
+                    is DriveSingleDeleteResult.Success -> {
+                        val pruneSuffix =
+                            when {
+                                result.prunedBlobCount > 0 ->
+                                    " · Pruned ${result.prunedBlobCount} unreferenced attachment blob(s)"
+                                result.skippedBlobPruningReason != null ->
+                                    " · ${result.skippedBlobPruningReason}"
+                                else -> ""
+                            }
+                        _uiState.update {
+                            it.copy(
+                                isDeletingDriveBackups = false,
+                                isLoadingDriveArchives = false,
+                                driveRemoteArchives = result.remainingArchives,
+                                statusMessage = "Deleted ${result.deletedArchive.name} from Google Drive$pruneSuffix",
+                            )
+                        }
+                    }
+
+                    is DriveSingleDeleteResult.Failed -> {
+                        _uiState.update {
+                            it.copy(
+                                isDeletingDriveBackups = false,
+                                isLoadingDriveArchives = false,
+                                driveArchivePickerError = result.message,
+                                statusMessage = result.message,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        fun onRequestDeleteAllDriveBackups() {
+            if (!_uiState.value.isDriveSupportedInFlavor) return
+            _uiState.update { it.copy(showDeleteAllDriveDialog = true) }
+        }
+
+        fun onDismissDeleteAllDriveBackups() {
+            _uiState.update { it.copy(showDeleteAllDriveDialog = false) }
+        }
+
+        fun onConfirmDeleteAllDriveBackups() {
+            if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) return
+            _uiState.update {
+                it.copy(
+                    showDeleteAllDriveDialog = false,
+                    isDeletingDriveBackups = true,
+                    statusMessage = "Deleting all cloud backups…",
+                )
+            }
+            viewModelScope.launch {
+                when (
+                    val result =
+                        deleteAllDriveBackupsForActiveScope(
+                            configRepository = configRepository,
+                            driveOAuthClient = driveOAuthClient,
+                            driveSyncClient = driveSyncClient,
+                            nowEpochMs = clockEpochMs(),
+                            ioDispatcher = effectiveIoDispatcher,
+                        )
+                ) {
+                    is DriveDeleteAllResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                isDeletingDriveBackups = false,
+                                driveRemoteArchives = emptyList(),
+                                statusMessage =
+                                    "Deleted ${result.deletedArchiveCount} cloud backup archive(s) and " +
+                                        "${result.deletedBlobCount} attachment blob(s) from Google Drive.",
+                            )
+                        }
+                    }
+
+                    is DriveDeleteAllResult.Failed -> {
+                        _uiState.update {
+                            it.copy(
+                                isDeletingDriveBackups = false,
+                                statusMessage = result.message,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        fun onImportXmlStream(
+            openInputStream: () -> InputStream?,
+            overwriteExisting: Boolean = false,
+        ) {
+            if (_uiState.value.isImportingXml) return
+            _uiState.update {
+                it.copy(
+                    isImportingXml = true,
+                    xmlImportProgressLabel = "Reading XML backup…",
+                    statusMessage = null,
+                )
+            }
+            viewModelScope.launch {
+                try {
+                    val report =
+                        withContext(effectiveIoDispatcher) {
+                            val stream = openInputStream() ?: throw IOException("Could not open selected XML file")
+                            stream.use { input ->
+                                restoreManager.importSmsBackupRestoreXml(
+                                    inputStream = input,
+                                    overwriteExisting = overwriteExisting,
+                                    onProgress = { progress ->
+                                        _uiState.update {
+                                            it.copy(
+                                                xmlImportProgressLabel =
+                                                    "Processed ${progress.processedElements} · " +
+                                                        "Imported ${progress.importedSms} SMS, ${progress.importedMms} MMS · " +
+                                                        "Skipped ${progress.skippedDuplicates} duplicates",
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    val summary =
+                        "XML import complete: ${report.importedSms} SMS and ${report.importedMms} MMS imported, " +
+                            "${report.skippedDuplicates} duplicate(s) skipped."
+                    _uiState.update {
+                        it.copy(
+                            isImportingXml = false,
+                            xmlImportProgressLabel = summary,
+                            statusMessage = summary,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            isImportingXml = false,
+                            xmlImportProgressLabel = null,
+                            statusMessage = e.message ?: "XML import failed",
+                        )
+                    }
+                }
+            }
+        }
+
+        fun onOpenPlaintextExportDialog(show: Boolean) {
+            _uiState.update { it.copy(showPlaintextExportDialog = show) }
+        }
+
+        @Suppress("LongMethod")
+        fun onExportPlaintextToStream(
+            format: PlaintextExportFormat,
+            includeVaultAndTrash: Boolean,
+            openOutputStream: () -> OutputStream?,
+        ) {
+            if (_uiState.value.isExportingPlaintext) return
+            _uiState.update {
+                it.copy(
+                    showPlaintextExportDialog = false,
+                    isExportingPlaintext = true,
+                    plaintextExportProgressLabel = "Exporting ${format.displayName} (OTPs redacted)…",
+                    statusMessage = null,
+                )
+            }
+            activePlaintextExportJob =
+                viewModelScope.launch {
+                    try {
+                        val result =
+                            withContext(effectiveIoDispatcher) {
+                                val output = openOutputStream() ?: throw IOException("Could not open destination file")
+                                configRepository.openStreamingBackupSource(clockEpochMs()).use { dataSource ->
+                                    output.use { out ->
+                                        PlaintextMessageExporter().exportStream(
+                                            dataSource = dataSource,
+                                            format = format,
+                                            outputStream = out,
+                                            includeVaultAndTrash = includeVaultAndTrash,
+                                            onProgress = { progress ->
+                                                _uiState.update {
+                                                    it.copy(
+                                                        plaintextExportProgressLabel =
+                                                            "Exported ${progress.exportedCount} message(s) to ${format.extension.uppercase()}…",
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        val doneMsg =
+                            "Exported ${result.exportedCount} message(s) to unencrypted ${format.extension.uppercase()} (OTPs redacted)."
+                        _uiState.update {
+                            it.copy(
+                                isExportingPlaintext = false,
+                                plaintextExportProgressLabel = doneMsg,
+                                statusMessage = doneMsg,
+                            )
+                        }
+                    } catch (_: CancellationException) {
+                        _uiState.update {
+                            it.copy(
+                                isExportingPlaintext = false,
+                                plaintextExportProgressLabel = "Plaintext export cancelled.",
+                                statusMessage = "Plaintext export cancelled.",
+                            )
+                        }
+                    } catch (e: Exception) {
+                        _uiState.update {
+                            it.copy(
+                                isExportingPlaintext = false,
+                                plaintextExportProgressLabel = null,
+                                statusMessage = e.message ?: "Plaintext export failed",
+                            )
+                        }
+                    } finally {
+                        activePlaintextExportJob = null
+                    }
+                }
+        }
+
+        fun onCancelPlaintextExport() {
+            activePlaintextExportJob?.cancel()
+            activePlaintextExportJob = null
         }
 
         fun onUpdateRetention(keepLastN: Int) {

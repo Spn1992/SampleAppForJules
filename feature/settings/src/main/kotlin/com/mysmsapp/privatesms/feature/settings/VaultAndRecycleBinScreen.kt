@@ -46,6 +46,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 
 /**
  * Primary `Vault & Recycle Bin` hub screen matching the approved Stitch design
@@ -63,6 +64,8 @@ fun VaultAndRecycleBinScreen(
     onCheckDefaultSmsStatusClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    FlagSecureScreenEffect(enabled = true)
+
     Scaffold(
         modifier =
             modifier

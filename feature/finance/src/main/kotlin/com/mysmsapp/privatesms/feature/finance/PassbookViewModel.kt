@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +30,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.OutputStream
 import java.time.YearMonth
 import javax.inject.Inject
 
@@ -47,6 +50,9 @@ data class PassbookUiState(
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     val selectedCategory: PassbookExpenseCategory? = null,
+    val showExportCsvDialog: Boolean = false,
+    val isExportingCsv: Boolean = false,
+    val csvExportFeedbackMessage: String? = null,
 ) {
     val selectedAccount: FinancialAccountRef? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedAccountId?.let { targetId ->
@@ -569,6 +575,73 @@ class PassbookViewModel(
                 referenceTimeMillis = referenceTimeMillis,
                 userOverrides = overrides,
             )
+        }
+    }
+
+    fun openExportCsvDialog() {
+        if (_uiState.value.isFinanceLocked) return
+        _uiState.update { it.copy(showExportCsvDialog = true, csvExportFeedbackMessage = null) }
+    }
+
+    fun dismissExportCsvDialog() {
+        _uiState.update { it.copy(showExportCsvDialog = false) }
+    }
+
+    fun dismissCsvExportFeedback() {
+        _uiState.update { it.copy(csvExportFeedbackMessage = null) }
+    }
+
+    fun transactionsForCsvExport(scope: PassbookCsvExportScope): List<FinancialTransaction> {
+        val state = _uiState.value
+        return when (scope) {
+            PassbookCsvExportScope.ACTIVE_FILTERED -> state.filteredSettledActivity
+            PassbookCsvExportScope.FULL_SETTLED -> state.summary.settledActivity
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    fun exportCsvToStream(
+        scope: PassbookCsvExportScope,
+        openOutputStream: () -> OutputStream?,
+    ) {
+        if (_uiState.value.isFinanceLocked || _uiState.value.isExportingCsv) return
+        val transactions = transactionsForCsvExport(scope)
+        _uiState.update {
+            it.copy(
+                showExportCsvDialog = false,
+                isExportingCsv = true,
+                csvExportFeedbackMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val exportedCount =
+                    withContext(ioDispatcher) {
+                        val output = openOutputStream() ?: throw IOException("Could not open CSV export file")
+                        output.use { stream ->
+                            PassbookCsvExporter.writeTransactionsToStream(
+                                transactions = transactions,
+                                outputStream = stream,
+                            )
+                        }
+                    }
+                _uiState.update {
+                    it.copy(
+                        isExportingCsv = false,
+                        csvExportFeedbackMessage =
+                            "Exported $exportedCount settled transaction(s) to unencrypted CSV (${scope.label}).",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExportingCsv = false,
+                        csvExportFeedbackMessage = e.message ?: "CSV export failed",
+                    )
+                }
+            }
         }
     }
 

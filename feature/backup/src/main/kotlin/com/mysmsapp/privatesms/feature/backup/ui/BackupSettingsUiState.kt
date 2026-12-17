@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
+import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 
 enum class RestoreUnlockMode {
     PASSPHRASE,
@@ -83,6 +84,14 @@ data class BackupSettingsUiState(
     val passphraseError: String? = null,
     val printableRecoveryKey: String = "",
     val scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
+    val contentSelection: BackupContentSelection = BackupContentSelection(),
+    val isDeletingDriveBackups: Boolean = false,
+    val showDeleteAllDriveDialog: Boolean = false,
+    val isImportingXml: Boolean = false,
+    val xmlImportProgressLabel: String? = null,
+    val isExportingPlaintext: Boolean = false,
+    val plaintextExportProgressLabel: String? = null,
+    val showPlaintextExportDialog: Boolean = false,
     val pendingRestoreUnlock: PendingRestoreUnlock? = null,
     val pendingRestoreConfirmation: PendingRestoreConfirmation? = null,
     val lastRestoreSummary: RestoreSummary? = null,

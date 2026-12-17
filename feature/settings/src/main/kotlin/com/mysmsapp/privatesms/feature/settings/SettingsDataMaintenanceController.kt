@@ -1,0 +1,252 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import android.content.Context
+import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.database.DatabaseMigrations
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class LocalStorageBreakdown(
+    val databaseBytes: Long = 0L,
+    val vaultAttachmentsBytes: Long = 0L,
+    val cacheBytes: Long = 0L,
+) {
+    val totalBytes: Long
+        get() = databaseBytes + vaultAttachmentsBytes + cacheBytes
+}
+
+enum class DbMaintenanceStatus {
+    IDLE,
+    RUNNING,
+    PASS,
+    WARNING,
+    ERROR,
+}
+
+data class DbMaintenanceResult(
+    val status: DbMaintenanceStatus = DbMaintenanceStatus.IDLE,
+    val message: String = "",
+)
+
+enum class SelectiveClearTarget(
+    val label: String,
+) {
+    CACHES("Contact & temp attachment caches"),
+    SAVED_MOVE_RULES("Saved smart-sorting move rules"),
+    CUSTOM_FOLDERS("Custom folders"),
+}
+
+interface SettingsDataMaintenanceGateway {
+    suspend fun computeStorageBreakdown(): LocalStorageBreakdown
+
+    suspend fun runIntegrityCheck(): DbMaintenanceResult
+
+    suspend fun runVacuum(): DbMaintenanceResult
+
+    suspend fun clearCaches(): String
+
+    suspend fun clearSelectiveData(targets: Set<SelectiveClearTarget>): String
+
+    suspend fun eraseAllAppManagedData(): String
+}
+
+@Singleton
+class SettingsDataMaintenanceController
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+        private val database: PrivateSmsDatabase,
+        private val contactsResolver: ContactsResolver,
+        private val scopedMoveRuleDao: ScopedMoveRuleDao,
+        private val customFolderDao: CustomFolderDao,
+    ) : SettingsDataMaintenanceGateway {
+        override suspend fun computeStorageBreakdown(): LocalStorageBreakdown =
+            withContext(Dispatchers.IO) {
+                val dbDir = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME).parentFile
+                val vaultDir = File(context.filesDir, VAULT_ATTACHMENTS_DIR)
+                val cacheDir = context.cacheDir
+                val codeCacheDir = context.codeCacheDir
+
+                LocalStorageBreakdown(
+                    databaseBytes = computeDirectoryBytes(dbDir),
+                    vaultAttachmentsBytes = computeDirectoryBytes(vaultDir),
+                    cacheBytes = computeDirectoryBytes(cacheDir) + computeDirectoryBytes(codeCacheDir),
+                )
+            }
+
+        override suspend fun runIntegrityCheck(): DbMaintenanceResult =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val results = mutableListOf<String>()
+                    database.openHelper.writableDatabase.query("PRAGMA integrity_check").use { cursor ->
+                        while (cursor.moveToNext()) {
+                            results += cursor.getString(0).orEmpty().trim()
+                        }
+                    }
+                    when {
+                        results.size == 1 && results.first().equals("ok", ignoreCase = true) ->
+                            DbMaintenanceResult(
+                                status = DbMaintenanceStatus.PASS,
+                                message = "Encrypted database integrity check passed (ok).",
+                            )
+
+                        results.isEmpty() ->
+                            DbMaintenanceResult(
+                                status = DbMaintenanceStatus.WARNING,
+                                message = "Integrity check returned no rows.",
+                            )
+
+                        else ->
+                            DbMaintenanceResult(
+                                status = DbMaintenanceStatus.WARNING,
+                                message = "Integrity check reported ${results.size} issue(s). Consider creating an encrypted backup.",
+                            )
+                    }
+                }.getOrElse {
+                    DbMaintenanceResult(
+                        status = DbMaintenanceStatus.ERROR,
+                        message = "Integrity check failed to run on encrypted database.",
+                    )
+                }
+            }
+
+        override suspend fun runVacuum(): DbMaintenanceResult =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val beforeBytes = computeStorageBreakdown().databaseBytes
+                    database.openHelper.writableDatabase.execSQL("VACUUM")
+                    val afterBytes = computeStorageBreakdown().databaseBytes
+                    val reclaimed = (beforeBytes - afterBytes).coerceAtLeast(0L)
+                    DbMaintenanceResult(
+                        status = DbMaintenanceStatus.PASS,
+                        message =
+                            if (reclaimed > 0L) {
+                                "Database compacted (VACUUM). Reclaimed ${formatStorageSize(reclaimed)}."
+                            } else {
+                                "Database compacted (VACUUM). Storage is already optimal."
+                            },
+                    )
+                }.getOrElse {
+                    DbMaintenanceResult(
+                        status = DbMaintenanceStatus.ERROR,
+                        message = "Database compaction (VACUUM) failed.",
+                    )
+                }
+            }
+
+        override suspend fun clearCaches(): String =
+            withContext(Dispatchers.IO) {
+                contactsResolver.clearCache()
+                val deletedCacheBytes = clearDirectoryContents(context.cacheDir)
+                val deletedTempAttachments =
+                    clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
+                val totalFreed = deletedCacheBytes + deletedTempAttachments
+                "Cleared contact, image, and temporary attachment caches (${formatStorageSize(totalFreed)} freed)."
+            }
+
+        override suspend fun clearSelectiveData(targets: Set<SelectiveClearTarget>): String =
+            withContext(Dispatchers.IO) {
+                if (targets.isEmpty()) {
+                    return@withContext "No data categories selected."
+                }
+                val clearedLabels = mutableListOf<String>()
+                if (SelectiveClearTarget.CACHES in targets) {
+                    contactsResolver.clearCache()
+                    clearDirectoryContents(context.cacheDir)
+                    clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
+                    clearedLabels += "caches"
+                }
+                if (SelectiveClearTarget.SAVED_MOVE_RULES in targets) {
+                    scopedMoveRuleDao.getAllRules().forEach { rule ->
+                        scopedMoveRuleDao.deleteRuleById(rule.ruleId)
+                    }
+                    clearedLabels += "saved move rules"
+                }
+                if (SelectiveClearTarget.CUSTOM_FOLDERS in targets) {
+                    customFolderDao.getAllFolders().forEach { folder ->
+                        customFolderDao.deleteFolderById(folder.folderId)
+                    }
+                    clearedLabels += "custom folders"
+                }
+                "Cleared ${clearedLabels.joinToString(", ")}. Android system SMS/MMS messages remain intact."
+            }
+
+        override suspend fun eraseAllAppManagedData(): String =
+            withContext(Dispatchers.IO) {
+                contactsResolver.clearCache()
+                database.clearAllTables()
+                clearDirectoryContents(File(context.filesDir, VAULT_ATTACHMENTS_DIR))
+                clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
+                clearDirectoryContents(context.cacheDir)
+                "Erased all app-managed data, vault attachments, and caches. Android system SMS/MMS messages remain intact."
+            }
+
+        companion object {
+            const val VAULT_ATTACHMENTS_DIR = "vault_attachments"
+            const val ATTACHMENT_TEMP_DIR = "attachment_temp"
+
+            internal fun computeDirectoryBytes(dir: File?): Long {
+                if (dir == null || !dir.exists()) return 0L
+                if (dir.isFile) return dir.length().coerceAtLeast(0L)
+                var total = 0L
+                val stack = ArrayDeque<File>()
+                stack.add(dir)
+                while (stack.isNotEmpty()) {
+                    val current = stack.removeLast()
+                    val children = current.listFiles() ?: continue
+                    for (child in children) {
+                        if (child.isDirectory) {
+                            stack.add(child)
+                        } else if (child.isFile) {
+                            total += child.length().coerceAtLeast(0L)
+                        }
+                    }
+                }
+                return total
+            }
+
+            internal fun clearDirectoryContents(dir: File?): Long {
+                if (dir == null || !dir.exists() || !dir.isDirectory) return 0L
+                var freed = 0L
+                dir.listFiles()?.forEach { child ->
+                    freed += computeDirectoryBytes(child)
+                    child.deleteRecursively()
+                }
+                return freed
+            }
+        }
+    }
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class SettingsDataMaintenanceModule {
+    @Binds
+    @Singleton
+    abstract fun bindSettingsDataMaintenanceGateway(impl: SettingsDataMaintenanceController): SettingsDataMaintenanceGateway
+}
+
+fun formatStorageSize(bytes: Long): String {
+    val safeBytes = bytes.coerceAtLeast(0L)
+    return when {
+        safeBytes < BYTES_PER_KB -> "$safeBytes B"
+        safeBytes < BYTES_PER_MB -> String.format(Locale.US, "%.1f KB", safeBytes / BYTES_PER_KB.toDouble())
+        safeBytes < BYTES_PER_GB -> String.format(Locale.US, "%.2f MB", safeBytes / BYTES_PER_MB.toDouble())
+        else -> String.format(Locale.US, "%.2f GB", safeBytes / BYTES_PER_GB.toDouble())
+    }
+}
+
+private const val BYTES_PER_KB = 1_024L
+private const val BYTES_PER_MB = 1_024L * 1_024L
+private const val BYTES_PER_GB = 1_024L * 1_024L * 1_024L

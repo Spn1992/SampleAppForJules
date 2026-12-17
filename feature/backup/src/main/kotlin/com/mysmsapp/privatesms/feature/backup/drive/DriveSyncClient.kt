@@ -40,6 +40,30 @@ sealed interface DriveArchiveListOutcome {
     ) : DriveArchiveListOutcome
 }
 
+sealed interface DriveDeleteOutcome {
+    data class Success(
+        val deletedFileId: String,
+    ) : DriveDeleteOutcome
+
+    data class Failure(
+        val errorType: DriveOAuthErrorType,
+        val diagnosticCode: String,
+    ) : DriveDeleteOutcome
+}
+
+sealed interface DriveDeleteAllOutcome {
+    data class Success(
+        val deletedArchiveCount: Int,
+        val deletedBlobCount: Int,
+    ) : DriveDeleteAllOutcome
+
+    data class Failure(
+        val errorType: DriveOAuthErrorType,
+        val diagnosticCode: String,
+    ) : DriveDeleteAllOutcome
+}
+
+@Suppress("TooManyFunctions")
 interface DriveSyncClient {
     val isSupportedInFlavor: Boolean
 
@@ -128,6 +152,25 @@ interface DriveSyncClient {
         scopeMode: DriveSyncScopeMode,
         referencedBlobShas: Set<String>,
     ): Int = 0
+
+    suspend fun deleteRemoteArchive(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileId: String,
+    ): DriveDeleteOutcome =
+        DriveDeleteOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "archive_delete_not_supported",
+        )
+
+    suspend fun deleteAllRemoteBackups(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): DriveDeleteAllOutcome =
+        DriveDeleteAllOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "delete_all_not_supported",
+        )
 
     companion object {
         const val VISIBLE_BACKUP_FOLDER_NAME = "PrivateSMS Backups"

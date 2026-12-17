@@ -72,6 +72,16 @@ class SharedPrefsBackupConfigRepository(
         prefs.edit().putString(KEY_SCHEDULE_CONFIG, json.encodeToString(config)).apply()
     }
 
+    override fun getContentSelection(): BackupContentSelection {
+        val raw = prefs.getString(KEY_CONTENT_SELECTION, null) ?: return BackupContentSelection()
+        return runCatching { json.decodeFromString<BackupContentSelection>(raw) }
+            .getOrDefault(BackupContentSelection())
+    }
+
+    override fun updateContentSelection(selection: BackupContentSelection) {
+        prefs.edit().putString(KEY_CONTENT_SELECTION, json.encodeToString(selection)).apply()
+    }
+
     override fun getPassphraseChars(): CharArray =
         synchronized(secretLock) {
             migrateLegacySecretsIfNeeded()
@@ -227,6 +237,7 @@ class SharedPrefsBackupConfigRepository(
         private const val KEY_SAF_CONFIG = "saf_folder_config"
         private const val KEY_DRIVE_STATUS = "drive_sync_status"
         private const val KEY_SCHEDULE_CONFIG = "backup_schedule_config"
+        private const val KEY_CONTENT_SELECTION = "backup_content_selection"
         const val KEY_DEFAULT_PASSPHRASE = "backup_passphrase_slot"
         const val KEY_RECOVERY_KEY = "printable_recovery_key"
         const val KEY_OAUTH_ACCESS_TOKEN = "drive_oauth_token"

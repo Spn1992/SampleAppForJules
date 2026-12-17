@@ -1,5 +1,10 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +31,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +49,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,18 +61,22 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -95,9 +106,13 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.OutputStream
 import kotlin.math.roundToInt
 
-@Suppress("LongMethod")
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
 fun PassbookScreen(
     state: PassbookUiState,
@@ -118,8 +133,16 @@ fun PassbookScreen(
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onClearAllFilters: () -> Unit = {},
+    onRequestExportCsv: (() -> Unit)? = null,
+    onDismissExportCsvDialog: (() -> Unit)? = null,
+    onConfirmExportCsvToStream: ((PassbookCsvExportScope, () -> OutputStream?) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var showLocalExportDialog by remember { mutableStateOf(false) }
+    var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
+    var localCsvFeedback by remember { mutableStateOf<String?>(null) }
     val summary = state.summary
     val hideBalances = state.hideBalances
     val selectedAccount = remember(summary, state.selectedAccountId) { state.selectedAccount }
@@ -131,6 +154,43 @@ fun PassbookScreen(
             state.directionFilter,
             state.selectedCategory,
         ) { state.filteredSettledActivity }
+    val createCsvDocumentLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("text/csv"),
+        ) { targetUri: Uri? ->
+            val scope = pendingCsvScope
+            pendingCsvScope = null
+            if (targetUri != null && scope != null) {
+                val opener: () -> OutputStream? = { context.contentResolver.openOutputStream(targetUri) }
+                if (onConfirmExportCsvToStream != null) {
+                    onConfirmExportCsvToStream(scope, opener)
+                } else {
+                    val txns =
+                        when (scope) {
+                            PassbookCsvExportScope.ACTIVE_FILTERED -> filteredSettledActivity
+                            PassbookCsvExportScope.FULL_SETTLED -> summary.settledActivity
+                        }
+                    coroutineScope.launch {
+                        localCsvFeedback =
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    val out = opener() ?: error("Could not open CSV export file")
+                                    out.use { stream ->
+                                        PassbookCsvExporter.writeTransactionsToStream(txns, stream)
+                                    }
+                                }
+                            }.fold(
+                                onSuccess = { count ->
+                                    "Exported $count settled transaction(s) to unencrypted CSV (${scope.label})."
+                                },
+                                onFailure = { err -> err.message ?: "CSV export failed" },
+                            )
+                    }
+                }
+            }
+        }
+    val effectiveCsvFeedback = state.csvExportFeedbackMessage ?: localCsvFeedback
+    val showExportCsvDialog = state.showExportCsvDialog || showLocalExportDialog
     val filteredMandateCaps =
         remember(
             summary,
@@ -242,6 +302,28 @@ fun PassbookScreen(
                     }
                 }
 
+                if (!effectiveCsvFeedback.isNullOrBlank()) {
+                    item(key = "csv_export_feedback") {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag("passbook_csv_export_feedback"),
+                        ) {
+                            Text(
+                                text = effectiveCsvFeedback,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+
                 item(key = "net_spend_hero") {
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         NetSpendHeroCard(
@@ -301,9 +383,33 @@ fun PassbookScreen(
                         state.selectedAccountId?.let(onToggleAccountFilter)
                     },
                     onClearAllFilters = onClearAllFilters,
+                    onExportCsvClick = {
+                        if (onRequestExportCsv != null) {
+                            onRequestExportCsv()
+                        } else {
+                            showLocalExportDialog = true
+                        }
+                    },
                     onRowClick = { onSelectTransaction(it.id) },
                 )
             }
+        }
+
+        if (showExportCsvDialog && !state.isFinanceLocked) {
+            PassbookCsvExportDialog(
+                filteredCount = filteredSettledActivity.size,
+                fullSettledCount = summary.settledActivity.size,
+                onDismiss = {
+                    showLocalExportDialog = false
+                    onDismissExportCsvDialog?.invoke()
+                },
+                onConfirm = { scope ->
+                    showLocalExportDialog = false
+                    onDismissExportCsvDialog?.invoke()
+                    pendingCsvScope = scope
+                    createCsvDocumentLauncher.launch("privatesms-passbook.csv")
+                },
+            )
         }
 
         if (selectedTxn != null && !state.isFinanceLocked) {
@@ -1222,4 +1328,86 @@ private fun TransactionDetailOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun PassbookCsvExportDialog(
+    filteredCount: Int,
+    fullSettledCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (PassbookCsvExportScope) -> Unit,
+) {
+    var selectedScope by remember { mutableStateOf(PassbookCsvExportScope.ACTIVE_FILTERED) }
+    AlertDialog(
+        modifier = Modifier.testTag("passbook_export_csv_dialog"),
+        onDismissRequest = onDismiss,
+        title = { Text("Export passbook CSV?") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text =
+                        "Warning: CSV exports are NOT encrypted. Anyone with access to the saved " +
+                            "file can read your exported transactions. Only masked last-4 account digits are included.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Medium,
+                )
+
+                Column(
+                    modifier = Modifier.selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val options =
+                        listOf(
+                            PassbookCsvExportScope.ACTIVE_FILTERED to "Active filtered view ($filteredCount transactions)",
+                            PassbookCsvExportScope.FULL_SETTLED to "All settled transactions ($fullSettledCount transactions)",
+                        )
+                    options.forEach { (scope, label) ->
+                        val isSelected = selectedScope == scope
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { selectedScope = scope },
+                                    ).testTag("passbook_export_scope_${scope.name.lowercase()}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = isSelected, onClick = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(selectedScope) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_export_csv_confirm_btn"),
+            ) {
+                Text("Export unencrypted CSV")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
 }
