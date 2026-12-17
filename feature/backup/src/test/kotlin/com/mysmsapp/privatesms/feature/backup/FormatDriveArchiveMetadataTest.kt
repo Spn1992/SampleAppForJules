@@ -37,7 +37,7 @@ class FormatDriveArchiveMetadataTest {
             formatDriveArchiveMetadata(morningArchive, zoneId = utc),
         )
         assertEquals(
-            "Mar 5, 04:05 PM · 50.0 KB · Hidden appDataFolder",
+            "Mar 5, 04:05 PM · 50.0 KB · Hidden app storage",
             formatDriveArchiveMetadata(afternoonArchive, zoneId = utc),
         )
     }
@@ -126,7 +126,7 @@ class FormatDriveArchiveMetadataTest {
             )
 
         assertEquals(
-            "Nov 9, 05:00 AM · Hidden appDataFolder",
+            "Nov 9, 05:00 AM · Hidden app storage",
             formatDriveArchiveMetadata(archive, zoneId = utc),
         )
     }
@@ -151,6 +151,6 @@ class FormatDriveArchiveMetadataTest {
             )
 
         assertEquals("Visible folder", formatDriveArchiveMetadata(visibleArchive, zoneId = utc))
-        assertEquals("Hidden appDataFolder", formatDriveArchiveMetadata(hiddenArchive, zoneId = utc))
+        assertEquals("Hidden app storage", formatDriveArchiveMetadata(hiddenArchive, zoneId = utc))
     }
 }

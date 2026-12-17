@@ -57,20 +57,40 @@ internal fun refreshBackupSettingsUiState(
     )
 }
 
-internal fun formatBackupExecutionStatus(report: BackupExecutionReport): String {
+internal data class BackupExecutionOutcomeStatus(
+    val message: String,
+    val failedOperation: BackupRetryOperation? = null,
+)
+
+internal fun formatBackupExecutionStatus(report: BackupExecutionReport): String = formatBackupExecutionOutcome(report).message
+
+internal fun formatBackupExecutionOutcome(report: BackupExecutionReport): BackupExecutionOutcomeStatus {
     val msgLabel = if (report.messageCount == 1) "1 message" else "${report.messageCount} messages"
-    val baseMessage = "Encrypted .psmsbak backup verified ($msgLabel)"
+    val baseMessage = "Encrypted backup verified ($msgLabel)"
     return when {
-        report.driveMirrored -> "$baseMessage · Mirrored to Google Drive"
+        report.driveMirrored ->
+            BackupExecutionOutcomeStatus("$baseMessage · Synced to Google Drive")
         report.driveError == DriveOAuthErrorType.INVALID_GRANT ->
-            "$baseMessage · Google Drive needs reconnection (token expired or revoked)"
+            BackupExecutionOutcomeStatus(
+                "$baseMessage · Google Drive needs reconnection (sign-in expired or revoked)",
+                BackupRetryOperation.DriveSync,
+            )
         report.driveError == DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
-            "$baseMessage · Google Drive OAuth client mismatch — reconnect required"
+            BackupExecutionOutcomeStatus(
+                "$baseMessage · Google Drive connection mismatch — reconnect required",
+                BackupRetryOperation.DriveSync,
+            )
         report.driveError == DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
-            "$baseMessage · Google Drive needs reconnection (missing scope permissions)"
+            BackupExecutionOutcomeStatus(
+                "$baseMessage · Google Drive needs reconnection (missing folder permissions)",
+                BackupRetryOperation.DriveSync,
+            )
         report.driveError == DriveOAuthErrorType.NETWORK_UNAVAILABLE ->
-            "$baseMessage · Google Drive mirror deferred (network unavailable)"
-        else -> baseMessage
+            BackupExecutionOutcomeStatus(
+                "$baseMessage · Google Drive sync deferred (network unavailable)",
+                BackupRetryOperation.LocalBackup,
+            )
+        else -> BackupExecutionOutcomeStatus(baseMessage)
     }
 }
 
@@ -79,14 +99,14 @@ internal fun formatSafMetadata(
     locale: Locale = Locale.getDefault(),
 ): String {
     if (saf == null) {
-        return "Select a folder via SAF (Local, Syncthing, Nextcloud, or Drive)"
+        return "Choose a backup folder on this device or synced storage (Syncthing, Nextcloud, or Drive)"
     }
     if (!saf.hasPersistedReadWritePermission) {
         return "Folder access expired · Tap Change folder to re-authorize"
     }
     val sizeBytes = saf.lastArchiveSizeBytes
     if (saf.lastVerifiedEpochMs == null || sizeBytes == null) {
-        return "Ready · Encrypted .psmsbak archives rotate automatically"
+        return "Ready · Encrypted backups rotate automatically"
     }
     val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
     val formattedSize =

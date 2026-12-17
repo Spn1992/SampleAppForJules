@@ -373,7 +373,7 @@ class BackupRestoreUnlockAndOAuthTest {
                 assertTrue(
                     fixture.viewModel.uiState.value.statusMessage
                         .orEmpty()
-                        .contains("Mirrored to Google Drive"),
+                        .contains("Synced to Google Drive"),
                 )
             } finally {
                 Dispatchers.resetMain()

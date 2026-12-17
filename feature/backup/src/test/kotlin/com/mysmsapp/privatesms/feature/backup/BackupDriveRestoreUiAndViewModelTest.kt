@@ -222,6 +222,8 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("schedule_wifi_only_switch").assertIsOff()
+        composeRule.onNodeWithTag("schedule_save_btn").performClick()
+        composeRule.waitForIdle()
         assertEquals(false, repo.getScheduleConfig().wifiOnlyForDriveMirror)
         assertTrue(
             !formatBackupScheduleSummary(
@@ -263,7 +265,7 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.onNodeWithTag("restore_summary_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Restored 18 SMS, 4 MMS, 6 media attachments").assertIsDisplayed()
         composeRule.onNodeWithTag("restore_summary_warnings_box").assertIsDisplayed()
-        composeRule.onNodeWithText("1 attachment missing from blobs/ folder").assertIsDisplayed()
+        composeRule.onNodeWithText("1 attachment missing from the backup folder").assertIsDisplayed()
         composeRule.onNodeWithText("Partial MMS media restored").assertIsDisplayed()
     }
 

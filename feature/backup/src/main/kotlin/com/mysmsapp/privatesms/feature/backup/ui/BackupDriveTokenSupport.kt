@@ -91,9 +91,9 @@ internal suspend fun resolveValidDriveAccessToken(
 internal fun formatDriveAuthErrorMessage(errorType: DriveOAuthErrorType): String =
     when (errorType) {
         DriveOAuthErrorType.INVALID_GRANT ->
-            "Google Drive authorization expired or was revoked. Reconnect Google Drive to continue."
+            "Google Drive sign-in expired or was revoked. Reconnect Google Drive to continue."
         DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
-            "Google Drive OAuth client mismatch. Reconnect Google Drive to continue."
+            "Google Drive connection does not match this app. Reconnect Google Drive to continue."
         DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
             "Google Drive permissions are missing for the selected folder mode. Reconnect Google Drive to continue."
         DriveOAuthErrorType.NETWORK_UNAVAILABLE ->
@@ -215,16 +215,27 @@ internal suspend fun canReuseExistingDriveAuthorization(
 }
 
 @Suppress("TooGenericExceptionCaught")
-internal suspend fun runBackupNowAndFormatStatus(
+internal suspend fun runBackupNowAndFormatOutcome(
     orchestrator: com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator,
     nowEpochMs: Long,
-): String =
+): BackupExecutionOutcomeStatus =
     try {
-        formatBackupExecutionStatus(orchestrator.runBackupNow(nowEpochMs))
+        formatBackupExecutionOutcome(orchestrator.runBackupNow(nowEpochMs))
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: SecurityException) {
-        e.message ?: "SMS read permission (READ_SMS) is required to back up messages"
+        BackupExecutionOutcomeStatus(
+            message = e.message ?: "SMS permission is required to back up messages",
+            failedOperation = BackupRetryOperation.LocalBackup,
+        )
     } catch (e: Exception) {
-        e.message ?: "Primary SAF backup failed"
+        BackupExecutionOutcomeStatus(
+            message = e.message ?: "Local folder backup failed",
+            failedOperation = BackupRetryOperation.LocalBackup,
+        )
     }
+
+internal suspend fun runBackupNowAndFormatStatus(
+    orchestrator: com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator,
+    nowEpochMs: Long,
+): String = runBackupNowAndFormatOutcome(orchestrator, nowEpochMs).message

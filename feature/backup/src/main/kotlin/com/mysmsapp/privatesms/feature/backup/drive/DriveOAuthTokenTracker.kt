@@ -28,43 +28,22 @@ object DriveOAuthTokenTracker {
     ): DriveBannerAlert? {
         if (!status.enabled) return null
 
-        when (status.lastErrorType) {
-            DriveOAuthErrorType.INVALID_GRANT -> {
-                return DriveBannerAlert(
-                    healthState = DriveTokenHealthState.AUTH_ERROR,
-                    message = "Drive OAuth token expired or revoked (invalid_grant). Primary SAF backups continue.",
-                )
-            }
-            DriveOAuthErrorType.CLIENT_USER_MISMATCH -> {
-                return DriveBannerAlert(
-                    healthState = DriveTokenHealthState.AUTH_ERROR,
-                    message = "Drive OAuth signing-key or client mismatch (client_user_mismatch). Primary SAF backups continue.",
-                )
-            }
-            DriveOAuthErrorType.INSUFFICIENT_SCOPE -> {
-                return DriveBannerAlert(
-                    healthState = DriveTokenHealthState.AUTH_ERROR,
-                    message = "Drive OAuth permissions do not match the selected backup scope. Primary SAF backups continue.",
-                )
-            }
-            DriveOAuthErrorType.NETWORK_UNAVAILABLE -> {
-                // Transient offline state does not mean OAuth is broken; check token age below.
-            }
-            DriveOAuthErrorType.NONE -> Unit
-        }
+        evaluateErrorAlert(status.lastErrorType)?.let { return it }
 
         if (status.publishingMode == OAuthPublishingMode.TESTING) {
             val issuedAt =
                 status.tokenIssuedAtEpochMs ?: return DriveBannerAlert(
                     healthState = DriveTokenHealthState.AUTH_ERROR,
-                    message = "Drive OAuth connection required for mirror uploads",
+                    message = "Sign in to Google Drive to mirror backups to the cloud.",
                 )
             val elapsedMs = (nowEpochMs - issuedAt).coerceAtLeast(0L)
             val expiryWindowMs = TESTING_MODE_EXPIRY_DAYS * MILLIS_PER_DAY
             if (elapsedMs >= expiryWindowMs) {
                 return DriveBannerAlert(
                     healthState = DriveTokenHealthState.EXPIRED_TESTING_WINDOW,
-                    message = "Drive OAuth token expired after 7 days (Testing mode). Primary SAF backups continue.",
+                    message =
+                        "Google Drive sign-in expired after 7 days. " +
+                            "Reconnect to resume cloud sync. Local folder backups continue normally.",
                 )
             }
 
@@ -78,13 +57,43 @@ object DriveOAuthTokenTracker {
                 val dayWord = if (remainingDays == 1) "day" else "days"
                 return DriveBannerAlert(
                     healthState = DriveTokenHealthState.EXPIRING_SOON,
-                    message = "Drive OAuth token expires in $remainingDays $dayWord (Testing mode)",
+                    message =
+                        "Google Drive sign-in expires in $remainingDays $dayWord. " +
+                            "Reconnect soon to keep cloud sync active.",
                 )
             }
         }
 
         return null
     }
+
+    private fun evaluateErrorAlert(errorType: DriveOAuthErrorType): DriveBannerAlert? =
+        when (errorType) {
+            DriveOAuthErrorType.INVALID_GRANT ->
+                DriveBannerAlert(
+                    healthState = DriveTokenHealthState.AUTH_ERROR,
+                    message =
+                        "Google Drive sign-in expired or was revoked. " +
+                            "Your local folder backups continue normally.",
+                )
+            DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
+                DriveBannerAlert(
+                    healthState = DriveTokenHealthState.AUTH_ERROR,
+                    message =
+                        "Google Drive connection does not match this app installation. " +
+                            "Reconnect to resume cloud sync. Local folder backups continue normally.",
+                )
+            DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
+                DriveBannerAlert(
+                    healthState = DriveTokenHealthState.AUTH_ERROR,
+                    message =
+                        "Google Drive permissions do not match the selected cloud folder mode. " +
+                            "Local folder backups continue normally.",
+                )
+            DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            DriveOAuthErrorType.NONE,
+            -> null
+        }
 
     fun classifyOAuthErrorPayload(
         httpStatus: Int,

@@ -46,7 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,12 +182,16 @@ internal fun DriveRestorePickerBottomSheet(
         AlertDialog(
             modifier = Modifier.testTag("drive_delete_single_confirm_dialog"),
             onDismissRequest = { pendingDeleteArchive = null },
-            title = { Text("Delete cloud backup?") },
-            text = {
+            title = {
                 Text(
-                    "Permanently delete ${archiveToDelete.name} from Google Drive? " +
-                        "Unreferenced remote attachment blobs will only be pruned if all remaining cloud archives verify cleanly.",
+                    text = stringResource(R.string.backup_drive_delete_single_title),
+                    modifier = Modifier.semantics { heading() },
                 )
+            },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.backup_drive_delete_single_body, archiveToDelete.name))
+                }
             },
             confirmButton = {
                 TextButton(
@@ -197,7 +205,7 @@ internal fun DriveRestorePickerBottomSheet(
                             .testTag("drive_delete_single_confirm_btn"),
                 ) {
                     Text(
-                        text = "Delete",
+                        text = stringResource(R.string.backup_delete),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -207,7 +215,7 @@ internal fun DriveRestorePickerBottomSheet(
                     onClick = { pendingDeleteArchive = null },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.backup_cancel))
                 }
             },
         )
@@ -249,6 +257,7 @@ private fun DriveRestorePickerLoadingState() {
         )
         Text(
             text = stringResource(R.string.backup_drive_restore_loading),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -269,7 +278,7 @@ private fun DriveRestorePickerErrorState(
             OutlinedButton(
                 onClick = onRetry,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
                 colors =
                     ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -348,6 +357,7 @@ private fun DriveRemoteArchiveRow(
     onClick: () -> Unit,
     onRequestDelete: (() -> Unit)? = null,
 ) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     val containerColor =
         if (selected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
@@ -358,7 +368,7 @@ private fun DriveRemoteArchiveRow(
         if (selected) {
             MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            extendedColors.controlBorder
         }
 
     Surface(
@@ -386,7 +396,7 @@ private fun DriveRemoteArchiveRow(
                 colors =
                     RadioButtonDefaults.colors(
                         selectedColor = MaterialTheme.colorScheme.primary,
-                        unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedColor = extendedColors.controlBorder,
                     ),
             )
             Column(
@@ -439,7 +449,7 @@ private fun DriveRemoteArchiveRow(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Delete ${archive.name} from Google Drive",
+                        contentDescription = stringResource(R.string.backup_drive_delete_single_cd, archive.name),
                         tint = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -469,7 +479,7 @@ internal fun formatDriveArchiveMetadata(
     val scopeLabel =
         when (archive.scopeMode) {
             DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> "Visible folder"
-            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "Hidden appDataFolder"
+            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "Hidden app storage"
         }
     parts.add(scopeLabel)
     return parts.joinToString(" · ")

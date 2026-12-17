@@ -1,7 +1,10 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,15 +14,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,7 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -39,9 +47,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import java.util.Locale
 
 object BackupWaveU2TestTags {
     const val SCHEDULE_CHARGING_ONLY_SWITCH = "schedule_charging_only_switch"
@@ -82,54 +93,52 @@ internal fun BackupContentSelectionCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Backup content",
+                text = stringResource(R.string.backup_content_title),
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text =
-                    "SMS messages are always included to preserve messaging integrity. " +
-                        "Choose optional datasets to include in new encrypted backups.",
+                text = stringResource(R.string.backup_content_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             ContentToggleRow(
-                title = "MMS attachments",
-                subtitle = "Encrypt and back up photo/video/file sidecar blobs",
+                title = stringResource(R.string.backup_content_mms_title),
+                subtitle = stringResource(R.string.backup_content_mms_subtitle),
                 checked = selection.includeMmsAttachments,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeMmsAttachments = it)) },
                 testTag = BackupWaveU2TestTags.CONTENT_MMS_ATTACHMENTS_SWITCH,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
             ContentToggleRow(
-                title = "Smart-sorting rules",
-                subtitle = "Saved sender move rules and custom categories",
+                title = stringResource(R.string.backup_content_rules_title),
+                subtitle = stringResource(R.string.backup_content_rules_subtitle),
                 checked = selection.includeRules,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeRules = it)) },
                 testTag = BackupWaveU2TestTags.CONTENT_RULES_SWITCH,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
             ContentToggleRow(
-                title = "Reminders",
-                subtitle = "Scheduled bill, OTP, and travel reminders",
+                title = stringResource(R.string.backup_content_reminders_title),
+                subtitle = stringResource(R.string.backup_content_reminders_subtitle),
                 checked = selection.includeReminders,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeReminders = it)) },
                 testTag = BackupWaveU2TestTags.CONTENT_REMINDERS_SWITCH,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
             ContentToggleRow(
-                title = "Finance passbook",
-                subtitle = "Extracted transaction records and categories",
+                title = stringResource(R.string.backup_content_finance_title),
+                subtitle = stringResource(R.string.backup_content_finance_subtitle),
                 checked = selection.includeFinance,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeFinance = it)) },
                 testTag = BackupWaveU2TestTags.CONTENT_FINANCE_SWITCH,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
             ContentToggleRow(
-                title = "App settings",
-                subtitle = "Backup preferences and configuration metadata",
+                title = stringResource(R.string.backup_content_settings_title),
+                subtitle = stringResource(R.string.backup_content_settings_subtitle),
                 checked = selection.includeSettings,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeSettings = it)) },
                 testTag = BackupWaveU2TestTags.CONTENT_SETTINGS_SWITCH,
@@ -151,7 +160,13 @@ private fun ContentToggleRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .padding(vertical = 2.dp),
+                .clip(RoundedCornerShape(8.dp))
+                .toggleable(
+                    value = checked,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                ).padding(vertical = 2.dp)
+                .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -169,12 +184,12 @@ private fun ContentToggleRow(
         }
         PrivateSmsSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag),
+            onCheckedChange = null,
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BackupImportAndPlaintextExportCard(
     isImportingXml: Boolean,
@@ -186,6 +201,7 @@ internal fun BackupImportAndPlaintextExportCard(
     onCancelPlaintextExport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
@@ -199,15 +215,13 @@ internal fun BackupImportAndPlaintextExportCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Import & plaintext export",
+                text = stringResource(R.string.backup_import_export_title),
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text =
-                    "Import messages from SMS Backup & Restore (.xml) with automatic deduplication, " +
-                        "or export unencrypted TXT, CSV, JSON, or PDF archives with OTP codes redacted.",
+                text = stringResource(R.string.backup_import_export_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -215,6 +229,7 @@ internal fun BackupImportAndPlaintextExportCard(
             OutlinedButton(
                 onClick = onClickImportXml,
                 enabled = !isImportingXml && !isExportingPlaintext,
+                border = BorderStroke(1.dp, extendedColors.controlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -223,7 +238,12 @@ internal fun BackupImportAndPlaintextExportCard(
                 shape = CircleShape,
             ) {
                 Text(
-                    text = if (isImportingXml) "Importing XML…" else "Import SMS Backup & Restore (.xml)",
+                    text =
+                        if (isImportingXml) {
+                            stringResource(R.string.backup_importing_xml_btn)
+                        } else {
+                            stringResource(R.string.backup_import_xml_btn)
+                        },
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -240,6 +260,7 @@ internal fun BackupImportAndPlaintextExportCard(
             OutlinedButton(
                 onClick = onClickExportPlaintext,
                 enabled = !isExportingPlaintext && !isImportingXml,
+                border = BorderStroke(1.dp, extendedColors.controlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -248,20 +269,26 @@ internal fun BackupImportAndPlaintextExportCard(
                 shape = CircleShape,
             ) {
                 Text(
-                    text = if (isExportingPlaintext) "Exporting plaintext…" else "Export plaintext (TXT / CSV / JSON / PDF)",
+                    text =
+                        if (isExportingPlaintext) {
+                            stringResource(R.string.backup_exporting_plaintext_btn)
+                        } else {
+                            stringResource(R.string.backup_export_plaintext_btn)
+                        },
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
 
             if (!plaintextExportProgressLabel.isNullOrBlank()) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = plaintextExportProgressLabel,
-                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -273,7 +300,7 @@ internal fun BackupImportAndPlaintextExportCard(
                                     .heightIn(min = 48.dp)
                                     .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CANCEL_BTN),
                         ) {
-                            Text("Cancel")
+                            Text(stringResource(R.string.backup_cancel))
                         }
                     }
                 }
@@ -287,22 +314,26 @@ internal fun PlaintextExportConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: (format: PlaintextExportFormat, includeVaultAndTrash: Boolean) -> Unit,
 ) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
     var includeVaultAndTrash by remember { mutableStateOf(false) }
 
     AlertDialog(
         modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_DIALOG),
         onDismissRequest = onDismiss,
-        title = { Text("Export unencrypted plaintext?") },
+        title = {
+            Text(
+                text = stringResource(R.string.backup_export_plaintext_dialog_title),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text =
-                        "Warning: Plaintext exports are NOT encrypted. Anyone with access to the saved " +
-                            "file can read your messages. Detected OTP codes are automatically redacted as ••••••.",
+                    text = stringResource(R.string.backup_export_plaintext_dialog_warning),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.Medium,
@@ -319,14 +350,23 @@ internal fun PlaintextExportConfirmationDialog(
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .selectable(
                                         selected = selected,
                                         role = Role.RadioButton,
                                         onClick = { selectedFormat = format },
-                                    ).testTag("export_format_${format.name.lowercase()}"),
+                                    ).testTag("export_format_${format.name.lowercase(Locale.ROOT)}"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RadioButton(selected = selected, onClick = null)
+                            RadioButton(
+                                selected = selected,
+                                onClick = null,
+                                colors =
+                                    RadioButtonDefaults.colors(
+                                        selectedColor = MaterialTheme.colorScheme.primary,
+                                        unselectedColor = extendedColors.controlBorder,
+                                    ),
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = format.displayName,
@@ -342,17 +382,28 @@ internal fun PlaintextExportConfirmationDialog(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .toggleable(
+                                value = includeVaultAndTrash,
+                                role = Role.Checkbox,
+                                onValueChange = { includeVaultAndTrash = it },
+                            ).testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(
                         checked = includeVaultAndTrash,
-                        onCheckedChange = { includeVaultAndTrash = it },
-                        modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX),
+                        onCheckedChange = null,
+                        colors =
+                            CheckboxDefaults.colors(
+                                checkedColor = extendedColors.primaryAction.container,
+                                checkmarkColor = extendedColors.primaryAction.content,
+                                uncheckedColor = extendedColors.controlBorder,
+                            ),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Include Private Vault & Recycle Bin messages (excluded by default)",
+                        text = stringResource(R.string.backup_export_plaintext_include_vault),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -366,7 +417,7 @@ internal fun PlaintextExportConfirmationDialog(
                         .heightIn(min = 48.dp)
                         .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN),
             ) {
-                Text("Export unencrypted")
+                Text(stringResource(R.string.backup_export_plaintext_confirm_btn))
             }
         },
         dismissButton = {
@@ -374,7 +425,7 @@ internal fun PlaintextExportConfirmationDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.backup_cancel))
             }
         },
     )
@@ -388,19 +439,22 @@ internal fun DeleteAllCloudBackupsDialog(
 ) {
     val scopeLabel =
         when (scopeMode) {
-            DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> "PrivateSMS Backups (drive.file)"
-            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "Hidden appDataFolder (drive.appdata)"
+            DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> stringResource(R.string.backup_drive_scope_visible_title)
+            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> stringResource(R.string.backup_drive_scope_hidden_title)
         }
     AlertDialog(
         modifier = Modifier.testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_DIALOG),
         onDismissRequest = onDismiss,
-        title = { Text("Delete all cloud backups?") },
-        text = {
+        title = {
             Text(
-                "This permanently deletes all encrypted .psmsbak archives and sidecar attachment blobs " +
-                    "in Google Drive ($scopeLabel). Local backups in your SAF folder and messages on this " +
-                    "device are not affected.",
+                text = stringResource(R.string.backup_delete_all_cloud_title),
+                modifier = Modifier.semantics { heading() },
             )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.backup_delete_all_cloud_body, scopeLabel))
+            }
         },
         confirmButton = {
             TextButton(
@@ -411,7 +465,7 @@ internal fun DeleteAllCloudBackupsDialog(
                         .testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_BTN),
             ) {
                 Text(
-                    text = "Delete all",
+                    text = stringResource(R.string.backup_delete_all_cloud_confirm),
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -421,7 +475,7 @@ internal fun DeleteAllCloudBackupsDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.backup_cancel))
             }
         },
     )

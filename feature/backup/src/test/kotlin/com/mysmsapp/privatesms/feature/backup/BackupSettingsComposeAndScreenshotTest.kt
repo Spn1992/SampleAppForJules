@@ -78,13 +78,13 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Backup & restore").assertIsDisplayed()
-        composeRule.onNodeWithText("AES-256-GCM Encrypted").assertIsDisplayed()
-        composeRule.onNodeWithText("Primary Backup Folder · SAF").assertIsDisplayed()
-        composeRule.onNodeWithText("Active · No Google Auth Needed").assertIsDisplayed()
+        composeRule.onNodeWithText("End-to-end encrypted").assertIsDisplayed()
+        composeRule.onNodeWithText("Primary backup folder").assertIsDisplayed()
+        composeRule.onNodeWithText("Active · No Google sign-in needed").assertIsDisplayed()
         composeRule.onNodeWithText("Documents/SMSBackups (Syncthing)").assertIsDisplayed()
-        composeRule.onNodeWithText("Visible Drive folder (drive.file)").assertIsDisplayed()
-        composeRule.onNodeWithText("Hidden appDataFolder").assertIsDisplayed()
-        composeRule.onNodeWithText("Drive OAuth token expires in 2 days (Testing mode)").assertIsDisplayed()
+        composeRule.onNodeWithText("Visible Google Drive folder").assertIsDisplayed()
+        composeRule.onNodeWithText("Hidden app storage").assertIsDisplayed()
+        composeRule.onNodeWithText("Google Drive sign-in expires in 2 days. Reconnect soon to keep cloud sync active.").assertIsDisplayed()
         composeRule.onNodeWithText("Restore from .psmsbak file").assertIsDisplayed()
 
         val primaryScreenshot = File("/tmp/backup_settings_saf_primary.png")
@@ -172,7 +172,7 @@ class BackupSettingsComposeAndScreenshotTest {
             DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
             viewModel.uiState.value.driveStatus.scopeMode,
         )
-        composeRule.onNodeWithText("Signing-key lock-in warning").assertIsDisplayed()
+        composeRule.onNodeWithText("App-tied cloud backup warning").assertIsDisplayed()
 
         val dialogScreenshot = File("/tmp/backup_settings_keystore_warning.png")
         saveAllRootViewsScreenshot(dialogScreenshot)
@@ -198,9 +198,9 @@ class BackupSettingsComposeAndScreenshotTest {
 
         composeRule
             .onNodeWithText(
-                "Drive OAuth token expired or revoked (invalid_grant). Primary SAF backups continue.",
+                "Google Drive sign-in expired or was revoked. Your local folder backups continue normally.",
             ).assertIsDisplayed()
-        composeRule.onNodeWithText("Active · No Google Auth Needed").assertIsDisplayed()
+        composeRule.onNodeWithText("Active · No Google sign-in needed").assertIsDisplayed()
 
         val errorBannerScreenshot = File("/tmp/backup_settings_oauth_error.png")
         saveAllRootViewsScreenshot(errorBannerScreenshot)
@@ -468,11 +468,11 @@ class BackupSettingsComposeAndScreenshotTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
-            .onNodeWithText("AES-256-GCM Encrypted")
+            .onNodeWithText("End-to-end encrypted")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
         composeRule
-            .onNodeWithText("Primary Backup Folder · SAF")
+            .onNodeWithText("Primary backup folder")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
