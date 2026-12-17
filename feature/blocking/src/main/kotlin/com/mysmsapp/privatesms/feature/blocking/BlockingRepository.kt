@@ -6,10 +6,19 @@ import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import dagger.Module
@@ -40,6 +49,8 @@ data class BlockRuleItem(
 
 sealed interface QuarantineReason {
     data object Spam : QuarantineReason
+
+    data object UnknownSender : QuarantineReason
 
     data class BlockedRule(
         val ruleId: String,
@@ -92,18 +103,43 @@ class TelephonyReport1909Dispatcher
     }
 
 @Singleton
-class BlockingRepository private constructor(
+@Suppress("LongParameterList")
+class BlockingRepository internal constructor(
     private val blockRuleDao: BlockRuleDao,
     private val passbookDao: PassbookDao?,
     private val singleMessageOverrideDao: SingleMessageOverrideDao?,
     private val blockRuleMatcher: BlockRuleMatcher,
-    private val appMetadataDao: AppMetadataDao?,
-    private val scanConfig: QuarantinedScanConfig,
+    private val appMetadataDao: AppMetadataDao? = null,
+    private val vaultTrashDao: VaultTrashDao? = null,
+    private val vaultTrashStateMachine: VaultTrashStateMachine? = null,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val scanConfig: QuarantinedScanConfig = QuarantinedScanConfig(),
 ) {
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
     private val restoredOverrideVersion = MutableStateFlow(0L)
 
     @Inject
+    constructor(
+        blockRuleDao: BlockRuleDao,
+        passbookDao: PassbookDao,
+        singleMessageOverrideDao: SingleMessageOverrideDao,
+        blockRuleMatcher: BlockRuleMatcher,
+        appMetadataDao: AppMetadataDao,
+        vaultTrashDao: VaultTrashDao,
+        vaultTrashStateMachine: VaultTrashStateMachine,
+        contactsResolver: ContactsResolver,
+    ) : this(
+        blockRuleDao = blockRuleDao,
+        passbookDao = passbookDao,
+        singleMessageOverrideDao = singleMessageOverrideDao,
+        blockRuleMatcher = blockRuleMatcher,
+        appMetadataDao = appMetadataDao,
+        vaultTrashDao = vaultTrashDao,
+        vaultTrashStateMachine = vaultTrashStateMachine,
+        contactsResolver = contactsResolver,
+        scanConfig = QuarantinedScanConfig(),
+    )
+
     constructor(
         blockRuleDao: BlockRuleDao,
         passbookDao: PassbookDao,
@@ -116,6 +152,9 @@ class BlockingRepository private constructor(
         singleMessageOverrideDao = singleMessageOverrideDao,
         blockRuleMatcher = blockRuleMatcher,
         appMetadataDao = appMetadataDao,
+        vaultTrashDao = null,
+        vaultTrashStateMachine = null,
+        contactsResolver = EmptyContactsResolver,
         scanConfig = QuarantinedScanConfig(),
     )
 
@@ -130,22 +169,10 @@ class BlockingRepository private constructor(
         singleMessageOverrideDao = singleMessageOverrideDao,
         blockRuleMatcher = blockRuleMatcher,
         appMetadataDao = null,
+        vaultTrashDao = null,
+        vaultTrashStateMachine = null,
+        contactsResolver = EmptyContactsResolver,
         scanConfig = QuarantinedScanConfig(),
-    )
-
-    internal constructor(
-        blockRuleDao: BlockRuleDao,
-        passbookDao: PassbookDao,
-        singleMessageOverrideDao: SingleMessageOverrideDao?,
-        blockRuleMatcher: BlockRuleMatcher,
-        scanConfig: QuarantinedScanConfig,
-    ) : this(
-        blockRuleDao = blockRuleDao,
-        passbookDao = passbookDao,
-        singleMessageOverrideDao = singleMessageOverrideDao,
-        blockRuleMatcher = blockRuleMatcher,
-        appMetadataDao = null,
-        scanConfig = scanConfig,
     )
 
     constructor(
@@ -156,6 +183,9 @@ class BlockingRepository private constructor(
         singleMessageOverrideDao = null,
         blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
         appMetadataDao = null,
+        vaultTrashDao = null,
+        vaultTrashStateMachine = null,
+        contactsResolver = EmptyContactsResolver,
         scanConfig = QuarantinedScanConfig(),
     )
 
@@ -205,18 +235,52 @@ class BlockingRepository private constructor(
                         .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
                         .conflate(),
                     blockRuleDao.observeAllRules().conflate(),
+                    observeQuarantineUnknownSenders().conflate(),
                     restoredOverrideVersion,
-                ) { messages, rules, _ ->
+                ) { messages, rules, quarantineUnknownSenders, _ ->
                     val restoredIds = loadRestoredOverrideMessageIds()
+                    val isUnknownSender =
+                        buildUnknownSenderPredicate(
+                            quarantineUnknownSenders = quarantineUnknownSenders,
+                            messages = messages,
+                        )
                     matchCache
                         .evaluateCandidates(
                             messages = messages,
                             rules = rules,
                             matcher = blockRuleMatcher,
+                            isUnknownSender = isUnknownSender,
                         ).filterNot { it.smsId in restoredIds }
                 },
             )
         }.flowOn(scanConfig.computeDispatcher)
+    }
+
+    private fun buildUnknownSenderPredicate(
+        quarantineUnknownSenders: Boolean,
+        messages: List<QuarantineCandidateMessageProjection>,
+    ): (String) -> Boolean {
+        if (!quarantineUnknownSenders || !contactsResolver.hasReadContactsPermission()) {
+            return { false }
+        }
+        val phoneSenders =
+            messages
+                .asSequence()
+                .take(scanConfig.maxMessagesToScan)
+                .map { it.senderAddress }
+                .filter { AndroidContactsResolver.isPhoneLookupCandidate(it) }
+                .toList()
+        if (phoneSenders.isEmpty()) {
+            return { false }
+        }
+        val savedStatusBySender =
+            runCatching { contactsResolver.resolveSavedContactStatus(phoneSenders) }
+                .getOrNull()
+                ?: return { false }
+        return { sender ->
+            AndroidContactsResolver.isPhoneLookupCandidate(sender) &&
+                savedStatusBySender[sender] == false
+        }
     }
 
     suspend fun restoreQuarantinedMessage(
@@ -260,6 +324,41 @@ class BlockingRepository private constructor(
     }
 
     suspend fun deleteQuarantinedMessage(smsId: String) {
+        val canonicalKey = parseCanonicalProviderMessageId(smsId)
+        val trashDao = vaultTrashDao
+        val meta: MessageMetaEntity? =
+            if (canonicalKey != null && trashDao != null) {
+                trashDao.findByProviderMessage(canonicalKey.protocol, canonicalKey.providerId)
+                    ?: trashDao
+                        .findTombstoneByProviderId(canonicalKey.protocol, canonicalKey.providerId)
+                        ?.let { tombstone -> trashDao.getMessageMetaById(tombstone.messageMetaId) }
+            } else {
+                null
+            }
+
+        if (meta != null) {
+            val stateMachine =
+                checkNotNull(vaultTrashStateMachine) {
+                    "VaultTrashStateMachine is required to permanently delete message $smsId."
+                }
+            when (meta.storageState) {
+                MessageStorageState.PROVIDER_BACKED -> {
+                    stateMachine.moveToTrash(listOf(meta.messageMetaId))
+                    stateMachine.emptyRecycleBin(listOf(meta.messageMetaId))
+                }
+
+                MessageStorageState.TRASH_OWNED -> {
+                    stateMachine.emptyRecycleBin(listOf(meta.messageMetaId))
+                }
+
+                MessageStorageState.VAULT_OWNED -> {
+                    stateMachine.purgeVaultMessagesPermanently(listOf(meta.messageMetaId))
+                }
+            }
+            passbookDao?.deleteMessagesAndDerivedByIds(listOf(smsId))
+            return
+        }
+
         passbookDao?.deleteMessagesAndDerivedByIds(listOf(smsId))
     }
 
@@ -300,6 +399,26 @@ class BlockingRepository private constructor(
     companion object {
         const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
     }
+}
+
+private data class CanonicalProviderMessageKey(
+    val protocol: MessageProtocol,
+    val providerId: Long,
+)
+
+private fun parseCanonicalProviderMessageId(smsId: String): CanonicalProviderMessageKey? {
+    val trimmed = smsId.trim()
+    val colonIndex = trimmed.indexOf(':')
+    if (colonIndex <= 0 || colonIndex >= trimmed.lastIndex) return null
+    val prefix = trimmed.substring(0, colonIndex).lowercase(Locale.ROOT)
+    val protocol =
+        when (prefix) {
+            "sms" -> MessageProtocol.SMS
+            "mms" -> MessageProtocol.MMS
+            else -> return null
+        }
+    val providerId = trimmed.substring(colonIndex + 1).toLongOrNull() ?: return null
+    return CanonicalProviderMessageKey(protocol = protocol, providerId = providerId)
 }
 
 private fun normalizePattern(

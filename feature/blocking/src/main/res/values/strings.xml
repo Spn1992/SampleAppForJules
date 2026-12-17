@@ -14,8 +14,10 @@
     <string name="blocking_empty_quarantined_body">Spam and messages matching your block rules are held here so you can review, restore to inbox, or delete them safely.</string>
     <string name="blocking_unknown_sender">Unknown sender</string>
     <string name="blocking_reason_spam">Spam</string>
+    <string name="blocking_reason_unknown_sender">Unknown sender</string>
     <string name="blocking_reason_blocked_rule_format">Blocked · %1$s: %2$s</string>
     <string name="blocking_reason_marked_spam">Marked as spam</string>
+    <string name="blocking_reason_unknown_sender_detail">Sender not in contacts</string>
     <string name="blocking_reason_matched_rule_format">Matched %1$s rule: %2$s</string>
     <string name="blocking_review">Review</string>
     <string name="blocking_restore">Restore</string>

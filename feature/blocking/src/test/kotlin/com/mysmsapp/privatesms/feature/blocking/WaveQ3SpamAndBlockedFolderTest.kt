@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.blocking
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -224,7 +227,8 @@ class WaveQ3SpamAndBlockedFolderTest {
                 viewModel.reportQuarantinedMessageTo1909(spamMessage)
                 assertEquals(
                     "VM-LOANAD-P",
-                    viewModel.uiState.value.report1909Draft
+                    (viewModel.uiState.value.activeOverlay as? BlockingOverlayState.Report1909)
+                        ?.draft
                         ?.senderAddress,
                 )
                 viewModel.dismissReport1909Dialog()
@@ -251,66 +255,84 @@ class WaveQ3SpamAndBlockedFolderTest {
 
     @Test
     fun blockingScreen_rendersTwoTabs_quarantinedReviewModal_andAssertiveErrorBanner() {
-        val spamItem =
-            QuarantinedMessageItem(
-                smsId = "sms-1",
-                senderAddress = "VM-SPAMCO-P",
-                body = "Win a free prize today by clicking this link!",
-                timestampEpochMillis = 1_740_000_000_000L,
-                reason = QuarantineReason.Spam,
-            )
+        val spamItem = sampleSpamItem()
         var selectedTab: BlockingTab? = null
         var restoredId: String? = null
         var deletedId: String? = null
         var reviewDismissed = false
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                selectedTab = BlockingTab.QUARANTINED,
+                contentState = BlockingContentState.Empty,
+                quarantinedState = QuarantinedContentState.Populated(listOf(spamItem)),
+                activeOverlay = BlockingOverlayState.ReviewingQuarantined(spamItem),
+                statusBannerMessage = "Could not restore message. Please try again.",
+                statusBannerIsError = true,
+            ),
+        )
 
         composeRule.setContent {
             MySmsTheme {
                 BlockingScreen(
-                    state =
-                        BlockingUiState(
-                            selectedTab = BlockingTab.QUARANTINED,
-                            contentState = BlockingContentState.Empty,
-                            quarantinedState = QuarantinedContentState.Populated(listOf(spamItem)),
-                            reviewingQuarantinedMessage = spamItem,
-                            statusBannerMessage = "Could not restore message. Please try again.",
-                            statusBannerIsError = true,
-                        ),
+                    state = uiState,
                     onSelectTab = { selectedTab = it },
                     onRestoreQuarantinedMessage = { restoredId = it.smsId },
-                    onDeleteQuarantinedMessage = { deletedId = it.smsId },
-                    onDismissQuarantinedReview = { reviewDismissed = true },
+                    onRequestDeleteQuarantinedMessage = { item ->
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.ConfirmDeleteQuarantined(item))
+                    },
+                    onDismissDeleteQuarantinedMessage = {
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+                    },
+                    onDeleteQuarantinedMessage = {
+                        deletedId = it.smsId
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+                    },
+                    onDismissQuarantinedReview = {
+                        reviewDismissed = true
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+                    },
                 )
             }
         }
         composeRule.waitForIdle()
 
-        // Review modal renders inside a true modal Dialog window
         composeRule
             .onNode(hasTestTag("quarantined_review_dialog") and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
         composeRule.onNodeWithTag("quarantined_review_restore_button").performClick()
         assertEquals("sms-1", restoredId)
 
+        composeRule.onNodeWithTag("quarantined_review_dialog").performKeyInput { pressKey(Key.Escape) }
+        composeRule.waitForIdle()
+        assertTrue(reviewDismissed)
+
+        uiState = uiState.copy(activeOverlay = BlockingOverlayState.ReviewingQuarantined(spamItem))
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("quarantined_review_delete_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quarantined_review_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_confirm_delete_message_confirm").performClick()
         assertEquals("sms-1", deletedId)
 
-        composeRule.onNodeWithTag("quarantined_review_dialog").performKeyInput {
-            pressKey(Key.Escape)
-        }
-        composeRule.waitForIdle()
-        assertTrue(reviewDismissed)
+        assertBannerAndTabs(onCheckSelectedTab = { assertEquals(BlockingTab.BLOCK_RULES, selectedTab) })
+    }
 
-        // Verify error status banner has Assertive liveRegion semantics
+    private fun sampleSpamItem(): QuarantinedMessageItem =
+        QuarantinedMessageItem(
+            smsId = "sms-1",
+            senderAddress = "VM-SPAMCO-P",
+            body = "Win a free prize today by clicking this link!",
+            timestampEpochMillis = 1_740_000_000_000L,
+            reason = QuarantineReason.Spam,
+        )
+
+    private fun assertBannerAndTabs(onCheckSelectedTab: () -> Unit) {
         composeRule
             .onNodeWithTag("blocking_status_banner")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
-
-        // Verify tab row is present with Quarantined count badge and Block rules tab
         composeRule.onNodeWithText("Quarantined (1)").assertIsDisplayed()
         composeRule.onNodeWithTag("blocking_tab_rules").performClick()
-        assertEquals(BlockingTab.BLOCK_RULES, selectedTab)
+        onCheckSelectedTab()
     }
 }

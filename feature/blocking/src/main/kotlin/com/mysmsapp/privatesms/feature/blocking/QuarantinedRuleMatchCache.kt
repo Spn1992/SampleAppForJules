@@ -59,6 +59,7 @@ internal class QuarantinedRuleMatchCache(
         messages: List<SmsMessageMetaEntity>,
         rules: List<BlockRuleEntity>,
         matcher: BlockRuleMatcher,
+        isUnknownSender: (String) -> Boolean = { false },
     ): List<QuarantinedMessageItem> =
         evaluateCandidates(
             messages =
@@ -73,12 +74,14 @@ internal class QuarantinedRuleMatchCache(
                 },
             rules = rules,
             matcher = matcher,
+            isUnknownSender = isUnknownSender,
         )
 
     fun evaluateCandidates(
         messages: List<QuarantineCandidateMessageProjection>,
         rules: List<BlockRuleEntity>,
         matcher: BlockRuleMatcher,
+        isUnknownSender: (String) -> Boolean = { false },
     ): List<QuarantinedMessageItem> {
         syncRuleVersion(rules)
 
@@ -107,7 +110,7 @@ internal class QuarantinedRuleMatchCache(
                     resolveMatchedRule(key, message, rules, matcher)
                 }
 
-            val reason = buildReason(matchedRule, message) ?: continue
+            val reason = buildReason(matchedRule, message, isUnknownSender) ?: continue
             results.add(
                 QuarantinedMessageItem(
                     smsId = message.smsId,
@@ -177,6 +180,7 @@ internal class QuarantinedRuleMatchCache(
     private fun buildReason(
         matchedRule: BlockRuleEntity?,
         message: QuarantineCandidateMessageProjection,
+        isUnknownSender: (String) -> Boolean,
     ): QuarantineReason? =
         when {
             matchedRule != null -> {
@@ -192,6 +196,10 @@ internal class QuarantinedRuleMatchCache(
 
             message.category.equals(SmsCategory.SPAM.name, ignoreCase = true) -> {
                 QuarantineReason.Spam
+            }
+
+            isUnknownSender(message.senderAddress) -> {
+                QuarantineReason.UnknownSender
             }
 
             else -> null
