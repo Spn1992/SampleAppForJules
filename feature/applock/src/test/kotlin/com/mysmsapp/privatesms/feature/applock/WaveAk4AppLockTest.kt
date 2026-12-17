@@ -207,6 +207,7 @@ class WaveAk4AppLockTest {
         composeRule.waitForIdle()
 
         assertEquals("Biometric prompt must not be invoked on PIN-only device", 0, biometricCalls)
+        composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
         composeRule.onNodeWithTag(AppLockTestTags.GATE_BIOMETRIC_BTN).assertDoesNotExist()
         composeRule.onNodeWithTag(AppLockTestTags.GATE_PIN_BTN).assertIsDisplayed()
         composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()

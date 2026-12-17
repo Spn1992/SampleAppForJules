@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -936,7 +937,7 @@ fun AppLockGateOverlay(
             hasAttemptedAutoPrompt = true
             if (isPinOnlyDevice) {
                 showPinSheet = true
-            } else if (isBiometricAvailable) {
+            } else if (isBiometricAvailable && orchestrator.resolveHostActivity() is FragmentActivity) {
                 launchBiometricPrompt()
             }
         }
