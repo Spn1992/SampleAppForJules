@@ -16,12 +16,8 @@ import androidx.room.TypeConverters
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
-import com.mysmsapp.privatesms.core.security.KeystoreDatabaseKeyManager
-import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
-import com.mysmsapp.privatesms.core.security.SqlCipherPassphraseManager
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -29,7 +25,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
-import java.io.File
 import javax.inject.Singleton
 
 @Entity(
@@ -1268,44 +1263,4 @@ object DatabaseModule {
             diagnosticLogger = diagnosticLogger,
             passbookRepository = passbookRepository,
         )
-}
-
-/**
- * Standalone builder for Room backed by SQLCipher (`net.zetetic:sqlcipher-android`)
- * consolidated onto [KeystoreDatabaseKeyManager] so all callers open `privatesms_encrypted.db`
- * with the same non-biometric 256-bit AES-GCM-wrapped key (`SPEC.md` Section 5.1 & 6).
- */
-object SqlCipherDatabaseFactory {
-    fun createEncryptedDatabase(
-        context: Context,
-        keyProvider: DatabaseKeyProvider = KeystoreDatabaseKeyManager(context.applicationContext),
-        keyWrapper: MasterKeyWrapper? = null,
-        customOpenHelperFactory: SupportSQLiteOpenHelper.Factory? = null,
-    ): PrivateSmsDatabase {
-        val appContext = context.applicationContext
-        val passphraseBytes =
-            if (keyWrapper != null) {
-                val keyDir = File(appContext.noBackupFilesDir, "keystore_wrapped")
-                SqlCipherPassphraseManager(keyDir, keyWrapper).getOrCreateDatabaseKey()
-            } else {
-                require(!keyProvider.policy.userAuthenticationRequired) {
-                    "Refusing to open SQLCipher database with an authentication-bound master key."
-                }
-                keyProvider.getOrCreateDatabaseKey()
-            }
-        val factory =
-            customOpenHelperFactory ?: run {
-                System.loadLibrary("sqlcipher")
-                SupportOpenHelperFactory(passphraseBytes)
-            }
-        return Room
-            .databaseBuilder(
-                appContext,
-                PrivateSmsDatabase::class.java,
-                PrivateSmsDatabase.DATABASE_NAME,
-            ).openHelperFactory(factory)
-            .addMigrations(*DatabaseMigrations.allMigrations)
-            // Destructive migrations are strictly forbidden — user data safety is top priority.
-            .build()
-    }
 }

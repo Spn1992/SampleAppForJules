@@ -62,7 +62,7 @@
 ## 4. Database, Encryption & Privacy Diagnostics
 
 ### SQLCipher `UnsatisfiedLinkError: dlopen failed: library "libsqlcipher.so" not found`
-- Confirm `SqlCipherDatabaseFactory` / `DatabaseModule` calls `System.loadLibrary("sqlcipher")` prior to `SupportOpenHelperFactory`, and ensure ABI splits (if enabled in custom builds) include your device's architecture (`arm64-v8a` for modern phones, `x86_64` for emulators).
+- Confirm `DatabaseModule` calls `System.loadLibrary("sqlcipher")` prior to `SupportOpenHelperFactory`, and ensure ABI splits (if enabled in custom builds) include your device's architecture (`arm64-v8a` for modern phones, `x86_64` for emulators).
 
 ### Exporting Redacted Diagnostics Safely
 - Never run raw `adb bugreport` or share unredacted `logcat` dumps publicly if other apps log SMS intents.

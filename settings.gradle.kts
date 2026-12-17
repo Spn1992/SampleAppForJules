@@ -25,7 +25,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "MySMSApp"
 
-// 26 active modules from SPEC.md Section 3
+// 25 active modules from SPEC.md Section 3
 include(":app")
 include(
     ":core:model",
@@ -42,7 +42,6 @@ include(":domain")
 
 include(
     ":intelligence:rules",
-    ":intelligence:classifier",
     ":intelligence:extractors",
     ":intelligence:scam",
 )
