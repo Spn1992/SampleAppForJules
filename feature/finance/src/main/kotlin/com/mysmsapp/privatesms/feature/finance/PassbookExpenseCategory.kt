@@ -22,6 +22,14 @@ enum class PassbookExpenseCategory(
     SUBSCRIPTIONS("Subscriptions"),
     TRANSFERS("Transfers"),
     OTHER("Other"),
+    ;
+
+    companion object {
+        fun fromPersistedNameOrNull(raw: String?): PassbookExpenseCategory? {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+        }
+    }
 }
 
 /**
@@ -158,7 +166,13 @@ object PassbookExpenseCategorizer {
             "self",
         )
 
-    fun categorize(txn: FinancialTransaction): PassbookExpenseCategory {
+    fun categorize(
+        txn: FinancialTransaction,
+        categoryOverride: PassbookExpenseCategory? = null,
+    ): PassbookExpenseCategory {
+        if (categoryOverride != null) {
+            return categoryOverride
+        }
         if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
             return PassbookExpenseCategory.TRANSFERS
         }
@@ -179,4 +193,9 @@ object PassbookExpenseCategorizer {
             else -> PassbookExpenseCategory.OTHER
         }
     }
+
+    fun categorize(
+        txn: FinancialTransaction,
+        categoryOverrides: Map<String, PassbookExpenseCategory>,
+    ): PassbookExpenseCategory = categorize(txn, categoryOverrides[txn.id])
 }

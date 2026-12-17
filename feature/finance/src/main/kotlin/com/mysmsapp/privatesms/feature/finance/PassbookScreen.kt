@@ -144,10 +144,15 @@ fun PassbookScreen(
     onConfirmExportCsvToStream: ((PassbookCsvExportScope, () -> OutputStream?) -> Unit)? = null,
     onRetryLoad: () -> Unit = {},
     onDismissCsvExportFeedback: (() -> Unit)? = null,
+    onSetCategoryOverride: ((String, PassbookExpenseCategory?) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val effectiveOnSetCategoryOverride: (String, PassbookExpenseCategory?) -> Unit =
+        onSetCategoryOverride ?: { txnId, category ->
+            PassbookCategoryOverrideStoreRegistry.getOrCreate(context).setCategoryOverride(txnId, category)
+        }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
@@ -161,6 +166,7 @@ fun PassbookScreen(
             state.searchQuery,
             state.directionFilter,
             state.selectedCategory,
+            state.categoryOverrides,
         ) { state.filteredSettledActivity }
     val createCsvDocumentLauncher =
         rememberLauncherForActivityResult(
@@ -184,7 +190,11 @@ fun PassbookScreen(
                                 withContext(Dispatchers.IO) {
                                     val out = opener() ?: error("Could not open CSV export file")
                                     out.use { stream ->
-                                        PassbookCsvExporter.writeTransactionsToStream(txns, stream)
+                                        PassbookCsvExporter.writeTransactionsToStream(
+                                            transactions = txns,
+                                            outputStream = stream,
+                                            categoryOverrides = state.categoryOverrides,
+                                        )
                                     }
                                 }
                             }.fold(
@@ -206,6 +216,7 @@ fun PassbookScreen(
             state.searchQuery,
             state.directionFilter,
             state.selectedCategory,
+            state.categoryOverrides,
         ) { state.filteredMandateCaps }
     val combinedSettledActivity =
         remember(filteredSettledActivity, filteredMandateCaps) {
@@ -478,6 +489,7 @@ fun PassbookScreen(
                     searchQuery = state.searchQuery,
                     directionFilter = state.directionFilter,
                     selectedCategory = state.selectedCategory,
+                    categoryOverrides = state.categoryOverrides,
                     hasActiveFilters = state.hasActiveActivityFilters,
                     onSearchQueryChange = onSearchQueryChange,
                     onSelectDirectionFilter = onSelectDirectionFilter,
@@ -519,6 +531,10 @@ fun PassbookScreen(
             TransactionDetailOverlay(
                 transaction = selectedTxn,
                 sourceSms = state.selectedSourceSms,
+                currentCategoryOverride = state.categoryOverrides[selectedTxn.id],
+                onSelectCategoryOverride = { category ->
+                    effectiveOnSetCategoryOverride(selectedTxn.id, category)
+                },
                 onDismiss = { onSelectTransaction(null) },
                 onSaveOverride = { newState, newMerchant ->
                     onApplyOverride(selectedTxn.id, newState, newMerchant)
@@ -1120,6 +1136,7 @@ internal fun ActivityTransactionRow(
     txn: FinancialTransaction,
     hideBalances: Boolean,
     onClick: () -> Unit,
+    categoryOverride: PassbookExpenseCategory? = null,
 ) {
     val subtitle = formatActivityTransactionSubtitle(txn = txn, hideBalances = hideBalances)
 
@@ -1195,6 +1212,15 @@ internal fun ActivityTransactionRow(
                         textColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
+
+                if (categoryOverride != null) {
+                    StateBadgePill(
+                        text = categoryOverride.label,
+                        backgroundColor = MaterialTheme.colorScheme.primaryContainer,
+                        textColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
+                    )
+                }
             }
 
             Text(
@@ -1233,10 +1259,12 @@ fun StateBadgePill(
     text: String,
     backgroundColor: Color,
     textColor: Color,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         shape = RoundedCornerShape(50),
         color = backgroundColor,
+        modifier = modifier,
     ) {
         Text(
             text = text,
@@ -1252,6 +1280,8 @@ fun StateBadgePill(
 private fun TransactionDetailOverlay(
     transaction: FinancialTransaction,
     sourceSms: PassbookSmsRecord?,
+    currentCategoryOverride: PassbookExpenseCategory?,
+    onSelectCategoryOverride: (PassbookExpenseCategory?) -> Unit,
     onDismiss: () -> Unit,
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
     onOpenSourceSms: (String) -> Unit,
@@ -1421,6 +1451,12 @@ private fun TransactionDetailOverlay(
                 }
             }
 
+            CategoryOverrideSelector(
+                transaction = transaction,
+                currentCategoryOverride = currentCategoryOverride,
+                onSelectCategoryOverride = onSelectCategoryOverride,
+            )
+
             Button(
                 onClick = { onSaveOverride(selectedState, merchantInput) },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -1434,6 +1470,97 @@ private fun TransactionDetailOverlay(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryOverrideSelector(
+    transaction: FinancialTransaction,
+    currentCategoryOverride: PassbookExpenseCategory?,
+    onSelectCategoryOverride: (PassbookExpenseCategory?) -> Unit,
+) {
+    val autoCategory = remember(transaction) { PassbookExpenseCategorizer.categorize(transaction) }
+    SectionHeader(
+        title = stringResource(R.string.passbook_detail_category_header),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    FlowRow(
+        modifier = Modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val isAutoSelected = currentCategoryOverride == null
+        CategoryOptionChip(
+            label = stringResource(R.string.passbook_detail_category_auto, autoCategory.label),
+            isSelected = isAutoSelected,
+            testTag = "category_chip_AUTO",
+            onClick = { onSelectCategoryOverride(null) },
+        )
+        PassbookExpenseCategory.entries.forEach { category ->
+            CategoryOptionChip(
+                label = category.label,
+                isSelected = currentCategoryOverride == category,
+                testTag = "category_chip_${category.name}",
+                onClick = { onSelectCategoryOverride(category) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryOptionChip(
+    label: String,
+    isSelected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = isSelected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        },
+        leadingIcon =
+            if (isSelected) {
+                {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                    )
+                }
+            } else {
+                null
+            },
+        shape = CircleShape,
+        colors =
+            FilterChipDefaults.filterChipColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+        border =
+            FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = isSelected,
+                borderColor = MaterialTheme.colorScheme.outline,
+                selectedBorderColor = Color.Transparent,
+                selectedBorderWidth = 0.dp,
+            ),
+        modifier =
+            Modifier
+                .minimumInteractiveComponentSize()
+                .semantics {
+                    role = Role.RadioButton
+                    selected = isSelected
+                }.testTag(testTag),
+    )
 }
 
 @Composable

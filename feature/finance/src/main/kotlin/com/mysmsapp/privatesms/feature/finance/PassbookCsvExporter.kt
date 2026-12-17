@@ -31,11 +31,14 @@ object PassbookCsvExporter {
     const val CSV_HEADER =
         "occurred_at_utc,merchant,category,direction,amount_inr,institution,account_kind,account_last4,payment_rail,state,rrn"
 
-    fun formatTransactionsToCsv(transactions: List<FinancialTransaction>): String {
+    fun formatTransactionsToCsv(
+        transactions: List<FinancialTransaction>,
+        categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+    ): String {
         val sb = StringBuilder()
         sb.append(CSV_HEADER).append("\r\n")
         transactions.forEach { txn ->
-            sb.append(formatTransactionRow(txn)).append("\r\n")
+            sb.append(formatTransactionRow(txn, categoryOverrides)).append("\r\n")
         }
         return sb.toString()
     }
@@ -43,12 +46,13 @@ object PassbookCsvExporter {
     fun writeTransactionsToStream(
         transactions: List<FinancialTransaction>,
         outputStream: OutputStream,
+        categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     ): Int {
         BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
             writer.write(CSV_HEADER)
             writer.write("\r\n")
             transactions.forEach { txn ->
-                writer.write(formatTransactionRow(txn))
+                writer.write(formatTransactionRow(txn, categoryOverrides))
                 writer.write("\r\n")
             }
             writer.flush()
@@ -56,10 +60,13 @@ object PassbookCsvExporter {
         return transactions.size
     }
 
-    internal fun formatTransactionRow(txn: FinancialTransaction): String {
+    internal fun formatTransactionRow(
+        txn: FinancialTransaction,
+        categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+    ): String {
         val occurredAtUtc = Instant.ofEpochMilli(txn.occurredAtEpochMillis).toString()
         val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
-        val category = PassbookExpenseCategorizer.categorize(txn).label
+        val category = PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id]).label
         val direction = txn.direction.name
         val amountInr = String.format(Locale.US, "%.2f", txn.amountPaise / 100.0)
         val institution = AccountMaskValidator.redactAccountRuns(txn.institution)
