@@ -229,6 +229,7 @@ class OffersViewModelAndScreenTest {
             OffersViewModel(
                 extractedOfferDao = database.extractedOfferDao(),
                 clockMillis = { nowMillis },
+                zoneId = { istZone },
             )
         val copiedCodes = mutableListOf<String>()
         var openedSourceSms: Pair<String, String>? = null
@@ -375,7 +376,7 @@ class OffersViewModelAndScreenTest {
                     onDismissOffer = viewModel::dismissOffer,
                     onOpenSourceSms = { _, _ -> },
                     onDismissError = viewModel::clearError,
-                    onRetryError = viewModel::retryLastFailedMutation,
+                    onRetryError = viewModel::retryError,
                 )
             }
         }
@@ -513,6 +514,7 @@ class OffersViewModelAndScreenTest {
         OffersViewModel(
             extractedOfferDao = dao,
             clockMillis = { nowMillis },
+            zoneId = { istZone },
         )
 
     private fun setOffersContent(viewModel: OffersViewModel) {
@@ -530,8 +532,10 @@ class OffersViewModelAndScreenTest {
                     onMarkAsActive = viewModel::markAsActive,
                     onDismissOffer = viewModel::dismissOffer,
                     onOpenSourceSms = { _, _ -> },
+                    events = viewModel.events,
+                    onUndoStatusChange = viewModel::undoStatusChange,
                     onDismissError = viewModel::clearError,
-                    onRetryError = viewModel::retryLastFailedMutation,
+                    onRetryError = viewModel::retryError,
                 )
             }
         }
