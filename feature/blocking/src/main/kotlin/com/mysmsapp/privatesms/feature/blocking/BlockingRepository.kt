@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -15,6 +17,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -89,9 +93,27 @@ class BlockingRepository private constructor(
     private val passbookDao: PassbookDao?,
     private val singleMessageOverrideDao: SingleMessageOverrideDao?,
     private val blockRuleMatcher: BlockRuleMatcher,
+    private val appMetadataDao: AppMetadataDao?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Boolean,
 ) {
+    private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
+
     @Inject
+    constructor(
+        blockRuleDao: BlockRuleDao,
+        passbookDao: PassbookDao,
+        singleMessageOverrideDao: SingleMessageOverrideDao,
+        blockRuleMatcher: BlockRuleMatcher,
+        appMetadataDao: AppMetadataDao,
+    ) : this(
+        blockRuleDao = blockRuleDao,
+        passbookDao = passbookDao,
+        singleMessageOverrideDao = singleMessageOverrideDao,
+        blockRuleMatcher = blockRuleMatcher,
+        appMetadataDao = appMetadataDao,
+        internalMarker = true,
+    )
+
     constructor(
         blockRuleDao: BlockRuleDao,
         passbookDao: PassbookDao,
@@ -102,6 +124,7 @@ class BlockingRepository private constructor(
         passbookDao = passbookDao,
         singleMessageOverrideDao = singleMessageOverrideDao,
         blockRuleMatcher = blockRuleMatcher,
+        appMetadataDao = null,
         internalMarker = true,
     )
 
@@ -112,8 +135,32 @@ class BlockingRepository private constructor(
         passbookDao = null,
         singleMessageOverrideDao = null,
         blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
+        appMetadataDao = null,
         internalMarker = true,
     )
+
+    fun observeQuarantineUnknownSenders(): Flow<Boolean> =
+        appMetadataDao
+            ?.observeByKey(KEY_QUARANTINE_UNKNOWN_SENDERS)
+            ?.map { entity -> entity?.metadataValue.equals("true", ignoreCase = true) }
+            ?: fallbackQuarantineUnknownSenders.asStateFlow()
+
+    suspend fun setQuarantineUnknownSenders(
+        enabled: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        fallbackQuarantineUnknownSenders.value = enabled
+        val dao = appMetadataDao ?: return
+        val existing = dao.getByKey(KEY_QUARANTINE_UNKNOWN_SENDERS)
+        dao.upsert(
+            AppMetadataEntity(
+                metadataKey = KEY_QUARANTINE_UNKNOWN_SENDERS,
+                metadataValue = enabled.toString(),
+                createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
+                updatedAtEpochMillis = nowEpochMillis,
+            ),
+        )
+    }
 
     fun observeRules(): Flow<List<BlockRuleItem>> =
         blockRuleDao.observeAllRules().map { entities ->
@@ -251,6 +298,10 @@ class BlockingRepository private constructor(
             pattern = pattern,
             createdAtEpochMillis = createdAtEpochMillis,
         )
+    }
+
+    companion object {
+        const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
     }
 }
 

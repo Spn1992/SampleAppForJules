@@ -197,6 +197,7 @@ class LiveConversationViewModel(
     val replyDraftState: StateFlow<ConversationReplyDraftState> = _replyDraftState.asStateFlow()
 
     init {
+        loadSignatureSettings()
         customFolderDao?.let { dao ->
             viewModelScope.launch {
                 dao.observeAllFolders().collect { folders ->
@@ -206,6 +207,74 @@ class LiveConversationViewModel(
                 }
             }
         }
+    }
+
+    private fun loadSignatureSettings() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            val loaded =
+                withContext(ioDispatcher) {
+                    val enabled =
+                        runCatching {
+                            dao.getByKey(InboxSignatureResolver.KEY_SIGNATURE_ENABLED)?.metadataValue
+                        }.getOrNull()?.let { !it.equals("false", ignoreCase = true) } ?: true
+                    val globalSig =
+                        runCatching {
+                            dao.getByKey(InboxSignatureResolver.KEY_GLOBAL_SIGNATURE)?.metadataValue
+                        }.getOrNull().orEmpty()
+                    val simSigs =
+                        _uiState.value.availableSims
+                            .mapNotNull { sim ->
+                                val sig =
+                                    runCatching {
+                                        dao.getByKey(InboxSignatureResolver.simSignatureKey(sim.subscriptionId))?.metadataValue
+                                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                                sig?.let { sim.subscriptionId to it }
+                            }.toMap()
+                    Triple(enabled, globalSig, simSigs)
+                }
+            _uiState.update { current ->
+                current.copy(
+                    isSignatureEnabled = loaded.first,
+                    globalSignature = if (current.globalSignature.isEmpty()) loaded.second else current.globalSignature,
+                    perSimSignatures = if (current.perSimSignatures.isEmpty()) loaded.third else current.perSimSignatures,
+                )
+            }
+        }
+    }
+
+    fun setGlobalSignature(signature: String) {
+        _uiState.update { it.copy(globalSignature = signature.trim()) }
+    }
+
+    fun setPerSimSignature(
+        subscriptionId: Int,
+        signature: String,
+    ) {
+        val cleaned = signature.trim()
+        _uiState.update { current ->
+            val updated =
+                if (cleaned.isEmpty()) {
+                    current.perSimSignatures - subscriptionId
+                } else {
+                    current.perSimSignatures + (subscriptionId to cleaned)
+                }
+            current.copy(perSimSignatures = updated)
+        }
+    }
+
+    fun setSignatureEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(isSignatureEnabled = enabled) }
+    }
+
+    fun onInsertQuickReplyTemplate(template: String) {
+        val currentDraft = currentActiveDraft(_uiState.value)
+        onReplyDraftChanged(InboxQuickReplyDefaults.insertTemplate(currentDraft, template))
+    }
+
+    fun onVoiceTypingTextRecognized(spokenText: String) {
+        val currentDraft = currentActiveDraft(_uiState.value)
+        onReplyDraftChanged(InboxVoiceTypingSupport.appendSpokenText(currentDraft, spokenText))
     }
 
     private fun buildInitialUiState(): ConversationMoveUiState =
@@ -1589,6 +1658,11 @@ class LiveConversationViewModel(
                 scheduleValidationError = null,
             )
         }
+        val effectiveScheduledBody =
+            InboxSignatureResolver.applySignatureToBody(
+                body = draft,
+                activeSignature = snapshot.activeSignature,
+            )
         viewModelScope.launch {
             val outcome =
                 runCatching {
@@ -1597,7 +1671,7 @@ class LiveConversationViewModel(
                             conversationId = conversationId,
                             recipientAddress = recipient,
                             recipientDisplayName = recipient,
-                            bodyText = draft,
+                            bodyText = effectiveScheduledBody,
                             subId = effectiveSubId,
                             simLabel = simLabel,
                             scheduledForEpochMillis = targetEpochMillis,
@@ -1905,12 +1979,17 @@ class LiveConversationViewModel(
         }
         if (!canDispatchReply(snapshot, draft, recipient, groupRecipients)) return
 
+        val bodyToSend =
+            InboxSignatureResolver.applySignatureToBody(
+                body = draft,
+                activeSignature = snapshot.activeSignature,
+            )
         val attachments = snapshot.pendingAttachments
         if (isGroupThread || attachments.isNotEmpty()) {
             val mmsRecipients = if (isGroupThread) groupRecipients else listOf(recipient)
             sendMmsReply(
                 recipients = mmsRecipients,
-                draft = draft,
+                draft = bodyToSend,
                 attachments = attachments,
                 subId = snapshot.selectedSubscriptionId,
                 isGroupMms = isGroupThread,
@@ -1921,6 +2000,7 @@ class LiveConversationViewModel(
         sendSmsReply(
             recipient = recipient,
             draft = draft,
+            bodyToSend = bodyToSend,
             subId = snapshot.selectedSubscriptionId,
         )
     }
@@ -1928,6 +2008,7 @@ class LiveConversationViewModel(
     private fun sendSmsReply(
         recipient: String,
         draft: String,
+        bodyToSend: String = draft,
         subId: Int,
     ) {
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
@@ -1937,7 +2018,7 @@ class LiveConversationViewModel(
                     withContext(ioDispatcher) {
                         outboundSmsCustodyHandler.sendAndPersistSms(
                             recipients = listOf(recipient),
-                            body = draft,
+                            body = bodyToSend,
                             subId = subId,
                         )
                     }

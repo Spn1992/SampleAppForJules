@@ -31,4 +31,12 @@
     <string name="compose_attach_media_cd">Attach media</string>
     <string name="compose_attach_cta">Attach</string>
     <string name="compose_group_mms_label">Group MMS</string>
+    <string name="compose_signature_preview_format">Signature: %1$s</string>
+    <string name="compose_signature_hide_cta">Hide</string>
+    <string name="compose_templates_cta">Templates</string>
+    <string name="compose_templates_toggle_cd">Toggle quick-reply templates</string>
+    <string name="compose_voice_typing_cd">Voice typing</string>
+    <string name="compose_voice_typing_prompt">Speak your message</string>
+    <string name="compose_voice_typing_unavailable_hint">No system voice typing service is installed on this device. You can use your keyboard microphone or type your message.</string>
+    <string name="compose_dismiss_cta">Dismiss</string>
 </resources>

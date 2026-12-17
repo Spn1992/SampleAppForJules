@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.HorizontalDivider
@@ -104,6 +105,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
@@ -168,8 +170,17 @@ object ComposeTestTags {
     const val CONTACTS_ALLOW_BUTTON = "compose_contacts_allow_button"
     const val CONTACTS_OPEN_SETTINGS_BUTTON = "compose_contacts_open_settings_button"
     const val MULTI_NUMBER_PICKER_DIALOG = "compose_multi_number_picker_dialog"
+    const val ATTACHMENT_ERROR_BANNER = "compose_attachment_error_banner"
+    const val SIGNATURE_PREVIEW = "compose_signature_preview"
+    const val SIGNATURE_TOGGLE_BUTTON = "compose_signature_toggle_button"
+    const val QUICK_REPLY_TOGGLE_BUTTON = "compose_quick_reply_toggle_button"
+    const val QUICK_REPLY_STRIP = "compose_quick_reply_strip"
+    const val VOICE_TYPING_BUTTON = "compose_voice_typing_button"
+    const val VOICE_TYPING_HINT_BANNER = "compose_voice_typing_hint_banner"
 
     fun contactSuggestionRow(index: Int): String = "compose_contact_suggestion_$index"
+
+    fun quickReplyChip(index: Int): String = "compose_quick_reply_chip_$index"
 }
 
 enum class SchedulePresetOption {
@@ -268,7 +279,24 @@ data class ComposeUiState(
     val customScheduledEpochMillis: Long? = null,
     val scheduleValidationError: String? = null,
     val isDraftSaved: Boolean = false,
+    val attachmentValidationError: String? = null,
+    val globalSignature: String = "",
+    val perSimSignatures: Map<Int, String> = emptyMap(),
+    val isSignatureEnabled: Boolean = true,
+    val quickReplyTemplates: List<String> = ComposeQuickReplyDefaults.DEFAULT_TEMPLATES,
+    val voiceTypingHintMessage: String? = null,
 ) {
+    val activeSignature: String?
+        get() =
+            ComposeSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = isSignatureEnabled,
+                globalSignature = globalSignature,
+                perSimSignatures = perSimSignatures,
+                selectedSubscriptionId = selectedSubscriptionId,
+            )
+
+    val effectiveBodyWithSignature: String
+        get() = ComposeSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
     val parsedRecipients: List<String>
         get() =
             recipients
@@ -398,6 +426,10 @@ class ComposeViewModel(
     private val initialOpenScheduleSheet =
         savedStateHandle.get<Boolean>(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET)
             ?: false
+    private val initialAttachmentUris =
+        ComposeDestination.decodeAttachmentUris(
+            savedStateHandle.get<String>(ComposeDestination.ARG_ATTACHMENT_URIS),
+        )
 
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
@@ -410,10 +442,48 @@ class ComposeViewModel(
     private var draftPersistJob: Job? = null
 
     init {
+        loadSignatureSettings()
         if (initialScheduleUuid != null) {
             loadScheduledMessageForEdit(initialScheduleUuid)
         } else if (initialRecipients.isEmpty() && initialBody.isEmpty()) {
             restorePersistedDraft()
+        }
+        if (initialAttachmentUris.isNotEmpty()) {
+            stageSharedAttachmentUriStrings(initialAttachmentUris)
+        }
+    }
+
+    private fun loadSignatureSettings() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            val loaded =
+                withContext(ioDispatcher) {
+                    val enabled =
+                        runCatching {
+                            dao.getByKey(ComposeSignatureResolver.KEY_SIGNATURE_ENABLED)?.metadataValue
+                        }.getOrNull()?.let { !it.equals("false", ignoreCase = true) } ?: true
+                    val globalSig =
+                        runCatching {
+                            dao.getByKey(ComposeSignatureResolver.KEY_GLOBAL_SIGNATURE)?.metadataValue
+                        }.getOrNull().orEmpty()
+                    val simSigs =
+                        _uiState.value.availableSims
+                            .mapNotNull { sim ->
+                                val sig =
+                                    runCatching {
+                                        dao.getByKey(ComposeSignatureResolver.simSignatureKey(sim.subscriptionId))?.metadataValue
+                                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                                sig?.let { sim.subscriptionId to it }
+                            }.toMap()
+                    Triple(enabled, globalSig, simSigs)
+                }
+            _uiState.update { current ->
+                current.copy(
+                    isSignatureEnabled = loaded.first,
+                    globalSignature = if (current.globalSignature.isEmpty()) loaded.second else current.globalSignature,
+                    perSimSignatures = if (current.perSimSignatures.isEmpty()) loaded.third else current.perSimSignatures,
+                )
+            }
         }
     }
 
@@ -480,6 +550,7 @@ class ComposeViewModel(
     fun applyDraft(
         recipients: String,
         body: String,
+        attachmentUris: List<String> = emptyList(),
     ) {
         _uiState.update {
             it.copy(
@@ -492,6 +563,59 @@ class ComposeViewModel(
                 lastFailedAction = null,
             )
         }
+        if (attachmentUris.isNotEmpty()) {
+            stageSharedAttachmentUriStrings(attachmentUris)
+        }
+    }
+
+    fun setGlobalSignature(signature: String) {
+        _uiState.update { it.copy(globalSignature = signature.trim()) }
+        recalculateMmsBudget()
+    }
+
+    fun setPerSimSignature(
+        subscriptionId: Int,
+        signature: String,
+    ) {
+        val cleaned = signature.trim()
+        _uiState.update { current ->
+            val updated =
+                if (cleaned.isEmpty()) {
+                    current.perSimSignatures - subscriptionId
+                } else {
+                    current.perSimSignatures + (subscriptionId to cleaned)
+                }
+            current.copy(perSimSignatures = updated)
+        }
+        recalculateMmsBudget()
+    }
+
+    fun setSignatureEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(isSignatureEnabled = enabled) }
+        recalculateMmsBudget()
+    }
+
+    fun onInsertQuickReplyTemplate(template: String) {
+        val nextBody = ComposeQuickReplyDefaults.insertTemplate(_uiState.value.body, template)
+        onBodyChanged(nextBody)
+    }
+
+    fun onVoiceTypingTextRecognized(spokenText: String) {
+        val nextBody = ComposeVoiceTypingSupport.appendSpokenText(_uiState.value.body, spokenText)
+        _uiState.update { it.copy(voiceTypingHintMessage = null) }
+        onBodyChanged(nextBody)
+    }
+
+    fun onVoiceTypingUnavailable(hintMessage: String) {
+        _uiState.update { it.copy(voiceTypingHintMessage = hintMessage) }
+    }
+
+    fun dismissVoiceTypingHint() {
+        _uiState.update { it.copy(voiceTypingHintMessage = null) }
+    }
+
+    fun dismissAttachmentValidationError() {
+        _uiState.update { it.copy(attachmentValidationError = null) }
     }
 
     fun refreshRoleState() {
@@ -756,29 +880,119 @@ class ComposeViewModel(
     }
 
     fun onAddAttachment(uri: Uri) {
-        val loader = mmsAttachmentUriLoader
+        stageSharedAttachmentUris(listOf(uri))
+    }
+
+    fun stageSharedAttachmentUriStrings(uriStrings: List<String>) {
+        if (uriStrings.isEmpty()) return
+        val parsed = ArrayList<Uri>(uriStrings.size)
+        var invalidCount = 0
+        for (raw in uriStrings) {
+            val cleaned = raw.trim()
+            val uri = if (cleaned.isNotEmpty()) runCatching { Uri.parse(cleaned) }.getOrNull() else null
+            if (uri == null || uri.scheme.isNullOrBlank()) {
+                invalidCount++
+            } else {
+                parsed += uri
+            }
+        }
+        if (invalidCount > 0 && parsed.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    attachmentValidationError = "Could not stage shared attachment: invalid file reference.",
+                )
+            }
+            return
+        }
+        stageSharedAttachmentUris(
+            uris = parsed,
+            preExistingError =
+                if (invalidCount > 0) {
+                    "Skipped $invalidCount invalid shared attachment reference(s)."
+                } else {
+                    null
+                },
+        )
+    }
+
+    fun stageSharedAttachmentUris(
+        uris: List<Uri>,
+        preExistingError: String? = null,
+    ) {
+        if (uris.isEmpty()) return
+        val subId = _uiState.value.selectedSubscriptionId
         viewModelScope.launch {
-            val attachment =
+            val (validAttachments, errors) =
                 withContext(ioDispatcher) {
-                    inspectDraftAttachmentWithFallback(uri, loader)
+                    inspectAndValidateSharedAttachments(uris, subId, preExistingError)
                 }
             var shouldRecalculate = false
             _uiState.update { current ->
-                val transition = appendDraftAttachmentIfAbsent(current.pendingAttachments, attachment)
-                if (!transition.changed) {
-                    current
-                } else {
-                    shouldRecalculate = transition.shouldRecalculateBudget
-                    current.copy(
-                        pendingAttachments = transition.attachments,
-                        statusMessage = null,
-                    )
-                }
+                val (nextState, recalculate) =
+                    applyValidatedSharedAttachments(current, validAttachments, errors)
+                shouldRecalculate = recalculate
+                nextState
             }
             if (shouldRecalculate) {
                 recalculateMmsBudget()
             }
         }
+    }
+
+    private fun inspectAndValidateSharedAttachments(
+        uris: List<Uri>,
+        subId: Int,
+        preExistingError: String?,
+    ): Pair<List<DraftMmsAttachment>, List<String>> {
+        val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        val maxBytes =
+            runCatching {
+                mmsCarrierConfigResolver?.resolveForSubscription(effectiveSubId)?.maxMessageSizeBytes
+            }.getOrNull() ?: MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
+        val accepted = ArrayList<DraftMmsAttachment>(uris.size)
+        val rejectedMessages = ArrayList<String>()
+        if (!preExistingError.isNullOrBlank()) {
+            rejectedMessages += preExistingError
+        }
+        for (uri in uris) {
+            val attachment = inspectDraftAttachmentWithFallback(uri, mmsAttachmentUriLoader)
+            when (val validation = ComposeAttachmentValidator.validate(attachment, maxBytes)) {
+                AttachmentValidationResult.Valid -> accepted += attachment
+                is AttachmentValidationResult.Invalid -> rejectedMessages += validation.errorMessage
+            }
+        }
+        return accepted to rejectedMessages
+    }
+
+    private fun applyValidatedSharedAttachments(
+        current: ComposeUiState,
+        validAttachments: List<DraftMmsAttachment>,
+        errors: List<String>,
+    ): Pair<ComposeUiState, Boolean> {
+        var nextAttachments = current.pendingAttachments
+        var changed = false
+        var shouldRecalculate = false
+        for (attachment in validAttachments) {
+            val transition = appendDraftAttachmentIfAbsent(nextAttachments, attachment)
+            if (transition.changed) {
+                nextAttachments = transition.attachments
+                changed = true
+                shouldRecalculate = shouldRecalculate || transition.shouldRecalculateBudget
+            }
+        }
+        val combinedError =
+            when {
+                errors.isNotEmpty() -> errors.distinct().joinToString(" ")
+                changed -> null
+                else -> current.attachmentValidationError
+            }
+        val updated =
+            current.copy(
+                pendingAttachments = nextAttachments,
+                attachmentValidationError = combinedError,
+                statusMessage = if (changed) null else current.statusMessage,
+            )
+        return updated to shouldRecalculate
     }
 
     fun onRemoveAttachment(uriString: String) {
@@ -804,7 +1018,7 @@ class ComposeViewModel(
             _uiState.update { it.copy(mmsBudget = null) }
             return
         }
-        val body = snapshot.body
+        val body = snapshot.effectiveBodyWithSignature
         val subId = snapshot.selectedSubscriptionId
         viewModelScope.launch {
             val budget =
@@ -820,7 +1034,7 @@ class ComposeViewModel(
                 }
             _uiState.update { current ->
                 if (current.pendingAttachments == attachments) {
-                    current.copy(mmsBudget = budget.withTextBody(current.body))
+                    current.copy(mmsBudget = budget.withTextBody(current.effectiveBodyWithSignature))
                 } else {
                     current
                 }
@@ -1019,7 +1233,7 @@ class ComposeViewModel(
                 withContext(ioDispatcher) {
                     outboundSmsCustodyHandler.sendAndPersistSms(
                         recipients = recipientList,
-                        body = snapshot.body,
+                        body = snapshot.effectiveBodyWithSignature,
                         subId = snapshot.selectedSubscriptionId,
                     )
                 }
@@ -1189,7 +1403,7 @@ private object ComposeViewModelHelpers {
                 dispatcher.updateScheduledMessage(
                     scheduleUuid = editingUuid,
                     scheduledForEpochMillis = scheduledEpochMillis,
-                    bodyText = snapshot.body,
+                    bodyText = snapshot.effectiveBodyWithSignature,
                     subId = effectiveSubId,
                     updateSubId = true,
                     simLabel = simLabel,
@@ -1207,7 +1421,7 @@ private object ComposeViewModelHelpers {
                     conversationId = 0L,
                     recipientAddress = recipient,
                     recipientDisplayName = resolvedDisplayName,
-                    bodyText = snapshot.body,
+                    bodyText = snapshot.effectiveBodyWithSignature,
                     subId = effectiveSubId,
                     simLabel = simLabel,
                     scheduledForEpochMillis = scheduledEpochMillis,
@@ -1243,7 +1457,7 @@ private object ComposeViewModelHelpers {
         return coordinator.sendMultimediaMessage(
             OutboundMmsRequest(
                 recipients = recipientList,
-                textBody = snapshot.body.takeIf { it.isNotBlank() },
+                textBody = snapshot.effectiveBodyWithSignature.takeIf { it.isNotBlank() },
                 attachments = inputs,
                 subscriptionId = effectiveSubId,
             ),
@@ -1293,17 +1507,18 @@ fun ComposeRoute(
     onBackClick: () -> Unit,
     onMessageSent: () -> Unit = onBackClick,
     onMessageScheduled: (String) -> Unit = { onMessageSent() },
+    initialAttachmentUris: List<String> = emptyList(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(initialRecipients, initialBody) {
-        if ((initialRecipients.isNotEmpty() || initialBody.isNotEmpty()) &&
-            uiState.recipients.isEmpty() &&
-            uiState.body.isEmpty() &&
-            !uiState.isEditingScheduledSms
-        ) {
-            viewModel.applyDraft(initialRecipients, initialBody)
-        }
+    LaunchedEffect(initialRecipients, initialBody, initialAttachmentUris) {
+        applyInitialComposeRouteInputs(
+            viewModel = viewModel,
+            uiState = uiState,
+            initialRecipients = initialRecipients,
+            initialBody = initialBody,
+            initialAttachmentUris = initialAttachmentUris,
+        )
     }
 
     LifecycleResumeEffect(Unit) {
@@ -1381,7 +1596,18 @@ fun ComposeRoute(
             }
         }
 
+    val voiceTypingLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            ComposeVoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
+                viewModel.onVoiceTypingTextRecognized(spoken)
+            }
+        }
+
     val context = LocalContext.current
+    val voiceTypingPrompt = stringResource(R.string.compose_voice_typing_prompt)
+    val voiceTypingUnavailableHint = stringResource(R.string.compose_voice_typing_unavailable_hint)
     val launchContactPicker: () -> Unit = {
         if (uiState.hasReadContactsPermission) {
             pickContactLauncher.launch(null)
@@ -1451,6 +1677,20 @@ fun ComposeRoute(
         },
         onRetryStatusActionClick = viewModel::onRetryStatusAction,
         onBackClick = onBackClick,
+        onDismissAttachmentValidationError = viewModel::dismissAttachmentValidationError,
+        onToggleSignatureEnabled = viewModel::setSignatureEnabled,
+        onInsertQuickReplyTemplate = viewModel::onInsertQuickReplyTemplate,
+        onVoiceTypingClick = {
+            val speechIntent = ComposeVoiceTypingSupport.buildRecognizeSpeechIntent(voiceTypingPrompt)
+            if (ComposeVoiceTypingSupport.isRecognizerAvailable(context, speechIntent)) {
+                runCatching { voiceTypingLauncher.launch(speechIntent) }.onFailure {
+                    viewModel.onVoiceTypingUnavailable(voiceTypingUnavailableHint)
+                }
+            } else {
+                viewModel.onVoiceTypingUnavailable(voiceTypingUnavailableHint)
+            }
+        },
+        onDismissVoiceTypingHint = viewModel::dismissVoiceTypingHint,
     )
 }
 
@@ -1537,8 +1777,55 @@ fun ComposeScreen(
     onConfirmScheduleClick: () -> Unit = {},
     onRequestDefaultSmsRoleClick: () -> Unit = {},
     onRetryStatusActionClick: () -> Unit = {},
+    onDismissAttachmentValidationError: () -> Unit = {},
+    onToggleSignatureEnabled: ((Boolean) -> Unit)? = null,
+    onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
+    onVoiceTypingClick: (() -> Unit)? = null,
+    onVoiceTypingResult: ((String) -> Unit)? = null,
+    onDismissVoiceTypingHint: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val voiceTypingPrompt = stringResource(R.string.compose_voice_typing_prompt)
+    val voiceTypingUnavailableHint = stringResource(R.string.compose_voice_typing_unavailable_hint)
+    var showQuickReplyStrip by remember { mutableStateOf(false) }
+    var localVoiceTypingHint by remember(uiState.voiceTypingHintMessage) { mutableStateOf<String?>(null) }
+    val effectiveVoiceTypingHint = uiState.voiceTypingHintMessage ?: localVoiceTypingHint
+    val localVoiceTypingLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            ComposeVoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
+                localVoiceTypingHint = null
+                if (onVoiceTypingResult != null) {
+                    onVoiceTypingResult(spoken)
+                } else {
+                    onBodyChanged(ComposeVoiceTypingSupport.appendSpokenText(uiState.body, spoken))
+                }
+            }
+        }
+    val handleVoiceTypingClick: () -> Unit = {
+        if (onVoiceTypingClick != null) {
+            onVoiceTypingClick()
+        } else {
+            val speechIntent = ComposeVoiceTypingSupport.buildRecognizeSpeechIntent(voiceTypingPrompt)
+            if (ComposeVoiceTypingSupport.isRecognizerAvailable(context, speechIntent)) {
+                runCatching { localVoiceTypingLauncher.launch(speechIntent) }.onFailure {
+                    localVoiceTypingHint = voiceTypingUnavailableHint
+                }
+            } else {
+                localVoiceTypingHint = voiceTypingUnavailableHint
+            }
+        }
+    }
+    val handleInsertTemplate: (String) -> Unit = { template ->
+        if (onInsertQuickReplyTemplate != null) {
+            onInsertQuickReplyTemplate(template)
+        } else {
+            onBodyChanged(ComposeQuickReplyDefaults.insertTemplate(uiState.body, template))
+        }
+    }
+
     ComposeScreenDialogs(
         uiState = uiState,
         onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
@@ -1569,7 +1856,7 @@ fun ComposeScreen(
                         .imePadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (!uiState.isSmsRoleHeld) {
                     AccessibleStatusBanner(
@@ -1641,12 +1928,44 @@ fun ComposeScreen(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 112.dp)
+                            .heightIn(min = 96.dp)
                             .testTag(ComposeTestTags.BODY_INPUT),
                     label = { Text(stringResource(R.string.compose_body_label)) },
                     placeholder = { Text(stringResource(R.string.compose_body_placeholder)) },
                     shape = RoundedCornerShape(12.dp),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = handleVoiceTypingClick,
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(ComposeTestTags.VOICE_TYPING_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Mic,
+                                contentDescription = stringResource(R.string.compose_voice_typing_cd),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    },
                 )
+
+                uiState.activeSignature?.let { activeSig ->
+                    ComposeSignaturePreviewRow(
+                        activeSignature = activeSig,
+                        onDisableSignatureClick =
+                            onToggleSignatureEnabled?.let { toggle ->
+                                { toggle(false) }
+                            },
+                    )
+                }
+
+                if (showQuickReplyStrip && uiState.quickReplyTemplates.isNotEmpty()) {
+                    ComposeQuickReplyTemplateStrip(
+                        templates = uiState.quickReplyTemplates,
+                        onSelectTemplate = handleInsertTemplate,
+                    )
+                }
 
                 if (uiState.pendingAttachments.isNotEmpty()) {
                     StagedAttachmentStrip(
@@ -1657,6 +1976,41 @@ fun ComposeScreen(
                     )
                 }
 
+                uiState.attachmentValidationError?.let { attachmentError ->
+                    AccessibleStatusBanner(
+                        message = attachmentError,
+                        severity = AccessibleStatusBannerSeverity.Error,
+                        modifier = Modifier.testTag(ComposeTestTags.ATTACHMENT_ERROR_BANNER),
+                        trailingContent = {
+                            TextButton(
+                                onClick = onDismissAttachmentValidationError,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.compose_dismiss_cta))
+                            }
+                        },
+                    )
+                }
+
+                effectiveVoiceTypingHint?.let { hintText ->
+                    AccessibleStatusBanner(
+                        message = hintText,
+                        severity = AccessibleStatusBannerSeverity.Info,
+                        modifier = Modifier.testTag(ComposeTestTags.VOICE_TYPING_HINT_BANNER),
+                        trailingContent = {
+                            TextButton(
+                                onClick = {
+                                    localVoiceTypingHint = null
+                                    onDismissVoiceTypingHint()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.compose_dismiss_cta))
+                            }
+                        },
+                    )
+                }
+
                 ComposeControlsAndCounterRow(
                     uiState = uiState,
                     onSelectSim = onSelectSim,
@@ -1664,6 +2018,8 @@ fun ComposeScreen(
                     onAttachClick = onAttachClick,
                     onAttachVisualMediaClick = onAttachVisualMediaClick,
                     onAttachDocumentClick = onAttachDocumentClick,
+                    showQuickReplyTemplates = showQuickReplyStrip,
+                    onToggleQuickReplyTemplates = { showQuickReplyStrip = !showQuickReplyStrip },
                 )
 
                 uiState.statusMessage?.let { message ->
@@ -1780,7 +2136,10 @@ fun ComposeScreen(
         }
 
         if (uiState.showScheduleSheet) {
-            val segmentMetrics = remember(uiState.body) { SmsSegmentCounter.calculate(uiState.body) }
+            val segmentMetrics =
+                remember(uiState.effectiveBodyWithSignature) {
+                    SmsSegmentCounter.calculate(uiState.effectiveBodyWithSignature)
+                }
             val partLabel =
                 if (segmentMetrics.segmentCount == 1) {
                     stringResource(R.string.compose_schedule_part_single)

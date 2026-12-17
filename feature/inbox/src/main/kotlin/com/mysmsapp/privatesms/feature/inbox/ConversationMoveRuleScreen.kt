@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -75,6 +76,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -312,7 +314,20 @@ data class ConversationMoveUiState(
     val activeThreadSearchMatchIndex: Int = -1,
     val selectedMessageIds: Set<String> = emptySet(),
     val pendingUndoAction: ConversationUndoAction? = null,
+    val globalSignature: String = "",
+    val perSimSignatures: Map<Int, String> = emptyMap(),
+    val isSignatureEnabled: Boolean = true,
+    val quickReplyTemplates: List<String> = InboxQuickReplyDefaults.DEFAULT_TEMPLATES,
 ) {
+    val activeSignature: String?
+        get() =
+            InboxSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = isSignatureEnabled,
+                globalSignature = globalSignature,
+                perSimSignatures = perSimSignatures,
+                selectedSubscriptionId = selectedSubscriptionId,
+            )
+
     val isMultiSelectActive: Boolean
         get() = selectedMessageIds.isNotEmpty()
 
@@ -471,12 +486,18 @@ fun ConversationMoveRuleScreen(
     onBatchDeleteSelected: (() -> Unit)? = null,
     onUndoLastAction: (() -> Unit)? = null,
     onDismissPendingUndo: (() -> Unit)? = null,
+    onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
+    onVoiceTypingClick: (() -> Unit)? = null,
+    onVoiceTypingResult: ((String) -> Unit)? = null,
+    onToggleSignatureEnabled: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val voiceTypingPrompt = stringResource(R.string.inbox_voice_typing_prompt)
+    val voiceTypingUnavailableHint = stringResource(R.string.inbox_voice_typing_unavailable_hint)
     val selectedItem = remember(state.messages, state.selectedMessageId) { state.selectedItem }
     var viewerPhotoPart by remember { mutableStateOf<ThreadMmsPart?>(null) }
     var pendingDeleteMessage by remember { mutableStateOf<EvaluatedSmsMessage?>(null) }
@@ -499,6 +520,39 @@ fun ConversationMoveRuleScreen(
             onShowActionFeedback(message)
         } else {
             localActionFeedback = message
+        }
+    }
+    var localSignatureHidden by remember(state.threadHeader.rawSender, state.isSignatureEnabled) {
+        mutableStateOf(false)
+    }
+    val effectiveActiveSignature =
+        if (localSignatureHidden && onToggleSignatureEnabled == null) null else state.activeSignature
+    val voiceTypingLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            InboxVoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
+                if (onVoiceTypingResult != null) {
+                    onVoiceTypingResult(spoken)
+                } else {
+                    val currentDraft =
+                        replyDraftStateFlow?.value?.draft?.ifEmpty { state.replyDraft } ?: state.replyDraft
+                    onReplyDraftChanged(InboxVoiceTypingSupport.appendSpokenText(currentDraft, spoken))
+                }
+            }
+        }
+    val handleVoiceTypingClick: () -> Unit = {
+        if (onVoiceTypingClick != null) {
+            onVoiceTypingClick()
+        } else {
+            val speechIntent = InboxVoiceTypingSupport.buildRecognizeSpeechIntent(voiceTypingPrompt)
+            if (InboxVoiceTypingSupport.isRecognizerAvailable(context, speechIntent)) {
+                runCatching { voiceTypingLauncher.launch(speechIntent) }.onFailure {
+                    reportActionFeedback(voiceTypingUnavailableHint)
+                }
+            } else {
+                reportActionFeedback(voiceTypingUnavailableHint)
+            }
         }
     }
 
@@ -1195,6 +1249,8 @@ fun ConversationMoveRuleScreen(
                 isSendingReply = state.isSendingReply,
                 isGroupMmsThread = state.isGroupMmsThread,
                 groupTotalPeopleCount = state.groupTotalPeopleCount,
+                activeSignature = effectiveActiveSignature,
+                quickReplyTemplates = state.quickReplyTemplates,
                 onDraftChanged = onReplyDraftChanged,
                 onSendClick = onSendReply,
                 onScheduleClick = onOpenScheduleSheet,
@@ -1204,6 +1260,15 @@ fun ConversationMoveRuleScreen(
                 onRemoveAttachment = onRemoveAttachment,
                 onSelectSim = onSelectSim,
                 onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                onInsertQuickReplyTemplate = onInsertQuickReplyTemplate,
+                onVoiceTypingClick = handleVoiceTypingClick,
+                onDisableSignatureClick = {
+                    if (onToggleSignatureEnabled != null) {
+                        onToggleSignatureEnabled(false)
+                    } else {
+                        localSignatureHidden = true
+                    }
+                },
             )
         }
 
@@ -1215,7 +1280,15 @@ fun ConversationMoveRuleScreen(
                     ?.draft
                     ?.ifEmpty { state.replyDraft }
                     ?: state.replyDraft
-            val segmentMetrics = remember(activeScheduleDraft) { SmsSegmentCounter.calculate(activeScheduleDraft) }
+            val effectiveScheduleDraft =
+                InboxSignatureResolver.applySignatureToBody(
+                    body = activeScheduleDraft,
+                    activeSignature = effectiveActiveSignature,
+                )
+            val segmentMetrics =
+                remember(effectiveScheduleDraft) {
+                    SmsSegmentCounter.calculate(effectiveScheduleDraft)
+                }
             val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
             ScheduleSendModalBottomSheet(
                 selectedPreset = state.selectedSchedulePreset,
@@ -3278,15 +3351,20 @@ private fun rememberReplyBarStatus(
     mmsBudget: MmsDraftBudgetState?,
     isGroupMmsThread: Boolean = false,
     groupTotalPeopleCount: Int = 0,
+    activeSignature: String? = null,
 ): Pair<String, Color> {
     val colors = MaterialTheme.colorScheme
-    val segmentMetrics = remember(draft) { SmsSegmentCounter.calculate(draft) }
+    val effectiveDraft =
+        remember(draft, activeSignature) {
+            InboxSignatureResolver.applySignatureToBody(body = draft, activeSignature = activeSignature)
+        }
+    val segmentMetrics = remember(effectiveDraft) { SmsSegmentCounter.calculate(effectiveDraft) }
     val effectiveMmsBudget =
         if (pendingAttachments.isNotEmpty()) {
-            mmsBudget?.withTextBody(draft) ?: remember(pendingAttachments, draft) {
+            mmsBudget?.withTextBody(effectiveDraft) ?: remember(pendingAttachments, effectiveDraft) {
                 MmsDraftBudgetState.fromFallbackSizes(
                     attachments = pendingAttachments,
-                    textBody = draft,
+                    textBody = effectiveDraft,
                 )
             }
         } else {
@@ -3406,6 +3484,8 @@ private fun ConversationReplyBar(
     isSendingReply: Boolean,
     isGroupMmsThread: Boolean = false,
     groupTotalPeopleCount: Int = 0,
+    activeSignature: String? = null,
+    quickReplyTemplates: List<String> = InboxQuickReplyDefaults.DEFAULT_TEMPLATES,
     onDraftChanged: (String) -> Unit,
     onSendClick: () -> Unit,
     onScheduleClick: () -> Unit,
@@ -3415,8 +3495,12 @@ private fun ConversationReplyBar(
     onRemoveAttachment: (String) -> Unit,
     onSelectSim: (Int) -> Unit,
     onRequestSimPermissionRationale: () -> Unit,
+    onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
+    onVoiceTypingClick: (() -> Unit)? = null,
+    onDisableSignatureClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    var showQuickReplyStrip by remember(threadKey) { mutableStateOf(false) }
     val (draft, isDraftSaved, updateLocalDraft) =
         rememberIsolatedReplyDraft(
             threadKey = threadKey,
@@ -3437,6 +3521,7 @@ private fun ConversationReplyBar(
             mmsBudget = mmsBudget,
             isGroupMmsThread = isGroupMmsThread,
             groupTotalPeopleCount = groupTotalPeopleCount,
+            activeSignature = activeSignature,
         )
 
     Surface(
@@ -3466,19 +3551,29 @@ private fun ConversationReplyBar(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Metadata Row: Dual-SIM chip + live GSM-7/UCS-2 segment counter or MMS byte budget
+                // Metadata Row: Dual-SIM chip + quick-reply toggle + live GSM-7/UCS-2 segment counter or MMS byte budget
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ConversationReplySimChip(
-                        selectedSimLabel = selectedSimLabel,
-                        availableSims = availableSims,
-                        hasReadPhoneStatePermission = hasReadPhoneStatePermission,
-                        onSelectSim = onSelectSim,
-                        onRequestSimPermissionRationale = onRequestSimPermissionRationale,
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ConversationReplySimChip(
+                            selectedSimLabel = selectedSimLabel,
+                            availableSims = availableSims,
+                            hasReadPhoneStatePermission = hasReadPhoneStatePermission,
+                            onSelectSim = onSelectSim,
+                            onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                        )
+                        ConversationQuickReplyToggleButton(
+                            visible = quickReplyTemplates.isNotEmpty(),
+                            expanded = showQuickReplyStrip,
+                            onClick = { showQuickReplyStrip = !showQuickReplyStrip },
+                        )
+                    }
 
                     Text(
                         text = statusText,
@@ -3487,6 +3582,22 @@ private fun ConversationReplyBar(
                         modifier = Modifier.testTag("conversation_segment_counter"),
                     )
                 }
+
+                ConversationReplyExtrasSection(
+                    activeSignature = activeSignature,
+                    onDisableSignatureClick = onDisableSignatureClick,
+                    showQuickReplyStrip = showQuickReplyStrip,
+                    quickReplyTemplates = quickReplyTemplates,
+                    onSelectTemplate = { template ->
+                        if (onInsertQuickReplyTemplate != null) {
+                            onInsertQuickReplyTemplate(template)
+                        } else {
+                            val next = InboxQuickReplyDefaults.insertTemplate(draft, template)
+                            updateLocalDraft(next)
+                            onDraftChanged(next)
+                        }
+                    },
+                )
 
                 // Middle Strip: Removable draft attachment thumbnails / file chips
                 if (pendingAttachments.isNotEmpty()) {
@@ -3531,6 +3642,24 @@ private fun ConversationReplyBar(
                         },
                         maxLines = 4,
                         shape = RoundedCornerShape(24.dp),
+                        trailingIcon =
+                            onVoiceTypingClick?.let { voiceClick ->
+                                {
+                                    IconButton(
+                                        onClick = voiceClick,
+                                        modifier =
+                                            Modifier
+                                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                .testTag("conversation_voice_typing_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Mic,
+                                            contentDescription = stringResource(R.string.inbox_voice_typing_cd),
+                                            tint = colors.primary,
+                                        )
+                                    }
+                                }
+                            },
                         colors =
                             OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = colors.onSurface,
