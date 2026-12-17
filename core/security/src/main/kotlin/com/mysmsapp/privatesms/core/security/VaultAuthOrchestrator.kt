@@ -35,22 +35,6 @@ tailrec fun Context.findHostActivity(): Activity? =
     }
 
 /**
- * Surface-level policy options for [VaultAuthOrchestrator] biometric dispatch and PIN fallback.
- */
-data class VaultAuthBiometricPolicy(
-    val openPinSheetOnUnavailable: Boolean = true,
-    val openPinSheetOnCancelled: Boolean = false,
-    val openPinSheetOnFailed: Boolean = false,
-    val clearErrorOnClose: Boolean = false,
-    val negativeButtonTextWhenPinConfigured: String = "Use Vault PIN",
-    val negativeButtonTextWhenNoPin: String = "Use Vault PIN",
-    val allowDeviceCredentialFallback: Boolean = true,
-) {
-    fun resolveNegativeButtonText(isPinConfigured: Boolean): String =
-        if (isPinConfigured) negativeButtonTextWhenPinConfigured else negativeButtonTextWhenNoPin
-}
-
-/**
  * UI-agnostic Compose state holder that centralizes Vault biometric prompt dispatch,
  * progressive lockout countdown state, and busy-guarded `Dispatchers.Default` PIN
  * verification/configuration coroutines with guaranteed [SecretMemory.zeroize] cleanup.
