@@ -74,6 +74,57 @@ interface ContactsResolver {
 
     fun clearCache() {}
 
+    /**
+     * Returns `true` when `READ_CONTACTS` is granted and [address] resolves to a saved contact.
+     * Safely returns `false` when permission is denied or for blank / non-phone senders.
+     */
+    fun isSavedContact(address: String): Boolean {
+        if (!hasReadContactsPermission()) return false
+        val trimmed = address.trim()
+        if (!AndroidContactsResolver.isPhoneLookupCandidate(trimmed)) return false
+        return lookupByPhoneNumber(trimmed) != null
+    }
+
+    /**
+     * Batch-resolves [addresses] into [ContactSummary] entries, deduplicating repeated phone numbers
+     * by normalized lookup key and skipping non-phone senders (such as TRAI DLT headers and
+     * short codes). Degrades safely to null-mapped entries when `READ_CONTACTS` is denied.
+     */
+    fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> {
+        if (addresses.isEmpty()) return emptyMap()
+        if (!hasReadContactsPermission()) {
+            return addresses.associateWith { null }
+        }
+        val resolvedByKey = HashMap<String, ContactSummary?>()
+        val result = LinkedHashMap<String, ContactSummary?>(addresses.size)
+        for (raw in addresses) {
+            val trimmed = raw.trim()
+            if (!AndroidContactsResolver.isPhoneLookupCandidate(trimmed)) {
+                result[raw] = null
+                continue
+            }
+            val key = AndroidContactsResolver.normalizeLookupKey(trimmed)
+            val summary =
+                if (resolvedByKey.containsKey(key)) {
+                    resolvedByKey[key]
+                } else {
+                    lookupByPhoneNumber(trimmed).also { resolvedByKey[key] = it }
+                }
+            result[raw] = summary
+        }
+        return result
+    }
+
+    /**
+     * Batch-resolves whether each address in [addresses] belongs to a saved contact (`isSavedContact`),
+     * deduplicating normalized phone numbers so batch ingestion and conversation callers avoid
+     * redundant provider queries.
+     */
+    fun resolveSavedContactStatus(addresses: Collection<String>): Map<String, Boolean> {
+        if (addresses.isEmpty()) return emptyMap()
+        return lookupBatchByPhoneNumbers(addresses).mapValues { (_, summary) -> summary != null }
+    }
+
     companion object {
         const val DEFAULT_SEARCH_LIMIT = 5
     }
