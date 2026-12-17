@@ -154,6 +154,10 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(credentialRecoveryNotice = null) }
         }
 
+        fun onDismissStatusMessage() {
+            _uiState.update { it.copy(statusMessage = null) }
+        }
+
         fun refreshState() {
             val now = clockEpochMs()
             _uiState.update { current -> refreshBackupSettingsUiState(current, configRepository, now) }

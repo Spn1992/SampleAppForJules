@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,9 +40,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -133,11 +136,12 @@ private fun PassbookActivityFiltersBar(
             onValueChange = onSearchQueryChange,
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
-            placeholder = { Text("Search merchant, bank, or ref…") },
+            label = { Text(stringResource(R.string.passbook_search_label)) },
+            placeholder = { Text(stringResource(R.string.passbook_search_placeholder)) },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Outlined.Search,
-                    contentDescription = "Search transactions",
+                    contentDescription = null,
                 )
             },
             trailingIcon =
@@ -152,7 +156,7 @@ private fun PassbookActivityFiltersBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Close,
-                                contentDescription = "Clear search",
+                                contentDescription = stringResource(R.string.passbook_search_clear_cd),
                             )
                         }
                     }
@@ -176,16 +180,26 @@ private fun PassbookActivityFiltersBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PassbookDirectionFilter.entries.forEach { dir ->
-                FilterChip(
-                    selected = directionFilter == dir,
-                    onClick = { onSelectDirectionFilter(dir) },
-                    label = { Text(dir.label) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("passbook_direction_${dir.name}"),
-                )
+            Row(
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PassbookDirectionFilter.entries.forEach { dir ->
+                    val isSelected = directionFilter == dir
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectDirectionFilter(dir) },
+                        label = { Text(dir.label) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    role = Role.RadioButton
+                                    selected = isSelected
+                                }.testTag("passbook_direction_${dir.name}"),
+                    )
+                }
             }
             PassbookExpenseCategory.entries.forEach { category ->
                 FilterChip(
@@ -217,11 +231,12 @@ private fun SettledActivityHeaderRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SectionHeader(
-            title = "Settled Activity",
+            title = stringResource(R.string.passbook_settled_activity_title),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (selectedAccount != null) {
+            val clearFilterCd = stringResource(R.string.passbook_clear_account_filter_cd, selectedAccount.displayName)
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -231,7 +246,7 @@ private fun SettledActivityHeaderRow(
                         .clickable(onClick = onClearAccountFilter)
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
-                            contentDescription = "Clear filter for ${selectedAccount.displayName}"
+                            contentDescription = clearFilterCd
                         }.testTag("clear_account_filter_chip"),
             ) {
                 Row(
@@ -279,9 +294,9 @@ private fun SettledActivityEmptyCard(
             Text(
                 text =
                     when {
-                        hasActiveFilters -> "No transactions match your current filters."
-                        selectedAccount != null -> "No settled activity for ${selectedAccount.displayName}."
-                        else -> "No settled activity yet."
+                        hasActiveFilters -> stringResource(R.string.passbook_empty_filters)
+                        selectedAccount != null -> stringResource(R.string.passbook_empty_account, selectedAccount.displayName)
+                        else -> stringResource(R.string.passbook_empty_default)
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -295,7 +310,7 @@ private fun SettledActivityEmptyCard(
                             .heightIn(min = 48.dp)
                             .testTag("passbook_clear_filters_button"),
                 ) {
-                    Text("Clear filters")
+                    Text(stringResource(R.string.passbook_clear_filters))
                 }
             }
         }

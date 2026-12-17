@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -82,6 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -125,6 +127,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.findHostActivity
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
@@ -482,6 +485,7 @@ fun BackupSettingsRoute(
             },
             onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
             onCancelRestoreConflict = viewModel::onCancelPendingRestore,
+            onDismissStatusMessage = viewModel::onDismissStatusMessage,
         )
 
         if (showRecoveryPinSheet) {
@@ -600,6 +604,7 @@ fun BackupSettingsScreen(
     onDismissRestoreUnlock: () -> Unit = {},
     onConfirmRestoreConflict: (Boolean) -> Unit = {},
     onCancelRestoreConflict: () -> Unit = {},
+    onDismissStatusMessage: () -> Unit = {},
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -635,6 +640,10 @@ fun BackupSettingsScreen(
 
                 if (state.statusMessage != null) {
                     val isErrorStatus = isBackupStatusErrorMessage(state.statusMessage, state)
+                    val canRetryBackup =
+                        isErrorStatus &&
+                            state.safFolder?.hasPersistedReadWritePermission == true &&
+                            !state.isBackingUp
                     AccessibleStatusBanner(
                         message = state.statusMessage,
                         severity =
@@ -648,6 +657,45 @@ fun BackupSettingsScreen(
                             Modifier
                                 .padding(horizontal = 4.dp)
                                 .testTag("status_feedback_text"),
+                        actionsContent =
+                            if (isErrorStatus) {
+                                {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                    ) {
+                                        TextButton(
+                                            onClick = onDismissStatusMessage,
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("status_error_dismiss_button"),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.backup_status_dismiss),
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                            )
+                                        }
+                                        if (canRetryBackup) {
+                                            TextButton(
+                                                onClick = onBackUpNow,
+                                                modifier =
+                                                    Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("status_error_retry_button"),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.backup_status_retry),
+                                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                     )
                 }
 
@@ -722,23 +770,19 @@ fun BackupSettingsScreen(
                 )
             },
             title = {
-                Text("Signing-key lock-in warning")
+                Text(stringResource(R.string.backup_appdata_warning_title))
             },
             text = {
-                Text(
-                    "Hidden appDataFolder binds your cloud backups to this exact APK signing key (SHA-1) " +
-                        "and Google Cloud OAuth client. If you rebuild the sideloaded APK with a new keystore " +
-                        "or lose access to your Cloud project, hidden backups become inaccessible and cannot " +
-                        "be downloaded in a browser.\n\n" +
-                        "Visible Drive folder (drive.file) keeps encrypted .psmsbak archives downloadable in any browser.",
-                )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.backup_appdata_warning_body))
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = onConfirmAppDataKeystoreWarning,
                     modifier = Modifier.testTag("confirm_appdata_lockin_btn"),
                 ) {
-                    Text("Use appDataFolder anyway")
+                    Text(stringResource(R.string.backup_appdata_confirm_btn))
                 }
             },
             dismissButton = {
@@ -746,7 +790,7 @@ fun BackupSettingsScreen(
                     onClick = onDismissAppDataKeystoreWarning,
                     modifier = Modifier.testTag("keep_visible_drive_file_btn"),
                 ) {
-                    Text("Keep visible drive.file")
+                    Text(stringResource(R.string.backup_appdata_keep_visible_btn))
                 }
             },
         )
@@ -765,12 +809,14 @@ fun BackupSettingsScreen(
         AlertDialog(
             onDismissRequest = onDismissRecoveryKeyDialog,
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-            title = { Text("Printable recovery key") },
+            title = { Text(stringResource(R.string.backup_recovery_key_dialog_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        "Write down or print this 256-bit recovery key and store it separately from your backups. " +
-                            "Either your passphrase or this key can decrypt .psmsbak archives on a new phone.",
+                        text = stringResource(R.string.backup_recovery_key_dialog_body),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Surface(
@@ -792,7 +838,7 @@ fun BackupSettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = onDismissRecoveryKeyDialog) {
-                    Text("Done")
+                    Text(stringResource(R.string.backup_done))
                 }
             },
         )
@@ -801,37 +847,53 @@ fun BackupSettingsScreen(
     if (state.showScheduleDialog) {
         AlertDialog(
             onDismissRequest = onDismissScheduleDialog,
-            title = { Text("Backup schedule") },
+            title = { Text(stringResource(R.string.backup_schedule_dialog_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         ScheduleFrequency.entries.forEach { freq ->
                             val isSelected = state.scheduleConfig.frequency == freq
-                            TextButton(
-                                onClick = {
-                                    onUpdateSchedule(freq, state.scheduleConfig.wifiOnlyForDriveMirror)
-                                },
+                            Row(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .selectable(
+                                            selected = isSelected,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                onUpdateSchedule(freq, state.scheduleConfig.wifiOnlyForDriveMirror)
+                                            },
+                                        ).padding(horizontal = 12.dp, vertical = 10.dp)
                                         .testTag("schedule_freq_${freq.name.lowercase(Locale.US)}"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = freq.label,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                Text(
+                                    text = freq.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color =
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
                                     )
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -851,12 +913,12 @@ fun BackupSettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                 Text(
-                                    text = "Wi-Fi only for Drive mirror",
+                                    text = stringResource(R.string.backup_schedule_wifi_only_title),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "Defer cloud mirroring on metered mobile data",
+                                    text = stringResource(R.string.backup_schedule_wifi_only_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -872,7 +934,7 @@ fun BackupSettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = onDismissScheduleDialog) {
-                    Text("Close")
+                    Text(stringResource(R.string.backup_close))
                 }
             },
         )
@@ -881,22 +943,58 @@ fun BackupSettingsScreen(
     if (state.showRetentionDialog) {
         AlertDialog(
             onDismissRequest = onDismissRetentionDialog,
-            title = { Text("Archive rotation") },
+            title = { Text(stringResource(R.string.backup_retention_dialog_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier =
+                        Modifier
+                            .verticalScroll(rememberScrollState())
+                            .selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     listOf(5, 10, 20).forEach { count ->
-                        TextButton(
-                            onClick = { onUpdateRetention(count) },
-                            modifier = Modifier.fillMaxWidth(),
+                        val isSelected = state.scheduleConfig.keepLastN == count
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { onUpdateRetention(count) },
+                                    ).padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("retention_option_$count"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Keep last $count encrypted archives")
+                            Text(
+                                text = stringResource(R.string.backup_retention_keep_last, count),
+                                style = MaterialTheme.typography.labelLarge,
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = onDismissRetentionDialog) {
-                    Text("Close")
+                    Text(stringResource(R.string.backup_close))
                 }
             },
         )
@@ -906,20 +1004,24 @@ fun BackupSettingsScreen(
     if (pendingRestore != null) {
         AlertDialog(
             onDismissRequest = onCancelRestoreConflict,
-            title = { Text("Existing messages found") },
+            title = { Text(stringResource(R.string.backup_restore_conflict_title)) },
             text = {
-                Text(
-                    "${pendingRestore.conflictingMessageCount} of ${pendingRestore.totalArchiveMessages} " +
-                        "messages in this verified .psmsbak archive differ from existing messages on this phone. " +
-                        "Existing SMS messages are never overwritten unless you confirm.",
-                )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        stringResource(
+                            R.string.backup_restore_conflict_body,
+                            pendingRestore.conflictingMessageCount,
+                            pendingRestore.totalArchiveMessages,
+                        ),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = { onConfirmRestoreConflict(true) },
                     modifier = Modifier.testTag("confirm_overwrite_restore_btn"),
                 ) {
-                    Text("Overwrite conflicts")
+                    Text(stringResource(R.string.backup_restore_conflict_overwrite))
                 }
             },
             dismissButton = {
@@ -927,7 +1029,7 @@ fun BackupSettingsScreen(
                     onClick = { onConfirmRestoreConflict(false) },
                     modifier = Modifier.testTag("merge_keep_existing_btn"),
                 ) {
-                    Text("Merge & keep existing")
+                    Text(stringResource(R.string.backup_restore_conflict_merge))
                 }
             },
         )
@@ -941,11 +1043,11 @@ private fun BackupTopBar(onNavigateBack: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         ScreenTopBar(
-            title = "Backup & restore",
+            title = stringResource(R.string.backup_top_bar_title),
             titleStyle = MaterialTheme.typography.titleLarge,
             titleColor = MaterialTheme.colorScheme.onSurface,
             onNavigateBack = onNavigateBack,
-            backContentDescription = "Back",
+            backContentDescription = stringResource(R.string.backup_top_bar_back_cd),
             leadingSpacing = 4.dp,
             subtitleContent = {
                 Row(
@@ -959,7 +1061,7 @@ private fun BackupTopBar(onNavigateBack: () -> Unit) {
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = "AES-256-GCM Encrypted",
+                        text = stringResource(R.string.backup_top_bar_encrypted_subtitle),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary,
                     )
@@ -996,7 +1098,7 @@ private fun PrimarySafBackupCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SectionHeader(
-                title = "Primary Backup Folder · SAF",
+                title = stringResource(R.string.backup_primary_folder_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1020,7 +1122,7 @@ private fun PrimarySafBackupCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "Active · No Google Auth Needed",
+                            text = stringResource(R.string.backup_saf_active_badge),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
@@ -1056,9 +1158,9 @@ private fun PrimarySafBackupCard(
                         Text(
                             text =
                                 if (saf == null) {
-                                    "Not configured · No Google Auth Needed"
+                                    stringResource(R.string.backup_saf_not_configured_badge)
                                 } else {
-                                    "Permission lost · Re-select SAF folder"
+                                    stringResource(R.string.backup_saf_permission_lost_badge)
                                 },
                             style = MaterialTheme.typography.labelMedium,
                             color =
@@ -1090,7 +1192,7 @@ private fun PrimarySafBackupCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = saf?.formattedFolderLabel ?: "No folder selected",
+                        text = saf?.formattedFolderLabel ?: stringResource(R.string.backup_saf_no_folder_selected),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
@@ -1132,7 +1234,12 @@ private fun PrimarySafBackupCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (state.isBackingUp) "Backing up..." else "Back up now",
+                        text =
+                            if (state.isBackingUp) {
+                                stringResource(R.string.backup_now_in_progress)
+                            } else {
+                                stringResource(R.string.backup_now_button)
+                            },
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -1152,7 +1259,12 @@ private fun PrimarySafBackupCard(
                             .testTag("change_saf_folder_btn"),
                 ) {
                     Text(
-                        text = if (saf == null) "Choose folder" else "Change folder",
+                        text =
+                            if (saf == null) {
+                                stringResource(R.string.backup_choose_folder)
+                            } else {
+                                stringResource(R.string.backup_change_folder)
+                            },
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -1192,17 +1304,12 @@ private fun OptionalDriveSyncCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     SectionHeader(
-                        title = "Optional Google Drive Sync",
+                        title = stringResource(R.string.backup_drive_sync_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text =
-                            if (state.isDriveSupportedInFlavor) {
-                                "Encrypted mirror of local archives"
-                            } else {
-                                "Disabled in offline flavor (no INTERNET permission)"
-                            },
+                        text = stringResource(R.string.backup_drive_sync_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = LocalPrivateSmsExtendedColors.current.subtleText,
                     )
@@ -1312,7 +1419,7 @@ private fun ScheduleAndEncryptionSection(
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(
-            title = "Schedule & Encryption",
+            title = stringResource(R.string.backup_schedule_encryption_header),
             style = MaterialTheme.typography.labelLarge,
             color = extendedColors.subtleText,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -1337,21 +1444,21 @@ private fun ScheduleAndEncryptionSection(
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
                 SettingsActionRow(
                     icon = Icons.Outlined.Inventory2,
-                    label = "Keep last ${state.scheduleConfig.keepLastN} encrypted archives",
+                    label = stringResource(R.string.backup_retention_keep_last, state.scheduleConfig.keepLastN),
                     onClick = onClickRetention,
                     testTag = "retention_row",
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
                 SettingsActionRow(
                     icon = Icons.Outlined.Lock,
-                    label = "Set backup passphrase",
+                    label = stringResource(R.string.backup_set_passphrase_row),
                     onClick = onClickSetPassphrase,
                     testTag = "set_passphrase_row",
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
                 SettingsActionRow(
                     icon = Icons.Outlined.Key,
-                    label = "View printable recovery key",
+                    label = stringResource(R.string.backup_view_recovery_key_row),
                     onClick = onClickRecoveryKey,
                     testTag = "recovery_key_row",
                 )
@@ -1382,7 +1489,12 @@ private fun ScheduleAndEncryptionSection(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (state.isRestoring) "Restoring archive..." else "Restore from .psmsbak file",
+                text =
+                    if (state.isRestoring) {
+                        stringResource(R.string.backup_restoring_archive)
+                    } else {
+                        stringResource(R.string.backup_restore_from_file)
+                    },
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -1405,7 +1517,7 @@ private fun ScheduleAndEncryptionSection(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Restore from backup folder (with media)",
+                text = stringResource(R.string.backup_restore_from_folder),
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -1429,7 +1541,7 @@ private fun ScheduleAndEncryptionSection(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Restore from Google Drive",
+                    text = stringResource(R.string.backup_restore_from_drive),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -1437,7 +1549,7 @@ private fun ScheduleAndEncryptionSection(
 
         if (state.isRestoring) {
             AccessibleProgressIndicator(
-                contentDescription = "Restoring encrypted backup archive",
+                contentDescription = stringResource(R.string.backup_restoring_progress_cd),
                 variant = AccessibleProgressIndicatorVariant.Linear,
                 modifier =
                     Modifier
@@ -1474,7 +1586,7 @@ private fun CredentialRecoveryNoticeBanner(
                             .testTag("recovery_notice_dismiss_btn"),
                 ) {
                     Text(
-                        text = "Dismiss",
+                        text = stringResource(R.string.backup_status_dismiss),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
@@ -1486,7 +1598,7 @@ private fun CredentialRecoveryNoticeBanner(
                             .testTag("recovery_notice_view_key_btn"),
                 ) {
                     Text(
-                        text = "View recovery key",
+                        text = stringResource(R.string.backup_recovery_notice_view_key),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -1567,7 +1679,7 @@ private fun RestoreUnlockBottomSheet(
             )
             if (isRestoring) {
                 AccessibleProgressIndicator(
-                    contentDescription = "Unlocking and restoring encrypted backup archive",
+                    contentDescription = stringResource(R.string.backup_unlock_progress_cd),
                     variant = AccessibleProgressIndicatorVariant.Linear,
                     modifier =
                         Modifier
@@ -1595,7 +1707,7 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(
-            title = "Unlock .psmsbak archive",
+            title = stringResource(R.string.backup_unlock_title),
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -1662,7 +1774,7 @@ private fun RestoreUnlockModeToggle(
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             UnlockModeSegmentButton(
-                label = "Passphrase",
+                label = stringResource(R.string.backup_unlock_mode_passphrase),
                 selected = mode == RestoreUnlockMode.PASSPHRASE,
                 enabled = enabled,
                 onClick = { onSelectMode(RestoreUnlockMode.PASSPHRASE) },
@@ -1672,7 +1784,7 @@ private fun RestoreUnlockModeToggle(
                         .testTag("unlock_mode_passphrase"),
             )
             UnlockModeSegmentButton(
-                label = "Recovery key",
+                label = stringResource(R.string.backup_unlock_mode_recovery_key),
                 selected = mode == RestoreUnlockMode.RECOVERY_KEY,
                 enabled = enabled,
                 onClick = { onSelectMode(RestoreUnlockMode.RECOVERY_KEY) },
@@ -1704,7 +1816,14 @@ private fun RestoreUnlockCredentialInput(
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             label = {
-                Text(text = if (isPassphrase) "Backup passphrase" else "Printable recovery key")
+                Text(
+                    text =
+                        if (isPassphrase) {
+                            stringResource(R.string.backup_unlock_label_passphrase)
+                        } else {
+                            stringResource(R.string.backup_unlock_label_recovery_key)
+                        },
+                )
             },
             textStyle =
                 if (isPassphrase) {
@@ -1717,7 +1836,12 @@ private fun RestoreUnlockCredentialInput(
                 },
             placeholder = {
                 Text(
-                    text = if (isPassphrase) "Enter backup passphrase" else "K7M9-P4Q2-W8X3-R5T6...",
+                    text =
+                        if (isPassphrase) {
+                            stringResource(R.string.backup_unlock_placeholder_passphrase)
+                        } else {
+                            stringResource(R.string.backup_unlock_placeholder_recovery_key)
+                        },
                     fontFamily = if (isPassphrase) FontFamily.Default else FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1766,7 +1890,7 @@ private fun RestoreUnlockCredentialInput(
         )
 
         Text(
-            text = "Enter the passphrase or 256-bit recovery key from the device that created this archive.",
+            text = stringResource(R.string.backup_unlock_helper_text),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -1803,7 +1927,12 @@ private fun PassphraseVisibilityToggleButton(
     ) {
         Icon(
             imageVector = if (showSecret) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-            contentDescription = if (showSecret) "Hide passphrase" else "Show passphrase",
+            contentDescription =
+                if (showSecret) {
+                    stringResource(R.string.backup_passphrase_hide_cd)
+                } else {
+                    stringResource(R.string.backup_passphrase_show_cd)
+                },
         )
     }
 }
@@ -1820,25 +1949,28 @@ private fun RestoreUnlockSavedKeyRow(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(enabled = !isRestoring) {
-                    onCheckedChange(!useSavedDeviceKey)
-                },
+                .toggleable(
+                    value = useSavedDeviceKey,
+                    enabled = !isRestoring,
+                    role = Role.Checkbox,
+                    onValueChange = onCheckedChange,
+                ).padding(horizontal = 4.dp)
+                .testTag("unlock_use_device_key_checkbox"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Checkbox(
             checked = useSavedDeviceKey,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             enabled = !isRestoring,
             colors =
                 CheckboxDefaults.colors(
                     checkedColor = MaterialTheme.colorScheme.primaryContainer,
                     checkmarkColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
-            modifier = Modifier.testTag("unlock_use_device_key_checkbox"),
         )
         Text(
-            text = "Use this device's saved backup key",
+            text = stringResource(R.string.backup_unlock_use_saved_key),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -1889,7 +2021,12 @@ private fun RestoreUnlockActionButtons(
                     .testTag("unlock_confirm_btn"),
         ) {
             Text(
-                text = if (isRestoring) "Decrypting..." else "Decrypt & restore",
+                text =
+                    if (isRestoring) {
+                        stringResource(R.string.backup_unlock_decrypting)
+                    } else {
+                        stringResource(R.string.backup_unlock_confirm)
+                    },
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -1911,7 +2048,7 @@ private fun RestoreUnlockActionButtons(
                     .testTag("unlock_cancel_btn"),
         ) {
             Text(
-                text = "Cancel",
+                text = stringResource(R.string.backup_cancel),
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -1985,13 +2122,13 @@ private fun SetBackupPassphraseDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SectionHeader(
-                title = "Set backup passphrase",
+                title = stringResource(R.string.backup_set_passphrase_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
             Text(
-                text = "This passphrase encrypts future .psmsbak archives alongside your 256-bit recovery key.",
+                text = stringResource(R.string.backup_set_passphrase_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = extendedColors.subtleText,
             )
@@ -2003,7 +2140,7 @@ private fun SetBackupPassphraseDialog(
                     localError = null
                 },
                 singleLine = true,
-                label = { Text("New passphrase") },
+                label = { Text(stringResource(R.string.backup_set_passphrase_new_label)) },
                 visualTransformation = passwordTransformation,
                 trailingIcon = {
                     PassphraseVisibilityToggleButton(
@@ -2025,7 +2162,7 @@ private fun SetBackupPassphraseDialog(
                     localError = null
                 },
                 singleLine = true,
-                label = { Text("Confirm passphrase") },
+                label = { Text(stringResource(R.string.backup_set_passphrase_confirm_label)) },
                 visualTransformation = passwordTransformation,
                 modifier =
                     Modifier
@@ -2065,7 +2202,7 @@ private fun SetBackupPassphraseDialog(
                     onClick = clearAndDismiss,
                     modifier = Modifier.testTag("cancel_passphrase_btn"),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.backup_cancel))
                 }
                 PrivateSmsPrimaryButton(
                     onClick = {
@@ -2081,7 +2218,7 @@ private fun SetBackupPassphraseDialog(
                     },
                     modifier = Modifier.testTag("save_passphrase_btn"),
                 ) {
-                    Text("Save passphrase")
+                    Text(stringResource(R.string.backup_set_passphrase_save))
                 }
             }
         }
@@ -2213,7 +2350,7 @@ private fun RecoveryAuthErrorBanner(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Set up Vault PIN",
+                            text = stringResource(R.string.backup_setup_vault_pin),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -2234,12 +2371,15 @@ internal fun formatBackupScheduleSummary(
         config.copy(wifiOnlyForDriveMirror = false).formatSummary()
     }
 
-private fun formatArchiveSize(sizeBytes: Long): String {
+private fun formatArchiveSize(
+    sizeBytes: Long,
+    locale: Locale = Locale.getDefault(),
+): String {
     val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
     return if (sizeMb >= 0.1) {
-        String.format(Locale.US, "%.1f MB", sizeMb)
+        String.format(locale, "%.1f MB", sizeMb)
     } else {
-        String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
+        String.format(locale, "%.1f KB", sizeBytes.toDouble() / 1024.0)
     }
 }
 
@@ -2255,7 +2395,7 @@ private fun SettingsActionRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(onClick = onClick)
+                .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,

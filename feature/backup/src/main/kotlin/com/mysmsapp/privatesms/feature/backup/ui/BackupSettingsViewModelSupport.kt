@@ -72,7 +72,10 @@ internal fun formatBackupExecutionStatus(report: BackupExecutionReport): String 
     }
 }
 
-internal fun formatSafMetadata(saf: SafFolderConfig?): String {
+internal fun formatSafMetadata(
+    saf: SafFolderConfig?,
+    locale: Locale = Locale.getDefault(),
+): String {
     if (saf == null) {
         return "Select a folder via SAF (Local, Syncthing, Nextcloud, or Drive)"
     }
@@ -86,9 +89,9 @@ internal fun formatSafMetadata(saf: SafFolderConfig?): String {
     val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
     val formattedSize =
         if (sizeMb >= 0.1) {
-            String.format(Locale.US, "%.1f MB", sizeMb)
+            String.format(locale, "%.1f MB", sizeMb)
         } else {
-            String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
+            String.format(locale, "%.1f KB", sizeBytes.toDouble() / 1024.0)
         }
     return "Last verified · $formattedSize (.psmsbak)"
 }

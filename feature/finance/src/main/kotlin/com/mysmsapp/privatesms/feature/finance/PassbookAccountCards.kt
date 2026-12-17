@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,8 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -64,14 +67,17 @@ internal fun AccountAndCardGrid(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Accounts & Cards (${accounts.size})",
+                text = stringResource(R.string.passbook_accounts_header, accounts.size),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.testTag("accounts_and_cards_header"),
+                modifier =
+                    Modifier
+                        .semantics { heading() }
+                        .testTag("accounts_and_cards_header"),
             )
             if (carouselAccounts.size > 1) {
                 Text(
-                    text = "Swipe",
+                    text = stringResource(R.string.passbook_accounts_swipe_hint),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -187,9 +193,9 @@ private fun BankAccountCarouselCard(
         )
     val filterActionHint =
         if (isSelected) {
-            "Selected. Tap to clear account filter."
+            stringResource(R.string.passbook_account_selected_hint)
         } else {
-            "Tap to filter settled activity."
+            stringResource(R.string.passbook_account_unselected_hint)
         }
 
     Box(
@@ -211,7 +217,7 @@ private fun BankAccountCarouselCard(
                 },
             modifier =
                 Modifier
-                    .width(168.dp)
+                    .widthIn(min = 168.dp, max = 260.dp)
                     .heightIn(min = 128.dp)
                     .clickable(onClick = onClick)
                     .semantics(mergeDescendants = true) {
@@ -233,7 +239,7 @@ private fun BankAccountCarouselCard(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Avl Bal",
+                        text = stringResource(R.string.passbook_account_avl_bal),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -278,9 +284,9 @@ private fun RuPayCardCarouselCard(
         )
     val filterActionHint =
         if (isSelected) {
-            "Selected. Tap to clear account filter."
+            stringResource(R.string.passbook_account_selected_hint)
         } else {
-            "Tap to filter settled activity."
+            stringResource(R.string.passbook_account_unselected_hint)
         }
 
     Box(
@@ -302,7 +308,7 @@ private fun RuPayCardCarouselCard(
                 },
             modifier =
                 Modifier
-                    .width(168.dp)
+                    .widthIn(min = 168.dp, max = 260.dp)
                     .heightIn(min = 128.dp)
                     .clickable(onClick = onClick)
                     .semantics(mergeDescendants = true) {
@@ -325,16 +331,17 @@ private fun RuPayCardCarouselCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     StateBadgePill(
-                        text = "Card Liability",
+                        text = stringResource(R.string.passbook_account_card_liability),
                         backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                         textColor = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val upiSpendPrefix = stringResource(R.string.passbook_account_upi_spend_prefix)
                     Text(
                         text =
                             buildAnnotatedString {
-                                append("UPI Spend ")
+                                append(upiSpendPrefix)
                                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
                                     append(upiSpendText)
                                 }
@@ -345,7 +352,7 @@ private fun RuPayCardCarouselCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Avl Limit $limitText",
+                        text = stringResource(R.string.passbook_account_avl_limit, limitText),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -379,9 +386,9 @@ private fun WalletAccountStrip(
         )
     val filterActionHint =
         if (isSelected) {
-            "Selected. Tap to clear account filter."
+            stringResource(R.string.passbook_account_selected_hint)
         } else {
-            "Tap to filter settled activity."
+            stringResource(R.string.passbook_account_unselected_hint)
         }
 
     Surface(
@@ -424,7 +431,7 @@ private fun WalletAccountStrip(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Bal $balanceText",
+                text = stringResource(R.string.passbook_account_bal_short, balanceText),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )

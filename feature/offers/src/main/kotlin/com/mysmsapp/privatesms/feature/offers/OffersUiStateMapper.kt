@@ -23,8 +23,6 @@ internal object OffersUiStateMapper {
     private const val DAYS_LEFT_THRESHOLD = 5L
 
     private val IST_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
-    private val SHORT_DATE_FORMATTER: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
     fun map(
         entities: List<ExtractedOfferEntity>,
@@ -95,6 +93,7 @@ internal object OffersUiStateMapper {
     internal fun formatExpiryLabel(
         expiryEpochMillis: Long?,
         nowMillis: Long,
+        locale: Locale = Locale.getDefault(),
     ): String {
         if (expiryEpochMillis == null) return "No expiry"
         if (expiryEpochMillis <= nowMillis) return "Expired"
@@ -105,7 +104,7 @@ internal object OffersUiStateMapper {
             dayDiff <= 0L -> "Expires tonight"
             dayDiff == 1L -> "1 day left"
             dayDiff <= DAYS_LEFT_THRESHOLD -> "$dayDiff days left"
-            else -> "Expires ${expiryDate.format(SHORT_DATE_FORMATTER)}"
+            else -> "Expires ${expiryDate.format(DateTimeFormatter.ofPattern("d MMM", locale))}"
         }
     }
 

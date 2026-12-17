@@ -188,4 +188,71 @@
     <string name="vault_detail_empty_body">Conversations you move to Private Vault are stored encrypted on this device and hidden from the main inbox.</string>
     <string name="bin_detail_empty_title">Recycle Bin is empty</string>
     <string name="bin_detail_empty_body">Deleted messages stay in the Recycle Bin for 30 days so you can restore them before permanent removal.</string>
+
+    <string name="settings_screen_title">Settings &amp; Permissions</string>
+    <string name="settings_lost_default_sms_title">%1$s is no longer your default SMS app</string>
+    <string name="settings_lost_default_sms_body">SMS reading, receiving, and background sorting are paused to protect your privacy and obey Android policy. Existing saved rules and local categories remain intact.</string>
+    <string name="settings_lost_default_sms_restore_cta">Restore Default SMS Access</string>
+    <string name="settings_default_sms_active_title">Default SMS app: Active</string>
+    <string name="settings_default_sms_inactive_title">Default SMS app: Inactive (Paused)</string>
+    <string name="settings_default_sms_active_body">%1$s is set as your default SMS app and classifies messages offline.</string>
+    <string name="settings_default_sms_inactive_body">When another messaging app becomes default, %1$s immediately stops reading SMS until you restore default SMS access.</string>
+    <string name="settings_default_sms_restore_cta">Restore Default SMS</string>
+    <string name="settings_restricted_open_app_info_cta">Open App Info</string>
+    <string name="settings_restricted_retry_cta">I enabled it, try again</string>
+
+    <string name="settings_swipe_gestures_title">Inbox Swipe Gestures</string>
+    <string name="settings_swipe_gestures_subtitle">Customize left and right thread swipe actions. Changes apply to your inbox immediately.</string>
+    <string name="settings_swipe_left_title">Swipe left</string>
+    <string name="settings_swipe_right_title">Swipe right</string>
+
+    <string name="settings_app_lock_title">App Lock</string>
+    <string name="settings_app_lock_subtitle">Require biometric or Vault PIN verification on launch and automatically lock when leaving the app.</string>
+    <string name="settings_app_lock_cta">Configure App Lock</string>
+
+    <string name="settings_vault_bin_card_title">Private Vault &amp; 30-Day Recycle Bin</string>
+    <string name="settings_vault_bin_card_subtitle">Manage encrypted Private Conversations, review 30-day Recycle Bin items, or restore hidden messages before switching default SMS apps.</string>
+    <string name="settings_vault_bin_card_cta">Open Vault &amp; Recycle Bin</string>
+
+    <string name="settings_summary_title">Install &amp; Privacy Summary</string>
+    <string name="settings_summary_package_format">Package: %1$s</string>
+    <string name="settings_summary_install_source_format">Install source: %1$s (Android API %2$d)</string>
+    <string name="settings_summary_notifications_format">Notifications permission: %1$s</string>
+    <string name="settings_install_source_store">App store</string>
+    <string name="settings_install_source_downloaded">Downloaded APK</string>
+    <string name="settings_install_source_local">Local APK</string>
+    <string name="settings_install_source_legacy">Android 12 or earlier</string>
+    <string name="settings_install_source_other">Other installer</string>
+    <string name="settings_install_source_unspecified">Unspecified</string>
+    <string name="settings_install_source_unknown">Unknown</string>
+
+    <string name="settings_backup_card_title">Encrypted Backup &amp; Restore</string>
+    <string name="settings_backup_card_subtitle">Manage persistent backup folders, recovery keys, and encrypted archive restore.</string>
+    <string name="settings_backup_card_cta">Backup &amp; Restore</string>
+
+    <string name="settings_rule_scope_similar">Similar messages</string>
+    <string name="settings_rule_scope_all_non_otp">All non-OTP messages</string>
+    <string name="settings_rule_scope_just_this">Just this message</string>
+
+    <string name="offboarding_inventory_summary_format">Hidden inventory: %1$s (%2$s) · %3$s</string>
+    <plurals name="offboarding_vault_threads_count">
+        <item quantity="one">%1$d Private Vault thread</item>
+        <item quantity="other">%1$d Private Vault threads</item>
+    </plurals>
+    <plurals name="offboarding_mms_photos_count">
+        <item quantity="one">%1$d MMS photo</item>
+        <item quantity="other">%1$d MMS photos</item>
+    </plurals>
+    <plurals name="offboarding_recycle_bin_messages_count">
+        <item quantity="one">%1$d Recycle Bin message</item>
+        <item quantity="other">%1$d Recycle Bin messages</item>
+    </plurals>
+    <plurals name="offboarding_thread_messages_count">
+        <item quantity="one">%1$d message</item>
+        <item quantity="other">%1$d messages</item>
+    </plurals>
+    <plurals name="offboarding_thread_attachments_count">
+        <item quantity="one">%1$d attachment</item>
+        <item quantity="other">%1$d attachments</item>
+    </plurals>
 </resources>

@@ -33,7 +33,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -85,7 +87,7 @@ internal fun OfferDetailSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
-                        contentDescription = "Close offer details",
+                        contentDescription = stringResource(R.string.offers_detail_close_cd),
                     )
                 }
             }
@@ -116,7 +118,7 @@ internal fun OfferDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     SectionHeader(
-                        title = "Original SMS",
+                        title = stringResource(R.string.offers_detail_original_sms),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -142,7 +144,7 @@ internal fun OfferDetailSheet(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "View Source SMS")
+                Text(text = stringResource(R.string.offers_detail_view_source_sms))
             }
 
             Row(
@@ -157,7 +159,14 @@ internal fun OfferDetailSheet(
                             .heightIn(min = 48.dp)
                             .testTag("offer_sheet_mark_used"),
                 ) {
-                    Text(text = if (offer.isUsed) "Mark Active" else "Mark as Used")
+                    Text(
+                        text =
+                            if (offer.isUsed) {
+                                stringResource(R.string.offers_detail_mark_active)
+                            } else {
+                                stringResource(R.string.offers_detail_mark_used)
+                            },
+                    )
                 }
                 OutlinedButton(
                     onClick = onDismissOffer,
@@ -167,7 +176,7 @@ internal fun OfferDetailSheet(
                             .heightIn(min = 48.dp)
                             .testTag("offer_sheet_dismiss"),
                 ) {
-                    Text(text = "Dismiss")
+                    Text(text = stringResource(R.string.offers_detail_dismiss))
                 }
             }
 
@@ -186,21 +195,24 @@ internal fun OffersEmptyState(
     val (title, body) =
         when {
             hasSearchQuery ->
-                "No matching offers" to
-                    "Try a different brand name or coupon code."
+                stringResource(R.string.offers_empty_search_title) to
+                    stringResource(R.string.offers_empty_search_body)
             selectedFilter == OfferFilterTab.EXPIRING_SOON ->
-                "No coupons expiring soon" to
-                    "Active offers expiring within 72 hours will appear here automatically."
+                stringResource(R.string.offers_empty_expiring_title) to
+                    stringResource(R.string.offers_empty_expiring_body)
             selectedFilter == OfferFilterTab.USED ->
-                "No used coupons yet" to
-                    "Coupons you mark as used stay neatly tucked away here."
+                stringResource(R.string.offers_empty_used_title) to
+                    stringResource(R.string.offers_empty_used_body)
             else ->
-                "No active offers yet" to
-                    "Promotional SMS with coupon codes or discounts are mined strictly on-device and appear here automatically."
+                stringResource(R.string.offers_empty_active_title) to
+                    stringResource(R.string.offers_empty_active_body)
         }
 
     Column(
-        modifier = modifier.testTag(OffersTestTags.EMPTY_STATE),
+        modifier =
+            modifier
+                .verticalScroll(rememberScrollState())
+                .testTag(OffersTestTags.EMPTY_STATE),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -229,6 +241,7 @@ internal fun OffersEmptyState(
             text = body,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
         if (hasSearchQuery) {
             Spacer(modifier = Modifier.height(14.dp))
@@ -236,7 +249,7 @@ internal fun OffersEmptyState(
                 onClick = onClearSearch,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text(text = "Clear search")
+                Text(text = stringResource(R.string.offers_empty_clear_search))
             }
         }
     }
@@ -269,7 +282,7 @@ internal fun OffersErrorBanner(
                                 .testTag(OffersTestTags.ERROR_RETRY_BUTTON),
                     ) {
                         Text(
-                            text = "Retry",
+                            text = stringResource(R.string.offers_error_retry),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -283,7 +296,7 @@ internal fun OffersErrorBanner(
                             .testTag(OffersTestTags.ERROR_DISMISS_BUTTON),
                 ) {
                     Text(
-                        text = "Dismiss",
+                        text = stringResource(R.string.offers_error_dismiss),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )

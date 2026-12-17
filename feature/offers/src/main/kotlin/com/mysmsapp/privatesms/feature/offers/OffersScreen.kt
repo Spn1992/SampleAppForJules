@@ -11,12 +11,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -65,7 +68,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -152,6 +157,9 @@ fun OffersScreen(
     onDismissError: () -> Unit = {},
     onRetryError: () -> Unit = {},
 ) {
+    val resources = LocalResources.current
+    val dismissedSnackbarMessage = stringResource(R.string.offers_dismissed_snackbar)
+    val dismissedUndoLabel = stringResource(R.string.offers_dismissed_undo)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val latestMarkAsUsed by rememberUpdatedState(onMarkAsUsed)
@@ -164,7 +172,9 @@ fun OffersScreen(
         snackbarHostState.currentSnackbarData?.dismiss()
         activeSnackbarJob =
             scope.launch {
-                snackbarHostState.showSnackbar(message = "Copied $code")
+                snackbarHostState.showSnackbar(
+                    message = resources.getString(R.string.offers_copied_snackbar, code),
+                )
             }
     }
 
@@ -175,8 +185,8 @@ fun OffersScreen(
             scope.launch {
                 val result =
                     snackbarHostState.showSnackbar(
-                        message = "Offer dismissed",
-                        actionLabel = "Undo",
+                        message = dismissedSnackbarMessage,
+                        actionLabel = dismissedUndoLabel,
                         duration = SnackbarDuration.Long,
                     )
                 if (result == SnackbarResult.ActionPerformed) {
@@ -204,7 +214,8 @@ fun OffersScreen(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .imePadding(),
         ) {
             OffersSearchBar(
                 query = state.query,
@@ -232,7 +243,7 @@ fun OffersScreen(
                 state.isLoading -> {
                     AccessibleStatePlaceholder(
                         kind = AccessibleStatePlaceholderKind.Loading,
-                        message = "Loading offers...",
+                        message = stringResource(R.string.offers_loading),
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -314,21 +325,21 @@ private fun OffersTopBar(onBackClick: () -> Unit) {
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
+                contentDescription = stringResource(R.string.offers_back_cd),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
         Spacer(modifier = Modifier.width(4.dp))
         Column(modifier = Modifier.weight(1f)) {
             SectionHeader(
-                title = "Offers",
+                title = stringResource(R.string.offers_title),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "Offline · Mined from Promotions SMS",
+                text = stringResource(R.string.offers_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = extendedColors.subtleText,
                 maxLines = 1,
@@ -348,9 +359,9 @@ private fun OffersSearchBar(
     PrivateSmsSearchField(
         value = query,
         onValueChange = onQueryChange,
-        label = "Search offers",
-        placeholder = "Search brand or coupon code",
-        clearButtonContentDescription = "Clear search",
+        label = stringResource(R.string.offers_search_label),
+        placeholder = stringResource(R.string.offers_search_placeholder),
+        clearButtonContentDescription = stringResource(R.string.offers_search_clear_cd),
         onClear = { onQueryChange("") },
         shape = CircleShape,
         colors =
@@ -386,6 +397,13 @@ private fun OffersFilterRow(
     ) {
         OfferFilterTab.entries.forEach { tab ->
             val isSelected = selectedFilter == tab
+            val tabLabel =
+                when (tab) {
+                    OfferFilterTab.ALL_ACTIVE -> stringResource(R.string.offers_filter_all_active)
+                    OfferFilterTab.EXPIRING_SOON -> stringResource(R.string.offers_filter_expiring_soon)
+                    OfferFilterTab.USED -> stringResource(R.string.offers_filter_used)
+                }
+            val filterCd = stringResource(R.string.offers_filter_cd, tabLabel)
             val tag =
                 when (tab) {
                     OfferFilterTab.ALL_ACTIVE -> OffersTestTags.FILTER_ALL_ACTIVE
@@ -416,7 +434,7 @@ private fun OffersFilterRow(
                     },
                 label = {
                     Text(
-                        text = tab.label,
+                        text = tabLabel,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -441,7 +459,7 @@ private fun OffersFilterRow(
                         .heightIn(min = 48.dp)
                         .semantics {
                             selected = isSelected
-                            contentDescription = "Filter offers by ${tab.label}"
+                            contentDescription = filterCd
                         }.testTag(tag),
             )
         }
@@ -462,13 +480,13 @@ private fun OffersContentGrid(
         state.visibleOffers.size + if (state.expiringTonightFeatured != null) 1 else 0
     val sectionTitle =
         when (state.selectedFilter) {
-            OfferFilterTab.ALL_ACTIVE -> "Active Coupons ($totalCountForHeader)"
-            OfferFilterTab.EXPIRING_SOON -> "Expiring Soon ($totalCountForHeader)"
-            OfferFilterTab.USED -> "Used Coupons ($totalCountForHeader)"
+            OfferFilterTab.ALL_ACTIVE -> stringResource(R.string.offers_section_active, totalCountForHeader)
+            OfferFilterTab.EXPIRING_SOON -> stringResource(R.string.offers_section_expiring_soon, totalCountForHeader)
+            OfferFilterTab.USED -> stringResource(R.string.offers_section_used, totalCountForHeader)
         }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Adaptive(minSize = 168.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -525,6 +543,7 @@ private fun OffersContentGrid(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExpiringTonightBanner(
     offer: OfferCardItem,
@@ -532,18 +551,12 @@ private fun ExpiringTonightBanner(
     onCopyCode: (String) -> Unit,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
+    val inspectLabel = stringResource(R.string.offers_inspect_offer_action, offer.merchantDisplayName)
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "Inspect ${offer.merchantDisplayName} offer",
-                    onClick = onCardClick,
-                ).testTag(OffersTestTags.EXPIRING_BANNER),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier =
@@ -554,12 +567,20 @@ private fun ExpiringTonightBanner(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(
-                modifier = Modifier.weight(1f),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = inspectLabel,
+                            onClick = onCardClick,
+                        ).testTag(OffersTestTags.EXPIRING_BANNER),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = offer.merchantDisplayName,
@@ -592,6 +613,7 @@ private fun ExpiringTonightBanner(
             }
             val code = offer.couponCode
             if (code != null) {
+                val copyCd = stringResource(R.string.offers_copy_code_cd, code, offer.merchantDisplayName)
                 Spacer(modifier = Modifier.width(12.dp))
                 Button(
                     onClick = { onCopyCode(code) },
@@ -606,7 +628,7 @@ private fun ExpiringTonightBanner(
                         Modifier
                             .heightIn(min = 48.dp)
                             .semantics {
-                                contentDescription = "Copy coupon code $code for ${offer.merchantDisplayName}"
+                                contentDescription = copyCd
                             }.testTag(OffersTestTags.copyPill(offer.offerId)),
                 ) {
                     Text(
@@ -631,6 +653,7 @@ private fun ExpiringTonightBanner(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CouponGridCard(
     offer: OfferCardItem,
@@ -641,6 +664,7 @@ private fun CouponGridCard(
     onOpenSourceSms: () -> Unit,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
+    val viewDetailsLabel = stringResource(R.string.offers_view_details_action, offer.merchantDisplayName)
     val (avatarBg, avatarFg) =
         when (paletteIndex % 3) {
             0 -> extendedColors.avatarTealContainer to extendedColors.onAvatarTealContainer
@@ -652,14 +676,7 @@ private fun CouponGridCard(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, extendedColors.controlBorder),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "View ${offer.merchantDisplayName} coupon details",
-                    onClick = onCardClick,
-                ).testTag(OffersTestTags.couponCard(offer.offerId)),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier =
@@ -668,54 +685,67 @@ private fun CouponGridCard(
                     .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = viewDetailsLabel,
+                            onClick = onCardClick,
+                        ).testTag(OffersTestTags.couponCard(offer.offerId)),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(avatarBg),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = offer.merchantInitial,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = avatarFg,
-                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(avatarBg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = offer.merchantInitial,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = avatarFg,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = offer.merchantDisplayName,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = offer.expiryLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color =
+                                if (offer.isExpiringTonight) {
+                                    extendedColors.onAutoPayBadgeContainer
+                                } else {
+                                    extendedColors.subtleText
+                                },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = offer.merchantDisplayName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = offer.expiryLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color =
-                            if (offer.isExpiringTonight) {
-                                extendedColors.onAutoPayBadgeContainer
-                            } else {
-                                extendedColors.subtleText
-                            },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
 
-            Text(
-                text = offer.discountSummary,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+                Text(
+                    text = offer.discountSummary,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
             val code = offer.couponCode
             if (code != null) {
@@ -734,10 +764,10 @@ private fun CouponGridCard(
                 color = extendedColors.controlBorder,
             )
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.Center,
             ) {
                 TextButton(
                     onClick = onToggleUsed,
@@ -748,7 +778,12 @@ private fun CouponGridCard(
                             .testTag(OffersTestTags.markUsedButton(offer.offerId)),
                 ) {
                     Text(
-                        text = if (offer.isUsed) "Restore" else "Mark Used",
+                        text =
+                            if (offer.isUsed) {
+                                stringResource(R.string.offers_restore)
+                            } else {
+                                stringResource(R.string.offers_mark_used)
+                            },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = extendedColors.subtleText,
                         maxLines = 1,
@@ -764,7 +799,7 @@ private fun CouponGridCard(
                             .testTag(OffersTestTags.viewSmsButton(offer.offerId)),
                 ) {
                     Text(
-                        text = "View SMS",
+                        text = stringResource(R.string.offers_view_sms),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -786,6 +821,8 @@ internal fun DashedCouponCodePill(
     val pillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
     val borderColor = MaterialTheme.colorScheme.primary
     val contentColor = MaterialTheme.colorScheme.primary
+    val copyActionLabel = stringResource(R.string.offers_copy_code_action, code)
+    val copyCd = stringResource(R.string.offers_copy_code_cd, code, merchantName)
 
     Box(
         modifier =
@@ -795,10 +832,10 @@ internal fun DashedCouponCodePill(
                 .background(pillBg)
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = "Copy coupon code $code",
+                    onClickLabel = copyActionLabel,
                     onClick = onClick,
                 ).semantics {
-                    contentDescription = "Copy coupon code $code for $merchantName"
+                    contentDescription = copyCd
                 },
         contentAlignment = Alignment.Center,
     ) {
@@ -849,5 +886,5 @@ private fun copyCouponCodeToClipboard(
     code: String,
 ) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("Coupon code", code))
+    clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.offers_clipboard_label), code))
 }
