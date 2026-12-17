@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -23,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -100,6 +105,7 @@ object RemindersDestination {
 
 object RemindersTestTags {
     const val EMPTY_STATE = "reminders_empty_state"
+    const val LOADING_STATE = "reminders_loading_state"
     const val CAPABILITY_NOTICE = "reminders_capability_notice"
     const val FILTER_CHIPS_ROW = "reminders_filter_chips_row"
     const val SUGGESTED_SECTION_HEADER = "reminders_suggested_section_header"
@@ -432,6 +438,27 @@ fun RemindersScreen(
                             onShareBillClick = { onShareBillClick(reminder) },
                             onSmartAssistClick = onSmartAssistActionClick,
                         )
+                    }
+                }
+
+                if (state.isLoading) {
+                    item(key = "reminders_loading_state") {
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 32.dp)
+                                    .testTag(RemindersTestTags.LOADING_STATE),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator()
+                            Text(
+                                text = "Loading reminders…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 
@@ -827,6 +854,8 @@ private fun ReminderEditorBottomSheet(
             Instant.ofEpochMilli(triggerMillis).atZone(ZoneId.systemDefault()).format(formatter)
         }
 
+    BackHandler(onBack = onDismiss)
+
     Box(
         modifier =
             Modifier
@@ -848,6 +877,9 @@ private fun ReminderEditorBottomSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .navigationBarsPadding()
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {

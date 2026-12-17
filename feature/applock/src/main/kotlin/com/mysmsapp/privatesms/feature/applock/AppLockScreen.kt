@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -426,11 +427,13 @@ private fun AppLockPinSheetOverlay(
     onConfigureNewPin: (CharArray) -> Unit,
 ) {
     FlagSecureScreenEffect(enabled = true)
+    BackHandler(onBack = onClose)
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.45f))
+                .navigationBarsPadding()
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -452,7 +455,7 @@ private fun AppLockPinSheetOverlay(
             onRequestDeviceLockRecovery = onRequestBiometricAuth,
             onSubmitPinForUnlock = onSubmitPinForUnlock,
             onConfigureNewPin = onConfigureNewPin,
-            modifier = Modifier.verticalScroll(rememberScrollState()),
+            handleBackPress = false,
         )
     }
 }
@@ -872,10 +875,16 @@ fun AppLockGateOverlay(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1028,7 +1037,7 @@ fun AppLockGateOverlay(
                         )
                     },
                     onConfigureNewPin = { pin -> SecretMemory.zeroize(pin) },
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    handleBackPress = false,
                 )
             }
         }

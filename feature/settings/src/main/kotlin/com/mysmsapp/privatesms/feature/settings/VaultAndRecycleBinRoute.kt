@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -70,7 +71,7 @@ fun VaultAndRecycleBinStatefulRoute(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    var destination by remember { mutableStateOf(VaultSettingsDestination.HUB) }
+    var destination by rememberSaveable { mutableStateOf(VaultSettingsDestination.HUB) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var showPinSheet by remember { mutableStateOf(false) }
     var pinSheetGeneration by remember { mutableLongStateOf(0L) }

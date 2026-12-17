@@ -163,7 +163,6 @@ fun DefaultSmsOffboardingScreen(
                         onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
                         onSubmitPinForUnlock = onSubmitPinForUnlock,
                         onConfigureNewPin = onConfigureNewPin,
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
                     )
                 } else {
                     OffboardingHiddenThreadsSection(
@@ -282,8 +281,7 @@ fun PrivateVaultManagementScreen(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .padding(innerPadding)
-                        .verticalScroll(rememberScrollState()),
+                        .padding(innerPadding),
                 verticalArrangement = Arrangement.Bottom,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -325,6 +323,36 @@ fun PrivateVaultManagementScreen(
                                 text = stringResource(R.string.vault_detail_setup_pin_cta),
                                 style = MaterialTheme.typography.labelLarge,
                             )
+                        }
+                    }
+                }
+                if (vaultMessages.isEmpty()) {
+                    item(key = "vault_empty_state") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = extended.surfaceLowest,
+                            border = BorderStroke(1.dp, extended.cardBorder),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("private_vault_empty_state"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.vault_detail_empty_title),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.semantics { heading() },
+                                )
+                                Text(
+                                    text = stringResource(R.string.vault_detail_empty_body),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -529,6 +557,7 @@ private fun LockedPrivateVaultContent(
                 onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
                 onSubmitPinForUnlock = onSubmitPinForUnlock,
                 onConfigureNewPin = onConfigureNewPin,
+                scrollable = false,
             )
         }
     }
@@ -748,6 +777,7 @@ fun RecycleBinReviewScreen(
                     onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
                     onSubmitPinForUnlock = onSubmitPinForUnlock,
                     onConfigureNewPin = onConfigureNewPin,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             } else {
                 if (visibleMessages.isNotEmpty()) {
@@ -772,6 +802,36 @@ fun RecycleBinReviewScreen(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (visibleMessages.isEmpty() && hiddenVaultCount == 0) {
+                        item(key = "recycle_bin_empty_state") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = extended.surfaceLowest,
+                                border = BorderStroke(1.dp, extended.cardBorder),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .testTag("recycle_bin_empty_state"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.bin_detail_empty_title),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.semantics { heading() },
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.bin_detail_empty_body),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     items(visibleMessages, key = { it.messageMetaId }) { item ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),

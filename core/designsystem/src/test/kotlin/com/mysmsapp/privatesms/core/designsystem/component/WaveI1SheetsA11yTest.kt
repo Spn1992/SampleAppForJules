@@ -1,0 +1,219 @@
+package com.mysmsapp.privatesms.core.designsystem.component
+
+import android.content.ComponentName
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class WaveI1SheetsA11yTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+                val info =
+                    ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                Shadows.shadowOf(app.packageManager).addOrUpdateActivity(info)
+                assertEquals(
+                    ComponentActivity::class.java.name,
+                    app.packageManager.getActivityInfo(ComponentName(app, ComponentActivity::class.java), 0).name,
+                )
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun scheduleSendBottomSheet_presetRowsExposeRadioButtonRoleSelectedStateAndSelectableGroup() {
+        composeRule.setContent {
+            var selected by remember { mutableStateOf(ScheduleSendPreset.LATER_TODAY) }
+            MySmsTheme {
+                ScheduleSendBottomSheet(
+                    selectedPreset = selected,
+                    customScheduledEpochMillis = null,
+                    simAndPartSummary = "SIM 1 · 1 SMS part",
+                    canScheduleExactAlarms = true,
+                    onSelectPreset = { selected = it },
+                    onAdjustCustomSchedule = { _, _ -> },
+                    onConfirmClick = {},
+                    onCancelClick = {},
+                )
+            }
+        }
+
+        val groupNodes =
+            composeRule
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+                .fetchSemanticsNodes()
+        assertTrue("ScheduleSendBottomSheet presets must be wrapped in selectableGroup()", groupNodes.isNotEmpty())
+
+        val tags = ScheduleSendSheetTestTags.Default
+        listOf(tags.presetLaterToday, tags.presetTomorrowMorning, tags.presetCustom).forEach { tag ->
+            composeRule
+                .onNodeWithTag(tag)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        }
+
+        composeRule.onNodeWithTag(tags.presetLaterToday).assertIsSelected()
+        composeRule.onNodeWithTag(tags.presetTomorrowMorning).assertIsNotSelected()
+
+        composeRule.onNodeWithTag(tags.presetTomorrowMorning).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(tags.presetTomorrowMorning).assertIsSelected()
+        composeRule.onNodeWithTag(tags.presetLaterToday).assertIsNotSelected()
+    }
+
+    @Test
+    fun scheduleSendBottomSheet_isScrollableAndHandlesBackPress() {
+        var cancelled = false
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.fillMaxWidth().height(260.dp)) {
+                    ScheduleSendBottomSheet(
+                        selectedPreset = ScheduleSendPreset.CUSTOM,
+                        customScheduledEpochMillis = 1_800_000_000_000L,
+                        simAndPartSummary = "SIM 1 · 1 SMS part",
+                        canScheduleExactAlarms = false,
+                        onSelectPreset = {},
+                        onAdjustCustomSchedule = { _, _ -> },
+                        onConfirmClick = {},
+                        onCancelClick = { cancelled = true },
+                    )
+                }
+            }
+        }
+
+        val scrollableNodes = composeRule.onAllNodes(hasScrollAction()).fetchSemanticsNodes()
+        assertTrue("ScheduleSendBottomSheet must be vertically scrollable", scrollableNodes.isNotEmpty())
+
+        composeRule
+            .onNodeWithTag(ScheduleSendSheetTestTags.Default.cancelButton)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertTrue("Back press must invoke onCancelClick", cancelled)
+    }
+
+    @Test
+    fun sharedVaultPinSheet_isScrollableAndHandlesBackPress() {
+        var closed = false
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+                    SharedVaultPinSheet(
+                        isPinConfigured = true,
+                        remainingThrottleSeconds = 0L,
+                        errorMessage = null,
+                        isBusy = false,
+                        onClose = { closed = true },
+                        onRequestBiometricUnlock = {},
+                        onRequestDeviceLockRecovery = {},
+                        onSubmitPinForUnlock = {},
+                        onConfigureNewPin = {},
+                    )
+                }
+            }
+        }
+
+        val scrollableNodes = composeRule.onAllNodes(hasScrollAction()).fetchSemanticsNodes()
+        assertTrue("SharedVaultPinSheet must be vertically scrollable by default", scrollableNodes.isNotEmpty())
+
+        composeRule
+            .onNodeWithTag("vault_pin_submit_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertTrue("Back press must close SharedVaultPinSheet", closed)
+    }
+
+    @Test
+    fun sheets_renderWithoutCrashingInsideOuterVerticalScrollColumn() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    SharedVaultPinSheet(
+                        isPinConfigured = true,
+                        remainingThrottleSeconds = 0L,
+                        errorMessage = null,
+                        isBusy = false,
+                        onClose = {},
+                        onRequestBiometricUnlock = {},
+                        onRequestDeviceLockRecovery = {},
+                        onSubmitPinForUnlock = {},
+                        onConfigureNewPin = {},
+                    )
+                    ScheduleSendBottomSheet(
+                        selectedPreset = ScheduleSendPreset.LATER_TODAY,
+                        customScheduledEpochMillis = null,
+                        simAndPartSummary = "SIM 1 · 1 SMS part",
+                        canScheduleExactAlarms = true,
+                        onSelectPreset = {},
+                        onAdjustCustomSchedule = { _, _ -> },
+                        onConfirmClick = {},
+                        onCancelClick = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.sheet).performScrollTo().assertIsDisplayed()
+    }
+}

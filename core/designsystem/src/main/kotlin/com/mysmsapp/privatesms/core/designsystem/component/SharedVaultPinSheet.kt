@@ -1,22 +1,30 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Close
@@ -35,11 +43,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -110,6 +120,8 @@ fun SharedVaultPinSheet(
     modifier: Modifier = Modifier,
     isBiometricAvailable: Boolean = true,
     strings: SharedVaultPinSheetStrings = SharedVaultPinSheetStrings(),
+    scrollable: Boolean = true,
+    handleBackPress: Boolean = true,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     val initialMode = if (isPinConfigured) SharedVaultPinSheetMode.ENTER else SharedVaultPinSheetMode.CREATE
@@ -159,6 +171,12 @@ fun SharedVaultPinSheet(
     fun clearPendingCreateBuffer() {
         Arrays.fill(pendingCreateBuffer, '\u0000')
         pendingCreateLength = 0
+    }
+
+    SheetBackPressEffect(enabled = handleBackPress) {
+        clearCurrentBuffer()
+        clearPendingCreateBuffer()
+        onClose()
     }
 
     fun appendDigit(digit: Char) {
@@ -230,256 +248,266 @@ fun SharedVaultPinSheet(
                 .fillMaxWidth()
                 .testTag("vault_pin_sheet"),
     ) {
-        Column(
-            modifier =
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val contentModifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .let { base ->
+                        if (scrollable && constraints.hasBoundedHeight) {
+                            base.verticalScroll(rememberScrollState())
+                        } else {
+                            base
+                        }
+                    }.navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
+            Column(
+                modifier = contentModifier,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Spacer(modifier = Modifier.size(48.dp))
-                Text(
-                    text = titleText,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .semantics { heading() },
-                )
-                IconButton(
-                    onClick = {
-                        clearCurrentBuffer()
-                        clearPendingCreateBuffer()
-                        onClose()
-                    },
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("close_vault_pin_sheet_btn"),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = strings.closeContentDescription,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            if (subtitleText != null) {
-                Text(
-                    text = subtitleText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier =
-                        Modifier
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = 12.dp),
-                )
-            } else {
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            val dotsDescription = strings.dotsDescriptionFormat(currentLength, dotSlotCount)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier =
-                    Modifier
-                        .padding(vertical = 10.dp)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = dotsDescription
-                            liveRegion = LiveRegionMode.Polite
-                        }.testTag("vault_pin_dots"),
-            ) {
-                for (index in 0 until dotSlotCount) {
-                    val filled = index < currentLength
-                    Box(
+                    Spacer(modifier = Modifier.size(48.dp))
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
                         modifier =
                             Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (filled) extended.accentForeground else Color.Transparent,
-                                ).border(
-                                    width = if (filled) 0.dp else 2.dp,
-                                    color = if (filled) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = CircleShape,
-                                ),
+                                .weight(1f)
+                                .semantics { heading() },
                     )
-                }
-            }
-
-            val showNoScreenLockNotice =
-                !isBiometricAvailable &&
-                    (mode == SharedVaultPinSheetMode.CREATE || mode == SharedVaultPinSheetMode.CONFIRM) &&
-                    strings.noDeviceScreenLockNotice.isNotBlank()
-            if (showNoScreenLockNotice) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("vault_pin_no_screen_lock_notice"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    IconButton(
+                        onClick = {
+                            clearCurrentBuffer()
+                            clearPendingCreateBuffer()
+                            onClose()
+                        },
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("close_vault_pin_sheet_btn"),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = strings.noDeviceScreenLockNotice,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = strings.closeContentDescription,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-            }
 
-            if (!activeStatusMessage.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
+                if (subtitleText != null) {
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 12.dp),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                val dotsDescription = strings.dotsDescriptionFormat(currentLength, dotSlotCount)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier =
                         Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("vault_pin_status_message"),
+                            .padding(vertical = 10.dp)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = dotsDescription
+                                liveRegion = LiveRegionMode.Polite
+                            }.testTag("vault_pin_dots"),
                 ) {
-                    Text(
-                        text = activeStatusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                    for (index in 0 until dotSlotCount) {
+                        val filled = index < currentLength
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (filled) extended.accentForeground else Color.Transparent,
+                                    ).border(
+                                        width = if (filled) 0.dp else 2.dp,
+                                        color = if (filled) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = CircleShape,
+                                    ),
+                        )
+                    }
                 }
-            } else if (!showNoScreenLockNotice) {
-                Spacer(modifier = Modifier.height(12.dp))
-            } else {
-                Spacer(modifier = Modifier.height(8.dp))
-            }
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier =
-                    Modifier
-                        .widthIn(max = 280.dp)
-                        .fillMaxWidth(),
-            ) {
-                val digitRows =
-                    listOf(
-                        listOf('1', '2', '3'),
-                        listOf('4', '5', '6'),
-                        listOf('7', '8', '9'),
-                    )
-                digitRows.forEach { rowDigits ->
+                val showNoScreenLockNotice =
+                    !isBiometricAvailable &&
+                        (mode == SharedVaultPinSheetMode.CREATE || mode == SharedVaultPinSheetMode.CONFIRM) &&
+                        strings.noDeviceScreenLockNotice.isNotBlank()
+                if (showNoScreenLockNotice) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("vault_pin_no_screen_lock_notice"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = strings.noDeviceScreenLockNotice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
+
+                if (!activeStatusMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("vault_pin_status_message"),
+                    ) {
+                        Text(
+                            text = activeStatusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                } else if (!showNoScreenLockNotice) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                } else {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier =
+                        Modifier
+                            .widthIn(max = 280.dp)
+                            .fillMaxWidth(),
+                ) {
+                    val digitRows =
+                        listOf(
+                            listOf('1', '2', '3'),
+                            listOf('4', '5', '6'),
+                            listOf('7', '8', '9'),
+                        )
+                    digitRows.forEach { rowDigits ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            rowDigits.forEach { digit ->
+                                SharedPinKeypadDigitButton(
+                                    digit = digit,
+                                    enabled = !isBusy && !isThrottled,
+                                    onClick = { appendDigit(digit) },
+                                )
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        rowDigits.forEach { digit ->
-                            SharedPinKeypadDigitButton(
-                                digit = digit,
-                                enabled = !isBusy && !isThrottled,
-                                onClick = { appendDigit(digit) },
-                            )
+                        if (isBiometricAvailable) {
+                            IconButton(
+                                onClick = onRequestBiometricUnlock,
+                                enabled = !isBusy,
+                                modifier =
+                                    Modifier
+                                        .size(56.dp)
+                                        .testTag("vault_pin_key_biometric"),
+                            ) {
+                                PrivateSmsAccentIcon(
+                                    imageVector = Icons.Outlined.Fingerprint,
+                                    contentDescription = strings.biometricKeyContentDescription,
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.size(56.dp))
                         }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isBiometricAvailable) {
+                        SharedPinKeypadDigitButton(
+                            digit = '0',
+                            enabled = !isBusy && !isThrottled,
+                            onClick = { appendDigit('0') },
+                        )
                         IconButton(
-                            onClick = onRequestBiometricUnlock,
-                            enabled = !isBusy,
+                            onClick = { backspace() },
+                            enabled = !isBusy && currentLength > 0,
                             modifier =
                                 Modifier
                                     .size(56.dp)
-                                    .testTag("vault_pin_key_biometric"),
+                                    .testTag("vault_pin_key_backspace"),
                         ) {
-                            PrivateSmsAccentIcon(
-                                imageVector = Icons.Outlined.Fingerprint,
-                                contentDescription = strings.biometricKeyContentDescription,
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                                contentDescription = strings.backspaceContentDescription,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    } else {
-                        Spacer(modifier = Modifier.size(56.dp))
-                    }
-                    SharedPinKeypadDigitButton(
-                        digit = '0',
-                        enabled = !isBusy && !isThrottled,
-                        onClick = { appendDigit('0') },
-                    )
-                    IconButton(
-                        onClick = { backspace() },
-                        enabled = !isBusy && currentLength > 0,
-                        modifier =
-                            Modifier
-                                .size(56.dp)
-                                .testTag("vault_pin_key_backspace"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Backspace,
-                            contentDescription = strings.backspaceContentDescription,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-            PrivateSmsPrimaryButton(
-                onClick = { submit() },
-                enabled = !isBusy && !isThrottled && currentLength >= SHARED_MIN_PIN_LENGTH,
-                shape = RoundedCornerShape(12.dp),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("vault_pin_submit_btn"),
-            ) {
-                Text(
-                    text = submitLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-
-            if (mode == SharedVaultPinSheetMode.ENTER && isBiometricAvailable) {
-                Spacer(modifier = Modifier.height(6.dp))
-                PrivateSmsAccentTextButton(
-                    onClick = onRequestDeviceLockRecovery,
-                    enabled = !isBusy,
+                PrivateSmsPrimaryButton(
+                    onClick = { submit() },
+                    enabled = !isBusy && !isThrottled && currentLength >= SHARED_MIN_PIN_LENGTH,
+                    shape = RoundedCornerShape(12.dp),
                     modifier =
                         Modifier
-                            .testTag("vault_pin_forgot_btn"),
+                            .fillMaxWidth()
+                            .testTag("vault_pin_submit_btn"),
                 ) {
                     Text(
-                        text = strings.forgotPinCta,
+                        text = submitLabel,
                         style = MaterialTheme.typography.labelLarge,
                     )
+                }
+
+                if (mode == SharedVaultPinSheetMode.ENTER && isBiometricAvailable) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    PrivateSmsAccentTextButton(
+                        onClick = onRequestDeviceLockRecovery,
+                        enabled = !isBusy,
+                        modifier =
+                            Modifier
+                                .testTag("vault_pin_forgot_btn"),
+                    ) {
+                        Text(
+                            text = strings.forgotPinCta,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
         }
@@ -514,3 +542,35 @@ private fun SharedPinKeypadDigitButton(
         )
     }
 }
+
+@Composable
+internal fun SheetBackPressEffect(
+    enabled: Boolean,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val currentOnBack by rememberUpdatedState(onBack)
+    DisposableEffect(context, enabled) {
+        val owner = context.findOnBackPressedDispatcherOwner()
+        if (!enabled || owner == null) {
+            return@DisposableEffect onDispose {}
+        }
+        val callback =
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    currentOnBack()
+                }
+            }
+        owner.onBackPressedDispatcher.addCallback(callback)
+        onDispose {
+            callback.remove()
+        }
+    }
+}
+
+private tailrec fun Context.findOnBackPressedDispatcherOwner(): OnBackPressedDispatcherOwner? =
+    when (this) {
+        is OnBackPressedDispatcherOwner -> this
+        is ContextWrapper -> baseContext.findOnBackPressedDispatcherOwner()
+        else -> null
+    }
