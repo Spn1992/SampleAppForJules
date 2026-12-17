@@ -233,18 +233,6 @@
     <string name="device_integrity_warning_icon_cd">Device security warning</string>
     <string name="device_integrity_warning_dismiss_cd">Dismiss rooted device security warning</string>
 
-    <!-- Wave AM1: Onboarding restore / XML import step -->
-    <string name="onboarding_restore_step_label">Optional · Restore</string>
-    <string name="onboarding_restore_headline">Restore your messages?</string>
-    <string name="onboarding_restore_body">If you are switching phones or migrating from another SMS app, you can restore an encrypted backup or import an XML archive before opening your inbox.</string>
-    <string name="onboarding_restore_card_backup_title">Encrypted backup restore</string>
-    <string name="onboarding_restore_card_backup_body">Restore messages, Private Vault items, and smart sorting rules from a local or Drive encrypted backup.</string>
-    <string name="onboarding_restore_card_xml_title">SMS Backup &amp; Restore XML import</string>
-    <string name="onboarding_restore_card_xml_body">Import standard SMS Backup &amp; Restore XML files directly offline on this device.</string>
-    <string name="onboarding_restore_backup_cta">Restore encrypted backup</string>
-    <string name="onboarding_restore_xml_cta">Import XML backup</string>
-    <string name="onboarding_restore_skip_cta">Skip &amp; open Inbox</string>
-
     <!-- Wave AM1: Accessible single-tap / keyboard multi-select -->
     <string name="inbox_thread_select_action">Select conversation</string>
     <string name="inbox_thread_deselect_action">Deselect conversation</string>

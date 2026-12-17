@@ -10,6 +10,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -17,18 +18,29 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
+import com.mysmsapp.privatesms.feature.onboarding.OnboardingScreen
+import com.mysmsapp.privatesms.feature.onboarding.OnboardingStep
+import com.mysmsapp.privatesms.feature.onboarding.OnboardingTestTags
+import com.mysmsapp.privatesms.feature.onboarding.OnboardingUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -180,29 +192,65 @@ class WaveAm1AppTest {
     }
 
     @Test
-    fun `OnboardingRestoreScreen invokes restore backup, import XML, and skip callbacks`() {
-        var restoreClicked = 0
-        var xmlClicked = 0
-        var skipClicked = 0
+    fun `Onboarding backup restore callback pops onboarding to inbox and opens backup with flavor cloud flag`() {
+        lateinit var navController: NavHostController
+        val cloudBackupEnabled = !BuildConfig.OFFLINE_ONLY
+        val uiState =
+            OnboardingUiState(
+                step = OnboardingStep.BACKUP_RESTORE,
+                installSource =
+                    InstallSourceClassification(
+                        sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+                        sourceKind = PackageSourceKind.STORE,
+                        rawPackageSource = PackageSourceKind.STORE.code,
+                    ),
+                cloudBackupEnabled = cloudBackupEnabled,
+            )
 
         composeRule.setContent {
+            navController = rememberNavController()
             MySmsTheme {
-                OnboardingRestoreScreen(
-                    onRestoreBackupClick = { restoreClicked++ },
-                    onImportXmlClick = { xmlClicked++ },
-                    onSkipToInboxClick = { skipClicked++ },
-                )
+                NavHost(navController = navController, startDestination = AppRoutes.ONBOARDING) {
+                    composable(AppRoutes.ONBOARDING) {
+                        OnboardingScreen(
+                            uiState = uiState,
+                            onRequestInitialSmsRoleClick = {},
+                            onOpenAppInfoClick = {},
+                            onRetryRolePromptClick = {},
+                            onToggleOemGuide = {},
+                            onSelectOemSkin = {},
+                            onBackFromUnlockClick = {},
+                            onPrimaryNotificationsClick = {},
+                            onSkipNotificationsClick = {},
+                            onPrimaryBackupRestoreClick = {
+                                if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                    navController.navigate(AppRoutes.INBOX) { popUpTo(AppRoutes.ONBOARDING) { inclusive = true } }
+                                    navController.navigate(AppRoutes.BACKUP) { launchSingleTop = true }
+                                }
+                            },
+                            onSkipBackupRestoreClick = {
+                                if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                    navController.navigate(AppRoutes.INBOX) { popUpTo(AppRoutes.ONBOARDING) { inclusive = true } }
+                                }
+                            },
+                            cloudBackupEnabled = cloudBackupEnabled,
+                        )
+                    }
+                    composable(AppRoutes.INBOX) { Text("Inbox") }
+                    composable(AppRoutes.BACKUP) { Text("Backup") }
+                }
             }
         }
 
-        composeRule.onNodeWithTag(OnboardingRestoreTestTags.SCREEN).assertIsDisplayed()
-        composeRule.onNodeWithTag(OnboardingRestoreTestTags.RESTORE_BACKUP_BUTTON).performClick()
-        composeRule.onNodeWithTag(OnboardingRestoreTestTags.IMPORT_XML_BUTTON).performClick()
-        composeRule.onNodeWithTag(OnboardingRestoreTestTags.SKIP_TO_INBOX_BUTTON).performClick()
+        composeRule.onNodeWithTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(AppRoutes.BACKUP, navController.currentDestination?.route)
+        composeRule.onNodeWithText("Backup").assertIsDisplayed()
 
-        assertEquals(1, restoreClicked)
-        assertEquals(1, xmlClicked)
-        assertEquals(1, skipClicked)
+        composeRule.runOnIdle { navController.popBackStack() }
+        composeRule.waitForIdle()
+        assertEquals(AppRoutes.INBOX, navController.currentDestination?.route)
+        assertFalse(composeRule.runOnIdle { navController.popBackStack() })
     }
 
     @OptIn(ExperimentalTestApi::class)

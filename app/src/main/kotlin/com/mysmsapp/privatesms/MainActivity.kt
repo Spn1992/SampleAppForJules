@@ -264,7 +264,6 @@ import com.mysmsapp.privatesms.feature.search.OfflineSearchTab as FeatureOffline
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
-    const val ONBOARDING_RESTORE = "onboarding_restore"
     const val INBOX = "inbox"
     const val CONVERSATION = "conversation"
     const val CONVERSATION_ARG_SENDER = "senderAddress"
@@ -778,10 +777,9 @@ class MainActivity : FragmentActivity() {
                         val draft = composeDraft ?: return@LaunchedEffect
                         pendingComposeDraft.value = null
                         clearComposeExtras(intent)
-                        val currentRoute = navController.currentDestination?.route
-                        if (currentRoute == AppRoutes.ONBOARDING || currentRoute == AppRoutes.ONBOARDING_RESTORE) {
+                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
                             navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(currentRoute) { inclusive = true }
+                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
                             }
                         }
                         navController.navigate(
@@ -802,10 +800,9 @@ class MainActivity : FragmentActivity() {
                         val target = conversationDeepLink ?: return@LaunchedEffect
                         pendingConversationDeepLink.value = null
                         clearConversationDeepLinkExtras(intent)
-                        val currentRoute = navController.currentDestination?.route
-                        if (currentRoute == AppRoutes.ONBOARDING || currentRoute == AppRoutes.ONBOARDING_RESTORE) {
+                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
                             navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(currentRoute) { inclusive = true }
+                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
                             }
                         }
                         navController.navigate(
@@ -825,10 +822,9 @@ class MainActivity : FragmentActivity() {
                         val destination = notificationDestination ?: return@LaunchedEffect
                         pendingNotificationDestination.value = null
                         clearNotificationDestinationExtras(intent)
-                        val currentRoute = navController.currentDestination?.route
-                        if (currentRoute == AppRoutes.ONBOARDING || currentRoute == AppRoutes.ONBOARDING_RESTORE) {
+                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
                             navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(currentRoute) { inclusive = true }
+                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
                             }
                         }
                         when (destination) {
@@ -915,31 +911,22 @@ class MainActivity : FragmentActivity() {
                                         viewModel = vm,
                                         onOnboardingCompleted = {
                                             if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                                navController.navigate(AppRoutes.ONBOARDING_RESTORE) {
+                                                navController.navigate(AppRoutes.INBOX) {
                                                     popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
                                                 }
                                             }
                                         },
-                                    )
-                                }
-
-                                composable(AppRoutes.ONBOARDING_RESTORE) {
-                                    val openBackupFromOnboarding = {
-                                        navController.navigate(AppRoutes.INBOX) {
-                                            popUpTo(AppRoutes.ONBOARDING_RESTORE) { inclusive = true }
-                                        }
-                                        navController.navigate(AppRoutes.BACKUP) {
-                                            launchSingleTop = true
-                                        }
-                                    }
-                                    OnboardingRestoreScreen(
-                                        onRestoreBackupClick = openBackupFromOnboarding,
-                                        onImportXmlClick = openBackupFromOnboarding,
-                                        onSkipToInboxClick = {
-                                            navController.navigate(AppRoutes.INBOX) {
-                                                popUpTo(AppRoutes.ONBOARDING_RESTORE) { inclusive = true }
+                                        onOpenBackupRestore = {
+                                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                                navController.navigate(AppRoutes.INBOX) {
+                                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                                }
+                                                navController.navigate(AppRoutes.BACKUP) {
+                                                    launchSingleTop = true
+                                                }
                                             }
                                         },
+                                        cloudBackupEnabled = !BuildConfig.OFFLINE_ONLY,
                                     )
                                 }
 
