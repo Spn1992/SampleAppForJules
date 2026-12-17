@@ -105,7 +105,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                                 MockResponse()
                                     .setResponseCode(200)
                                     .setBody("""{"files":[{"id":"blobs_dir_1","name":"${DriveSyncClient.BLOBS_SUBFOLDER_NAME}"}]}""")
-                            path.contains("/drive/v3/files") && auth.contains("ya29.") -> {
+                            path.contains("/drive/v3/files") && auth.startsWith("Bearer ") -> {
                                 val folder = DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME
                                 MockResponse()
                                     .setResponseCode(200)
@@ -119,19 +119,19 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             val client = createDriveClient()
 
             // 1. Listing populates SHA -> fileId index for (DRIVE_FILE_VISIBLE, token A).
-            val shas = client.listRemoteBlobs("ya29.token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            val shas = client.listRemoteBlobs("token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
             assertEquals(setOf(sha), shas)
 
             // 2. Downloading with same (scope, token) MUST NOT issue findFileInFolder.
             val downloaded =
-                client.openRemoteBlobInputStream("ya29.token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha).use {
+                client.openRemoteBlobInputStream("token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha).use {
                     it.readBytes()
                 }
             assertArrayEquals(payload, downloaded)
             assertEquals("openRemoteBlobInputStream must not call findFileInFolder when SHA is indexed", 0, findFileCalls.get())
 
             // 3. Different token must NOT reuse token A's cache entry (must fall back to findFileInFolder).
-            client.openRemoteBlobInputStream("ya29.token-b", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha).use {
+            client.openRemoteBlobInputStream("token-b", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha).use {
                 assertArrayEquals(payload, it.readBytes())
             }
             assertEquals(1, findFileCalls.get())
@@ -140,14 +140,14 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             return401OnDownload.set(true)
             var threw = false
             try {
-                client.openRemoteBlobInputStream("ya29.token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha).use { it.readBytes() }
+                client.openRemoteBlobInputStream("token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha).use { it.readBytes() }
             } catch (_: IOException) {
                 threw = true
             }
             assertTrue("Expected IOException on HTTP 401", threw)
 
             return401OnDownload.set(false)
-            client.openRemoteBlobInputStream("ya29.token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha).use {
+            client.openRemoteBlobInputStream("token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE, sha).use {
                 assertArrayEquals(payload, it.readBytes())
             }
             assertEquals(2, findFileCalls.get())
@@ -302,7 +302,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             val seqStartNs = System.nanoTime()
             val seqPruned =
                 sequentialClient.pruneUnreferencedBlobs(
-                    accessToken = "tok-seq",
+                    accessToken = "token-1",
                     scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
                     referencedBlobShas = setOf(keepSha),
                 )
@@ -315,7 +315,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             val concStartNs = System.nanoTime()
             val concPruned =
                 concurrentClient.pruneUnreferencedBlobs(
-                    accessToken = "tok-conc",
+                    accessToken = "token-2",
                     scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
                     referencedBlobShas = setOf(keepSha),
                 )
@@ -330,7 +330,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             val dummyArchive = createMinimalEncryptedArchive("rotate-pass".toCharArray())
             val uploadOutcome =
                 concurrentClient.uploadEncryptedArchiveStream(
-                    accessToken = "ya29.rotate-conc",
+                    accessToken = "token-3",
                     scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
                     fileName = "sms-backup-newest.psmsbak",
                     archiveSizeBytes = dummyArchive.size.toLong(),
@@ -467,7 +467,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                         lastErrorType = DriveOAuthErrorType.NONE,
                     )
                 private var schedule = BackupScheduleConfig(keepLastN = 5, wifiOnlyForDriveMirror = false)
-                private var token: String? = "ya29.concurrency-token"
+                private var token: String? = "test-token"
 
                 override fun getSafFolderConfig(): SafFolderConfig? = safConfig
 
