@@ -115,8 +115,10 @@ class PrivateSmsApplication :
                     sweepLegacyBackupTempFiles(dirsToSweep)
                 }
             }
-            runCatching { TrashPurgeWorker.scheduleDailyPurge(this) }
-            runCatching { RetentionCleanupWorker.scheduleDailyCleanup(this) }
+            applicationScope.launch(Dispatchers.IO) {
+                runCatching { TrashPurgeWorker.scheduleDailyPurge(this@PrivateSmsApplication) }
+                runCatching { RetentionCleanupWorker.scheduleDailyCleanup(this@PrivateSmsApplication) }
+            }
         }
         registerUserUnlockedHydrationReceiver()
         if (::scheduleCoordinator.isInitialized) {

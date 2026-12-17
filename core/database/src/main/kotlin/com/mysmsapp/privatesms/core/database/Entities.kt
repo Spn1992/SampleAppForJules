@@ -137,6 +137,7 @@ data class SingleMessageOverrideEntity(
         Index(value = ["category"]),
         Index(value = ["normalizedTemplateHash"]),
         Index(value = ["visibleInAllMessages", "evaluatedAtEpochMs"]),
+        Index(value = ["passbookEligible", "phishingFlagged", "messageId"]),
     ],
 )
 data class ClassificationAuditEntity(

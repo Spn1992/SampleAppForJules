@@ -368,6 +368,184 @@ class OfflinePassbookRepositoryTest {
             assertEquals(0, database.passbookDao().getRemindersSnapshot().size)
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `syncDerivedSnapshot deletes only removed IDs upserts only changed rows and preserves createdAt on unchanged rows`() =
+        runTest {
+            val t1 = 1_763_100_000_000L
+            val t2 = t1 + 60_000L
+            val sms1 = PassbookSmsRecord("sms:901", "AD-HDFCBK-T", "INR 100 debited", t1, category = "TRANSACTIONS")
+            val sms2 = PassbookSmsRecord("sms:902", "AD-HDFCBK-T", "INR 200 debited", t1 + 1, category = "TRANSACTIONS")
+            val sms3 = PassbookSmsRecord("sms:903", "AD-HDFCBK-T", "INR 300 debited", t2, category = "TRANSACTIONS")
+            repository.upsertSmsMessages(listOf(sms1, sms2, sms3), nowMillis = t1)
+
+            val accountKeep = buildSampleAccount("bank_hdfc_1234", "1234", "sms:901")
+            val accountRemove = buildSampleAccount("bank_icici_5678", "5678", "sms:902")
+            val txnUnchanged = buildSampleTxn("txn_keep", "sms:901", "bank_hdfc_1234", "1234")
+            val txnRemoved = buildSampleTxn("txn_remove", "sms:902", "bank_icici_5678", "5678")
+            val remUnchanged = buildSampleReminder("rem_keep", "sms:901", "txn_keep", "1234")
+            val remRemoved = buildSampleReminder("rem_remove", "sms:902", "txn_remove", "5678")
+
+            val initialSummary =
+                MonthlyPassbookSummary(
+                    monthLabel = "Nov 2025",
+                    netSpendPaise = 149_900L,
+                    settledExpenseCount = 2,
+                    excludedInternalTransferPaise = 0L,
+                    excludedMandateCapPaise = 0L,
+                    expiredOptOutMandatePaise = 0L,
+                    supersededNoticeCount = 0,
+                    expiredNoticeCount = 0,
+                    accounts = listOf(accountKeep, accountRemove),
+                    openUpcomingMandates = emptyList(),
+                    expiredMandates = emptyList(),
+                    mandateRegistrations = emptyList(),
+                    settledActivity = listOf(txnUnchanged, txnRemoved),
+                    allTransactions = listOf(txnUnchanged, txnRemoved),
+                    syncedReminders = listOf(remUnchanged, remRemoved),
+                    spendChartBuckets = emptyList(),
+                )
+            repository.persistDerivedLedgerOnly(initialSummary, nowMillis = t1, clearExistingDerived = true)
+
+            // Instrument DAO to count writes on the second sync
+            var clearCalls = 0
+            val upsertedAccountIds = mutableListOf<String>()
+            val upsertedTxnIds = mutableListOf<String>()
+            val upsertedReminderIds = mutableListOf<String>()
+            val deletedAccountIds = mutableListOf<String>()
+            val deletedTxnIds = mutableListOf<String>()
+            val deletedReminderIds = mutableListOf<String>()
+            val realDao = database.passbookDao()
+            val spyDao =
+                object : PassbookDao by realDao {
+                    override suspend fun syncDerivedSnapshot(
+                        messages: List<SmsMessageMetaEntity>,
+                        accounts: List<FinancialAccountEntity>,
+                        transactions: List<FinancialTransactionEntity>,
+                        reminders: List<SmartReminderEntity>,
+                        clearExistingDerived: Boolean,
+                        pruneHiddenSuppressed: Boolean,
+                    ) {
+                        super.syncDerivedSnapshot(
+                            messages = messages,
+                            accounts = accounts,
+                            transactions = transactions,
+                            reminders = reminders,
+                            clearExistingDerived = clearExistingDerived,
+                            pruneHiddenSuppressed = pruneHiddenSuppressed,
+                        )
+                    }
+
+                    override suspend fun clearAccounts(): Int {
+                        clearCalls++
+                        return realDao.clearAccounts()
+                    }
+
+                    override suspend fun clearTransactions(): Int {
+                        clearCalls++
+                        return realDao.clearTransactions()
+                    }
+
+                    override suspend fun clearReminders(): Int {
+                        clearCalls++
+                        return realDao.clearReminders()
+                    }
+
+                    override suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>) {
+                        upsertedAccountIds += accounts.map { it.accountId }
+                        realDao.upsertAccounts(accounts)
+                    }
+
+                    override suspend fun upsertTransactions(transactions: List<FinancialTransactionEntity>) {
+                        upsertedTxnIds += transactions.map { it.id }
+                        realDao.upsertTransactions(transactions)
+                    }
+
+                    override suspend fun upsertReminders(reminders: List<SmartReminderEntity>) {
+                        upsertedReminderIds += reminders.map { it.reminderId }
+                        realDao.upsertReminders(reminders)
+                    }
+
+                    override suspend fun deleteAccountsByIds(accountIds: List<String>): Int {
+                        deletedAccountIds += accountIds
+                        return realDao.deleteAccountsByIds(accountIds)
+                    }
+
+                    override suspend fun deleteTransactionsByIds(transactionIds: List<String>): Int {
+                        deletedTxnIds += transactionIds
+                        return realDao.deleteTransactionsByIds(transactionIds)
+                    }
+
+                    override suspend fun deleteRemindersByIds(reminderIds: List<String>): Int {
+                        deletedReminderIds += reminderIds
+                        return realDao.deleteRemindersByIds(reminderIds)
+                    }
+                }
+            val spyRepo = OfflinePassbookRepository(spyDao)
+
+            // Second snapshot: keep txnUnchanged/remUnchanged/accountKeep unchanged, remove txnRemoved/remRemoved/accountRemove, add txnAdded
+            val txnAdded = buildSampleTxn("txn_added", "sms:903", "bank_hdfc_1234", "1234")
+            val nextSummary =
+                initialSummary.copy(
+                    accounts = listOf(accountKeep),
+                    settledActivity = listOf(txnUnchanged, txnAdded),
+                    allTransactions = listOf(txnUnchanged, txnAdded),
+                    syncedReminders = listOf(remUnchanged),
+                )
+            spyRepo.persistDerivedLedgerOnly(nextSummary, nowMillis = t2, clearExistingDerived = true)
+
+            assertEquals("syncDerivedSnapshot must never call full-table clear*", 0, clearCalls)
+            assertEquals(listOf("bank_icici_5678"), deletedAccountIds)
+            assertEquals(listOf("txn_remove"), deletedTxnIds)
+            assertEquals(listOf("rem_remove"), deletedReminderIds)
+            assertEquals(emptyList<String>(), upsertedAccountIds)
+            assertEquals(listOf("txn_added"), upsertedTxnIds)
+            assertEquals(emptyList<String>(), upsertedReminderIds)
+
+            // Verify unchanged rows preserved their original createdAt AND updatedAt timestamps
+            val keptAccount = realDao.getAccountsSnapshot().single { it.accountId == "bank_hdfc_1234" }
+            val keptTxn = realDao.getTransactionsSnapshot().single { it.id == "txn_keep" }
+            val addedTxn = realDao.getTransactionsSnapshot().single { it.id == "txn_added" }
+            val keptRem = realDao.getRemindersSnapshot().single { it.reminderId == "rem_keep" }
+            assertEquals(t1, keptAccount.createdAt)
+            assertEquals(t1, keptTxn.createdAt)
+            assertEquals(t1, keptTxn.updatedAt)
+            assertEquals(t2, addedTxn.createdAt)
+            assertEquals(t1, keptRem.createdAt)
+        }
+
+    @Test
+    fun `pruneMissingTelephonyIds defers deleteOrphanedAccounts to once after all pages finish`() =
+        runTest {
+            val now = 1_763_100_000_000L
+            val messages =
+                (1..6).map { i ->
+                    PassbookSmsRecord("sms:$i", "AD-HDFCBK-T", "INR 100 debited #$i", now + i, category = "TRANSACTIONS")
+                }
+            repository.upsertSmsMessages(messages, nowMillis = now)
+
+            var orphanCleanupCalls = 0
+            val realDao = database.passbookDao()
+            val spyDao =
+                object : PassbookDao by realDao {
+                    override suspend fun deleteOrphanedAccounts(): Int {
+                        orphanCleanupCalls++
+                        return realDao.deleteOrphanedAccounts()
+                    }
+                }
+            val spyRepo = OfflinePassbookRepository(spyDao)
+
+            // Page size 2 across 6 messages = 3 pages, all missing from provider
+            val result =
+                spyRepo.pruneMissingTelephonyIds(
+                    pageSize = 2,
+                    findPresentIds = { emptySet() },
+                )
+
+            assertEquals(6, result.prunedMessageCount)
+            assertEquals("deleteOrphanedAccounts must run exactly once after all pages finish", 1, orphanCleanupCalls)
+        }
+
     private fun buildSampleAccount(
         accountId: String,
         last4: String,
