@@ -50,25 +50,65 @@ object OtpCodeExtractor {
             option = RegexOption.IGNORE_CASE,
         )
 
-    private val accountOrRefPrefixRegex =
+    private val mixedCaseWordTokenRegex = Regex("^(?=.*[A-Z])(?=.*[a-z]{2,})[A-Za-z0-9]+$")
+
+    private val monthNamePrefixRegex =
         Regex(
             pattern =
-                "(?:a/c|acct|ac|account|card|ending(?:\\s+(?:with|in))?|last\\s+4|xx+|x{2,}|\\*{2,}|" +
-                    "pnr|ref(?:erence)?(?:\\s*(?:no\\.?|number|id))?|" +
-                    "order(?:\\s*(?:no\\.?|id))?|txn(?:\\s*id)?|txnid|transaction\\s*id|" +
-                    "utr|rrn|invoice|inv|ticket|booking|policy|folio|loan|cust(?:omer)?\\s*id|crn|cif|" +
-                    "call|helpline|toll[-\\s]?free|dial)\\s*[:#.-]?\\s*$",
+                "(?<![A-Za-z0-9])(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|" +
+                    "jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|" +
+                    "nov(?:ember)?|dec(?:ember)?)" +
+                    "(?:[\\s,/-]+\\d{1,2}(?:st|nd|rd|th)?)?[\\s,/-]+$",
             option = RegexOption.IGNORE_CASE,
         )
 
-    private val urlPrefixRegex =
+    private val monthNameSuffixRegex =
         Regex(
-            pattern = "(?:https?://\\S*|\\b[a-z0-9-]+\\.[a-z]{2,}/\\S*)$",
+            pattern =
+                "^[\\s/-]+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|" +
+                    "jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|" +
+                    "nov(?:ember)?|dec(?:ember)?)(?![A-Za-z0-9])",
+            option = RegexOption.IGNORE_CASE,
+        )
+
+    private val accountOrRefPrefixRegex =
+        Regex(
+            pattern =
+                "(?<![A-Za-z0-9])(?:a/c|acct|ac|account|card|ending(?:\\s+(?:with|in))?|" +
+                    "last\\s+4(?:\\s+digits)?|x{2,}|\\*{2,}|" +
+                    "pnr|ref(?:erence)?(?:\\s*(?:no\\.?|number|id))?|" +
+                    "order(?:\\s*(?:no\\.?|id))?|txn(?:\\s*id)?|txnid|transaction\\s*id|" +
+                    "utr|rrn|invoice|inv|ticket|booking|policy|folio|loan|cust(?:omer)?\\s*id|crn|cif|" +
+                    "call|helpline|toll[-\\s]?free|dial)\\s*[:#.*-]?\\s*$",
+            option = RegexOption.IGNORE_CASE,
+        )
+
+    private val urlOrDomainTokenRegex =
+        Regex(
+            pattern =
+                "^(?:https?://\\S+|www\\.[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/\\S*)?|" +
+                    "[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}(?::\\d{1,5})?/\\S*|" +
+                    "[a-z0-9-]+(?:\\.[a-z0-9-]+){2,}(?::\\d{1,5})?|" +
+                    "[a-z0-9-]+\\.(?:com|in|org|net|io|co|gov|edu|app|dev|me|ly|gl|xyz|info|biz)(?::\\d{1,5})?)$",
             option = RegexOption.IGNORE_CASE,
         )
 
     private const val PREFIX_LOOKBEHIND_CHARS = 28
     private const val SUFFIX_LOOKAHEAD_CHARS = 16
+    private const val YEAR_TOKEN_LENGTH = 4
+    private const val MIN_PLAUSIBLE_YEAR = 1900
+    private const val MAX_PLAUSIBLE_YEAR = 2099
+    private val DATE_TIME_SEPARATORS = charArrayOf('/', '-', ':', '.')
+    private val TOKEN_TRIM_CHARS = charArrayOf('(', ')', '[', ']', '{', '}', '<', '>', '"', '\'', ',', ';', '.')
+
+    private data class CandidateContext(
+        val body: String,
+        val token: String,
+        val start: Int,
+        val endExclusive: Int,
+        val prefix: String,
+        val suffix: String,
+    )
 
     fun isOtpMessage(body: String): Boolean = extractOtpCode(body) != null
 
@@ -85,11 +125,18 @@ object OtpCodeExtractor {
         if (validCandidates.isEmpty()) return null
 
         return validCandidates
-            .minByOrNull { candidate ->
-                keywordMatches.minOf { keyword ->
-                    distanceToKeyword(candidate.range, keyword.range)
-                }
-            }?.value
+            .minWithOrNull(
+                compareBy<MatchResult> { candidate ->
+                    if (candidate.value.none(Char::isLowerCase)) 0 else 1
+                }.thenBy { candidate ->
+                    keywordMatches.minOf { keyword ->
+                        distanceToKeyword(candidate.range, keyword.range)
+                    }
+                }.thenBy { candidate ->
+                    val nearest = keywordMatches.minByOrNull { keyword -> distanceToKeyword(candidate.range, keyword.range) }
+                    if (nearest != null && candidate.range.first >= nearest.range.first) 0 else 1
+                },
+            )?.value
     }
 
     private fun distanceToKeyword(
@@ -107,6 +154,7 @@ object OtpCodeExtractor {
         if (attachedCurrencyTokenRegex.matches(token)) return false
         if (durationOrUnitTokenRegex.matches(token)) return false
         if (dateMonthTokenRegex.matches(token)) return false
+        if (mixedCaseWordTokenRegex.matches(token)) return false
         return true
     }
 
@@ -118,64 +166,86 @@ object OtpCodeExtractor {
         val endExclusive = match.range.last + 1
         val prefixStart = (start - PREFIX_LOOKBEHIND_CHARS).coerceAtLeast(0)
         val suffixEnd = (endExclusive + SUFFIX_LOOKAHEAD_CHARS).coerceAtMost(body.length)
-        val prefix = body.substring(prefixStart, start)
-        val suffix = body.substring(endExclusive, suffixEnd)
-        val prevChar = if (start > 0) body[start - 1] else null
-        val nextChar = if (endExclusive < body.length) body[endExclusive] else null
+        val ctx =
+            CandidateContext(
+                body = body,
+                token = match.value,
+                start = start,
+                endExclusive = endExclusive,
+                prefix = body.substring(prefixStart, start),
+                suffix = body.substring(endExclusive, suffixEnd),
+            )
 
-        if (isCurrencyAmount(prefix, suffix, nextChar, body, endExclusive)) return true
-        if (isDateOrTimeToken(prevChar, nextChar, body, start, endExclusive)) return true
-        if (isPhoneOrWebFragment(prevChar, nextChar, prefix)) return true
-        if (accountOrRefPrefixRegex.containsMatchIn(prefix)) return true
+        if (isCurrencyAmount(ctx)) return true
+        if (isDateOrTimeToken(ctx)) return true
+        if (isPhoneOrWebFragment(ctx)) return true
+        if (accountOrRefPrefixRegex.containsMatchIn(ctx.prefix)) return true
         return false
     }
 
-    private fun isCurrencyAmount(
-        prefix: String,
-        suffix: String,
-        nextChar: Char?,
-        body: String,
-        endExclusive: Int,
-    ): Boolean {
-        if (currencyPrefixRegex.containsMatchIn(prefix)) return true
-        if (currencySuffixRegex.containsMatchIn(suffix)) return true
+    private fun isCurrencyAmount(ctx: CandidateContext): Boolean {
+        if (currencyPrefixRegex.containsMatchIn(ctx.prefix)) return true
+        if (currencySuffixRegex.containsMatchIn(ctx.suffix)) return true
+        val nextChar = ctx.body.getOrNull(ctx.endExclusive)
         // Reject comma-grouped or decimal amounts such as 1,250 or 1250.00
-        val hasDecimalDigit = nextChar == '.' && endExclusive + 1 < body.length && body[endExclusive + 1].isDigit()
+        val hasDecimalDigit = nextChar == '.' && ctx.body.getOrNull(ctx.endExclusive + 1)?.isDigit() == true
         if (nextChar == ',' || hasDecimalDigit) {
             return true
         }
-        val prevNonDigit = prefix.lastOrNull()
-        if (prevNonDigit == ',' || prevNonDigit == '.') return true
-        return false
+        val prevNonDigit = ctx.prefix.lastOrNull()
+        return prevNonDigit == ',' || prevNonDigit == '.'
     }
 
-    private fun isDateOrTimeToken(
-        prevChar: Char?,
-        nextChar: Char?,
+    private fun isDateOrTimeToken(ctx: CandidateContext): Boolean {
+        val hasNumericDatePrefix =
+            ctx.start >= 2 &&
+                ctx.body[ctx.start - 1] in DATE_TIME_SEPARATORS &&
+                ctx.body[ctx.start - 2].isDigit()
+        val hasNumericDateSuffix =
+            ctx.endExclusive + 1 < ctx.body.length &&
+                ctx.body[ctx.endExclusive] in DATE_TIME_SEPARATORS &&
+                ctx.body[ctx.endExclusive + 1].isDigit()
+        if (hasNumericDatePrefix || hasNumericDateSuffix) return true
+
+        val year =
+            if (ctx.token.length == YEAR_TOKEN_LENGTH && ctx.token.all(Char::isDigit)) {
+                ctx.token.toIntOrNull()
+            } else {
+                null
+            }
+        return year != null &&
+            year in MIN_PLAUSIBLE_YEAR..MAX_PLAUSIBLE_YEAR &&
+            (monthNamePrefixRegex.containsMatchIn(ctx.prefix) || monthNameSuffixRegex.containsMatchIn(ctx.suffix))
+    }
+
+    private fun isPhoneOrWebFragment(ctx: CandidateContext): Boolean {
+        val prevChar = ctx.body.getOrNull(ctx.start - 1)
+        val nextChar = ctx.body.getOrNull(ctx.endExclusive)
+        if (prevChar == '+' || prevChar == '@' || nextChar == '@') return true
+        if (ctx.prefix.trimEnd().endsWith("+91")) return true
+        if (prevChar == '-' && nextChar == '-') return true
+        val surroundingToken = extractSurroundingToken(ctx.body, ctx.start, ctx.endExclusive)
+        return surroundingToken.isNotEmpty() &&
+            (
+                surroundingToken.contains("http://", ignoreCase = true) ||
+                    surroundingToken.contains("https://", ignoreCase = true) ||
+                    urlOrDomainTokenRegex.matches(surroundingToken)
+            )
+    }
+
+    private fun extractSurroundingToken(
         body: String,
         start: Int,
         endExclusive: Int,
-    ): Boolean {
-        if (prevChar != null && prevChar in charArrayOf('/', '-', ':', '.')) {
-            val beforePrev = if (start >= 2) body[start - 2] else null
-            if (beforePrev != null && beforePrev.isDigit()) return true
+    ): String {
+        var tokenStart = start
+        while (tokenStart > 0 && !body[tokenStart - 1].isWhitespace()) {
+            tokenStart--
         }
-        if (nextChar != null && nextChar in charArrayOf('/', '-', ':', '.')) {
-            val afterNext = if (endExclusive + 1 < body.length) body[endExclusive + 1] else null
-            if (afterNext != null && afterNext.isDigit()) return true
+        var tokenEnd = endExclusive
+        while (tokenEnd < body.length && !body[tokenEnd].isWhitespace()) {
+            tokenEnd++
         }
-        return false
-    }
-
-    private fun isPhoneOrWebFragment(
-        prevChar: Char?,
-        nextChar: Char?,
-        prefix: String,
-    ): Boolean {
-        if (prevChar == '+' || prevChar == '@' || nextChar == '@') return true
-        if (prefix.trimEnd().endsWith("+91")) return true
-        if (prevChar == '-' && nextChar == '-') return true
-        if (urlPrefixRegex.containsMatchIn(prefix)) return true
-        return false
+        return body.substring(tokenStart, tokenEnd).trim(*TOKEN_TRIM_CHARS)
     }
 }

@@ -216,8 +216,21 @@ data class RuntimeLogEntry(
     val tag: String,
     val message: String,
 ) {
-    fun formatLine(): String = SensitiveDataRedactor.scrubDiagnosticLine("$timestampEpochMs [${level.name}] $tag: $message")
+    fun formatLine(): String {
+        val singleLineTag = normalizeLogLineText(tag)
+        val singleLineMessage = normalizeLogLineText(message)
+        val scrubbedTag = SensitiveDataRedactor.redact(singleLineTag)
+        val scrubbedMessage = SensitiveDataRedactor.scrubDiagnosticLine(singleLineMessage)
+        return "$timestampEpochMs [${level.name}] $scrubbedTag: $scrubbedMessage"
+    }
 }
+
+private val LOG_LINE_BREAK_REGEX = Regex("[\\r\\n]+")
+
+private fun normalizeLogLineText(raw: String): String =
+    raw
+        .trimEnd('\r', '\n')
+        .replace(LOG_LINE_BREAK_REGEX, " ")
 
 /**
  * Allowlisted structured log events. Prevents free-text SMS content, phone numbers, search queries,
@@ -677,8 +690,10 @@ class PrivacySafeLogger(
         tag: String,
         redactedMessage: String,
     ) {
-        val scrubbedTag = SensitiveDataRedactor.redact(sanitizeTag(tag))
-        val scrubbedMessage = SensitiveDataRedactor.scrubDiagnosticLine(redactedMessage)
+        val singleLineTag = normalizeLogLineText(sanitizeTag(tag))
+        val singleLineMessage = normalizeLogLineText(redactedMessage)
+        val scrubbedTag = SensitiveDataRedactor.redact(singleLineTag)
+        val scrubbedMessage = SensitiveDataRedactor.scrubDiagnosticLine(singleLineMessage)
         val entry =
             RuntimeLogEntry(
                 timestampEpochMs = clockMillis(),
