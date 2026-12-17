@@ -283,7 +283,7 @@ class WaveW1MmsRecoveryAndShareTest {
     }
 
     @Test
-    fun `ComposeSmsEntryActivity safely forwards content share intent without FLAG_GRANT_READ_URI_PERMISSION`() {
+    fun `ComposeSmsEntryActivity drops ungranted content share URIs when FLAG_GRANT_READ_URI_PERMISSION is absent`() {
         val imageUri = Uri.parse("content://com.example.gallery/media/ungranted.jpg")
         val ungrantedShareIntent =
             Intent(Intent.ACTION_SEND).apply {
@@ -298,9 +298,10 @@ class WaveW1MmsRecoveryAndShareTest {
         }
 
         assertEquals(MainActivity::class.java.name, forwarded.component?.className)
-        assertEquals(
-            listOf(imageUri.toString()),
-            forwarded.getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS),
+        assertEquals("Ungranted share", forwarded.getStringExtra(ComposeDestination.EXTRA_BODY))
+        assertTrue(
+            "Ungranted content URIs must be stripped when FLAG_GRANT_READ_URI_PERMISSION is absent",
+            forwarded.getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS).isNullOrEmpty(),
         )
         assertNull(
             "Forwarded intent must not attach clipData when incoming intent lacked read grant",

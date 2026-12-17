@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -51,12 +50,14 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
@@ -655,6 +656,7 @@ internal fun handleEraseAllBiometricResult(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongParameterList")
 internal fun SettingsEraseAllPinOverlay(
@@ -668,36 +670,33 @@ internal fun SettingsEraseAllPinOverlay(
     onAuthenticated: () -> Unit,
     onPinError: (String) -> Unit,
 ) {
-    Surface(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .testTag(SettingsWaveAm1TestTags.ERASE_ALL_PIN_SHEET_OVERLAY),
-        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+    FlagSecureScreenEffect(enabled = true)
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        allowScrimDismiss = false,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        testTag = SettingsWaveAm1TestTags.ERASE_ALL_PIN_SHEET_OVERLAY,
+        dragHandle = null,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            VaultPinSheet(
-                isPinConfigured = true,
-                remainingThrottleSeconds = authOrchestrator.remainingThrottleSeconds,
-                errorMessage = errorMessage,
-                isBusy = authOrchestrator.isBusy,
-                isBiometricAvailable = isBiometricAvailable,
-                onClose = onDismiss,
-                onRequestBiometricUnlock = onRetryBiometric,
-                onRequestDeviceLockRecovery = {},
-                onSubmitPinForUnlock = { pin ->
-                    authOrchestrator.submitPin(
-                        pin = pin,
-                        verify = { candidate -> authSessionManager.unlockVaultWithPin(candidate) },
-                        onSuccess = onAuthenticated,
-                        onFailure = { onPinError(failedMessage) },
-                    )
-                },
-                onConfigureNewPin = { /* Only existing PIN verification is allowed for erasure */ },
-            )
-        }
+        VaultPinSheet(
+            isPinConfigured = true,
+            remainingThrottleSeconds = authOrchestrator.remainingThrottleSeconds,
+            errorMessage = errorMessage,
+            isBusy = authOrchestrator.isBusy,
+            isBiometricAvailable = isBiometricAvailable,
+            onClose = onDismiss,
+            onRequestBiometricUnlock = onRetryBiometric,
+            onRequestDeviceLockRecovery = onRetryBiometric,
+            onSubmitPinForUnlock = { pin ->
+                authOrchestrator.submitPin(
+                    pin = pin,
+                    verify = { candidate -> authSessionManager.verifyPinForAction(candidate) },
+                    onSuccess = onAuthenticated,
+                    onFailure = { onPinError(failedMessage) },
+                )
+            },
+            onConfigureNewPin = { /* Only existing PIN verification is allowed for erasure */ },
+        )
     }
 }

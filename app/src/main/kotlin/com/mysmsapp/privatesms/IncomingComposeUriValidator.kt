@@ -27,6 +27,11 @@ internal object IncomingComposeUriValidator {
         setOf(
             "settings",
             "com.android.providers.settings",
+            "sms",
+            "mms",
+            "mms-sms",
+            "contacts",
+            "com.android.contacts",
         )
     private val FORBIDDEN_ENCODED_SEQUENCES =
         listOf(
@@ -42,6 +47,8 @@ internal object IncomingComposeUriValidator {
         rawUris: List<String>,
     ): List<String> {
         if (sourceIntent == null || rawUris.isEmpty()) return emptyList()
+        val hasReadGrant = (sourceIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+        if (!hasReadGrant) return emptyList()
         val ownPackage = context.packageName
         val pm = runCatching { context.packageManager }.getOrNull()
         return rawUris

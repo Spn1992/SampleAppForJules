@@ -57,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -323,6 +324,7 @@ fun SettingsRoute(
             viewModel.onEraseAllAuthenticationFailed(eraseAuthFailedMessage)
         }
     }
+    val latestTriggerEraseAllAuthentication by rememberUpdatedState(::triggerEraseAllAuthentication)
 
     val diagnosticsExportLauncher =
         rememberLauncherForActivityResult(
@@ -434,7 +436,7 @@ fun SettingsRoute(
                 }
 
                 SettingsEffect.RequestEraseAllAuthentication -> {
-                    triggerEraseAllAuthentication()
+                    latestTriggerEraseAllAuthentication()
                 }
             }
         }

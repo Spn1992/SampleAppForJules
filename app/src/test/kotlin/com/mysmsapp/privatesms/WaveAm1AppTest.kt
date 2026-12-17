@@ -11,10 +11,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -34,6 +38,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
@@ -83,40 +88,51 @@ class WaveAm1AppTest {
                 ownPackageName = ownPkg,
             ),
         )
-        assertFalse(
-            IncomingComposeUriValidator.isValidContentAttachmentUri(
-                rawUri = "content://com.mysmsapp.privatesms.fileprovider/private/db.sqlite",
-                ownPackageName = ownPkg,
-            ),
+        listOf(
+            "content://com.mysmsapp.privatesms.fileprovider/private/db.sqlite",
+            "content://settings/secure",
+            "content://attacker@com.example.gallery/photo.jpg",
+            "content://com.example.gallery/media/../secret.txt",
+            "content://com.example.gallery/media/%2e%2e/secret.txt",
+            "file:///etc/passwd",
+            "content://sms/inbox/1",
+            "content://mms/part/2",
+            "content://mms-sms/conversations/3",
+            "content://contacts/people/4",
+            "content://com.android.contacts/data/5",
+        ).forEach { blockedUri ->
+            assertFalse(
+                "Unsafe or sensitive URI must be rejected: $blockedUri",
+                IncomingComposeUriValidator.isValidContentAttachmentUri(
+                    rawUri = blockedUri,
+                    ownPackageName = ownPkg,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `IncomingComposeUriValidator rejects ungranted intents and accepts granted external URIs`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val validUri = "content://com.example.gallery/media/photo1.jpg"
+        val ungrantedIntent = Intent(Intent.ACTION_SEND)
+        val grantedIntent = Intent(Intent.ACTION_SEND).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+        assertTrue(
+            "Intents without FLAG_GRANT_READ_URI_PERMISSION must be rejected",
+            IncomingComposeUriValidator
+                .filterValidIncomingAttachmentUris(
+                    context = context,
+                    sourceIntent = ungrantedIntent,
+                    rawUris = listOf(validUri),
+                ).isEmpty(),
         )
-        assertFalse(
-            IncomingComposeUriValidator.isValidContentAttachmentUri(
-                rawUri = "content://settings/secure",
-                ownPackageName = ownPkg,
-            ),
-        )
-        assertFalse(
-            IncomingComposeUriValidator.isValidContentAttachmentUri(
-                rawUri = "content://attacker@com.example.gallery/photo.jpg",
-                ownPackageName = ownPkg,
-            ),
-        )
-        assertFalse(
-            IncomingComposeUriValidator.isValidContentAttachmentUri(
-                rawUri = "content://com.example.gallery/media/../secret.txt",
-                ownPackageName = ownPkg,
-            ),
-        )
-        assertFalse(
-            IncomingComposeUriValidator.isValidContentAttachmentUri(
-                rawUri = "content://com.example.gallery/media/%2e%2e/secret.txt",
-                ownPackageName = ownPkg,
-            ),
-        )
-        assertFalse(
-            IncomingComposeUriValidator.isValidContentAttachmentUri(
-                rawUri = "file:///etc/passwd",
-                ownPackageName = ownPkg,
+        assertEquals(
+            listOf(validUri),
+            IncomingComposeUriValidator.filterValidIncomingAttachmentUris(
+                context = context,
+                sourceIntent = grantedIntent,
+                rawUris = listOf(validUri, "content://sms/1", "content://com.android.contacts/contacts/1"),
             ),
         )
     }
@@ -271,8 +287,10 @@ class WaveAm1AppTest {
                 category = SmsCategory.PERSONAL,
             )
         var selectionToggles = 0
+        lateinit var inputModeManager: InputModeManager
 
         composeRule.setContent {
+            inputModeManager = LocalInputModeManager.current
             MySmsTheme {
                 InboxThreadRow(
                     thread = thread,
@@ -297,15 +315,66 @@ class WaveAm1AppTest {
         composeRule.runOnIdle { selectAction!!.action() }
         assertEquals(2, selectionToggles)
 
-        // 3. Hardware keyboard Spacebar toggles selection
+        // 3. Hardware keyboard X toggles selection on the focused row
+        composeRule.runOnIdle { inputModeManager.requestInputMode(InputMode.Keyboard) }
         composeRule
             .onNodeWithTag(InboxTestTags.threadRow(thread.threadKey))
             .requestFocus()
+            .assertIsFocused()
+            .performKeyInput {
+                pressKey(Key.X)
+            }
+        composeRule.waitForIdle()
+        assertEquals(3, selectionToggles)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `InboxThreadRow does not hijack Spacebar when focused child Retry MMS button handles it`() {
+        val thread =
+            InboxThreadSummary(
+                threadKey = "thread:retry-child",
+                threadId = 44L,
+                senderAddress = "+15550003333",
+                displayTitle = "Jordan",
+                avatarInitials = "J",
+                snippet = "MMS download failed",
+                timestampEpochMs = 1_765_500_000_000L,
+                formattedTimestamp = "3m",
+                unreadCount = 0,
+                isMms = true,
+                category = SmsCategory.PERSONAL,
+                mmsDownloadState = MmsDownloadState.RETRYABLE_FAILURE,
+            )
+        var selectionToggles = 0
+        var retryClicks = 0
+        lateinit var inputModeManager: InputModeManager
+
+        composeRule.setContent {
+            inputModeManager = LocalInputModeManager.current
+            MySmsTheme {
+                InboxThreadRow(
+                    thread = thread,
+                    paletteIndex = 0,
+                    isSelected = false,
+                    onClick = {},
+                    onLongClick = { selectionToggles++ },
+                    onRetryMmsClick = { retryClicks++ },
+                )
+            }
+        }
+
+        composeRule.runOnIdle { inputModeManager.requestInputMode(InputMode.Keyboard) }
+        composeRule
+            .onNodeWithTag(InboxTestTags.retryMmsBadge(thread.threadKey))
+            .requestFocus()
+            .assertIsFocused()
             .performKeyInput {
                 pressKey(Key.Spacebar)
             }
         composeRule.waitForIdle()
-        assertEquals(3, selectionToggles)
+        assertEquals("Focused Retry MMS button must handle Spacebar", 1, retryClicks)
+        assertEquals("Row onKeyEvent must not hijack Spacebar from child button", 0, selectionToggles)
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
