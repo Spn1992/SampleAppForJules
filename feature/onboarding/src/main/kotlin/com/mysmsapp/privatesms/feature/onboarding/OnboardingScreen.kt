@@ -60,6 +60,8 @@ object OnboardingTestTags {
     const val NOTIFICATIONS_SKIP_BUTTON = "onboarding_notifications_skip_button"
     const val CONTACTS_PRIMARY_BUTTON = "onboarding_contacts_primary_button"
     const val CONTACTS_SKIP_BUTTON = "onboarding_contacts_skip_button"
+    const val BACKUP_RESTORE_PRIMARY_BUTTON = "onboarding_backup_restore_primary_button"
+    const val BACKUP_RESTORE_SKIP_BUTTON = "onboarding_backup_restore_skip_button"
     const val EXPLANATION_STATUS = "onboarding_explanation_status"
 }
 
@@ -68,6 +70,8 @@ fun OnboardingRoute(
     viewModel: OnboardingViewModel,
     onOnboardingCompleted: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenBackupRestore: () -> Unit = {},
+    cloudBackupEnabled: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -129,6 +133,10 @@ fun OnboardingRoute(
                     contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                 }
 
+                OnboardingEffect.OpenBackupRestore -> {
+                    onOpenBackupRestore()
+                }
+
                 OnboardingEffect.NavigateToInbox -> {
                     onOnboardingCompleted()
                 }
@@ -137,7 +145,7 @@ fun OnboardingRoute(
     }
 
     OnboardingScreen(
-        uiState = uiState,
+        uiState = uiState.copy(cloudBackupEnabled = cloudBackupEnabled || uiState.cloudBackupEnabled),
         onRequestInitialSmsRoleClick = viewModel::onRequestInitialSmsRoleClicked,
         onOpenAppInfoClick = viewModel::onOpenAppInfoClicked,
         onRetryRolePromptClick = viewModel::onManualRetryRoleClicked,
@@ -148,10 +156,14 @@ fun OnboardingRoute(
         onSkipNotificationsClick = viewModel::onSkipNotificationsClicked,
         onPrimaryContactsClick = viewModel::onPrimaryContactsActionClicked,
         onSkipContactsClick = viewModel::onSkipContactsClicked,
+        onPrimaryBackupRestoreClick = viewModel::onPrimaryBackupRestoreActionClicked,
+        onSkipBackupRestoreClick = viewModel::onSkipBackupRestoreClicked,
+        cloudBackupEnabled = cloudBackupEnabled || uiState.cloudBackupEnabled,
         modifier = modifier,
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 fun OnboardingScreen(
     uiState: OnboardingUiState,
@@ -166,6 +178,9 @@ fun OnboardingScreen(
     modifier: Modifier = Modifier,
     onPrimaryContactsClick: () -> Unit = {},
     onSkipContactsClick: () -> Unit = {},
+    onPrimaryBackupRestoreClick: () -> Unit = {},
+    onSkipBackupRestoreClick: () -> Unit = {},
+    cloudBackupEnabled: Boolean = uiState.cloudBackupEnabled,
 ) {
     when (uiState.step) {
         OnboardingStep.EXPLANATION,
@@ -202,6 +217,16 @@ fun OnboardingScreen(
                 uiState = uiState,
                 onPrimaryClick = onPrimaryContactsClick,
                 onSkipClick = onSkipContactsClick,
+                modifier = modifier,
+            )
+        }
+
+        OnboardingStep.BACKUP_RESTORE -> {
+            BackupRestoreStepScreen(
+                uiState = uiState,
+                cloudBackupEnabled = cloudBackupEnabled,
+                onPrimaryClick = onPrimaryBackupRestoreClick,
+                onSkipClick = onSkipBackupRestoreClick,
                 modifier = modifier,
             )
         }
@@ -338,14 +363,15 @@ private fun RoleExplanationScreen(
 
 @Composable
 private fun localizedStepLabel(uiState: OnboardingUiState): String =
-    if (uiState.step == OnboardingStep.CONTACTS) {
-        stringResource(R.string.onboarding_step_optional_contacts)
-    } else {
-        stringResource(
-            R.string.onboarding_step_label_format,
-            uiState.stepNumber,
-            uiState.totalSteps,
-        )
+    when (uiState.step) {
+        OnboardingStep.CONTACTS -> stringResource(R.string.onboarding_step_optional_contacts)
+        OnboardingStep.BACKUP_RESTORE -> stringResource(R.string.onboarding_step_optional_restore)
+        else ->
+            stringResource(
+                R.string.onboarding_step_label_format,
+                uiState.stepNumber,
+                uiState.totalSteps,
+            )
     }
 
 @Composable
@@ -561,6 +587,120 @@ private fun ContactsStepScreen(
                 title = stringResource(R.string.onboarding_contacts_private_title),
                 description = stringResource(R.string.onboarding_contacts_private_body),
             )
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun BackupRestoreStepScreen(
+    uiState: OnboardingUiState,
+    cloudBackupEnabled: Boolean,
+    onPrimaryClick: () -> Unit,
+    onSkipClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            GuidedStepTopBar(
+                stepLabel = localizedStepLabel(uiState),
+                onBackClick = null,
+            )
+        },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onPrimaryClick,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON),
+                        shape = CircleShape,
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.onboarding_backup_restore_primary_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    TextButton(
+                        onClick = onSkipClick,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(OnboardingTestTags.BACKUP_RESTORE_SKIP_BUTTON),
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.onboarding_skip_for_now_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.onboarding_backup_restore_headline),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.onboarding_backup_restore_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            PromiseFeatureCard(
+                icon = Icons.Filled.Lock,
+                title = stringResource(R.string.onboarding_backup_restore_psmsbak_title),
+                description = stringResource(R.string.onboarding_backup_restore_psmsbak_body),
+            )
+
+            PromiseFeatureCard(
+                icon = Icons.Filled.Sms,
+                title = stringResource(R.string.onboarding_backup_restore_xml_title),
+                description = stringResource(R.string.onboarding_backup_restore_xml_body),
+            )
+
+            if (cloudBackupEnabled) {
+                PromiseFeatureCard(
+                    icon = Icons.Filled.Security,
+                    title = stringResource(R.string.onboarding_backup_restore_gdrive_title),
+                    description = stringResource(R.string.onboarding_backup_restore_gdrive_body),
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
         }

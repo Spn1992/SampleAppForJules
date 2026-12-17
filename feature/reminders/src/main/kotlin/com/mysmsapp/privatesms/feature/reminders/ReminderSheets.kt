@@ -103,8 +103,6 @@ private const val ONE_HOUR_MILLIS = 3_600_000L
 private const val ONE_MINUTE_MILLIS = 60_000L
 private const val FIFTEEN_MINUTES_MILLIS = 15L * 60_000L
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
 internal fun ReminderEditorBottomSheet(
     sheetTitle: String,
@@ -115,7 +113,36 @@ internal fun ReminderEditorBottomSheet(
     onDismiss: () -> Unit,
     onSave: (String, ReminderType, Long) -> Unit,
 ) {
+    ReminderEditorBottomSheet(
+        sheetTitle = sheetTitle,
+        initialTitle = initialTitle,
+        initialType = initialType,
+        initialEventEpochMillis = initialEventEpochMillis,
+        initialRecurrenceRule = null,
+        nowProvider = nowProvider,
+        onDismiss = onDismiss,
+        onSave = { title, type, triggerMillis, _ -> onSave(title, type, triggerMillis) },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+@Composable
+internal fun ReminderEditorBottomSheet(
+    sheetTitle: String,
+    initialTitle: String,
+    initialType: ReminderType,
+    initialEventEpochMillis: Long? = null,
+    initialRecurrenceRule: String? = null,
+    nowProvider: () -> Long = System::currentTimeMillis,
+    onDismiss: () -> Unit,
+    onSave: (String, ReminderType, Long, String?) -> Unit,
+) {
     val hasExistingTimestamp = initialEventEpochMillis != null && initialEventEpochMillis > 0L
+    val normalizedInitialRecurrence =
+        remember(initialRecurrenceRule) { ReminderRecurrencePreset.normalizeRule(initialRecurrenceRule) }
+    val initialRecurrencePreset =
+        remember(normalizedInitialRecurrence) { ReminderRecurrencePreset.fromRecurrenceRule(normalizedInitialRecurrence) }
     val initialNowMillis = remember { nowProvider() }
     var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
     val zone = remember { ZoneId.systemDefault() }
@@ -137,6 +164,9 @@ internal fun ReminderEditorBottomSheet(
             if (hasExistingTimestamp) ReminderTimePreset.KEEP_CURRENT.name else ReminderTimePreset.TOMORROW_9_AM.name,
         )
     }
+    var selectedRecurrenceName by rememberSaveable(normalizedInitialRecurrence, initialEventEpochMillis) {
+        mutableStateOf(initialRecurrencePreset?.name)
+    }
     var customEpochDay by rememberSaveable(initialEventEpochMillis) {
         mutableLongStateOf(initialCustomZoned.toLocalDate().toEpochDay())
     }
@@ -149,6 +179,16 @@ internal fun ReminderEditorBottomSheet(
     val selectedPreset =
         runCatching { ReminderTimePreset.valueOf(selectedPresetName) }
             .getOrDefault(if (hasExistingTimestamp) ReminderTimePreset.KEEP_CURRENT else ReminderTimePreset.TOMORROW_9_AM)
+    val selectedRecurrencePreset =
+        selectedRecurrenceName?.let { name ->
+            runCatching { ReminderRecurrencePreset.valueOf(name) }.getOrNull()
+        }
+    val resolvedRecurrenceRule =
+        if (selectedRecurrencePreset != null) {
+            selectedRecurrencePreset.rrule
+        } else {
+            normalizedInitialRecurrence
+        }
     val availablePresets =
         remember(hasExistingTimestamp) {
             if (hasExistingTimestamp) {
@@ -232,6 +272,11 @@ internal fun ReminderEditorBottomSheet(
                 )
             }
 
+            ReminderRecurrenceChipRow(
+                selectedPreset = selectedRecurrencePreset,
+                onSelectPreset = { selectedRecurrenceName = it.name },
+            )
+
             Text(
                 text = stringResource(R.string.reminder_sheet_rings_at_format, formattedTrigger),
                 style = MaterialTheme.typography.bodySmall,
@@ -266,7 +311,7 @@ internal fun ReminderEditorBottomSheet(
                             zone = zone,
                         )
                     if (isPreservingExistingTimestamp || resolvedTriggerMillis > saveNowMillis) {
-                        onSave(titleInput.trim(), selectedType, resolvedTriggerMillis)
+                        onSave(titleInput.trim(), selectedType, resolvedTriggerMillis, resolvedRecurrenceRule)
                     }
                 },
                 enabled = titleInput.isNotBlank() && isTimestampValid,

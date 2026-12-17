@@ -42,6 +42,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
@@ -175,17 +176,30 @@ class RemindersViewModel
             reminderType: ReminderType,
             triggerEpochMillis: Long,
             providerName: String? = null,
+            recurrenceRule: String? = null,
         ) {
             val trimmedTitle = title.trim()
             if (trimmedTitle.isEmpty()) return
+            val normalizedRecurrenceRule = ReminderRecurrencePreset.normalizeRule(recurrenceRule)
+            val reminderId = UUID.randomUUID().toString().lowercase()
             runMutation("Could not save reminder.") {
                 coordinator.scheduleReminder(
+                    reminderId = reminderId,
                     reminderType = reminderType,
                     title = trimmedTitle,
                     providerName = providerName?.trim()?.takeIf { it.isNotBlank() },
                     eventEpochMillis = triggerEpochMillis,
                     triggerEpochMillis = triggerEpochMillis,
                 )
+                if (normalizedRecurrenceRule != null) {
+                    withContext(dispatcherProvider.io) {
+                        reminderDao.getReminderWithSchedules(reminderId)?.reminder?.let { existing ->
+                            reminderDao.upsertReminder(
+                                existing.copy(recurrenceRule = normalizedRecurrenceRule),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -276,9 +290,11 @@ class RemindersViewModel
             title: String,
             reminderType: ReminderType,
             triggerEpochMillis: Long,
+            recurrenceRule: String? = null,
         ) {
             val trimmedTitle = title.trim()
             if (trimmedTitle.isEmpty()) return
+            val normalizedRecurrenceRule = ReminderRecurrencePreset.normalizeRule(recurrenceRule)
             runMutation("Could not update reminder.") {
                 coordinator.updateReminder(
                     reminderId = reminderId,
@@ -286,6 +302,18 @@ class RemindersViewModel
                     reminderType = reminderType,
                     eventEpochMillis = triggerEpochMillis,
                 )
+                withContext(dispatcherProvider.io) {
+                    reminderDao.getReminderWithSchedules(reminderId)?.reminder?.let { existing ->
+                        if (existing.recurrenceRule != normalizedRecurrenceRule) {
+                            reminderDao.upsertReminder(
+                                existing.copy(
+                                    recurrenceRule = normalizedRecurrenceRule,
+                                    updatedAtEpochMillis = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -556,6 +584,7 @@ private fun mapReminderCard(
                 providerName = reminder.providerName,
                 referenceCode = reminder.referenceCode,
             ),
+        recurrenceRule = reminder.recurrenceRule,
     )
 }
 
@@ -576,6 +605,7 @@ private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCar
         referenceCode = reminder.referenceCode,
         sourceMessageId = reminder.sourceMessageId,
         isCompleted = true,
+        recurrenceRule = reminder.recurrenceRule,
     )
 }
 
