@@ -514,8 +514,8 @@ private fun LockedPassbookCard(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            Text(
-                text = "Passbook Locked",
+            SectionHeader(
+                title = "Passbook Locked",
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
@@ -627,8 +627,8 @@ private fun NetSpendMonthHeaderRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = netSpendTitle,
+        SectionHeader(
+            title = netSpendTitle,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier =
@@ -1091,8 +1091,8 @@ private fun TransactionDetailOverlay(
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = "Source SMS (${sourceSms.smsId} · ${sourceSms.senderAddress})",
+                        SectionHeader(
+                            title = "Source SMS (${sourceSms.smsId} · ${sourceSms.senderAddress})",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -1129,8 +1129,8 @@ private fun TransactionDetailOverlay(
                         .testTag("merchant_override_input"),
             )
 
-            Text(
-                text = "Reclassify Ledger State (updates Net Spend & Chart)",
+            SectionHeader(
+                title = "Reclassify Ledger State (updates Net Spend & Chart)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

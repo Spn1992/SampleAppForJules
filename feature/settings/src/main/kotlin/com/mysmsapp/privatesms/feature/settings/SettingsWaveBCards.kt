@@ -37,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
@@ -831,9 +831,10 @@ internal fun SettingsSmartSortingCard(
             onDismissRequest = { renamingFolder = null },
             title = { Text(text = stringResource(R.string.settings_smart_sorting_rename_dialog_title)) },
             text = {
-                OutlinedTextField(
+                PrivateSmsLabeledTextField(
                     value = renameInput,
                     onValueChange = { renameInput = it },
+                    label = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

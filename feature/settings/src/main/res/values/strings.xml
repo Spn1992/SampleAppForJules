@@ -175,6 +175,15 @@
     <string name="settings_smart_sorting_rename_confirm">Save</string>
     <string name="settings_smart_sorting_rename_cancel">Cancel</string>
 
+    <string name="settings_delivery_reports_title">SMS Delivery Reports</string>
+    <string name="settings_delivery_reports_subtitle">Request carrier delivery confirmation when sending SMS messages. Availability depends on your mobile carrier.</string>
+    <string name="settings_delivery_reports_switch_label">Request delivery reports</string>
+    <string name="settings_delivery_reports_switch_cd">Request SMS delivery reports</string>
+
+    <string name="settings_spam_and_blocked_title">Spam &amp; Blocked</string>
+    <string name="settings_spam_and_blocked_subtitle">Review quarantined spam messages and manage blocked senders offline.</string>
+    <string name="settings_spam_and_blocked_cta">Open Spam &amp; Blocked</string>
+
     <string name="vault_detail_empty_title">No private messages in Vault</string>
     <string name="vault_detail_empty_body">Conversations you move to Private Vault are stored encrypted on this device and hidden from the main inbox.</string>
     <string name="bin_detail_empty_title">Recycle Bin is empty</string>

@@ -1,18 +1,12 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,8 +23,8 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -46,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -54,6 +47,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -66,6 +64,7 @@ import java.util.Locale
 private val DRIVE_ARCHIVE_TIMESTAMP_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MMM d, hh:mm a", Locale.US)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DriveRestorePickerBottomSheet(
     archives: List<DriveRemoteArchive>,
@@ -81,102 +80,81 @@ internal fun DriveRestorePickerBottomSheet(
     }
     val selectedArchive = archives.firstOrNull { it.fileId == selectedFileId } ?: archives.firstOrNull()
 
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ).testTag("drive_restore_picker_modal"),
-        contentAlignment = Alignment.BottomCenter,
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = "drive_restore_picker_modal",
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            shadowElevation = 12.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                DriveRestorePickerHeader()
+            DriveRestorePickerHeader()
 
-                when {
-                    isLoading -> DriveRestorePickerLoadingState()
-                    !errorMessage.isNullOrBlank() ->
-                        DriveRestorePickerErrorState(
-                            errorMessage = errorMessage,
-                            onRetry = onRetry,
-                        )
-                    archives.isEmpty() -> DriveRestorePickerEmptyState(onRetry = onRetry)
-                    else ->
-                        DriveRestorePickerArchiveList(
-                            archives = archives,
-                            selectedFileId = selectedArchive?.fileId,
-                            onSelectFileId = { selectedFileId = it },
-                        )
+            when {
+                isLoading -> DriveRestorePickerLoadingState()
+                !errorMessage.isNullOrBlank() ->
+                    DriveRestorePickerErrorState(
+                        errorMessage = errorMessage,
+                        onRetry = onRetry,
+                    )
+                archives.isEmpty() -> DriveRestorePickerEmptyState(onRetry = onRetry)
+                else ->
+                    DriveRestorePickerArchiveList(
+                        archives = archives,
+                        selectedFileId = selectedArchive?.fileId,
+                        onSelectFileId = { selectedFileId = it },
+                    )
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Button(
+                    onClick = {
+                        if (selectedArchive != null) {
+                            onContinueWithArchive(selectedArchive)
+                        }
+                    },
+                    enabled = !isLoading && selectedArchive != null,
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = LocalPrivateSmsExtendedColors.current.primaryAction.container,
+                            contentColor = LocalPrivateSmsExtendedColors.current.primaryAction.content,
+                        ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("drive_restore_continue_btn"),
+                ) {
+                    Text(
+                        text = "Continue to unlock",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                TextButton(
+                    onClick = onRestoreLocalInstead,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("drive_restore_local_instead_btn"),
                 ) {
-                    Button(
-                        onClick = {
-                            if (selectedArchive != null) {
-                                onContinueWithArchive(selectedArchive)
-                            }
-                        },
-                        enabled = !isLoading && selectedArchive != null,
-                        shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = LocalPrivateSmsExtendedColors.current.primaryAction.container,
-                                contentColor = LocalPrivateSmsExtendedColors.current.primaryAction.content,
-                            ),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("drive_restore_continue_btn"),
-                    ) {
-                        Text(
-                            text = "Continue to unlock",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-
-                    TextButton(
-                        onClick = onRestoreLocalInstead,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("drive_restore_local_instead_btn"),
-                    ) {
-                        Text(
-                            text = "Restore from local file instead",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    Text(
+                        text = "Restore from local file instead",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
@@ -185,20 +163,6 @@ internal fun DriveRestorePickerBottomSheet(
 
 @Composable
 private fun DriveRestorePickerHeader() {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        )
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SectionHeader(
             title = "Restore from Google Drive",
@@ -223,7 +187,9 @@ private fun DriveRestorePickerLoadingState() {
                 .testTag("drive_restore_loading"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LinearProgressIndicator(
+        AccessibleProgressIndicator(
+            contentDescription = "Loading encrypted backups from Google Drive",
+            variant = AccessibleProgressIndicatorVariant.Linear,
             modifier = Modifier.fillMaxWidth(),
             color = LocalPrivateSmsExtendedColors.current.accentForeground,
             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -241,34 +207,12 @@ private fun DriveRestorePickerErrorState(
     errorMessage: String,
     onRetry: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        shape = RoundedCornerShape(12.dp),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("drive_restore_error_box"),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
+    AccessibleStatusBanner(
+        message = errorMessage,
+        severity = AccessibleStatusBannerSeverity.Error,
+        leadingIcon = Icons.Filled.Warning,
+        modifier = Modifier.testTag("drive_restore_error_box"),
+        actionsContent = {
             OutlinedButton(
                 onClick = onRetry,
                 shape = CircleShape,
@@ -290,44 +234,29 @@ private fun DriveRestorePickerErrorState(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(text = "Retry", style = MaterialTheme.typography.labelLarge)
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
 private fun DriveRestorePickerEmptyState(onRetry: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("drive_restore_empty_box"),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.CloudOff,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(28.dp),
-            )
-            Text(
-                text = "No encrypted .psmsbak backups found in Google Drive.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    AccessibleStatusBanner(
+        message = "No encrypted .psmsbak backups found in Google Drive.",
+        severity = AccessibleStatusBannerSeverity.Info,
+        leadingIcon = Icons.Outlined.CloudOff,
+        modifier = Modifier.testTag("drive_restore_empty_box"),
+        actionsContent = {
             TextButton(
                 onClick = onRetry,
-                modifier = Modifier.testTag("drive_restore_refresh_empty_btn"),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("drive_restore_refresh_empty_btn"),
             ) {
                 Text("Refresh")
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable

@@ -191,7 +191,7 @@ class OfflineSearchViewModelAndScreenTest {
             composeRule
                 .onNodeWithTag("offline_search_error_state")
                 .assertIsDisplayed()
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
                 .fetchSemanticsNode()
         val mergedErrorTexts = errorNode.config[SemanticsProperties.Text].map { it.text }
         assertTrue("Expected error message merged in banner semantics", mergedErrorTexts.contains(errorText))

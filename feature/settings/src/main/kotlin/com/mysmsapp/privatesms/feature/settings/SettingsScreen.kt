@@ -117,6 +117,10 @@ object SettingsTestTags {
     const val SETTINGS_SMART_SORTING_MANAGE_BUTTON = "settings_smart_sorting_manage_button"
     const val SETTINGS_SMART_SORTING_RESORT_BUTTON = "settings_smart_sorting_resort_button"
     const val SETTINGS_STATUS_ANNOUNCEMENT = "settings_status_announcement"
+    const val SETTINGS_DELIVERY_REPORTS_CARD = "settings_delivery_reports_card"
+    const val SETTINGS_DELIVERY_REPORTS_SWITCH = "settings_delivery_reports_switch"
+    const val SETTINGS_SPAM_AND_BLOCKED_CARD = "settings_spam_and_blocked_card"
+    const val SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON = "settings_open_spam_and_blocked_button"
 
     fun leftSwipeOption(action: InboxSwipeAction): String = "settings_left_swipe_${action.name.lowercase()}"
 
@@ -221,6 +225,7 @@ fun SettingsRoute(
     onOpenBackupClick: (() -> Unit)? = null,
     onOpenAppLockClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onOpenSpamAndBlockedClick: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -347,6 +352,8 @@ fun SettingsRoute(
         onRenameCustomFolder = viewModel::onRenameCustomFolder,
         onResortAllMessages = viewModel::onResortAllMessages,
         modifier = modifier,
+        onToggleSmsDeliveryReports = viewModel::onToggleSmsDeliveryReports,
+        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
     )
 }
 
@@ -385,6 +392,8 @@ fun SettingsScreen(
     onRenameCustomFolder: (oldName: String, newName: String) -> Unit = { _, _ -> },
     onResortAllMessages: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onToggleSmsDeliveryReports: (Boolean) -> Unit = {},
+    onOpenSpamAndBlockedClick: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -699,6 +708,17 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // SMS Delivery Reports Toggle Card
+            SettingsSmsDeliveryReportsCard(
+                enabled = uiState.smsDeliveryReportsEnabled,
+                onToggleEnabled = onToggleSmsDeliveryReports,
+            )
+
+            // Spam & Blocked Entry Card
+            SettingsSpamAndBlockedCard(
+                onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+            )
 
             // Install Source & Privacy Diagnostics Card
             Surface(
