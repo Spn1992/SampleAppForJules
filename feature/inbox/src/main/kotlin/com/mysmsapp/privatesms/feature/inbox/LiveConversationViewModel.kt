@@ -70,6 +70,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -182,6 +183,8 @@ class LiveConversationViewModel(
     private var allowMarkAsReadForBind: Boolean = true
     private var initialBindCompleted: Boolean = false
     private var deepLinkHighlightedMessageId: String? = null
+    private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
+    private var hasUserToggledSignature: Boolean = false
 
     private data class MessageEvalSignature(
         val sender: String,
@@ -235,12 +238,43 @@ class LiveConversationViewModel(
                 }
             _uiState.update { current ->
                 current.copy(
-                    isSignatureEnabled = loaded.first,
+                    isSignatureEnabled =
+                        if (hasUserToggledSignature) current.isSignatureEnabled else loaded.first,
                     globalSignature = if (current.globalSignature.isEmpty()) loaded.second else current.globalSignature,
-                    perSimSignatures = if (current.perSimSignatures.isEmpty()) loaded.third else current.perSimSignatures,
+                    perSimSignatures = mergePersistedPerSimSignatures(current.perSimSignatures, loaded.third),
                 )
             }
         }
+    }
+
+    private suspend fun loadPersistedPerSimSignatures(sims: List<ActiveSimSlot>): Map<Int, String> {
+        val dao = appMetadataDao ?: return emptyMap()
+        if (sims.isEmpty()) return emptyMap()
+        return sims
+            .map { it.subscriptionId }
+            .distinct()
+            .filter { it !in overriddenPerSimSignatureIds }
+            .mapNotNull { subId ->
+                val sig =
+                    runCatching {
+                        dao.getByKey(InboxSignatureResolver.simSignatureKey(subId))?.metadataValue
+                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                sig?.let { subId to it }
+            }.toMap()
+    }
+
+    private fun mergePersistedPerSimSignatures(
+        current: Map<Int, String>,
+        persisted: Map<Int, String>,
+    ): Map<Int, String> {
+        if (persisted.isEmpty()) return current
+        val merged = current.toMutableMap()
+        persisted.forEach { (subId, sig) ->
+            if (subId !in overriddenPerSimSignatureIds && subId !in merged) {
+                merged[subId] = sig
+            }
+        }
+        return merged
     }
 
     fun setGlobalSignature(signature: String) {
@@ -251,6 +285,7 @@ class LiveConversationViewModel(
         subscriptionId: Int,
         signature: String,
     ) {
+        overriddenPerSimSignatureIds += subscriptionId
         val cleaned = signature.trim()
         _uiState.update { current ->
             val updated =
@@ -264,6 +299,7 @@ class LiveConversationViewModel(
     }
 
     fun setSignatureEnabled(enabled: Boolean) {
+        hasUserToggledSignature = true
         _uiState.update { it.copy(isSignatureEnabled = enabled) }
     }
 
@@ -1234,25 +1270,50 @@ class LiveConversationViewModel(
         refreshSimAndRoleStateInternal(expectedGeneration = bindGeneration.get())
     }
 
+    private data class SimRoleRefreshSnapshot(
+        val hasPerm: Boolean,
+        val sims: List<ActiveSimSlot>,
+        val roleHeld: Boolean,
+        val persistedSimSignatures: Map<Int, String>,
+    )
+
     private fun refreshSimAndRoleStateInternal(expectedGeneration: Long) {
         simRefreshJob?.cancel()
         simRefreshJob =
             viewModelScope.launch {
-                val (hasPerm, sims, roleHeld) =
+                val refreshed =
                     withContext(ioDispatcher) {
                         val perm = activeSimProvider.hasReadPhoneStatePermission()
                         val activeSims = if (perm) activeSimProvider.getActiveSims() else emptyList()
                         val held = smsRoleController?.isSmsRoleHeld() ?: true
-                        Triple(perm, activeSims, held)
+                        val simSigs = loadPersistedPerSimSignatures(activeSims)
+                        SimRoleRefreshSnapshot(
+                            hasPerm = perm,
+                            sims = activeSims,
+                            roleHeld = held,
+                            persistedSimSignatures = simSigs,
+                        )
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
                 _uiState.update { current ->
-                    applyRefreshedSimAndRoleState(
-                        current = current,
-                        hasPerm = hasPerm,
-                        sims = sims,
-                        roleHeld = roleHeld,
-                    )
+                    val next =
+                        applyRefreshedSimAndRoleState(
+                            current = current,
+                            hasPerm = refreshed.hasPerm,
+                            sims = refreshed.sims,
+                            roleHeld = refreshed.roleHeld,
+                        )
+                    if (refreshed.persistedSimSignatures.isEmpty()) {
+                        next
+                    } else {
+                        next.copy(
+                            perSimSignatures =
+                                mergePersistedPerSimSignatures(
+                                    current = next.perSimSignatures,
+                                    persisted = refreshed.persistedSimSignatures,
+                                ),
+                        )
+                    }
                 }
             }
     }

@@ -496,8 +496,6 @@ fun ConversationMoveRuleScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val voiceTypingPrompt = stringResource(R.string.inbox_voice_typing_prompt)
-    val voiceTypingUnavailableHint = stringResource(R.string.inbox_voice_typing_unavailable_hint)
     val selectedItem = remember(state.messages, state.selectedMessageId) { state.selectedItem }
     var viewerPhotoPart by remember { mutableStateOf<ThreadMmsPart?>(null) }
     var pendingDeleteMessage by remember { mutableStateOf<EvaluatedSmsMessage?>(null) }
@@ -520,39 +518,6 @@ fun ConversationMoveRuleScreen(
             onShowActionFeedback(message)
         } else {
             localActionFeedback = message
-        }
-    }
-    var localSignatureHidden by remember(state.threadHeader.rawSender, state.isSignatureEnabled) {
-        mutableStateOf(false)
-    }
-    val effectiveActiveSignature =
-        if (localSignatureHidden && onToggleSignatureEnabled == null) null else state.activeSignature
-    val voiceTypingLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.StartActivityForResult(),
-        ) { result ->
-            InboxVoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
-                if (onVoiceTypingResult != null) {
-                    onVoiceTypingResult(spoken)
-                } else {
-                    val currentDraft =
-                        replyDraftStateFlow?.value?.draft?.ifEmpty { state.replyDraft } ?: state.replyDraft
-                    onReplyDraftChanged(InboxVoiceTypingSupport.appendSpokenText(currentDraft, spoken))
-                }
-            }
-        }
-    val handleVoiceTypingClick: () -> Unit = {
-        if (onVoiceTypingClick != null) {
-            onVoiceTypingClick()
-        } else {
-            val speechIntent = InboxVoiceTypingSupport.buildRecognizeSpeechIntent(voiceTypingPrompt)
-            if (InboxVoiceTypingSupport.isRecognizerAvailable(context, speechIntent)) {
-                runCatching { voiceTypingLauncher.launch(speechIntent) }.onFailure {
-                    reportActionFeedback(voiceTypingUnavailableHint)
-                }
-            } else {
-                reportActionFeedback(voiceTypingUnavailableHint)
-            }
         }
     }
 
@@ -1249,7 +1214,7 @@ fun ConversationMoveRuleScreen(
                 isSendingReply = state.isSendingReply,
                 isGroupMmsThread = state.isGroupMmsThread,
                 groupTotalPeopleCount = state.groupTotalPeopleCount,
-                activeSignature = effectiveActiveSignature,
+                activeSignature = state.activeSignature,
                 quickReplyTemplates = state.quickReplyTemplates,
                 onDraftChanged = onReplyDraftChanged,
                 onSendClick = onSendReply,
@@ -1261,14 +1226,10 @@ fun ConversationMoveRuleScreen(
                 onSelectSim = onSelectSim,
                 onRequestSimPermissionRationale = onRequestSimPermissionRationale,
                 onInsertQuickReplyTemplate = onInsertQuickReplyTemplate,
-                onVoiceTypingClick = handleVoiceTypingClick,
-                onDisableSignatureClick = {
-                    if (onToggleSignatureEnabled != null) {
-                        onToggleSignatureEnabled(false)
-                    } else {
-                        localSignatureHidden = true
-                    }
-                },
+                onVoiceTypingClick = onVoiceTypingClick,
+                onVoiceTypingResult = onVoiceTypingResult,
+                onVoiceTypingUnavailable = reportActionFeedback,
+                onDisableSignatureClick = onToggleSignatureEnabled?.let { toggle -> { toggle(false) } },
             )
         }
 
@@ -1283,7 +1244,7 @@ fun ConversationMoveRuleScreen(
             val effectiveScheduleDraft =
                 InboxSignatureResolver.applySignatureToBody(
                     body = activeScheduleDraft,
-                    activeSignature = effectiveActiveSignature,
+                    activeSignature = state.activeSignature,
                 )
             val segmentMetrics =
                 remember(effectiveScheduleDraft) {
@@ -3497,6 +3458,8 @@ private fun ConversationReplyBar(
     onRequestSimPermissionRationale: () -> Unit,
     onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
     onVoiceTypingClick: (() -> Unit)? = null,
+    onVoiceTypingResult: ((String) -> Unit)? = null,
+    onVoiceTypingUnavailable: (String) -> Unit = {},
     onDisableSignatureClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -3508,6 +3471,15 @@ private fun ConversationReplyBar(
             fallbackDraft = fallbackDraft,
             fallbackIsDraftSaved = fallbackIsDraftSaved,
             isSendingReply = isSendingReply,
+        )
+    val handleVoiceTypingClick =
+        rememberReplyBarVoiceTypingClick(
+            draft = draft,
+            updateLocalDraft = updateLocalDraft,
+            onDraftChanged = onDraftChanged,
+            onVoiceTypingClick = onVoiceTypingClick,
+            onVoiceTypingResult = onVoiceTypingResult,
+            onVoiceTypingUnavailable = onVoiceTypingUnavailable,
         )
     val isMms = pendingAttachments.isNotEmpty() || isGroupMmsThread
     val canSend = isSmsRoleHeld && !isSendingReply && (draft.isNotBlank() || pendingAttachments.isNotEmpty())
@@ -3642,24 +3614,21 @@ private fun ConversationReplyBar(
                         },
                         maxLines = 4,
                         shape = RoundedCornerShape(24.dp),
-                        trailingIcon =
-                            onVoiceTypingClick?.let { voiceClick ->
-                                {
-                                    IconButton(
-                                        onClick = voiceClick,
-                                        modifier =
-                                            Modifier
-                                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                                .testTag("conversation_voice_typing_button"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Mic,
-                                            contentDescription = stringResource(R.string.inbox_voice_typing_cd),
-                                            tint = colors.primary,
-                                        )
-                                    }
-                                }
-                            },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = handleVoiceTypingClick,
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("conversation_voice_typing_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = stringResource(R.string.inbox_voice_typing_cd),
+                                    tint = colors.primary,
+                                )
+                            }
+                        },
                         colors =
                             OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = colors.onSurface,
