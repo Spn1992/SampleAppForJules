@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +22,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +52,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +89,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.WorkManagerMmsStagedFilePruneScheduler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.max
@@ -105,9 +111,7 @@ private sealed interface PhotoLoadState {
 }
 
 /**
- * Full-screen in-app photo lightbox for inline MMS images with pinch-to-zoom, pan,
- * double-tap zoom toggle, accessible single-tap zoom/pan controls, keyboard shortcuts,
- * and 48dp Close, Save, and Share controls.
+ * Full-screen in-app photo lightbox for a single inline MMS image.
  */
 @Composable
 internal fun MmsPhotoViewerDialog(
@@ -116,28 +120,42 @@ internal fun MmsPhotoViewerDialog(
     onShareClick: () -> Unit,
     onSaveClick: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
-    val focusRequester = remember { FocusRequester() }
-    val photoState by produceState<PhotoLoadState>(
-        initialValue = PhotoLoadState.Loading,
-        key1 = part.partUri.toString(),
-    ) {
-        val decoded =
-            withContext(Dispatchers.IO) {
-                decodeSampledLocalImage(
-                    context = context,
-                    uriString = part.partUri.toString(),
-                    maxDimensionPx = MAX_LIGHTBOX_DIMENSION_PX,
-                )
-            }
-        withContext(Dispatchers.Main.immediate) {
-            value = if (decoded != null) PhotoLoadState.Loaded(decoded) else PhotoLoadState.Failed
-        }
-    }
+    MmsPhotoViewerDialog(
+        parts = listOf(part),
+        initialIndex = 0,
+        onDismiss = onDismiss,
+        onShareClick = { onShareClick() },
+        onSaveClick = onSaveClick?.let { save -> { save() } },
+    )
+}
 
-    var scale by remember(part.partUri) { mutableFloatStateOf(MIN_ZOOM_SCALE) }
-    var offset by remember(part.partUri) { mutableStateOf(Offset.Zero) }
-    var viewportSize by remember(part.partUri) { mutableStateOf(IntSize.Zero) }
+/**
+ * Full-screen in-app photo lightbox supporting horizontal swipe paging across multiple thread
+ * photos, zoom-aware swipe locking, accessible Prev/Next buttons, polite live-region counter,
+ * keyboard shortcuts, and 48dp Close, Save, and Share controls for the active photo.
+ */
+@Composable
+internal fun MmsPhotoViewerDialog(
+    parts: List<ThreadMmsPart>,
+    initialIndex: Int = 0,
+    onDismiss: () -> Unit,
+    onShareClick: (ThreadMmsPart) -> Unit,
+    onSaveClick: ((ThreadMmsPart) -> Unit)? = null,
+) {
+    if (parts.isEmpty()) return
+    val clampedInitial = initialIndex.coerceIn(0, parts.lastIndex)
+    val pagerState = rememberPagerState(initialPage = clampedInitial, pageCount = { parts.size })
+    val coroutineScope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    val activePart = parts[pagerState.currentPage.coerceIn(0, parts.lastIndex)]
+    val hasMultiplePhotos = parts.size > 1
+    val canGoPrevious = hasMultiplePhotos && pagerState.currentPage > 0
+    val canGoNext = hasMultiplePhotos && pagerState.currentPage < parts.lastIndex
+
+    var scale by remember(pagerState.currentPage, activePart.partUri) { mutableFloatStateOf(MIN_ZOOM_SCALE) }
+    var offset by remember(pagerState.currentPage, activePart.partUri) { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var activePageLoaded by remember(pagerState.currentPage, activePart.partUri) { mutableStateOf(false) }
 
     val updateZoom: (Float) -> Unit = { targetScale ->
         val (clampedScale, clampedOffset) = applyZoomScale(targetScale, offset, viewportSize)
@@ -149,11 +167,15 @@ internal fun MmsPhotoViewerDialog(
     val resetZoom: () -> Unit = { updateZoom(MIN_ZOOM_SCALE) }
     val panStepX = max(MIN_PAN_STEP_PX, viewportSize.width * PAN_STEP_FRACTION)
     val panStepY = max(MIN_PAN_STEP_PX, viewportSize.height * PAN_STEP_FRACTION)
-    val panBy: (Float, Float) -> Unit = { dx, dy ->
-        offset = panZoomOffset(offset, dx, dy, scale, viewportSize)
+    val panBy: (Float, Float) -> Unit = { dx, dy -> offset = panZoomOffset(offset, dx, dy, scale, viewportSize) }
+    val goToPageOffset: (Int) -> Unit = { delta ->
+        val target = pagerState.currentPage + delta
+        if (target in parts.indices) {
+            coroutineScope.launch { pagerState.animateScrollToPage(target) }
+        }
     }
 
-    LaunchedEffect(part.partUri) {
+    LaunchedEffect(activePart.partUri) {
         runCatching { focusRequester.requestFocus() }
     }
 
@@ -165,14 +187,18 @@ internal fun MmsPhotoViewerDialog(
         testTag = "mms_photo_viewer_dialog",
         modifier =
             Modifier.onPreviewKeyEvent { event ->
-                handlePhotoViewerKeyEvent(
+                MmsPhotoViewerHelpers.handlePhotoViewerKeyEvent(
                     event = event,
-                    isLoaded = photoState is PhotoLoadState.Loaded,
+                    isLoaded = activePageLoaded,
                     isZoomed = scale > MIN_ZOOM_SCALE,
+                    canGoPrevious = canGoPrevious,
+                    canGoNext = canGoNext,
                     onZoomIn = zoomIn,
                     onZoomOut = zoomOut,
                     onResetZoom = resetZoom,
                     onPan = { dxSign, dySign -> panBy(dxSign * panStepX, dySign * panStepY) },
+                    onPreviousPage = { goToPageOffset(-1) },
+                    onNextPage = { goToPageOffset(1) },
                 )
             },
     ) {
@@ -185,80 +211,42 @@ internal fun MmsPhotoViewerDialog(
                     .focusRequester(focusRequester)
                     .focusable(),
         ) {
-            when (val current = photoState) {
-                PhotoLoadState.Loading -> {
-                    AccessibleProgressIndicator(
-                        contentDescription = "Loading photo",
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
+            MmsPhotoViewerContent(
+                parts = parts,
+                pagerState = pagerState,
+                scale = scale,
+                offset = offset,
+                viewportSize = viewportSize,
+                onActivePageLoadedChanged = { activePageLoaded = it },
+                onTransform = { pan, zoom ->
+                    val (nextScale, nextOffset) =
+                        MmsPhotoViewerHelpers.computeTransform(scale, offset, pan, zoom, viewportSize)
+                    scale = nextScale
+                    offset = nextOffset
+                },
+                onDoubleTap = { updateZoom(MmsPhotoViewerHelpers.nextDoubleTapScale(scale)) },
+            )
 
-                PhotoLoadState.Failed -> {
-                    AccessibleStatePlaceholder(
-                        kind = AccessibleStatePlaceholderKind.Error,
-                        message = "Unable to load photo",
-                        icon = Icons.Outlined.BrokenImage,
-                        iconContentDescription = "Unable to load photo",
-                        containerColor = Color.Black,
-                        contentColor = Color.White,
-                        secondaryContentColor = Color.White.copy(alpha = 0.85f),
-                        iconTint = Color.White.copy(alpha = 0.8f),
-                        modifier =
-                            Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
-                    )
-                }
-
-                is PhotoLoadState.Loaded -> {
-                    Image(
-                        bitmap = current.bitmap,
-                        contentDescription = part.filename ?: "MMS photo",
-                        contentScale = ContentScale.Fit,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .pointerInput(part.partUri) {
-                                    detectTransformGestures { _, pan, zoom, _ ->
-                                        val nextScale = (scale * zoom).coerceIn(MIN_ZOOM_SCALE, MAX_ZOOM_SCALE)
-                                        scale = nextScale
-                                        offset =
-                                            if (nextScale > MIN_ZOOM_SCALE) {
-                                                clampZoomOffset(offset + pan, nextScale, viewportSize)
-                                            } else {
-                                                Offset.Zero
-                                            }
-                                    }
-                                }.pointerInput(part.partUri) {
-                                    detectTapGestures(
-                                        onDoubleTap = {
-                                            if (scale > MIN_ZOOM_SCALE) {
-                                                resetZoom()
-                                            } else {
-                                                updateZoom(DOUBLE_TAP_ZOOM_SCALE)
-                                            }
-                                        },
-                                    )
-                                }.graphicsLayer(
-                                    scaleX = scale,
-                                    scaleY = scale,
-                                    translationX = offset.x,
-                                    translationY = offset.y,
-                                ).testTag("mms_photo_viewer_image"),
-                    )
-                }
+            if (hasMultiplePhotos) {
+                MmsPhotoViewerPageNavButtons(
+                    canGoPrevious = canGoPrevious,
+                    canGoNext = canGoNext,
+                    onPrevious = { goToPageOffset(-1) },
+                    onNext = { goToPageOffset(1) },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             MmsPhotoViewerTopBar(
-                title = part.filename ?: "Photo",
+                title = activePart.filename ?: "Photo",
+                pageCounterLabel = MmsPhotoViewerHelpers.formatPageCounter(pagerState.currentPage, parts.size),
                 onDismiss = onDismiss,
-                onShareClick = onShareClick,
-                onSaveClick = onSaveClick,
+                onShareClick = { onShareClick(activePart) },
+                onSaveClick = onSaveClick?.let { save -> { save(activePart) } },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
 
-            if (photoState is PhotoLoadState.Loaded) {
+            if (activePageLoaded) {
                 MmsPhotoViewerBottomControls(
                     scale = scale,
                     onZoomOut = zoomOut,
@@ -276,8 +264,212 @@ internal fun MmsPhotoViewerDialog(
 }
 
 @Composable
+private fun MmsPhotoViewerContent(
+    parts: List<ThreadMmsPart>,
+    pagerState: PagerState,
+    scale: Float,
+    offset: Offset,
+    viewportSize: IntSize,
+    onActivePageLoadedChanged: (Boolean) -> Unit,
+    onTransform: (pan: Offset, zoom: Float) -> Unit,
+    onDoubleTap: () -> Unit,
+) {
+    if (parts.size > 1) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = scale <= MIN_ZOOM_SCALE,
+            key = { page -> "$page:${parts[page].partUri}" },
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .testTag("mms_photo_viewer_pager"),
+        ) { page ->
+            val isCurrentPage = page == pagerState.currentPage
+            MmsPhotoViewerPage(
+                part = parts[page],
+                scale = if (isCurrentPage) scale else MIN_ZOOM_SCALE,
+                offset = if (isCurrentPage) offset else Offset.Zero,
+                viewportSize = viewportSize,
+                isCurrentPage = isCurrentPage,
+                onLoadedStateChanged = { loaded -> if (isCurrentPage) onActivePageLoadedChanged(loaded) },
+                onTransform = { pan, zoom -> if (isCurrentPage) onTransform(pan, zoom) },
+                onDoubleTap = { if (isCurrentPage) onDoubleTap() },
+            )
+        }
+    } else {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .testTag("mms_photo_viewer_pager"),
+        ) {
+            MmsPhotoViewerPage(
+                part = parts[0],
+                scale = scale,
+                offset = offset,
+                viewportSize = viewportSize,
+                isCurrentPage = true,
+                onLoadedStateChanged = onActivePageLoadedChanged,
+                onTransform = onTransform,
+                onDoubleTap = onDoubleTap,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MmsPhotoViewerPage(
+    part: ThreadMmsPart,
+    scale: Float,
+    offset: Offset,
+    viewportSize: IntSize,
+    isCurrentPage: Boolean,
+    onLoadedStateChanged: (Boolean) -> Unit,
+    onTransform: (pan: Offset, zoom: Float) -> Unit,
+    onDoubleTap: () -> Unit,
+) {
+    val context = LocalContext.current
+    val photoState by produceState<PhotoLoadState>(
+        initialValue = PhotoLoadState.Loading,
+        key1 = part.partUri.toString(),
+    ) {
+        val decoded =
+            withContext(Dispatchers.IO) {
+                decodeSampledLocalImage(
+                    context = context,
+                    uriString = part.partUri.toString(),
+                    maxDimensionPx = MAX_LIGHTBOX_DIMENSION_PX,
+                )
+            }
+        withContext(Dispatchers.Main.immediate) {
+            value = if (decoded != null) PhotoLoadState.Loaded(decoded) else PhotoLoadState.Failed
+        }
+    }
+
+    LaunchedEffect(photoState, isCurrentPage) {
+        if (isCurrentPage) {
+            onLoadedStateChanged(photoState is PhotoLoadState.Loaded)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (val current = photoState) {
+            PhotoLoadState.Loading -> {
+                AccessibleProgressIndicator(
+                    contentDescription = "Loading photo",
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            PhotoLoadState.Failed -> {
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Error,
+                    message = "Unable to load photo",
+                    icon = Icons.Outlined.BrokenImage,
+                    iconContentDescription = "Unable to load photo",
+                    containerColor = Color.Black,
+                    contentColor = Color.White,
+                    secondaryContentColor = Color.White.copy(alpha = 0.85f),
+                    iconTint = Color.White.copy(alpha = 0.8f),
+                    modifier =
+                        Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                )
+            }
+
+            is PhotoLoadState.Loaded -> {
+                Image(
+                    bitmap = current.bitmap,
+                    contentDescription = part.filename ?: "MMS photo",
+                    contentScale = ContentScale.Fit,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .pointerInput(part.partUri, viewportSize) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    onTransform(pan, zoom)
+                                }
+                            }.pointerInput(part.partUri) {
+                                detectTapGestures(onDoubleTap = { onDoubleTap() })
+                            }.graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y,
+                            ).then(
+                                if (isCurrentPage) Modifier.testTag("mms_photo_viewer_image") else Modifier,
+                            ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MmsPhotoViewerPageNavButtons(
+    canGoPrevious: Boolean,
+    canGoNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.padding(horizontal = 8.dp)) {
+        Surface(
+            color = Color.Black.copy(alpha = if (canGoPrevious) 0.5f else 0.25f),
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .size(48.dp),
+        ) {
+            IconButton(
+                onClick = onPrevious,
+                enabled = canGoPrevious,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_photo_viewer_prev"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Previous photo",
+                    tint = if (canGoPrevious) Color.White else Color.White.copy(alpha = 0.35f),
+                )
+            }
+        }
+
+        Surface(
+            color = Color.Black.copy(alpha = if (canGoNext) 0.5f else 0.25f),
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(48.dp),
+        ) {
+            IconButton(
+                onClick = onNext,
+                enabled = canGoNext,
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag("mms_photo_viewer_next"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Next photo",
+                    tint = if (canGoNext) Color.White else Color.White.copy(alpha = 0.35f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MmsPhotoViewerTopBar(
     title: String,
+    pageCounterLabel: String?,
     onDismiss: () -> Unit,
     onShareClick: () -> Unit,
     onSaveClick: (() -> Unit)?,
@@ -313,18 +505,33 @@ private fun MmsPhotoViewerTopBar(
             }
         }
 
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Column(
             modifier =
                 Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp)
-                    .semantics { heading() },
-        )
+                    .padding(horizontal = 12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (pageCounterLabel != null) {
+                Text(
+                    text = pageCounterLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("mms_photo_viewer_counter"),
+                )
+            }
+        }
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -519,38 +726,91 @@ private fun MmsPhotoViewerBottomControls(
     }
 }
 
-@Suppress("LongParameterList")
-private fun handlePhotoViewerKeyEvent(
-    event: KeyEvent,
-    isLoaded: Boolean,
-    isZoomed: Boolean,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
-    onResetZoom: () -> Unit,
-    onPan: (dxSign: Float, dySign: Float) -> Unit,
-): Boolean {
-    if (!isLoaded || event.type != KeyEventType.KeyDown) return false
-    val key = event.key
-    val panDelta = PAN_KEY_DELTAS[key]
-    return when {
-        key in ZOOM_IN_KEYS -> {
-            onZoomIn()
-            true
-        }
-        key in ZOOM_OUT_KEYS -> {
-            onZoomOut()
-            true
-        }
-        key in RESET_ZOOM_KEYS -> {
-            onResetZoom()
-            true
-        }
-        panDelta != null && isZoomed -> {
-            onPan(panDelta.first, panDelta.second)
-            true
-        }
-        else -> false
+private object MmsPhotoViewerHelpers {
+    fun computeTransform(
+        scale: Float,
+        offset: Offset,
+        pan: Offset,
+        zoom: Float,
+        viewportSize: IntSize,
+    ): Pair<Float, Offset> {
+        val nextScale = (scale * zoom).coerceIn(MIN_ZOOM_SCALE, MAX_ZOOM_SCALE)
+        val nextOffset =
+            if (nextScale > MIN_ZOOM_SCALE) {
+                clampZoomOffset(offset + pan, nextScale, viewportSize)
+            } else {
+                Offset.Zero
+            }
+        return nextScale to nextOffset
     }
+
+    fun nextDoubleTapScale(currentScale: Float): Float = if (currentScale > MIN_ZOOM_SCALE) MIN_ZOOM_SCALE else DOUBLE_TAP_ZOOM_SCALE
+
+    fun formatPageCounter(
+        currentPage: Int,
+        totalPages: Int,
+    ): String? = if (totalPages > 1) "${currentPage + 1} / $totalPages" else null
+
+    @Suppress("LongParameterList")
+    fun handlePhotoViewerKeyEvent(
+        event: KeyEvent,
+        isLoaded: Boolean,
+        isZoomed: Boolean,
+        canGoPrevious: Boolean = false,
+        canGoNext: Boolean = false,
+        onZoomIn: () -> Unit,
+        onZoomOut: () -> Unit,
+        onResetZoom: () -> Unit,
+        onPan: (dxSign: Float, dySign: Float) -> Unit,
+        onPreviousPage: () -> Unit = {},
+        onNextPage: () -> Unit = {},
+    ): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        val key = event.key
+        if (!isZoomed && handleUnzoomedPagingKey(key, canGoPrevious, canGoNext, onPreviousPage, onNextPage)) {
+            return true
+        }
+        if (!isLoaded) return false
+        val panDelta = PAN_KEY_DELTAS[key]
+        return when {
+            key in ZOOM_IN_KEYS -> {
+                onZoomIn()
+                true
+            }
+            key in ZOOM_OUT_KEYS -> {
+                onZoomOut()
+                true
+            }
+            key in RESET_ZOOM_KEYS -> {
+                onResetZoom()
+                true
+            }
+            panDelta != null && isZoomed -> {
+                onPan(panDelta.first, panDelta.second)
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun handleUnzoomedPagingKey(
+        key: Key,
+        canGoPrevious: Boolean,
+        canGoNext: Boolean,
+        onPreviousPage: () -> Unit,
+        onNextPage: () -> Unit,
+    ): Boolean =
+        when {
+            key == Key.DirectionLeft && canGoPrevious -> {
+                onPreviousPage()
+                true
+            }
+            key == Key.DirectionRight && canGoNext -> {
+                onNextPage()
+                true
+            }
+            else -> false
+        }
 }
 
 /**

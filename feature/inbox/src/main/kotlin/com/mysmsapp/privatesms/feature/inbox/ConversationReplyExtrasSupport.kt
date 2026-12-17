@@ -1,14 +1,28 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.Context
+import android.net.Uri
+import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ContactPage
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -16,10 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ConversationQuickReplyToggleButton(
@@ -51,6 +69,8 @@ internal fun ConversationReplyExtrasSection(
     showQuickReplyStrip: Boolean,
     quickReplyTemplates: List<String>,
     onSelectTemplate: (String) -> Unit,
+    contextualSmartReplies: List<String> = emptyList(),
+    onSelectSmartReply: ((String) -> Unit)? = null,
 ) {
     if (activeSignature != null) {
         SignaturePreviewRow(
@@ -62,6 +82,30 @@ internal fun ConversationReplyExtrasSection(
             onDisableSignatureClick = onDisableSignatureClick,
         )
     }
+    if (contextualSmartReplies.isNotEmpty() && onSelectSmartReply != null) {
+        val smartRepliesCd = stringResource(R.string.inbox_smart_replies_cd)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier =
+                Modifier
+                    .semantics { contentDescription = smartRepliesCd }
+                    .testTag("conversation_smart_reply_strip"),
+        ) {
+            itemsIndexed(
+                items = contextualSmartReplies.take(MAX_CONTEXTUAL_SMART_REPLIES),
+                key = { index, reply -> "$index:$reply" },
+            ) { index, reply ->
+                SuggestionChip(
+                    onClick = { onSelectSmartReply(reply) },
+                    label = { Text(reply) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("conversation_smart_reply_chip_$index"),
+                )
+            }
+        }
+    }
     if (showQuickReplyStrip && quickReplyTemplates.isNotEmpty()) {
         QuickReplyTemplateStrip(
             templates = quickReplyTemplates,
@@ -71,6 +115,108 @@ internal fun ConversationReplyExtrasSection(
         )
     }
 }
+
+@Composable
+internal fun ConversationAttachPickerMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    onFallbackAttachClick: () -> Unit,
+    onAttachVisualMediaClick: (() -> Unit)?,
+    onAttachContactClick: (() -> Unit)?,
+    onAttachDocumentClick: (() -> Unit)?,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.inbox_attach_menu_media)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                onDismissRequest()
+                (onAttachVisualMediaClick ?: onFallbackAttachClick).invoke()
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("conversation_attach_menu_media"),
+        )
+        if (onAttachContactClick != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_attach_menu_contact)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.ContactPage,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onAttachContactClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_attach_menu_contact"),
+            )
+        }
+        DropdownMenuItem(
+            text = {
+                Text(
+                    if (onAttachContactClick != null) {
+                        stringResource(R.string.inbox_attach_menu_files)
+                    } else {
+                        "Audio & contact card"
+                    },
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.AttachFile,
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                onDismissRequest()
+                (onAttachDocumentClick ?: onFallbackAttachClick).invoke()
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("conversation_attach_menu_files"),
+        )
+    }
+}
+
+internal suspend fun resolveInboxContactVCardUri(
+    context: Context,
+    contactUri: Uri,
+): Uri? =
+    withContext(Dispatchers.IO) {
+        val lookupKey =
+            runCatching {
+                context.contentResolver
+                    .query(
+                        contactUri,
+                        arrayOf(ContactsContract.Contacts.LOOKUP_KEY),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            cursor.getString(0)?.trim()?.takeIf { it.isNotEmpty() }
+                        } else {
+                            null
+                        }
+                    }
+            }.getOrNull() ?: return@withContext null
+        Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_VCARD_URI, Uri.encode(lookupKey))
+    }
 
 @Composable
 internal fun rememberReplyBarVoiceTypingClick(

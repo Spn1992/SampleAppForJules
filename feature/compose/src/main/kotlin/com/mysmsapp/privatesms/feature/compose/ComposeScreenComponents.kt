@@ -16,6 +16,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ContactPage
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
-import com.mysmsapp.privatesms.core.designsystem.component.SplitAttachPickerMenu
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 
@@ -53,6 +57,7 @@ internal fun ComposeControlsAndCounterRow(
     onAttachClick: () -> Unit,
     onAttachVisualMediaClick: (() -> Unit)?,
     onAttachDocumentClick: (() -> Unit)?,
+    onAttachContactClick: (() -> Unit)? = null,
     showQuickReplyTemplates: Boolean = false,
     onToggleQuickReplyTemplates: (() -> Unit)? = null,
 ) {
@@ -84,7 +89,10 @@ internal fun ComposeControlsAndCounterRow(
             )
 
             Box {
-                val hasSplitPickers = onAttachVisualMediaClick != null || onAttachDocumentClick != null
+                val hasSplitPickers =
+                    onAttachVisualMediaClick != null ||
+                        onAttachDocumentClick != null ||
+                        onAttachContactClick != null
                 OutlinedButton(
                     onClick = {
                         if (hasSplitPickers) {
@@ -113,14 +121,13 @@ internal fun ComposeControlsAndCounterRow(
                 }
 
                 if (hasSplitPickers) {
-                    SplitAttachPickerMenu(
+                    ComposeAttachPickerMenu(
                         expanded = attachMenuExpanded,
                         onDismissRequest = { attachMenuExpanded = false },
                         onFallbackAttachClick = onAttachClick,
                         onAttachVisualMediaClick = onAttachVisualMediaClick,
+                        onAttachContactClick = onAttachContactClick,
                         onAttachDocumentClick = onAttachDocumentClick,
-                        mediaItemTestTag = ComposeTestTags.ATTACH_MENU_MEDIA,
-                        filesItemTestTag = ComposeTestTags.ATTACH_MENU_FILES,
                     )
                 }
             }
@@ -249,6 +256,81 @@ internal fun ComposeSignatureSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ComposeAttachPickerMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    onFallbackAttachClick: () -> Unit,
+    onAttachVisualMediaClick: (() -> Unit)?,
+    onAttachContactClick: (() -> Unit)?,
+    onAttachDocumentClick: (() -> Unit)?,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.compose_attach_menu_media)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.PhotoLibrary,
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                onDismissRequest()
+                (onAttachVisualMediaClick ?: onFallbackAttachClick).invoke()
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ComposeTestTags.ATTACH_MENU_MEDIA),
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.compose_attach_menu_contact)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.ContactPage,
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                onDismissRequest()
+                (onAttachContactClick ?: onFallbackAttachClick).invoke()
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ComposeTestTags.ATTACH_MENU_CONTACT),
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    if (onAttachContactClick != null) {
+                        stringResource(R.string.compose_attach_menu_files)
+                    } else {
+                        "Audio & contact card"
+                    },
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Description,
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                onDismissRequest()
+                (onAttachDocumentClick ?: onFallbackAttachClick).invoke()
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ComposeTestTags.ATTACH_MENU_FILES),
+        )
     }
 }
 

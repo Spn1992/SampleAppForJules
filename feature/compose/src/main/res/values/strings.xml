@@ -13,4 +13,11 @@
     <string name="compose_signature_hidden_label">Signature hidden</string>
     <string name="compose_signature_show_action">Show</string>
     <string name="compose_signature_show_cd">Show signature</string>
+    <string name="compose_attach_menu_media">Photos &amp; videos</string>
+    <string name="compose_attach_menu_contact">Contact</string>
+    <string name="compose_attach_menu_files">Audio &amp; files</string>
+    <string name="compose_recent_contacts_header">Recent contacts</string>
+    <string name="compose_add_another_recipient_placeholder">Add another</string>
+    <string name="compose_remove_recipient_cd">Remove %1$s</string>
+    <string name="compose_attach_vcard_error">Could not attach the selected contact card.</string>
 </resources>
