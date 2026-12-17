@@ -13,8 +13,9 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,12 +38,24 @@ enum class SearchSimFilter(
     SIM_2("SIM 2"),
 }
 
+enum class SearchMediaFilter(
+    val label: String,
+) {
+    ANY("Media"),
+    IMAGES("Images"),
+    ATTACHMENTS("Files"),
+}
+
 data class SearchFilterCriteria(
     val category: SmsCategory? = null,
     val dateRange: SearchDateRange = SearchDateRange.ANY,
     val simFilter: SearchSimFilter = SearchSimFilter.ANY,
     val attachmentsOnly: Boolean = false,
     val amountOnly: Boolean = false,
+    val unreadOnly: Boolean = false,
+    val linksOnly: Boolean = false,
+    val mediaFilter: SearchMediaFilter = SearchMediaFilter.ANY,
+    val contactFilter: String = "",
 ) {
     val hasActiveFilters: Boolean
         get() =
@@ -50,7 +63,11 @@ data class SearchFilterCriteria(
                 dateRange != SearchDateRange.ANY ||
                 simFilter != SearchSimFilter.ANY ||
                 attachmentsOnly ||
-                amountOnly
+                amountOnly ||
+                unreadOnly ||
+                linksOnly ||
+                mediaFilter != SearchMediaFilter.ANY ||
+                contactFilter.isNotBlank()
 }
 
 data class SearchQueryResults(
@@ -138,6 +155,8 @@ class MessageSearchRepository private constructor(
         activeSimProvider = EmptyActiveSimProvider,
         internalMarker = 0,
     )
+
+    private val inMemoryRecentQueries = MutableStateFlow<List<String>>(emptyList())
 
     suspend fun searchInboxMessages(
         rawQuery: String,
@@ -290,6 +309,8 @@ class MessageSearchRepository private constructor(
             }
         val sqlCategory = filters.category?.name
 
+        val sqlAttachmentsOnly = filters.attachmentsOnly || filters.mediaFilter != SearchMediaFilter.ANY
+
         val collected = ArrayList<MessageMetaRecord>(pageSize)
         var cursorTimestamp: Long? = null
         var cursorMetaId = Long.MAX_VALUE
@@ -304,7 +325,7 @@ class MessageSearchRepository private constructor(
                         simSlot = sqlSimSlot,
                         hasFallbackSubIds = hasFallbackSubIds,
                         fallbackSubIds = sqlFallbackSubIds,
-                        attachmentsOnly = filters.attachmentsOnly,
+                        attachmentsOnly = sqlAttachmentsOnly,
                         category = sqlCategory,
                         cursorTimestampMillis = cursorTimestamp,
                         cursorMessageMetaId = cursorMetaId,
@@ -316,7 +337,7 @@ class MessageSearchRepository private constructor(
                         simSlot = sqlSimSlot,
                         hasFallbackSubIds = hasFallbackSubIds,
                         fallbackSubIds = sqlFallbackSubIds,
-                        attachmentsOnly = filters.attachmentsOnly,
+                        attachmentsOnly = sqlAttachmentsOnly,
                         category = sqlCategory,
                         cursorTimestampMillis = cursorTimestamp,
                         cursorMessageMetaId = cursorMetaId,
@@ -329,10 +350,7 @@ class MessageSearchRepository private constructor(
             for (entity in rawPage) {
                 if (entity.storageState != MessageStorageState.PROVIDER_BACKED) continue
                 val record = entity.toDomainModel()
-                if (filters.amountOnly && !containsAmount(record.previewSummary)) continue
-                if (filters.simFilter != SearchSimFilter.ANY && !matchesSim(record, filters.simFilter, slotBySubId)) {
-                    continue
-                }
+                if (!matchesPostFilters(record, filters, slotBySubId)) continue
                 collected += enrichResolvedSimSlot(record, slotBySubId)
                 if (collected.size >= pageSize) break
             }
@@ -373,9 +391,12 @@ class MessageSearchRepository private constructor(
         }
     }
 
-    fun observeRecentQueries(limit: Int = 8): Flow<List<String>> {
-        val recentDao = recentSearchQueryDao ?: return flowOf(emptyList())
-        return recentDao.observeRecentQueries(limit).map { entities ->
+    fun observeRecentQueries(limit: Int = MAX_RECENT_QUERIES): Flow<List<String>> {
+        val boundedLimit = limit.coerceIn(1, MAX_RECENT_QUERIES)
+        val recentDao =
+            recentSearchQueryDao
+                ?: return inMemoryRecentQueries.map { items -> items.take(boundedLimit) }
+        return recentDao.observeRecentQueries(boundedLimit).map { entities ->
             entities.map { it.queryText }
         }
     }
@@ -384,10 +405,17 @@ class MessageSearchRepository private constructor(
         rawQuery: String,
         nowMillis: Long = System.currentTimeMillis(),
     ) {
-        val recentDao = recentSearchQueryDao ?: return
         val trimmed = rawQuery.trim()
         if (trimmed.length < 2) return
         val normalized = trimmed.lowercase(Locale.US)
+        val recentDao = recentSearchQueryDao
+        if (recentDao == null) {
+            inMemoryRecentQueries.update { current ->
+                val deduplicated = current.filterNot { it.trim().lowercase(Locale.US) == normalized }
+                (listOf(trimmed) + deduplicated).take(MAX_RECENT_QUERIES)
+            }
+            return
+        }
         recentDao.upsertQuery(
             RecentSearchQueryEntity(
                 normalizedQuery = normalized,
@@ -398,14 +426,25 @@ class MessageSearchRepository private constructor(
     }
 
     suspend fun deleteRecentQuery(rawQuery: String) {
-        val recentDao = recentSearchQueryDao ?: return
         val normalized = rawQuery.trim().lowercase(Locale.US)
         if (normalized.isEmpty()) return
+        val recentDao = recentSearchQueryDao
+        if (recentDao == null) {
+            inMemoryRecentQueries.update { current ->
+                current.filterNot { it.trim().lowercase(Locale.US) == normalized }
+            }
+            return
+        }
         recentDao.deleteByNormalizedQuery(normalized)
     }
 
     suspend fun clearRecentQueries() {
-        recentSearchQueryDao?.clearAll()
+        val recentDao = recentSearchQueryDao
+        if (recentDao == null) {
+            inMemoryRecentQueries.value = emptyList()
+            return
+        }
+        recentDao.clearAll()
     }
 
     private suspend fun loadCategoriesByMetaId(records: List<MessageMetaRecord>): Map<Long, SmsCategory> {
@@ -445,8 +484,25 @@ class MessageSearchRepository private constructor(
         if (record.storageState != MessageStorageState.PROVIDER_BACKED) return false
         if (cutoffMillis != null && record.timestampMillis < cutoffMillis) return false
         if (filters.attachmentsOnly && !hasAttachment(record)) return false
-        if (filters.amountOnly && !containsAmount(record.previewSummary)) return false
         if (filters.category != null && !matchesCategory(record, filters.category, categoriesByMetaId)) {
+            return false
+        }
+        return matchesPostFilters(record, filters, slotBySubId)
+    }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun matchesPostFilters(
+        record: MessageMetaRecord,
+        filters: SearchFilterCriteria,
+        slotBySubId: Map<Int, Int>,
+    ): Boolean {
+        if (filters.amountOnly && !containsAmount(record.previewSummary)) return false
+        if (filters.unreadOnly && record.isRead) return false
+        if (filters.linksOnly && !containsLink(record.previewSummary)) return false
+        if (filters.mediaFilter != SearchMediaFilter.ANY && !matchesMediaFilter(record, filters.mediaFilter)) {
+            return false
+        }
+        if (filters.contactFilter.isNotBlank() && !matchesContact(record, filters.contactFilter)) {
             return false
         }
         if (filters.simFilter != SearchSimFilter.ANY && !matchesSim(record, filters.simFilter, slotBySubId)) {
@@ -460,7 +516,29 @@ class MessageSearchRepository private constructor(
             record.attachmentCount > 0 ||
             record.mmsPhotoCount > 0
 
+    private fun matchesMediaFilter(
+        record: MessageMetaRecord,
+        mediaFilter: SearchMediaFilter,
+    ): Boolean =
+        when (mediaFilter) {
+            SearchMediaFilter.ANY -> true
+            SearchMediaFilter.IMAGES -> record.mmsPhotoCount > 0
+            SearchMediaFilter.ATTACHMENTS -> hasAttachment(record)
+        }
+
     private fun containsAmount(preview: String): Boolean = AMOUNT_REGEX.containsMatchIn(preview)
+
+    private fun containsLink(preview: String): Boolean = LINK_REGEX.containsMatchIn(preview)
+
+    private fun matchesContact(
+        record: MessageMetaRecord,
+        contactFilter: String,
+    ): Boolean {
+        val needle = contactFilter.trim()
+        if (needle.isEmpty()) return true
+        return record.displayTitle.contains(needle, ignoreCase = true) ||
+            record.address.contains(needle, ignoreCase = true)
+    }
 
     private fun matchesCategory(
         record: MessageMetaRecord,
@@ -500,9 +578,15 @@ class MessageSearchRepository private constructor(
         const val AUDIT_QUERY_CHUNK_SIZE = 500
         const val DEFAULT_SEARCH_PAGE_LIMIT = 200
         const val MAX_KEYSET_PAGES_PER_QUERY = 25
+        const val MAX_RECENT_QUERIES = 10
         val AMOUNT_REGEX =
             Regex(
                 pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",
+            )
+        val LINK_REGEX =
+            Regex(
+                pattern =
+                    """(?i)\b(?:https?://|www\.)\S+|\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|in|co\.in|org|net|gov\.in|io|app|me|ly)(?:/\S*)?\b""",
             )
     }
 }

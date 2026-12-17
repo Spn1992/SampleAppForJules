@@ -1,0 +1,182 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import java.util.Locale
+
+enum class PassbookDirectionFilter(
+    val label: String,
+) {
+    ALL("All"),
+    DEBIT("Debits"),
+    CREDIT("Credits"),
+}
+
+enum class PassbookExpenseCategory(
+    val label: String,
+) {
+    FOOD_AND_DINING("Food & Dining"),
+    BILLS_AND_UTILITIES("Bills & Utilities"),
+    SHOPPING("Shopping"),
+    TRAVEL("Travel"),
+    SUBSCRIPTIONS("Subscriptions"),
+    TRANSFERS("Transfers"),
+    OTHER("Other"),
+}
+
+/**
+ * Deterministic local-only expense categorizer for Finance Passbook transactions.
+ * Derives a category strictly from local [FinancialTransaction] metadata with zero network calls.
+ */
+object PassbookExpenseCategorizer {
+    private val FOOD_TOKENS =
+        listOf(
+            "swiggy",
+            "zomato",
+            "starbucks",
+            "dominos",
+            "pizza",
+            "cafe",
+            "coffee",
+            "restaurant",
+            "kfc",
+            "mcdonald",
+            "burger",
+            "blinkit",
+            "zepto",
+            "instamart",
+            "bigbasket",
+            "dmart",
+            "grocery",
+            "bakery",
+            "biryani",
+            "dining",
+            "food",
+        )
+
+    private val BILLS_TOKENS =
+        listOf(
+            "bescom",
+            "electricity",
+            "power",
+            "water",
+            "gas",
+            "broadband",
+            "fiber",
+            "airtel",
+            "jio",
+            "vodafone",
+            "bsnl",
+            "recharge",
+            "bill",
+            "insurance",
+            "lic",
+            "fastag",
+            "postpaid",
+            "tatapower",
+            "adani",
+            "utility",
+        )
+
+    private val SHOPPING_TOKENS =
+        listOf(
+            "amazon",
+            "flipkart",
+            "myntra",
+            "ajio",
+            "nykaa",
+            "meesho",
+            "croma",
+            "reliance",
+            "tata cliq",
+            "decathlon",
+            "ikea",
+            "mall",
+            "mart",
+            "store",
+            "retail",
+        )
+
+    private val TRAVEL_TOKENS =
+        listOf(
+            "uber",
+            "ola",
+            "rapido",
+            "indigo",
+            "air india",
+            "vistara",
+            "spicejet",
+            "akasa",
+            "irctc",
+            "rail",
+            "metro",
+            "makemytrip",
+            "goibibo",
+            "redbus",
+            "yatra",
+            "hotel",
+            "oyo",
+            "airbnb",
+            "petrol",
+            "fuel",
+            "hpcl",
+            "bpcl",
+            "iocl",
+            "shell",
+            "flight",
+        )
+
+    private val SUBSCRIPTION_TOKENS =
+        listOf(
+            "netflix",
+            "spotify",
+            "prime",
+            "hotstar",
+            "youtube",
+            "apple",
+            "google one",
+            "icloud",
+            "adobe",
+            "openai",
+            "chatgpt",
+            "gym",
+            "cult",
+            "membership",
+            "autopay",
+            "subscription",
+        )
+
+    private val TRANSFER_TOKENS =
+        listOf(
+            "neft",
+            "imps",
+            "rtgs",
+            "transfer",
+            "card bill",
+            "cred",
+            "wallet load",
+            "self",
+        )
+
+    fun categorize(txn: FinancialTransaction): PassbookExpenseCategory {
+        if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
+            return PassbookExpenseCategory.TRANSFERS
+        }
+        val haystack =
+            "${txn.merchantDisplayName} ${txn.merchantNormalized} ${txn.merchantRaw}"
+                .lowercase(Locale.ROOT)
+
+        return when {
+            FOOD_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.FOOD_AND_DINING
+            BILLS_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.BILLS_AND_UTILITIES
+            SHOPPING_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.SHOPPING
+            TRAVEL_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.TRAVEL
+            SUBSCRIPTION_TOKENS.any { haystack.contains(it) } ||
+                txn.isAutoPayMatched ||
+                txn.state == FinancialTransactionState.MANDATE_REGISTRATION ->
+                PassbookExpenseCategory.SUBSCRIPTIONS
+            TRANSFER_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.TRANSFERS
+            else -> PassbookExpenseCategory.OTHER
+        }
+    }
+}

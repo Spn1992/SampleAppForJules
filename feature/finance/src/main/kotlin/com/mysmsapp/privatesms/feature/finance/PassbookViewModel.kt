@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -9,6 +10,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.YearMonth
 import javax.inject.Inject
 
 data class PassbookUiState(
@@ -41,6 +44,9 @@ data class PassbookUiState(
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
+    val searchQuery: String = "",
+    val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
+    val selectedCategory: PassbookExpenseCategory? = null,
 ) {
     val selectedAccount: FinancialAccountRef? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedAccountId?.let { targetId ->
@@ -48,21 +54,86 @@ data class PassbookUiState(
         }
     }
 
-    val filteredSettledActivity: List<FinancialTransaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (selectedAccountId == null) {
-            summary.settledActivity
-        } else {
-            summary.settledActivity.filter { it.accountId == selectedAccountId }
+    val selectedYearMonth: YearMonth? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        summary.monthLabel
+            .takeIf { it.isNotBlank() }
+            ?.let(SmsDateFormatter::parseMonthYearOrNull)
+    }
+
+    val availableYearMonths: List<YearMonth> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        summary.allTransactions
+            .asSequence()
+            .map { SmsDateFormatter.yearMonthOf(it.occurredAtEpochMillis) }
+            .distinct()
+            .sorted()
+            .toList()
+    }
+
+    val availableMonths: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        availableYearMonths.map { ym ->
+            SmsDateFormatter.formatMonthYear(SmsDateFormatter.monthEpochBounds(ym).first)
         }
     }
 
+    val selectedMonthIndex: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val target = selectedYearMonth ?: return@lazy -1
+        availableYearMonths.indexOf(target)
+    }
+
+    val canNavigatePreviousMonth: Boolean
+        get() = selectedMonthIndex > 0
+
+    val canNavigateNextMonth: Boolean
+        get() = selectedMonthIndex in 0 until availableYearMonths.lastIndex
+
+    val hasActiveActivityFilters: Boolean
+        get() =
+            selectedAccountId != null ||
+                searchQuery.isNotBlank() ||
+                directionFilter != PassbookDirectionFilter.ALL ||
+                selectedCategory != null
+
+    val filteredSettledActivity: List<FinancialTransaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        filterTransactions(summary.settledActivity)
+    }
+
     val filteredMandateCaps: List<FinancialTransaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (selectedAccountId == null) {
-            summary.mandateRegistrations
-        } else {
-            summary.mandateRegistrations.filter { it.accountId == selectedAccountId }
+        filterTransactions(summary.mandateRegistrations)
+    }
+
+    private fun filterTransactions(source: List<FinancialTransaction>): List<FinancialTransaction> {
+        val activeMonth = selectedYearMonth?.takeIf { selectedMonthIndex >= 0 }
+        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        val trimmedQuery = searchQuery.trim()
+        return source.filter { txn ->
+            val inMonth =
+                monthBounds == null ||
+                    txn.occurredAtEpochMillis in monthBounds.first until monthBounds.second
+            val matchesAccount = selectedAccountId == null || txn.accountId == selectedAccountId
+            val matchesDirection =
+                when (directionFilter) {
+                    PassbookDirectionFilter.ALL -> true
+                    PassbookDirectionFilter.DEBIT -> txn.direction == TransactionDirection.DEBIT
+                    PassbookDirectionFilter.CREDIT -> txn.direction == TransactionDirection.CREDIT
+                }
+            val matchesCategory =
+                selectedCategory == null || PassbookExpenseCategorizer.categorize(txn) == selectedCategory
+            val matchesQuery =
+                trimmedQuery.isEmpty() || matchesSearchQuery(txn, trimmedQuery)
+            inMonth && matchesAccount && matchesDirection && matchesCategory && matchesQuery
         }
     }
+
+    private fun matchesSearchQuery(
+        txn: FinancialTransaction,
+        query: String,
+    ): Boolean =
+        txn.merchantDisplayName.contains(query, ignoreCase = true) ||
+            txn.merchantRaw.contains(query, ignoreCase = true) ||
+            txn.institution.contains(query, ignoreCase = true) ||
+            txn.last4.contains(query, ignoreCase = true) ||
+            txn.rrn?.contains(query, ignoreCase = true) == true ||
+            PassbookExpenseCategorizer.categorize(txn).label.contains(query, ignoreCase = true)
 
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedTransactionId?.let { targetId ->
@@ -111,7 +182,7 @@ data class PassbookUiState(
 }
 
 @HiltViewModel
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 class PassbookViewModel(
     initialReferenceTimeMillis: Long? = null,
     private val engine: PassbookLedgerEngine = PassbookLedgerEngine(),
@@ -284,6 +355,66 @@ class PassbookViewModel(
             val next = if (current.selectedAccountId == accountId) null else accountId
             current.copy(selectedAccountId = next)
         }
+    }
+
+    fun setSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun setDirectionFilter(filter: PassbookDirectionFilter) {
+        _uiState.update { it.copy(directionFilter = filter) }
+    }
+
+    fun toggleCategoryFilter(category: PassbookExpenseCategory) {
+        _uiState.update { current ->
+            val next = if (current.selectedCategory == category) null else category
+            current.copy(selectedCategory = next)
+        }
+    }
+
+    fun clearActivityFilters() {
+        _uiState.update { current ->
+            current.copy(
+                selectedAccountId = null,
+                searchQuery = "",
+                directionFilter = PassbookDirectionFilter.ALL,
+                selectedCategory = null,
+            )
+        }
+    }
+
+    fun previousMonth() {
+        val state = _uiState.value
+        val idx = state.selectedMonthIndex
+        if (idx <= 0) return
+        selectYearMonth(state.availableYearMonths[idx - 1])
+    }
+
+    fun nextMonth() {
+        val state = _uiState.value
+        val idx = state.selectedMonthIndex
+        if (idx < 0 || idx >= state.availableYearMonths.lastIndex) return
+        selectYearMonth(state.availableYearMonths[idx + 1])
+    }
+
+    fun selectMonth(monthLabel: String) {
+        val target = SmsDateFormatter.parseMonthYearOrNull(monthLabel) ?: return
+        selectYearMonth(target)
+    }
+
+    private fun selectYearMonth(target: YearMonth) {
+        val (startInclusive, endExclusive) = SmsDateFormatter.monthEpochBounds(target)
+        val txnsInMonth =
+            _uiState.value.summary.allTransactions
+                .filter { it.occurredAtEpochMillis in startInclusive until endExclusive }
+        val anchorMillis =
+            txnsInMonth.maxOfOrNull { it.occurredAtEpochMillis }
+                ?: (endExclusive - 1L)
+        val formattedLabel = SmsDateFormatter.formatMonthYear(startInclusive)
+        setReferenceTime(
+            epochMillis = anchorMillis,
+            monthLabelOverride = formattedLabel,
+        )
     }
 
     fun setFinanceLockEnabled(

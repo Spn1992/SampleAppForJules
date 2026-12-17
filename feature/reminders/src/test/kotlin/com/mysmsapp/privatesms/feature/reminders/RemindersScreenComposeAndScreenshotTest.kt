@@ -236,6 +236,7 @@ class RemindersScreenComposeAndScreenshotTest {
         composeRule.onNodeWithTag("reminders_filter_TRAVEL").performClick()
         composeRule.onNodeWithTag("smart_assist_pnr_status_$trainId").performClick()
         composeRule.onNodeWithTag("reminder_snooze_$trainId").performClick()
+        composeRule.onNodeWithTag("snooze_option_1h").performClick()
         composeRule.onNodeWithTag("reminder_view_sms_$trainId").performClick()
         composeRule.onNodeWithTag("reminder_add_calendar_$trainId").performClick()
         composeRule.onNodeWithTag("reminders_filter_BILLS").performClick()
