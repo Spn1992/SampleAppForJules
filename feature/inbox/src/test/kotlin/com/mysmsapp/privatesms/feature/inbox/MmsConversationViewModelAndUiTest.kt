@@ -243,6 +243,7 @@ class MmsConversationViewModelAndUiTest {
                                 transactionId = "TXN-11",
                                 messageSizeBytes = 319_488L,
                                 subscriptionId = 1,
+                                simLabel = "SIM 1",
                             ),
                     ),
                 pendingAttachments =

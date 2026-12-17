@@ -88,6 +88,7 @@ data class VaultTrashMmsBackupSource(
 /**
  * Lazy, bounded-memory source of backup records streamed into `PSMSBK01` NDJSON + sidecar blobs.
  */
+@Suppress("TooManyFunctions")
 interface StreamingBackupDataSource : AutoCloseable {
     val schemaVersion: Int get() = BackupPayload.CURRENT_SCHEMA_VERSION
     val createdAtEpochMs: Long
@@ -99,6 +100,20 @@ interface StreamingBackupDataSource : AutoCloseable {
     fun mmsMessages(): Sequence<MmsMessageBackupSource> = emptySequence()
 
     fun senderRules(): Sequence<SenderRuleRecord> = emptySequence()
+
+    fun scopedSenderRules(): Sequence<ScopedSenderRuleBackupRecord> = emptySequence()
+
+    fun smsCustomFolderName(providerMessageId: Long): String? = null
+
+    fun blockRules(): Sequence<BlockRuleBackupRecord> = emptySequence()
+
+    fun customFolders(): Sequence<CustomFolderBackupRecord> = emptySequence()
+
+    fun starredMessages(): Sequence<StarredMessageBackupRecord> = emptySequence()
+
+    fun singleMessageOverrides(): Sequence<SingleMessageOverrideBackupRecord> = emptySequence()
+
+    fun threadTriageStates(): Sequence<ThreadTriageStateBackupRecord> = emptySequence()
 
     fun reminders(): Sequence<ReminderRecord> = emptySequence()
 

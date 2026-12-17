@@ -19,12 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -682,11 +684,12 @@ class MmsMediaViewerAndRetryTest {
             .onNodeWithText("Enable Mobile Data on SIM 2 to retrieve this 200 KB attachment")
             .assertIsDisplayed()
         composeRule
-            .onNodeWithText("Enable Mobile Data on SIM 1 to retrieve this MMS attachment")
-            .assertIsDisplayed()
+            .onAllNodes(
+                hasText("Enable Mobile Data on your SIM to retrieve this MMS attachment"),
+            ).assertCountEquals(2)
         composeRule
-            .onNodeWithText("Enable Mobile Data on your SIM to retrieve this MMS attachment")
-            .assertIsDisplayed()
+            .onNodeWithText("SIM 1", substring = true)
+            .assertDoesNotExist()
         composeRule
             .onNodeWithText("SIM 15", substring = true)
             .assertDoesNotExist()

@@ -828,7 +828,10 @@ fun BackupSettingsScreen(
 
                 val restoreSummary = state.lastRestoreSummary
                 if (restoreSummary != null) {
-                    RestoreSummaryCard(summary = restoreSummary)
+                    RestoreSummaryCard(
+                        summary = restoreSummary,
+                        organizationCounts = state.lastRestoreOrganizationCounts,
+                    )
                 }
             }
         }

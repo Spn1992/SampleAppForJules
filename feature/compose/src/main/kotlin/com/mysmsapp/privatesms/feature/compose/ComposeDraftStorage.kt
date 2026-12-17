@@ -3,12 +3,17 @@ package com.mysmsapp.privatesms.feature.compose
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 internal data class RestoredComposeDraft(
     val recipients: String,
     val body: String,
+    val attachments: List<DraftMmsAttachment> = emptyList(),
 )
 
 /**
@@ -34,8 +39,16 @@ internal class ComposeDraftStorage(
                 runCatching {
                     dao.getByKey(KEY_BODY)?.metadataValue
                 }.getOrNull().orEmpty()
-            if (savedRecipients.isNotBlank() || savedBody.isNotBlank()) {
-                RestoredComposeDraft(recipients = savedRecipients, body = savedBody)
+            val savedAttachments =
+                runCatching {
+                    dao.getByKey(KEY_ATTACHMENTS)?.metadataValue
+                }.getOrNull().orEmpty().let(::decodeAttachments)
+            if (savedRecipients.isNotBlank() || savedBody.isNotBlank() || savedAttachments.isNotEmpty()) {
+                RestoredComposeDraft(
+                    recipients = savedRecipients,
+                    body = savedBody,
+                    attachments = savedAttachments,
+                )
             } else {
                 null
             }
@@ -47,20 +60,22 @@ internal class ComposeDraftStorage(
         parsedRecipients: List<String>,
         body: String,
         roleHeld: Boolean,
+        attachments: List<DraftMmsAttachment> = emptyList(),
     ): Boolean {
         if (appMetadataDao == null && telephonyThreadRepository == null) return false
         val trimmedRecipients = recipients.trim()
         val trimmedBody = body.trim()
+        val hasContent = trimmedRecipients.isNotEmpty() || trimmedBody.isNotEmpty() || attachments.isNotEmpty()
         withContext(ioDispatcher) {
-            if (trimmedRecipients.isEmpty() && trimmedBody.isEmpty()) {
+            if (!hasContent) {
                 clearInternal(lastPersistedSingleRecipient, roleHeld)
                 lastPersistedSingleRecipient = null
             } else {
-                upsertMetadataDraft(recipients, body)
+                upsertMetadataDraft(recipients, body, attachments)
                 syncProviderDraft(roleHeld, parsedRecipients, body, trimmedBody)
             }
         }
-        return trimmedRecipients.isNotEmpty() || trimmedBody.isNotEmpty()
+        return hasContent
     }
 
     suspend fun clear(
@@ -80,6 +95,7 @@ internal class ComposeDraftStorage(
     private suspend fun upsertMetadataDraft(
         recipients: String,
         body: String,
+        attachments: List<DraftMmsAttachment>,
     ) {
         val dao = appMetadataDao ?: return
         val now = System.currentTimeMillis()
@@ -100,6 +116,18 @@ internal class ComposeDraftStorage(
                     updatedAtEpochMillis = now,
                 ),
             )
+            if (attachments.isEmpty()) {
+                dao.deleteByKey(KEY_ATTACHMENTS)
+            } else {
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = KEY_ATTACHMENTS,
+                        metadataValue = encodeAttachments(attachments),
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
         }
     }
 
@@ -134,6 +162,7 @@ internal class ComposeDraftStorage(
     ) {
         runCatching { appMetadataDao?.deleteByKey(KEY_RECIPIENTS) }
         runCatching { appMetadataDao?.deleteByKey(KEY_BODY) }
+        runCatching { appMetadataDao?.deleteByKey(KEY_ATTACHMENTS) }
         if (roleHeld && !singleRecipient.isNullOrBlank()) {
             runCatching {
                 telephonyThreadRepository?.clearDraft(threadId = -1L, fallbackAddress = singleRecipient)
@@ -144,6 +173,44 @@ internal class ComposeDraftStorage(
     companion object {
         const val KEY_RECIPIENTS = "compose_draft_recipients"
         const val KEY_BODY = "compose_draft_body"
+        const val KEY_ATTACHMENTS = "compose_draft_attachments_v1"
+
+        internal fun encodeAttachments(attachments: List<DraftMmsAttachment>): String =
+            attachments.joinToString("\n") { item ->
+                listOf(
+                    urlEncode(item.uri),
+                    urlEncode(item.displayName),
+                    urlEncode(item.contentType),
+                    item.sizeBytes.toString(),
+                ).joinToString("\t")
+            }
+
+        internal fun decodeAttachments(serialized: String): List<DraftMmsAttachment> {
+            if (serialized.isBlank()) return emptyList()
+            return serialized.lineSequence().mapNotNull(::decodeAttachmentLine).toList()
+        }
+
+        private fun decodeAttachmentLine(line: String): DraftMmsAttachment? {
+            if (line.isBlank()) return null
+            val parts = line.split('\t')
+            if (parts.size < 4) return null
+            val uri = urlDecode(parts[0]).trim()
+            if (uri.isEmpty() || !ComposeAttachmentValidator.isAllowedAttachmentUri(uri)) return null
+            val displayName = urlDecode(parts[1]).ifBlank { "attachment" }
+            val contentType = urlDecode(parts[2]).ifBlank { "application/octet-stream" }
+            val sizeBytes = parts[3].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            return DraftMmsAttachment(
+                uri = uri,
+                displayName = displayName,
+                contentType = contentType,
+                sizeBytes = sizeBytes,
+            )
+        }
+
+        private fun urlEncode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+
+        private fun urlDecode(value: String): String =
+            runCatching { URLDecoder.decode(value, StandardCharsets.UTF_8.name()) }.getOrDefault(value)
     }
 }
 

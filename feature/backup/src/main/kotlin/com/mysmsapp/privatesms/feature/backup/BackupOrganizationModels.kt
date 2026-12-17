@@ -1,0 +1,180 @@
+package com.mysmsapp.privatesms.feature.backup
+
+import com.mysmsapp.privatesms.core.model.SenderRuleRecord
+import kotlinx.serialization.Serializable
+
+/**
+ * Explicit allowlist of non-sensitive `app_metadata` keys eligible for `PSMSBK01` backup export and
+ * restore. Security-sensitive keys (passphrases, recovery keys, SQLCipher keys, OAuth tokens, PIN
+ * hashes, or any unknown key) are strictly excluded on both export and restore.
+ */
+object BackupSettingsAllowlist {
+    val ALLOWED_KEYS: Set<String> =
+        setOf(
+            "default_inbox_tab",
+            "retention_otp_window",
+            "retention_promotions_window",
+            "retention_blocked_window",
+            "retention_spam_window",
+            "inbox_swipe_left_action",
+            "inbox_swipe_right_action",
+            "blocking_quarantine_unknown_senders",
+            "sms_delivery_reports_enabled",
+            "whole_app_flag_secure_enabled",
+            "sms_signature_enabled",
+            "sms_signature_global",
+        )
+
+    fun filterAllowed(entries: Map<String, String>): Map<String, String> = entries.filterKeys { key -> key in ALLOWED_KEYS }
+}
+
+@Serializable
+data class ScopedSenderRuleBackupRecord(
+    val ruleId: String,
+    val normalizedSender: String,
+    val displaySender: String,
+    val targetCategory: String,
+    val scope: String,
+    val customFolderName: String? = null,
+    val normalizedTemplateHash: String? = null,
+    val scopedCompositeKey: String,
+    val intentLabelsCsv: String = "",
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+) {
+    fun toLegacySenderRuleRecord(): SenderRuleRecord =
+        SenderRuleRecord(
+            senderPattern = normalizedSender,
+            targetCategory = targetCategory,
+            updatedAtEpochMs = updatedAtEpochMs,
+        )
+}
+
+@Serializable
+data class BlockRuleBackupRecord(
+    val ruleId: String,
+    val ruleType: String,
+    val pattern: String,
+    val normalizedPattern: String,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class CustomFolderBackupRecord(
+    val folderId: String,
+    val displayName: String,
+    val normalizedName: String,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class StarredMessageBackupRecord(
+    val messageId: String,
+    val starredAtEpochMillis: Long,
+    val messageFingerprint: String? = null,
+    val protocol: String? = null,
+)
+
+@Serializable
+data class SingleMessageOverrideBackupRecord(
+    val messageId: String,
+    val targetCategory: String,
+    val customFolderName: String? = null,
+    val updatedAtEpochMs: Long,
+    val messageFingerprint: String? = null,
+    val protocol: String? = null,
+)
+
+@Serializable
+data class ThreadTriageStateBackupRecord(
+    val threadKey: String,
+    val isPinned: Boolean,
+    val pinnedAtMillis: Long? = null,
+    val isStarred: Boolean = false,
+    val isArchived: Boolean = false,
+    val isMuted: Boolean = false,
+    val updatedAtMillis: Long,
+)
+
+data class RestoredOrganizationCounts(
+    val blockRulesRestored: Int = 0,
+    val customFoldersRestored: Int = 0,
+    val starredMessagesRestored: Int = 0,
+    val singleMessageOverridesRestored: Int = 0,
+    val threadTriageStatesRestored: Int = 0,
+    val settingsRestored: Int = 0,
+) {
+    val totalItems: Int
+        get() =
+            blockRulesRestored +
+                customFoldersRestored +
+                starredMessagesRestored +
+                singleMessageOverridesRestored +
+                threadTriageStatesRestored +
+                settingsRestored
+}
+
+internal data class ParsedCanonicalMessageId(
+    val protocol: String,
+    val providerId: Long,
+    val prefix: String,
+) {
+    fun formatWithProviderId(newProviderId: Long): String = "$prefix$newProviderId"
+}
+
+internal object CanonicalMessageIdCodec {
+    const val PROTOCOL_SMS: String = "SMS"
+    const val PROTOCOL_MMS: String = "MMS"
+
+    private const val PREFIX_SMS: String = "sms:"
+    private const val PREFIX_MMS: String = "mms:"
+
+    fun parse(messageId: String): ParsedCanonicalMessageId? {
+        val trimmed = messageId.trim()
+        if (trimmed.isEmpty()) return null
+        return when {
+            trimmed.startsWith(PREFIX_SMS, ignoreCase = true) -> {
+                val id = trimmed.substring(PREFIX_SMS.length).toLongOrNull() ?: return null
+                ParsedCanonicalMessageId(
+                    protocol = PROTOCOL_SMS,
+                    providerId = id,
+                    prefix = trimmed.substring(0, PREFIX_SMS.length),
+                )
+            }
+            trimmed.startsWith(PREFIX_MMS, ignoreCase = true) -> {
+                val id = trimmed.substring(PREFIX_MMS.length).toLongOrNull() ?: return null
+                ParsedCanonicalMessageId(
+                    protocol = PROTOCOL_MMS,
+                    providerId = id,
+                    prefix = trimmed.substring(0, PREFIX_MMS.length),
+                )
+            }
+            else -> {
+                val id = trimmed.toLongOrNull() ?: return null
+                ParsedCanonicalMessageId(
+                    protocol = PROTOCOL_SMS,
+                    providerId = id,
+                    prefix = "",
+                )
+            }
+        }
+    }
+
+    fun formatForProtocol(
+        originalMessageId: String,
+        protocol: String?,
+        newProviderId: Long,
+    ): String {
+        val parsed = parse(originalMessageId)
+        if (parsed != null) {
+            return parsed.formatWithProviderId(newProviderId)
+        }
+        return when (protocol?.uppercase()) {
+            PROTOCOL_MMS -> "$PREFIX_MMS$newProviderId"
+            PROTOCOL_SMS -> "$PREFIX_SMS$newProviderId"
+            else -> newProviderId.toString()
+        }
+    }
+}

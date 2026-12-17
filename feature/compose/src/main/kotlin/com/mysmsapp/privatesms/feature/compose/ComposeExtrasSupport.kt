@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.compose
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
+import java.net.URI
 import java.util.Locale
 
 internal sealed interface AttachmentValidationResult {
@@ -11,6 +12,45 @@ internal sealed interface AttachmentValidationResult {
     data class Invalid(
         val errorMessage: String,
     ) : AttachmentValidationResult
+}
+
+internal sealed interface RecipientValidationResult {
+    data object Valid : RecipientValidationResult
+
+    data class Invalid(
+        val invalidRecipients: List<String>,
+        val errorMessage: String,
+    ) : RecipientValidationResult
+}
+
+internal object ComposeRecipientValidator {
+    private val allowedPhoneCharRegex = Regex("^[+]?[0-9\\s()\\-.*#]+$")
+    private val emailRegex = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+
+    fun isValidRecipient(token: String): Boolean {
+        val trimmed = token.trim()
+        if (trimmed.isEmpty()) return false
+        if (emailRegex.matches(trimmed)) return true
+        if (!allowedPhoneCharRegex.matches(trimmed)) return false
+        val digitCount = trimmed.count { it.isDigit() }
+        return digitCount >= 3
+    }
+
+    fun validate(recipients: List<String>): RecipientValidationResult {
+        if (recipients.isEmpty()) {
+            return RecipientValidationResult.Invalid(
+                invalidRecipients = emptyList(),
+                errorMessage = "Enter at least one valid phone number before sending.",
+            )
+        }
+        val invalid = recipients.filterNot(::isValidRecipient)
+        if (invalid.isEmpty()) return RecipientValidationResult.Valid
+        val preview = invalid.joinToString(", ")
+        return RecipientValidationResult.Invalid(
+            invalidRecipients = invalid,
+            errorMessage = "Invalid recipient ($preview). Enter a phone number or select a contact suggestion.",
+        )
+    }
 }
 
 internal object ComposeAttachmentValidator {
@@ -22,6 +62,61 @@ internal object ComposeAttachmentValidator {
             "text/x-vcard",
             "application/pdf",
         )
+
+    private val blockedSystemAuthorities: Set<String> =
+        setOf(
+            "sms",
+            "mms",
+            "mms-sms",
+            "telephony",
+            "carriers",
+            "com.android.providers.telephony",
+            "contacts",
+            "com.android.contacts",
+            "call_log",
+            "voicemail",
+            "settings",
+            "com.android.settings",
+        )
+
+    private const val INTERNAL_APP_AUTHORITY_PREFIX = "com.mysmsapp.privatesms"
+
+    fun isAllowedAttachmentUri(
+        rawUri: String,
+        appPackageName: String? = null,
+    ): Boolean {
+        val trimmed = rawUri.trim()
+        if (trimmed.isEmpty()) return false
+        val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return false
+        if (scheme != "content") return false
+        if (!parsed.rawUserInfo.isNullOrEmpty()) return false
+        val authority =
+            parsed.rawAuthority
+                ?.substringBefore(':')
+                ?.lowercase(Locale.ROOT)
+                .orEmpty()
+        if (authority.isBlank() || authority.contains('@')) return false
+        if (authority in blockedSystemAuthorities) return false
+        if (isInternalAppAuthority(authority, appPackageName)) return false
+        val path = parsed.path.orEmpty()
+        if (path.split('/').any { it == ".." }) return false
+        return true
+    }
+
+    private fun isInternalAppAuthority(
+        authority: String,
+        appPackageName: String?,
+    ): Boolean {
+        if (authority == INTERNAL_APP_AUTHORITY_PREFIX || authority.startsWith("$INTERNAL_APP_AUTHORITY_PREFIX.")) {
+            return true
+        }
+        val normalizedPkg = appPackageName?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (normalizedPkg.isNotEmpty() && (authority == normalizedPkg || authority.startsWith("$normalizedPkg."))) {
+            return true
+        }
+        return false
+    }
 
     fun isSupportedMimeType(contentType: String): Boolean {
         val normalized = contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
@@ -35,10 +130,16 @@ internal object ComposeAttachmentValidator {
     fun validate(
         attachment: DraftMmsAttachment,
         maxMessageSizeBytes: Int = MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES,
+        appPackageName: String? = null,
     ): AttachmentValidationResult {
         if (attachment.uri.isBlank()) {
             return AttachmentValidationResult.Invalid(
                 "Could not stage shared attachment: invalid file reference.",
+            )
+        }
+        if (!isAllowedAttachmentUri(attachment.uri, appPackageName)) {
+            return AttachmentValidationResult.Invalid(
+                "Blocked attachment ${attachment.displayName}: internal or unsupported content source.",
             )
         }
         val normalizedMime = attachment.contentType.trim().lowercase(Locale.ROOT)
@@ -72,7 +173,7 @@ internal object ComposeAttachmentValidator {
     private fun formatBytes(bytes: Long): String {
         val oneMib = 1024L * 1024L
         return if (bytes >= oneMib) {
-            String.format(Locale.US, "%.1f MB", bytes.toDouble() / oneMib.toDouble())
+            String.format(Locale.getDefault(), "%.1f MB", bytes.toDouble() / oneMib.toDouble())
         } else {
             MmsDraftBudgetState.formatKiB(bytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         }

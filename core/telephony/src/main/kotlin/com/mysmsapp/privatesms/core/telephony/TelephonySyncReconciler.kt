@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.telephony
 import android.net.Uri
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
+import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -87,39 +88,37 @@ class TelephonySyncReconciler(
             return 0
         }
 
-        val providerBackedRows = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
         val now = clockMillis()
         val perPassCache = HashMap<String, String?>()
-        val pendingTitleUpdates = ArrayList<Pair<Long, String>>()
+        val pendingTitleUpdates = ArrayList<Pair<Long, String>>(WRITE_BATCH_CHUNK_SIZE)
+        var updatedCount = 0
+        var afterId = 0L
 
-        for (meta in providerBackedRows) {
-            val nextDisplayTitle =
-                resolveDisplayTitleForMeta(
-                    meta = meta,
+        while (true) {
+            val page =
+                dao.getProviderBackedDisplayTitlesPage(
+                    afterMessageMetaId = afterId,
+                    limit = PROJECTION_PAGE_SIZE,
+                )
+            if (page.isEmpty()) break
+
+            updatedCount +=
+                processDisplayTitlesPage(
+                    page = page,
                     hasPermission = hasPermission,
                     perPassCache = perPassCache,
+                    pendingTitleUpdates = pendingTitleUpdates,
+                    now = now,
                 )
-            if (nextDisplayTitle != meta.displayTitle) {
-                pendingTitleUpdates += meta.messageMetaId to nextDisplayTitle
-            }
+
+            val lastId = page.last().messageMetaId
+            if (page.size < PROJECTION_PAGE_SIZE || lastId <= afterId) break
+            afterId = lastId
         }
 
-        var updatedCount = 0
-        for (chunk in pendingTitleUpdates.chunked(WRITE_BATCH_CHUNK_SIZE)) {
-            runInTransaction {
-                for ((messageMetaId, nextDisplayTitle) in chunk) {
-                    val updated =
-                        dao.updateProviderBackedDisplayTitle(
-                            messageMetaId = messageMetaId,
-                            displayTitle = nextDisplayTitle,
-                            updatedAtMillis = now,
-                        )
-                    if (updated > 0) {
-                        dao.updateFtsDisplayTitle(messageMetaId, nextDisplayTitle)
-                        updatedCount += 1
-                    }
-                }
-            }
+        if (pendingTitleUpdates.isNotEmpty()) {
+            updatedCount += flushDisplayTitleUpdates(pendingTitleUpdates, now)
+            pendingTitleUpdates.clear()
         }
 
         lastRefreshedContactsPermission = hasPermission
@@ -127,8 +126,56 @@ class TelephonySyncReconciler(
         return updatedCount
     }
 
-    private fun resolveDisplayTitleForMeta(
-        meta: MessageMetaEntity,
+    private suspend fun processDisplayTitlesPage(
+        page: List<ProviderBackedDisplayTitleProjection>,
+        hasPermission: Boolean,
+        perPassCache: MutableMap<String, String?>,
+        pendingTitleUpdates: MutableList<Pair<Long, String>>,
+        now: Long,
+    ): Int {
+        var updatedCount = 0
+        for (row in page) {
+            val nextDisplayTitle =
+                resolveDisplayTitleForProjection(
+                    meta = row,
+                    hasPermission = hasPermission,
+                    perPassCache = perPassCache,
+                )
+            if (nextDisplayTitle != row.displayTitle) {
+                pendingTitleUpdates += row.messageMetaId to nextDisplayTitle
+                if (pendingTitleUpdates.size >= WRITE_BATCH_CHUNK_SIZE) {
+                    updatedCount += flushDisplayTitleUpdates(pendingTitleUpdates, now)
+                    pendingTitleUpdates.clear()
+                }
+            }
+        }
+        return updatedCount
+    }
+
+    private suspend fun flushDisplayTitleUpdates(
+        chunk: List<Pair<Long, String>>,
+        now: Long,
+    ): Int {
+        var updatedCount = 0
+        runInTransaction {
+            for ((messageMetaId, nextDisplayTitle) in chunk) {
+                val updated =
+                    dao.updateProviderBackedDisplayTitle(
+                        messageMetaId = messageMetaId,
+                        displayTitle = nextDisplayTitle,
+                        updatedAtMillis = now,
+                    )
+                if (updated > 0) {
+                    dao.updateFtsDisplayTitle(messageMetaId, nextDisplayTitle)
+                    updatedCount += 1
+                }
+            }
+        }
+        return updatedCount
+    }
+
+    private fun resolveDisplayTitleForProjection(
+        meta: ProviderBackedDisplayTitleProjection,
         hasPermission: Boolean,
         perPassCache: MutableMap<String, String?>,
     ): String =
@@ -484,25 +531,43 @@ class TelephonySyncReconciler(
 
     private suspend fun ensureBaselineHydrated() {
         if (hasHydratedBaseline) return
-        val existingProviderBacked = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
-        for (meta in existingProviderBacked) {
-            val pid = meta.providerMessageId ?: continue
-            when (meta.protocol) {
-                MessageProtocol.SMS -> {
-                    trackedSmsMetaByProviderId[pid] = meta.messageMetaId
-                    if (pid > lastSyncedSmsProviderId) {
-                        lastSyncedSmsProviderId = pid
-                    }
+        var afterId = 0L
+        while (true) {
+            val page =
+                dao.getProviderBackedSyncKeysPage(
+                    afterMessageMetaId = afterId,
+                    limit = PROJECTION_PAGE_SIZE,
+                )
+            if (page.isEmpty()) break
+            for (row in page) {
+                recordBaselineSyncKey(row.protocol, row.providerMessageId, row.messageMetaId)
+            }
+            val lastId = page.last().messageMetaId
+            if (page.size < PROJECTION_PAGE_SIZE || lastId <= afterId) break
+            afterId = lastId
+        }
+        hasHydratedBaseline = true
+    }
+
+    private fun recordBaselineSyncKey(
+        protocol: MessageProtocol,
+        providerMessageId: Long,
+        messageMetaId: Long,
+    ) {
+        when (protocol) {
+            MessageProtocol.SMS -> {
+                trackedSmsMetaByProviderId[providerMessageId] = messageMetaId
+                if (providerMessageId > lastSyncedSmsProviderId) {
+                    lastSyncedSmsProviderId = providerMessageId
                 }
-                MessageProtocol.MMS -> {
-                    trackedMmsMetaByProviderId[pid] = meta.messageMetaId
-                    if (pid > lastSyncedMmsProviderId) {
-                        lastSyncedMmsProviderId = pid
-                    }
+            }
+            MessageProtocol.MMS -> {
+                trackedMmsMetaByProviderId[providerMessageId] = messageMetaId
+                if (providerMessageId > lastSyncedMmsProviderId) {
+                    lastSyncedMmsProviderId = providerMessageId
                 }
             }
         }
-        hasHydratedBaseline = true
     }
 
     private suspend fun reconcileCollectionLocked(triggeredUri: String?): SyncReconciliationReport {
@@ -1218,6 +1283,7 @@ class TelephonySyncReconciler(
 
     companion object {
         internal const val HIDDEN_META_PAGE_SIZE = 500
+        internal const val PROJECTION_PAGE_SIZE = VaultTrashDao.DEFAULT_PROJECTION_PAGE_SIZE
         internal const val IMPORT_BATCH_SIZE = AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE
         internal const val WRITE_BATCH_CHUNK_SIZE = 100
         internal const val BATCH_DELETE_CHUNK_SIZE = 500

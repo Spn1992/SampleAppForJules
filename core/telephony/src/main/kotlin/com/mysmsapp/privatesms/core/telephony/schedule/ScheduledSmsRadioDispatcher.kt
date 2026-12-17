@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
+import androidx.core.app.PendingIntentCompat
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
@@ -23,7 +24,9 @@ import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -155,12 +158,42 @@ interface SmsRadioTransport {
         sentIntent: PendingIntent,
     )
 
+    fun sendSinglePart(
+        subId: Int?,
+        recipientAddress: String,
+        text: String,
+        sentIntent: PendingIntent,
+        deliveryIntent: PendingIntent?,
+    ) {
+        sendSinglePart(
+            subId = subId,
+            recipientAddress = recipientAddress,
+            text = text,
+            sentIntent = sentIntent,
+        )
+    }
+
     fun sendMultipart(
         subId: Int?,
         recipientAddress: String,
         parts: List<String>,
         sentIntents: List<PendingIntent>,
     )
+
+    fun sendMultipart(
+        subId: Int?,
+        recipientAddress: String,
+        parts: List<String>,
+        sentIntents: List<PendingIntent>,
+        deliveryIntents: List<PendingIntent?>?,
+    ) {
+        sendMultipart(
+            subId = subId,
+            recipientAddress = recipientAddress,
+            parts = parts,
+            sentIntents = sentIntents,
+        )
+    }
 }
 
 @Singleton
@@ -175,6 +208,22 @@ class AndroidSmsRadioTransport
             text: String,
             sentIntent: PendingIntent,
         ) {
+            sendSinglePart(
+                subId = subId,
+                recipientAddress = recipientAddress,
+                text = text,
+                sentIntent = sentIntent,
+                deliveryIntent = null,
+            )
+        }
+
+        override fun sendSinglePart(
+            subId: Int?,
+            recipientAddress: String,
+            text: String,
+            sentIntent: PendingIntent,
+            deliveryIntent: PendingIntent?,
+        ) {
             ensureSendSmsPermission()
             val manager =
                 SmsManagerResolver.resolve(
@@ -182,7 +231,7 @@ class AndroidSmsRadioTransport
                     subId = subId,
                     policy = SmsManagerResolver.SubscriptionPolicy.RAW_NULLABLE,
                 )
-            manager.sendTextMessage(recipientAddress, null, text, sentIntent, null)
+            manager.sendTextMessage(recipientAddress, null, text, sentIntent, deliveryIntent)
         }
 
         override fun sendMultipart(
@@ -190,6 +239,22 @@ class AndroidSmsRadioTransport
             recipientAddress: String,
             parts: List<String>,
             sentIntents: List<PendingIntent>,
+        ) {
+            sendMultipart(
+                subId = subId,
+                recipientAddress = recipientAddress,
+                parts = parts,
+                sentIntents = sentIntents,
+                deliveryIntents = null,
+            )
+        }
+
+        override fun sendMultipart(
+            subId: Int?,
+            recipientAddress: String,
+            parts: List<String>,
+            sentIntents: List<PendingIntent>,
+            deliveryIntents: List<PendingIntent?>?,
         ) {
             ensureSendSmsPermission()
             val manager =
@@ -203,7 +268,7 @@ class AndroidSmsRadioTransport
                 null,
                 ArrayList(parts),
                 ArrayList(sentIntents),
-                null,
+                deliveryIntents?.let { ArrayList(it) },
             )
         }
 
@@ -287,6 +352,7 @@ class ScheduledSmsRadioDispatcher(
     private val smsRoleController: SmsRoleController,
     private val coordinatorProvider: Provider<DirectBootScheduleCoordinator>,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
 ) {
     @Inject
     constructor(
@@ -299,6 +365,7 @@ class ScheduledSmsRadioDispatcher(
         providerStore: TelephonySmsProviderStore,
         smsRoleController: SmsRoleController,
         coordinatorProvider: Provider<DirectBootScheduleCoordinator>,
+        preferenceReader: TelephonyMetadataPreferenceReader,
     ) : this(
         context = context,
         ledgerDaoProvider = ledgerDaoProvider,
@@ -310,6 +377,7 @@ class ScheduledSmsRadioDispatcher(
         smsRoleController = smsRoleController,
         coordinatorProvider = coordinatorProvider,
         ioDispatcher = Dispatchers.IO,
+        preferenceReader = preferenceReader,
     )
 
     suspend fun scheduleMessage(
@@ -638,31 +706,15 @@ class ScheduledSmsRadioDispatcher(
                 return@withContext false
             }
 
+            val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
             val effectiveSubId = current.message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
             val outboxUri =
-                current.message.providerMessageUri
-                    ?.let { existingUri ->
-                        val parsed = Uri.parse(existingUri)
-                        providerStore.resetRowToOutbox(
-                            smsUri = parsed,
-                            subId = effectiveSubId,
-                            timestampEpochMs = nowEpochMillis,
-                        )
-                        parsed
-                    }
-                    ?: providerStore.insertOutboxRow(
-                        recipient = current.message.recipientAddress,
-                        body = current.message.bodyText,
-                        subId = effectiveSubId,
-                        timestampEpochMs = nowEpochMillis,
-                    )
-            if (outboxUri != null && current.message.providerMessageUri != outboxUri.toString()) {
-                dao.updateProviderMessageUri(
-                    scheduleUuid = canonicalUuid,
-                    providerMessageUri = outboxUri.toString(),
-                    updatedAtEpochMillis = nowEpochMillis,
+                prepareDueOutboxRow(
+                    canonicalUuid = canonicalUuid,
+                    message = current.message,
+                    nowEpochMillis = nowEpochMillis,
+                    requestDeliveryReport = requestDeliveryReport,
                 )
-            }
 
             // Persist SENDING + DISPATCHED_TO_RADIO on disk BEFORE invoking SmsManager
             dao.markPartsDispatchedBeforeSend(
@@ -688,6 +740,20 @@ class ScheduledSmsRadioDispatcher(
                         partIndex = part.partIndex,
                     )
                 }
+            val deliveryIntents =
+                if (requestDeliveryReport && outboxUri != null) {
+                    queuedParts.mapIndexed { dispatchIndex, part ->
+                        context.buildScheduledDeliveryPendingIntent(
+                            smsUri = outboxUri,
+                            scheduleUuid = canonicalUuid,
+                            segmentPartIndex = part.partIndex,
+                            deliveryPartIndex = dispatchIndex,
+                            deliveryTotalParts = queuedParts.size,
+                        )
+                    }
+                } else {
+                    null
+                }
 
             try {
                 if (queuedParts.size == 1) {
@@ -696,6 +762,7 @@ class ScheduledSmsRadioDispatcher(
                         recipientAddress = current.message.recipientAddress,
                         text = partTexts.single(),
                         sentIntent = sentIntents.single(),
+                        deliveryIntent = deliveryIntents?.singleOrNull(),
                     )
                 } else {
                     smsRadioTransport.sendMultipart(
@@ -703,6 +770,7 @@ class ScheduledSmsRadioDispatcher(
                         recipientAddress = current.message.recipientAddress,
                         parts = partTexts,
                         sentIntents = sentIntents,
+                        deliveryIntents = deliveryIntents,
                     )
                 }
                 true
@@ -748,30 +816,14 @@ class ScheduledSmsRadioDispatcher(
                 return@withContext 0
             }
 
-            val effectiveSubId = current.message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-            val existingUri = current.message.providerMessageUri
-            if (existingUri != null) {
-                providerStore.resetRowToOutbox(
-                    smsUri = Uri.parse(existingUri),
-                    subId = effectiveSubId,
-                    timestampEpochMs = nowEpochMillis,
+            val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+            val outboxUri =
+                prepareDueOutboxRow(
+                    canonicalUuid = canonicalUuid,
+                    message = current.message,
+                    nowEpochMillis = nowEpochMillis,
+                    requestDeliveryReport = requestDeliveryReport,
                 )
-            } else {
-                val inserted =
-                    providerStore.insertOutboxRow(
-                        recipient = current.message.recipientAddress,
-                        body = current.message.bodyText,
-                        subId = effectiveSubId,
-                        timestampEpochMs = nowEpochMillis,
-                    )
-                if (inserted != null) {
-                    dao.updateProviderMessageUri(
-                        scheduleUuid = canonicalUuid,
-                        providerMessageUri = inserted.toString(),
-                        updatedAtEpochMillis = nowEpochMillis,
-                    )
-                }
-            }
 
             // Persist SENDING + DISPATCHED_TO_RADIO strictly for FAILED part indices before radio call
             dao.markPartsDispatchedBeforeSend(
@@ -782,19 +834,32 @@ class ScheduledSmsRadioDispatcher(
             providerStore.refreshInboxIfAuthorized()
 
             var dispatchedCount = 0
-            for (part in failedParts) {
+            for ((retryIndex, part) in failedParts.withIndex()) {
                 val sentIntent =
                     SmsSegmentSentIntentFactory.createSentPendingIntent(
                         context = context,
                         scheduleUuid = canonicalUuid,
                         partIndex = part.partIndex,
                     )
+                val deliveryIntent =
+                    if (requestDeliveryReport && outboxUri != null) {
+                        context.buildScheduledDeliveryPendingIntent(
+                            smsUri = outboxUri,
+                            scheduleUuid = canonicalUuid,
+                            segmentPartIndex = part.partIndex,
+                            deliveryPartIndex = retryIndex,
+                            deliveryTotalParts = failedParts.size,
+                        )
+                    } else {
+                        null
+                    }
                 try {
                     smsRadioTransport.sendSinglePart(
                         subId = current.message.subId,
                         recipientAddress = current.message.recipientAddress,
                         text = current.slicePartText(part),
                         sentIntent = sentIntent,
+                        deliveryIntent = deliveryIntent,
                     )
                     dispatchedCount++
                 } catch (t: Throwable) {
@@ -948,6 +1013,42 @@ class ScheduledSmsRadioDispatcher(
             aggregate
         }
 
+    private suspend fun prepareDueOutboxRow(
+        canonicalUuid: String,
+        message: ScheduledMessageEntity,
+        nowEpochMillis: Long,
+        requestDeliveryReport: Boolean,
+    ): Uri? {
+        val effectiveSubId = message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val outboxUri =
+            message.providerMessageUri
+                ?.let { existingUri ->
+                    val parsed = Uri.parse(existingUri)
+                    providerStore.resetRowToOutbox(
+                        smsUri = parsed,
+                        subId = effectiveSubId,
+                        timestampEpochMs = nowEpochMillis,
+                        requestDeliveryReport = requestDeliveryReport,
+                    )
+                    parsed
+                }
+                ?: providerStore.insertOutboxRow(
+                    recipient = message.recipientAddress,
+                    body = message.bodyText,
+                    subId = effectiveSubId,
+                    timestampEpochMs = nowEpochMillis,
+                    requestDeliveryReport = requestDeliveryReport,
+                )
+        if (outboxUri != null && message.providerMessageUri != outboxUri.toString()) {
+            ledgerDaoProvider.get().updateProviderMessageUri(
+                scheduleUuid = canonicalUuid,
+                providerMessageUri = outboxUri.toString(),
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        }
+        return outboxUri
+    }
+
     companion object {
         fun describeRadioResultCode(resultCode: Int): String =
             when (resultCode) {
@@ -968,4 +1069,34 @@ class ScheduledSmsRadioDispatcher(
                 else -> "Radio dispatch failed"
             }
     }
+}
+
+private const val DELIVERY_REQUEST_CODE_SALT = 0x4D2F7B19
+
+private fun Context.buildScheduledDeliveryPendingIntent(
+    smsUri: Uri,
+    scheduleUuid: String,
+    segmentPartIndex: Int,
+    deliveryPartIndex: Int,
+    deliveryTotalParts: Int,
+): PendingIntent {
+    val requestCode =
+        (PendingIntentRequestCodes.forSmsSegment(scheduleUuid, segmentPartIndex) xor DELIVERY_REQUEST_CODE_SALT) and
+            0x7FFFFFFF
+    val explicitIntent =
+        Intent(this, SmsDeliveryStatusReceiver::class.java).apply {
+            setPackage(packageName)
+            data = smsUri
+            putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, deliveryPartIndex)
+            putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, deliveryTotalParts.coerceAtLeast(1))
+        }
+    return requireNotNull(
+        PendingIntentCompat.getBroadcast(
+            this,
+            requestCode,
+            explicitIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT,
+            true,
+        ),
+    )
 }

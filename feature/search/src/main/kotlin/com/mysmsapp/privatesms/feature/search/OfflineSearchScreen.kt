@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -70,9 +72,18 @@ fun OfflineSearchRoute(
         results = state.results,
         query = state.query,
         onQueryChange = viewModel::onQueryChange,
-        onOpenConversation = { address -> onOpenConversation(address, -1L, null) },
-        onOpenConversationThread = { address, threadId -> onOpenConversation(address, threadId, null) },
-        onOpenConversationResult = onOpenConversation,
+        onOpenConversation = { address ->
+            viewModel.recordCurrentQueryAsRecent()
+            onOpenConversation(address, -1L, null)
+        },
+        onOpenConversationThread = { address, threadId ->
+            viewModel.recordCurrentQueryAsRecent()
+            onOpenConversation(address, threadId, null)
+        },
+        onOpenConversationResult = { address, threadId, messageId ->
+            viewModel.recordCurrentQueryAsRecent()
+            onOpenConversation(address, threadId, messageId)
+        },
         categoriesByMetaId = state.categoriesByMetaId,
         isDualSimAvailable = state.isDualSimAvailable,
         isLoading = state.isLoading,
@@ -86,7 +97,6 @@ fun OfflineSearchRoute(
         onToggleCategoryFilter = viewModel::toggleCategoryFilter,
         onCycleDateRange = viewModel::cycleDateRange,
         onCycleSimFilter = viewModel::cycleSimFilter,
-        onToggleAttachmentsOnly = viewModel::toggleAttachmentsOnly,
         onToggleAmountOnly = viewModel::toggleAmountOnly,
         onToggleUnreadOnly = viewModel::toggleUnreadOnly,
         onToggleLinksOnly = viewModel::toggleLinksOnly,
@@ -95,6 +105,7 @@ fun OfflineSearchRoute(
         onToggleStarredOnly = viewModel::toggleStarredOnly,
         onClearFilters = viewModel::clearFilters,
         onRetrySearch = viewModel::retrySearch,
+        onSubmitSearch = viewModel::submitSearch,
         modifier = modifier,
     )
 }
@@ -120,7 +131,6 @@ fun OfflineSearchTab(
     onToggleCategoryFilter: (SmsCategory) -> Unit = {},
     onCycleDateRange: () -> Unit = {},
     onCycleSimFilter: () -> Unit = {},
-    onToggleAttachmentsOnly: () -> Unit = {},
     onToggleAmountOnly: () -> Unit = {},
     onClearFilters: () -> Unit = {},
     onRetrySearch: () -> Unit = {},
@@ -130,6 +140,7 @@ fun OfflineSearchTab(
     onCycleMediaFilter: () -> Unit = {},
     onContactFilterChange: (String) -> Unit = {},
     onToggleStarredOnly: () -> Unit = {},
+    onSubmitSearch: () -> Unit = {},
 ) {
     val showSearchResultsMode = query.isNotBlank() || filters.hasActiveFilters
     var showContactFilterField by rememberSaveable { mutableStateOf(false) }
@@ -149,6 +160,7 @@ fun OfflineSearchTab(
             isLoading = isLoading,
             onQueryChange = onQueryChange,
             onClearQuery = onClearQuery,
+            onSubmitSearch = onSubmitSearch,
         )
 
         if (isLoading) {
@@ -168,7 +180,6 @@ fun OfflineSearchTab(
             onToggleCategoryFilter = onToggleCategoryFilter,
             onCycleDateRange = onCycleDateRange,
             onCycleSimFilter = onCycleSimFilter,
-            onToggleAttachmentsOnly = onToggleAttachmentsOnly,
             onToggleAmountOnly = onToggleAmountOnly,
             onClearFilters = {
                 showContactFilterField = false
@@ -205,58 +216,17 @@ fun OfflineSearchTab(
                 onClearAllRecentQueries = onClearAllRecentQueries,
                 modifier = Modifier.weight(1f),
             )
+        } else if (errorMessage != null && results.isEmpty()) {
+            Spacer(modifier = Modifier.weight(1f))
         } else if (!isLoading && results.isEmpty()) {
-            Box(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 24.dp, horizontal = 16.dp)
-                        .semantics(mergeDescendants = !filters.hasActiveFilters) {
-                            liveRegion = LiveRegionMode.Polite
-                        }.testTag("offline_search_empty_results"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.SearchOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(36.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.offline_search_empty_results_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = stringResource(R.string.offline_search_empty_results_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (filters.hasActiveFilters) {
-                        TextButton(
-                            onClick = {
-                                showContactFilterField = false
-                                onClearFilters()
-                            },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("offline_search_empty_clear_filters"),
-                        ) {
-                            Text(stringResource(R.string.offline_search_empty_results_clear_filters))
-                        }
-                    }
-                }
-            }
+            OfflineSearchEmptyResults(
+                hasActiveFilters = filters.hasActiveFilters,
+                onClearFilters = {
+                    showContactFilterField = false
+                    onClearFilters()
+                },
+                modifier = Modifier.weight(1f),
+            )
         } else {
             OfflineSearchResultsList(
                 results = results,
@@ -278,11 +248,67 @@ fun OfflineSearchTab(
 }
 
 @Composable
+private fun OfflineSearchEmptyResults(
+    hasActiveFilters: Boolean,
+    onClearFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 24.dp, horizontal = 16.dp)
+                .semantics(mergeDescendants = !hasActiveFilters) {
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag("offline_search_empty_results"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.SearchOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(36.dp),
+            )
+            Text(
+                text = stringResource(R.string.offline_search_empty_results_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.offline_search_empty_results_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (hasActiveFilters) {
+                TextButton(
+                    onClick = onClearFilters,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("offline_search_empty_clear_filters"),
+                ) {
+                    Text(stringResource(R.string.offline_search_empty_results_clear_filters))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun OfflineSearchInputField(
     query: String,
     isLoading: Boolean,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
+    onSubmitSearch: () -> Unit,
 ) {
     PrivateSmsSearchField(
         value = query,
@@ -294,6 +320,7 @@ private fun OfflineSearchInputField(
         clearButtonContentDescription = stringResource(R.string.offline_search_clear_cd),
         clearButtonTestTag = "offline_search_clear_button",
         onClear = onClearQuery,
+        keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
         shape = RoundedCornerShape(24.dp),
         modifier =
             Modifier
@@ -384,6 +411,7 @@ private fun OfflineSearchRecentSection(
                 text = stringResource(R.string.offline_search_recent_header),
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurfaceVariant,
+                modifier = Modifier.semantics { heading() },
             )
             TextButton(
                 onClick = onClearAllRecentQueries,
@@ -407,7 +435,7 @@ private fun OfflineSearchRecentSection(
                 Surface(
                     color = colors.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, colors.outline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -480,7 +508,10 @@ private fun OfflineSearchResultsList(
             text = pluralStringResource(R.plurals.offline_search_match_summary, results.size, results.size),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("offline_search_match_summary"),
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("offline_search_match_summary"),
         )
         LazyColumn(
             modifier =

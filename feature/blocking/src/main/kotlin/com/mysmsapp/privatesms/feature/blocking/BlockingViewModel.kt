@@ -53,6 +53,9 @@ data class Report1909Draft(
     val senderAddress: String,
     val messageExcerpt: String,
 ) {
+    val isValid: Boolean
+        get() = senderAddress.isNotBlank() && messageExcerpt.isNotBlank()
+
     fun buildComplaintPayload(): String {
         val cleanExcerpt = messageExcerpt.trim().take(120)
         val cleanSender = senderAddress.trim()
@@ -77,6 +80,7 @@ data class BlockingUiState(
     val draftPattern: String = "",
     val draftError: String? = null,
     val report1909Draft: Report1909Draft? = null,
+    val report1909Error: String? = null,
     val isSubmittingReport: Boolean = false,
     val statusBannerMessage: String? = null,
     val statusBannerIsError: Boolean = false,
@@ -280,6 +284,16 @@ class BlockingViewModel(
                     repository.restoreQuarantinedMessage(item)
                 }
             }.onSuccess {
+                val reason = item.reason
+                val broadRulePreserved =
+                    reason is QuarantineReason.BlockedRule && reason.ruleType != BlockRuleType.SENDER
+                val bannerText =
+                    if (broadRulePreserved) {
+                        val ruleLabel = (reason as QuarantineReason.BlockedRule).ruleType.displayLabel.lowercase()
+                        "Message restored to inbox. Your $ruleLabel block rule remains active."
+                    } else {
+                        "Message restored to inbox."
+                    }
                 _uiState.update {
                     it.copy(
                         reviewingQuarantinedMessage =
@@ -288,7 +302,7 @@ class BlockingViewModel(
                             } else {
                                 it.reviewingQuarantinedMessage
                             },
-                        statusBannerMessage = "Message restored to inbox.",
+                        statusBannerMessage = bannerText,
                         statusBannerIsError = false,
                     )
                 }
@@ -342,6 +356,7 @@ class BlockingViewModel(
                         senderAddress = item.senderAddress,
                         messageExcerpt = item.body,
                     ),
+                report1909Error = null,
             )
         }
     }
@@ -447,6 +462,7 @@ class BlockingViewModel(
                         senderAddress = senderAddress,
                         messageExcerpt = messageExcerpt,
                     ),
+                report1909Error = null,
             )
         }
     }
@@ -454,25 +470,46 @@ class BlockingViewModel(
     fun updateReport1909Sender(senderAddress: String) {
         _uiState.update { current ->
             val draft = current.report1909Draft ?: return@update current
-            current.copy(report1909Draft = draft.copy(senderAddress = senderAddress))
+            current.copy(
+                report1909Draft = draft.copy(senderAddress = senderAddress),
+                report1909Error = null,
+            )
         }
     }
 
     fun updateReport1909Excerpt(excerpt: String) {
         _uiState.update { current ->
             val draft = current.report1909Draft ?: return@update current
-            current.copy(report1909Draft = draft.copy(messageExcerpt = excerpt))
+            current.copy(
+                report1909Draft = draft.copy(messageExcerpt = excerpt),
+                report1909Error = null,
+            )
         }
     }
 
     fun dismissReport1909Dialog() {
-        _uiState.update { it.copy(report1909Draft = null, isSubmittingReport = false) }
+        _uiState.update {
+            it.copy(
+                report1909Draft = null,
+                report1909Error = null,
+                isSubmittingReport = false,
+            )
+        }
     }
 
     fun confirmSendReport1909() {
         val draft = _uiState.value.report1909Draft ?: return
+        if (!draft.isValid) {
+            _uiState.update {
+                it.copy(
+                    report1909Error =
+                        "Enter both the spam sender and a brief complaint description before sending to 1909.",
+                )
+            }
+            return
+        }
         val payload = draft.buildComplaintPayload()
-        _uiState.update { it.copy(isSubmittingReport = true) }
+        _uiState.update { it.copy(isSubmittingReport = true, report1909Error = null) }
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
@@ -483,6 +520,7 @@ class BlockingViewModel(
                     _uiState.update {
                         it.copy(
                             report1909Draft = null,
+                            report1909Error = null,
                             isSubmittingReport = false,
                             statusBannerMessage = "Spam report SMS queued to 1909.",
                             statusBannerIsError = false,
@@ -491,10 +529,12 @@ class BlockingViewModel(
                 }
 
                 is Report1909DispatchResult.Failed -> {
+                    val errorMessage = "Could not queue 1909 report: ${result.reason}"
                     _uiState.update {
                         it.copy(
                             isSubmittingReport = false,
-                            statusBannerMessage = "Could not queue 1909 report: ${result.reason}",
+                            report1909Error = errorMessage,
+                            statusBannerMessage = errorMessage,
                             statusBannerIsError = true,
                         )
                     }

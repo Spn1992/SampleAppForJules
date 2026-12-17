@@ -219,6 +219,21 @@ internal fun ScopedMoveRuleEntity.toSenderRuleRecord(): SenderRuleRecord =
         updatedAtEpochMs = updatedAtEpochMs,
     )
 
+internal fun ScopedMoveRuleEntity.toScopedSenderRuleBackupRecord(): ScopedSenderRuleBackupRecord =
+    ScopedSenderRuleBackupRecord(
+        ruleId = ruleId,
+        normalizedSender = normalizedSender,
+        displaySender = displaySender,
+        targetCategory = targetCategory,
+        scope = scope,
+        customFolderName = customFolderName,
+        normalizedTemplateHash = normalizedTemplateHash,
+        scopedCompositeKey = scopedCompositeKey,
+        intentLabelsCsv = intentLabelsCsv,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+
 internal fun ReminderEntity.toReminderRecord(schedules: List<ReminderScheduleEntity> = emptyList()): ReminderRecord =
     ReminderRecord(
         id = reminderId,

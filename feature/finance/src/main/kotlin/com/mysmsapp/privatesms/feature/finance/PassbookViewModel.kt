@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
@@ -53,6 +54,8 @@ data class PassbookUiState(
     val showExportCsvDialog: Boolean = false,
     val isExportingCsv: Boolean = false,
     val csvExportFeedbackMessage: String? = null,
+    val isLoading: Boolean = false,
+    val loadErrorMessage: String? = null,
 ) {
     val selectedAccount: FinancialAccountRef? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedAccountId?.let { targetId ->
@@ -158,6 +161,8 @@ data class PassbookUiState(
             referenceTimeMillis: Long = System.currentTimeMillis(),
             isFinanceLockEnabled: Boolean = false,
             isFinanceLocked: Boolean = false,
+            isLoading: Boolean = false,
+            loadErrorMessage: String? = null,
         ): PassbookUiState =
             PassbookUiState(
                 messages = emptyList(),
@@ -183,6 +188,8 @@ data class PassbookUiState(
                 isFinanceLockEnabled = isFinanceLockEnabled,
                 isFinanceLocked = isFinanceLocked,
                 referenceTimeMillis = referenceTimeMillis,
+                isLoading = isLoading,
+                loadErrorMessage = loadErrorMessage,
             )
     }
 }
@@ -222,6 +229,7 @@ class PassbookViewModel(
 
     @Volatile
     private var latestPersistedSnapshot: PersistedLedgerSnapshot? = null
+    private var ledgerLoadJob: Job? = null
     private var sourceSmsLookupJob: Job? = null
     private var allMessagesLoadJob: Job? = null
 
@@ -238,6 +246,7 @@ class PassbookViewModel(
                     referenceTimeMillis = effectiveRefTime,
                     isFinanceLockEnabled = initialLockEnabled,
                     isFinanceLocked = initialLocked,
+                    isLoading = repository != null,
                 )
             },
         )
@@ -271,7 +280,16 @@ class PassbookViewModel(
             }
         }
 
-        repository?.let { repo ->
+        if (repository != null) {
+            startObservingLedger()
+        }
+    }
+
+    private fun startObservingLedger() {
+        val repo = repository ?: return
+        ledgerLoadJob?.cancel()
+        _uiState.update { it.copy(isLoading = true, loadErrorMessage = null) }
+        ledgerLoadJob =
             viewModelScope.launch {
                 val persistedFlow =
                     combine(
@@ -280,42 +298,24 @@ class PassbookViewModel(
                         repo.observeReminders(),
                         repo.observeUserOverrides(),
                     ) { transactions, accounts, reminders, overrides ->
-                        PersistedLedgerSnapshot(
-                            transactions = transactions,
-                            accounts = accounts,
-                            reminders = reminders,
-                            overrides = overrides,
-                        )
+                        PersistedLedgerSnapshot(transactions, accounts, reminders, overrides)
                     }
                 val timeConfigFlow =
-                    combine(
-                        pinnedReferenceTimeFlow,
-                        monthLabelOverrideFlow,
-                    ) { pinnedRefTime, monthOverride ->
+                    combine(pinnedReferenceTimeFlow, monthLabelOverrideFlow) { pinnedRefTime, monthOverride ->
                         pinnedRefTime to monthOverride
                     }
                 combine(persistedFlow, timeConfigFlow) { persisted, (pinnedRefTime, monthOverride) ->
-                    latestPersistedSnapshot = persisted
-                    val effectiveRefTime =
-                        pinnedRefTime
-                            ?: persisted.transactions.maxOfOrNull { it.occurredAtEpochMillis }
-                            ?: System.currentTimeMillis()
-                    val summary =
-                        engine.buildSummaryFromPersistedRows(
-                            transactions = persisted.transactions,
-                            accounts = persisted.accounts,
-                            reminders = persisted.reminders,
-                            userOverrides = persisted.overrides,
-                            referenceTimeEpochMillis = effectiveRefTime,
-                            monthLabelOverride = monthOverride,
-                        )
-                    ComputedLedgerUpdate(
-                        summary = summary,
-                        referenceTimeMillis = effectiveRefTime,
-                        overrides = persisted.overrides,
-                    )
+                    computeLedgerUpdate(persisted, pinnedRefTime, monthOverride)
                 }.flowOn(defaultDispatcher)
-                    .collectLatest { update ->
+                    .catch { err ->
+                        _uiState.update { current ->
+                            current.copy(
+                                isLoading = false,
+                                loadErrorMessage =
+                                    err.message?.takeIf { it.isNotBlank() } ?: LOAD_ERROR_MESSAGE,
+                            )
+                        }
+                    }.collectLatest { update ->
                         _uiState.update { current ->
                             val stillValidAccountId =
                                 current.selectedAccountId?.takeIf { selectedId ->
@@ -326,10 +326,45 @@ class PassbookViewModel(
                                 selectedAccountId = stillValidAccountId,
                                 referenceTimeMillis = update.referenceTimeMillis,
                                 userOverrides = update.overrides,
+                                isLoading = false,
+                                loadErrorMessage = null,
                             )
                         }
                     }
             }
+    }
+
+    private fun computeLedgerUpdate(
+        persisted: PersistedLedgerSnapshot,
+        pinnedRefTime: Long?,
+        monthOverride: String?,
+    ): ComputedLedgerUpdate {
+        latestPersistedSnapshot = persisted
+        val effectiveRefTime =
+            pinnedRefTime
+                ?: persisted.transactions.maxOfOrNull { it.occurredAtEpochMillis }
+                ?: System.currentTimeMillis()
+        val summary =
+            engine.buildSummaryFromPersistedRows(
+                transactions = persisted.transactions,
+                accounts = persisted.accounts,
+                reminders = persisted.reminders,
+                userOverrides = persisted.overrides,
+                referenceTimeEpochMillis = effectiveRefTime,
+                monthLabelOverride = monthOverride,
+            )
+        return ComputedLedgerUpdate(
+            summary = summary,
+            referenceTimeMillis = effectiveRefTime,
+            overrides = persisted.overrides,
+        )
+    }
+
+    fun retryLoad() {
+        if (repository != null) {
+            startObservingLedger()
+        } else {
+            _uiState.update { it.copy(isLoading = false, loadErrorMessage = null) }
         }
     }
 
@@ -585,6 +620,8 @@ class PassbookViewModel(
                 summary = summary,
                 referenceTimeMillis = referenceTimeMillis,
                 userOverrides = overrides,
+                isLoading = false,
+                loadErrorMessage = null,
             )
         }
     }
@@ -716,6 +753,10 @@ class PassbookViewModel(
                 }
             }
         }
+    }
+
+    companion object {
+        const val LOAD_ERROR_MESSAGE = "Could not load passbook transactions. Tap Retry to try again."
     }
 }
 
