@@ -123,7 +123,7 @@ internal fun InboxUnreadFilterChip(
                     imageVector = Icons.Filled.Check,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
             Text(
@@ -134,7 +134,7 @@ internal fun InboxUnreadFilterChip(
                     ),
                 color =
                     if (isActive) {
-                        MaterialTheme.colorScheme.onPrimary
+                        MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -174,7 +174,7 @@ internal fun InboxNumericUnreadBadge(
         Text(
             text = badgeText,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onPrimary,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
             maxLines = 1,
         )
     }
@@ -211,8 +211,8 @@ private fun swipeActionIconForThread(
 private fun swipeActionColors(action: InboxSwipeAction): Pair<Color, Color> {
     val scheme = MaterialTheme.colorScheme
     return when (action) {
-        InboxSwipeAction.MARK_READ_UNREAD -> scheme.primaryContainer to scheme.onPrimary
-        InboxSwipeAction.ARCHIVE -> scheme.secondaryContainer to scheme.primary
+        InboxSwipeAction.MARK_READ_UNREAD -> scheme.primaryContainer to scheme.onPrimaryContainer
+        InboxSwipeAction.ARCHIVE -> scheme.secondaryContainer to scheme.onSecondaryContainer
         InboxSwipeAction.MOVE_TO -> scheme.primary to scheme.onPrimary
         InboxSwipeAction.STAR -> Color(0xFF744800) to Color.White
         InboxSwipeAction.MOVE_TO_TRASH -> scheme.errorContainer to scheme.onErrorContainer
@@ -444,7 +444,7 @@ internal fun InboxMoveToBottomSheet(
                                     ),
                                 color =
                                     if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
+                                        MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
                                     },
@@ -506,7 +506,7 @@ internal fun InboxMoveToBottomSheet(
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                 ) {
                     Text(

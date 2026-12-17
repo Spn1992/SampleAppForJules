@@ -25,6 +25,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -38,8 +43,10 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import kotlinx.coroutines.delay
 
 const val RECENT_OTP_WINDOW_MILLIS: Long = 10L * 60L * 1000L
+internal const val RECENT_OTP_REFRESH_INTERVAL_MS: Long = 30_000L
 
 object RecentOtpsTestTags {
     const val STRIP = "inbox_recent_otps_strip"
@@ -108,6 +115,46 @@ private fun formatOtpAgeLabel(
         elapsedMinutes <= 0L -> "Just now"
         else -> "${elapsedMinutes}m ago"
     }
+}
+
+/**
+ * Self-contained Recent OTPs section that scopes the 30-second age refresh ticker locally
+ * so parent inbox composables do not recompose on timer ticks, and derives OTP cards once per
+ * `(threads, nowEpochMs)` update.
+ */
+@Composable
+internal fun RecentOtpsSection(
+    threads: List<InboxThreadSummary>,
+    enabled: Boolean,
+    onCopyOtp: (RecentOtpItem) -> Unit,
+    nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
+    modifier: Modifier = Modifier,
+) {
+    if (!enabled) return
+
+    var nowEpochMs by remember(threads, nowEpochMsProvider) { mutableStateOf(nowEpochMsProvider()) }
+    val items =
+        remember(threads, nowEpochMs) {
+            deriveRecentOtpItems(threads = threads, nowEpochMs = nowEpochMs)
+        }
+    val hasActiveOtps = items.isNotEmpty()
+
+    LaunchedEffect(hasActiveOtps, nowEpochMsProvider) {
+        if (!hasActiveOtps) return@LaunchedEffect
+        while (true) {
+            delay(RECENT_OTP_REFRESH_INTERVAL_MS)
+            nowEpochMs = nowEpochMsProvider()
+        }
+    }
+
+    if (!hasActiveOtps) return
+
+    RecentOtpsStrip(
+        items = items,
+        nowEpochMs = nowEpochMs,
+        onCopyOtp = onCopyOtp,
+        modifier = modifier,
+    )
 }
 
 @Composable
