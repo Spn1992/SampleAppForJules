@@ -12,10 +12,8 @@ import java.util.Locale
  * `Asia/Kolkata` with day-month and month-year patterns.
  */
 object ScheduleTimeFormatter {
-    private val timeFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("h:mm a", Locale.US)
-    private val dateTimeFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
+    private const val TIME_PATTERN = "h:mm a"
+    private const val DATE_TIME_PATTERN = "MMM d, h:mm a"
 
     fun formatTimeOnly(
         epochMillis: Long,
@@ -24,7 +22,7 @@ object ScheduleTimeFormatter {
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
-            .format(timeFormatter)
+            .format(DateTimeFormatter.ofPattern(TIME_PATTERN, Locale.getDefault()))
 
     fun formatDateTime(
         epochMillis: Long,
@@ -33,5 +31,5 @@ object ScheduleTimeFormatter {
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
-            .format(dateTimeFormatter)
+            .format(DateTimeFormatter.ofPattern(DATE_TIME_PATTERN, Locale.getDefault()))
 }

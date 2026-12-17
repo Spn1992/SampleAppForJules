@@ -1,0 +1,62 @@
+<resources>
+    <!-- Notification channel names -->
+    <string name="notification_channel_personal_name">Personal Messages</string>
+    <string name="notification_channel_transactions_name">Transactions &amp; Service Alerts</string>
+    <string name="notification_channel_otp_name">One-Time Passwords (OTP)</string>
+    <string name="notification_channel_promotions_name">Promotions</string>
+    <string name="notification_channel_reminders_name">Smart Reminders</string>
+    <string name="notification_channel_bills_name">Bill Reminders</string>
+    <string name="notification_channel_scheduled_messages_name">Scheduled Messages</string>
+    <string name="notification_channel_failed_messages_name">Failed Messages</string>
+    <string name="notification_channel_backup_status_name">Backup Status</string>
+
+    <!-- Notification channel descriptions -->
+    <string name="notification_channel_personal_description">Direct texts and group conversations</string>
+    <string name="notification_channel_transactions_description">Bank updates, deliveries, and service alerts</string>
+    <string name="notification_channel_otp_description">Verification and sign-in codes</string>
+    <string name="notification_channel_promotions_description">Offers, deals, and promotional messages</string>
+    <string name="notification_channel_reminders_description">Travel and personal reminders from messages</string>
+    <string name="notification_channel_bills_description">Upcoming payment and bill alerts</string>
+    <string name="notification_channel_scheduled_messages_description">Updates when scheduled texts are ready or sent</string>
+    <string name="notification_channel_failed_messages_description">Alerts when a message could not be sent</string>
+    <string name="notification_channel_backup_status_description">Encrypted backup progress and status updates</string>
+
+    <!-- Incoming SMS / MMS & failed message notification labels -->
+    <string name="notification_redacted_new_message">New message</string>
+    <string name="notification_redacted_new_mms">New multimedia message</string>
+    <string name="notification_default_mms_title">New MMS</string>
+    <string name="notification_mms_download_pending">MMS ready to download when mobile data is available</string>
+    <string name="notification_mms_subject_format">MMS · %1$s</string>
+    <string name="notification_default_conversation_title">Conversation</string>
+    <string name="notification_failed_message_title">Message not sent</string>
+    <string name="notification_failed_reply_to_recipient">Tap to review failed reply to %1$s</string>
+    <string name="notification_failed_message_body">Tap to review failed message</string>
+    <string name="notification_self_person_name">Me</string>
+    <string name="notification_group_summary_text">New messages</string>
+
+    <!-- Notification action titles -->
+    <string name="notification_action_reply">Reply</string>
+    <string name="notification_action_mark_as_read">Mark as read</string>
+    <string name="notification_action_copy_otp">Copy OTP</string>
+    <string name="notification_action_copy_and_delete">Copy &amp; Delete</string>
+    <string name="notification_action_block_sender">Block sender</string>
+    <string name="notification_action_snooze">Snooze</string>
+    <string name="notification_action_mark_done">Mark done</string>
+    <string name="notification_action_retry">Retry</string>
+
+    <!-- Direct Boot & scheduled/reminder notification labels -->
+    <string name="notification_direct_boot_travel_title">Travel reminder active</string>
+    <string name="notification_direct_boot_travel_body">Unlock your phone to view trip details.</string>
+    <string name="notification_direct_boot_bill_title">Bill reminder due</string>
+    <string name="notification_direct_boot_bill_body">Unlock your phone to view payment reminder details.</string>
+    <string name="notification_direct_boot_custom_title">Reminder due</string>
+    <string name="notification_direct_boot_custom_body">Unlock your phone to view your private reminder.</string>
+    <string name="notification_direct_boot_scheduled_sms_title">Scheduled SMS ready</string>
+    <string name="notification_direct_boot_scheduled_sms_body">Unlock your phone to send your queued message.</string>
+    <string name="notification_redacted_bill_reminder_title">Bill reminder</string>
+    <string name="notification_redacted_upcoming_reminder_title">Upcoming reminder</string>
+    <string name="notification_redacted_reminder_body">Unlock to view reminder details.</string>
+    <string name="notification_scheduled_sent_title">Scheduled message sent</string>
+    <string name="notification_scheduled_attention_title">Scheduled message needs attention</string>
+    <string name="notification_redacted_scheduled_body">Unlock to inspect scheduled message status.</string>
+</resources>

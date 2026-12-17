@@ -1,3 +1,45 @@
 <resources>
     <string name="destructive_dialog_cancel_default">Cancel</string>
+
+    <!-- ScheduleSendBottomSheet -->
+    <string name="schedule_send_title">Schedule send</string>
+    <string name="schedule_send_preset_later_today">Later today</string>
+    <string name="schedule_send_preset_later_today_time">6:00 PM</string>
+    <string name="schedule_send_preset_tomorrow_morning">Tomorrow morning</string>
+    <string name="schedule_send_preset_tomorrow_morning_time">8:00 AM</string>
+    <string name="schedule_send_confirm_default">Schedule SMS</string>
+    <string name="schedule_send_message_text_label">Message text</string>
+    <string name="schedule_send_pick_date_time">Pick date &amp; time</string>
+    <string name="schedule_send_subtract_day_label">-1 Day</string>
+    <string name="schedule_send_subtract_day_cd">Subtract one day</string>
+    <string name="schedule_send_add_day_label">+1 Day</string>
+    <string name="schedule_send_add_day_cd">Add one day</string>
+    <string name="schedule_send_subtract_15_min_label">-15m</string>
+    <string name="schedule_send_subtract_15_min_cd">Subtract fifteen minutes</string>
+    <string name="schedule_send_add_hour_label">+1 Hr</string>
+    <string name="schedule_send_add_hour_cd">Add one hour</string>
+    <string name="schedule_send_exact_timing_enabled">Exact timing enabled · Works after reboot</string>
+    <string name="schedule_send_approximate_timing_notice">Approximate timing (±10 min) · Exact alarm permission is off</string>
+    <string name="schedule_send_cancel_label">Cancel</string>
+    <string name="schedule_send_cancel_cd">Cancel scheduling</string>
+    <string name="schedule_send_preset_selected_suffix">, selected</string>
+
+    <!-- SharedVaultPinSheet -->
+    <string name="vault_pin_title_enter">Enter Vault PIN</string>
+    <string name="vault_pin_title_create">Create Vault PIN</string>
+    <string name="vault_pin_title_confirm">Confirm Vault PIN</string>
+    <string name="vault_pin_subtitle_create">Choose a 4 to 8 digit PIN to unlock App Lock and Private Vault when biometrics are unavailable.</string>
+    <string name="vault_pin_subtitle_confirm">Re-enter your new Vault PIN to confirm.</string>
+    <string name="vault_pin_no_screen_lock_notice">No device screen lock detected. Remember this PIN, because forgotten-PIN recovery requires a device screen lock.</string>
+    <string name="vault_pin_close_cd">Close PIN sheet</string>
+    <string name="vault_pin_dots_cd_format">PIN entry: %1$d of %2$d digits entered</string>
+    <string name="vault_pin_biometric_key_cd">Use biometrics</string>
+    <string name="vault_pin_backspace_cd">Backspace</string>
+    <string name="vault_pin_submit_unlock">Unlock</string>
+    <string name="vault_pin_submit_continue">Continue</string>
+    <string name="vault_pin_submit_save">Save Vault PIN</string>
+    <string name="vault_pin_forgot_cta">Forgot PIN? Verify with device lock</string>
+    <string name="vault_pin_error_min_length">Enter at least 4 digits.</string>
+    <string name="vault_pin_error_mismatch">PINs do not match. Try again.</string>
+    <string name="vault_pin_error_throttled_format">Too many failed attempts. Try again in %1$d seconds.</string>
 </resources>

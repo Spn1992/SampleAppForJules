@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -61,8 +63,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Arrays
+import java.util.Locale
 
 private const val SHARED_MIN_PIN_LENGTH = 4
 private const val SHARED_MAX_PIN_LENGTH = 8
@@ -101,6 +105,39 @@ data class SharedVaultPinSheetStrings(
 )
 
 /**
+ * Resolves default localized [SharedVaultPinSheetStrings] from `:core:designsystem` resources.
+ */
+@Composable
+fun defaultSharedVaultPinSheetStrings(): SharedVaultPinSheetStrings {
+    val dotsFormat = stringResource(R.string.vault_pin_dots_cd_format)
+    val throttledFormat = stringResource(R.string.vault_pin_error_throttled_format)
+    return SharedVaultPinSheetStrings(
+        titleEnter = stringResource(R.string.vault_pin_title_enter),
+        titleCreate = stringResource(R.string.vault_pin_title_create),
+        titleConfirm = stringResource(R.string.vault_pin_title_confirm),
+        subtitleEnter = null,
+        subtitleCreate = stringResource(R.string.vault_pin_subtitle_create),
+        subtitleConfirm = stringResource(R.string.vault_pin_subtitle_confirm),
+        noDeviceScreenLockNotice = stringResource(R.string.vault_pin_no_screen_lock_notice),
+        closeContentDescription = stringResource(R.string.vault_pin_close_cd),
+        dotsDescriptionFormat = { current, total ->
+            String.format(Locale.getDefault(), dotsFormat, current, total)
+        },
+        biometricKeyContentDescription = stringResource(R.string.vault_pin_biometric_key_cd),
+        backspaceContentDescription = stringResource(R.string.vault_pin_backspace_cd),
+        submitUnlock = stringResource(R.string.vault_pin_submit_unlock),
+        submitContinue = stringResource(R.string.vault_pin_submit_continue),
+        submitSave = stringResource(R.string.vault_pin_submit_save),
+        forgotPinCta = stringResource(R.string.vault_pin_forgot_cta),
+        minLengthError = stringResource(R.string.vault_pin_error_min_length),
+        mismatchError = stringResource(R.string.vault_pin_error_mismatch),
+        throttledFormat = { seconds ->
+            String.format(Locale.getDefault(), throttledFormat, seconds)
+        },
+    )
+}
+
+/**
  * Reusable Vault PIN setup and entry sheet shared across Private Vault, Finance Passbook,
  * Backup Recovery Key, and Whole-App Lock.
  *
@@ -121,7 +158,7 @@ fun SharedVaultPinSheet(
     onConfigureNewPin: (CharArray) -> Unit,
     modifier: Modifier = Modifier,
     isBiometricAvailable: Boolean = true,
-    strings: SharedVaultPinSheetStrings = SharedVaultPinSheetStrings(),
+    strings: SharedVaultPinSheetStrings = defaultSharedVaultPinSheetStrings(),
     scrollable: Boolean = true,
     handleBackPress: Boolean = true,
 ) {
@@ -260,7 +297,8 @@ fun SharedVaultPinSheet(
                         } else {
                             base
                         }
-                    }.navigationBarsPadding()
+                    }.imePadding()
+                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 16.dp)
             Column(
                 modifier = contentModifier,
@@ -535,7 +573,7 @@ fun SharedVaultPinModalSheet(
     onConfigureNewPin: (CharArray) -> Unit,
     modifier: Modifier = Modifier,
     isBiometricAvailable: Boolean = true,
-    strings: SharedVaultPinSheetStrings = SharedVaultPinSheetStrings(),
+    strings: SharedVaultPinSheetStrings = defaultSharedVaultPinSheetStrings(),
     scrollable: Boolean = true,
     allowScrimDismiss: Boolean = true,
     securePolicy: SecureFlagPolicy = SecureFlagPolicy.SecureOn,

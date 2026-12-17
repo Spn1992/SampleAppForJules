@@ -633,6 +633,27 @@ class SmsNotificationDispatcherRobolectricTest {
         assertNull(blankIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
     }
 
+    @Test
+    fun `ensureChannelsRegistered populates localized channel names and descriptions from string resources`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dispatcher = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
+        dispatcher.ensureChannelsRegistered()
+
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        for (spec in NotificationChannelsContract.allChannels) {
+            val channel = manager.getNotificationChannel(spec.channelId)
+            assertNotNull("Expected registered channel ${spec.channelId}", channel)
+            val expectedName = context.getString(spec.displayNameResId!!)
+            val expectedDescription = context.getString(spec.descriptionResId!!)
+            assertEquals(expectedName, channel.name.toString())
+            assertEquals(expectedDescription, channel.description)
+            assertTrue(
+                "Channel ${spec.channelId} description must not be blank",
+                !channel.description.isNullOrBlank(),
+            )
+        }
+    }
+
     private fun assertRedactedLockedNotification(
         notification: Notification,
         expectedText: String,
