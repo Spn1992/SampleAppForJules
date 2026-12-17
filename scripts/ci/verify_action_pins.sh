@@ -132,7 +132,7 @@ name: Setup
 runs:
   using: composite
   steps:
-    - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+    - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 EOF
   if ! verify_action_pins_in_root "$valid_root" >/dev/null; then
     echo "Self-test failed: expected valid SHA-pinned fixture to pass" >&2

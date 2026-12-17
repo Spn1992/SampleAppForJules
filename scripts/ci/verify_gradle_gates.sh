@@ -35,8 +35,8 @@ Stages:
   release-build  Run architecture, dependency, bytecode, manifest, and network isolation
                  gates, assemble serialized release APKs, and verify 16 KB alignment
                  (without debug or AndroidTest APKs).
-  test           Run root `test` across all 27 Gradle modules and verify committed
-                 Roborazzi golden screenshots.
+  test           Run `:build-logic:convention:check`, root `test` across all 27 Gradle
+                 modules, and verify committed Roborazzi golden screenshots.
   static         Run release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation.
   all            Run build, test, and static stages in order (default).
 
@@ -133,6 +133,9 @@ ROBORAZZI_VERIFY_TASKS=(
 )
 
 run_test_stage() {
+  run_gradle \
+    :build-logic:convention:check
+
   run_gradle \
     test
 
