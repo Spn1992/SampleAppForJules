@@ -56,4 +56,23 @@
     <string name="passbook_empty_account">No settled activity for %1$s.</string>
     <string name="passbook_empty_default">No settled activity yet.</string>
     <string name="passbook_clear_filters">Clear filters</string>
+    <string name="passbook_title">Passbook</string>
+    <string name="passbook_subtitle">Offline · As per SMS alerts</string>
+    <string name="passbook_loading">Loading passbook…</string>
+    <string name="passbook_retry">Retry</string>
+    <string name="passbook_dismiss">Dismiss</string>
+    <string name="passbook_account_balance_unavailable">Not reported</string>
+    <string name="passbook_account_limit_unavailable">Not reported</string>
+    <string name="passbook_account_bank_cd">%1$s, Available balance %2$s, %3$s. %4$s</string>
+    <string name="passbook_account_rupay_cd">%1$s, Card Liability, UPI Spend %2$s, Available Limit %3$s, %4$s. %5$s</string>
+    <string name="passbook_account_wallet_cd">%1$s, Balance %2$s, %3$s. %4$s</string>
+    <string name="passbook_export_csv_button">Export CSV</string>
+    <string name="passbook_save_override_button">Save Local Override</string>
+    <string name="passbook_export_csv_dialog_title">Export passbook CSV?</string>
+    <string name="passbook_export_csv_warning">Warning: CSV exports are NOT encrypted. Anyone with access to the saved file can read your exported transactions. Only masked last-4 account digits are included.</string>
+    <string name="passbook_export_csv_scope_filtered">Active filtered view (%1$d transactions)</string>
+    <string name="passbook_export_csv_scope_full">All settled transactions (%1$d transactions)</string>
+    <string name="passbook_export_csv_confirm">Export unencrypted CSV</string>
+    <string name="passbook_cancel">Cancel</string>
+    <string name="passbook_spend_breakdown_prefix">Spend breakdown: </string>
 </resources>

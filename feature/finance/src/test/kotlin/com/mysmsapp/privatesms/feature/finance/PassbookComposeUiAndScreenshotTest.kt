@@ -178,7 +178,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("bank_account_tile").assertIsDisplayed()
         composeRule.onNodeWithTag("rupay_card_tile").assertIsDisplayed()
         composeRule.onNodeWithText("Card Liability").assertIsDisplayed()
-        composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice").assertIsDisplayed()
+        composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice").assertDoesNotExist()
 
         // Capture month-end Passbook dashboard screenshot
         composeRule.saveScreenshot("src/test/screenshots/passbook_month_end_ledger.png")
@@ -664,7 +664,19 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Test
     fun `Passbook screen, section, and detail sheet titles expose Heading semantics`() {
-        val viewModel = createSeededViewModel()
+        val viewModel =
+            createSeededViewModel(
+                messages =
+                    SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() +
+                        PassbookSmsRecord(
+                            smsId = "SMS-16",
+                            senderAddress = "AD-HDFCBK-T",
+                            body =
+                                "Pre-debit notice: INR 1,499.00 will be debited on 01 Dec 2026 " +
+                                    "from HDFC Bank A/c XX1234 towards Annual Gym Plan. Mandate UMN5544.",
+                            timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 9, 0),
+                        ),
+            )
 
         composeRule.setContent {
             MySmsTheme {

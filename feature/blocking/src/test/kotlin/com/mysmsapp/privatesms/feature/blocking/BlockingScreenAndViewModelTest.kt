@@ -96,6 +96,8 @@ class BlockingScreenAndViewModelTest {
         composeRule.onNodeWithTag("blocking_rules_list").assertIsDisplayed()
         composeRule.onNodeWithText("VM-SPAMCO-P").assertIsDisplayed()
         composeRule.onNodeWithTag("remove_block_rule_r1").performClick()
+        composeRule.onNodeWithTag("blocking_confirm_delete_rule_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_confirm_delete_rule_confirm").performClick()
         assertEquals("r1", removedId)
     }
 

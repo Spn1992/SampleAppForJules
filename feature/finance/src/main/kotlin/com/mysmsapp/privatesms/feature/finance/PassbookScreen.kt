@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.LockOpen
@@ -82,6 +83,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -93,6 +95,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
@@ -136,6 +142,8 @@ fun PassbookScreen(
     onRequestExportCsv: (() -> Unit)? = null,
     onDismissExportCsvDialog: (() -> Unit)? = null,
     onConfirmExportCsvToStream: ((PassbookCsvExportScope, () -> OutputStream?) -> Unit)? = null,
+    onRetryLoad: () -> Unit = {},
+    onDismissCsvExportFeedback: (() -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -247,9 +255,54 @@ fun PassbookScreen(
                     )
                 }
             }
+        } else if (state.isLoading && summary.allTransactions.isEmpty() && summary.accounts.isEmpty()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                PassbookHeader(
+                    hideBalances = hideBalances,
+                    isLocked = false,
+                    isLockEnabled = state.isFinanceLockEnabled,
+                    onToggleHideBalances = onToggleHideBalances,
+                    onHeaderLockClick = onHeaderLockClick,
+                    onOpenOffersClick = onOpenOffersClick,
+                )
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Loading,
+                    message = stringResource(R.string.passbook_loading),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag("passbook_loading_state"),
+                )
+            }
+        } else if (state.loadErrorMessage != null && summary.allTransactions.isEmpty() && summary.accounts.isEmpty()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                PassbookHeader(
+                    hideBalances = hideBalances,
+                    isLocked = false,
+                    isLockEnabled = state.isFinanceLockEnabled,
+                    onToggleHideBalances = onToggleHideBalances,
+                    onHeaderLockClick = onHeaderLockClick,
+                    onOpenOffersClick = onOpenOffersClick,
+                )
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Error,
+                    message = state.loadErrorMessage,
+                    icon = Icons.Outlined.ErrorOutline,
+                    actionLabel = stringResource(R.string.passbook_retry),
+                    onActionClick = onRetryLoad,
+                    actionTestTag = "passbook_retry_button",
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag("passbook_error_state"),
+                )
+            }
         } else {
-            val hasUpcomingMandates =
-                summary.openUpcomingMandates.isNotEmpty() || summary.expiredMandates.isNotEmpty()
+            val activeUpcomingMandates =
+                remember(summary.openUpcomingMandates) {
+                    summary.openUpcomingMandates.filter { it.mandateStatus == MandateLifecycleStatus.OPEN }
+                }
+            val hasUpcomingMandates = activeUpcomingMandates.isNotEmpty()
             val settledTopPadding = if (hasUpcomingMandates) 14.dp else 16.dp
             LazyColumn(
                 modifier =
@@ -267,6 +320,31 @@ fun PassbookScreen(
                         onHeaderLockClick = onHeaderLockClick,
                         onOpenOffersClick = onOpenOffersClick,
                     )
+                }
+
+                if (state.loadErrorMessage != null) {
+                    item(key = "passbook_load_error_banner") {
+                        AccessibleStatusBanner(
+                            message = state.loadErrorMessage,
+                            severity = AccessibleStatusBannerSeverity.Error,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .testTag("passbook_error_state"),
+                            trailingContent = {
+                                Button(
+                                    onClick = onRetryLoad,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("passbook_retry_button"),
+                                ) {
+                                    Text(stringResource(R.string.passbook_retry))
+                                }
+                            },
+                        )
+                    }
                 }
 
                 if (state.isFinanceLockEnabled) {
@@ -314,12 +392,38 @@ fun PassbookScreen(
                                     .semantics { liveRegion = LiveRegionMode.Polite }
                                     .testTag("passbook_csv_export_feedback"),
                         ) {
-                            Text(
-                                text = effectiveCsvFeedback,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = effectiveCsvFeedback,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        localCsvFeedback = null
+                                        onDismissCsvExportFeedback?.invoke()
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("passbook_csv_export_feedback_dismiss"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.passbook_dismiss),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -358,8 +462,7 @@ fun PassbookScreen(
                     item(key = "upcoming_autopay") {
                         Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
                             UpcomingAutoPayBanner(
-                                openMandates = summary.openUpcomingMandates,
-                                expiredMandates = summary.expiredMandates,
+                                openMandates = activeUpcomingMandates,
                                 hideBalances = hideBalances,
                                 onRowClick = { onSelectTransaction(it.id) },
                             )
@@ -439,10 +542,10 @@ private fun PassbookHeader(
     onOpenOffersClick: () -> Unit = {},
 ) {
     ScreenTopBar(
-        title = "Passbook",
+        title = stringResource(R.string.passbook_title),
         titleStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
         titleColor = MaterialTheme.colorScheme.onSurface,
-        subtitle = "Offline · As per SMS alerts",
+        subtitle = stringResource(R.string.passbook_subtitle),
         subtitleStyle = MaterialTheme.typography.bodySmall,
         subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant,
         trailingActionsSpacing = 6.dp,
@@ -457,7 +560,7 @@ private fun PassbookHeader(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.size(44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -505,7 +608,7 @@ private fun PassbookHeader(
                         if (isLockActive) {
                             null
                         } else {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         },
                     modifier = Modifier.size(44.dp),
                 ) {
@@ -515,7 +618,7 @@ private fun PassbookHeader(
                             contentDescription = null,
                             tint =
                                 if (isLockActive) {
-                                    MaterialTheme.colorScheme.onPrimary
+                                    MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
@@ -534,7 +637,7 @@ private fun PassbookHeader(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.size(44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -575,13 +678,13 @@ private fun FinanceLockActiveBanner(modifier: Modifier = Modifier) {
             Icon(
                 imageVector = Icons.Outlined.Fingerprint,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.size(18.dp),
             )
             Text(
                 text = stringResource(R.string.passbook_lock_active_banner),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
         }
     }
@@ -619,7 +722,7 @@ private fun LockedPassbookCard(
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.size(28.dp),
                 )
             }
@@ -713,7 +816,7 @@ private fun LockedPassbookCard(
             Text(
                 text = stringResource(R.string.passbook_locked_footer),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
         }
@@ -834,14 +937,15 @@ private fun NetSpendHeroCard(
             )
 
             if (netSpendPaise > 0L && !hideBalances) {
+                val breakdownPrefix = stringResource(R.string.passbook_spend_breakdown_prefix)
                 val breakdownDescription =
-                    remember(buckets) {
+                    remember(buckets, breakdownPrefix) {
                         val visibleBuckets =
                             buckets
                                 .filter { it.shareFraction > 0.005f || it.amountPaise > 0L }
                                 .ifEmpty { buckets }
                         buildString {
-                            append("Spend breakdown: ")
+                            append(breakdownPrefix)
                             append(
                                 visibleBuckets.joinToString(", ") { bucket ->
                                     val percent = (bucket.shareFraction * 100f).roundToInt()
@@ -922,11 +1026,10 @@ private fun NetSpendHeroCard(
 @Composable
 private fun UpcomingAutoPayBanner(
     openMandates: List<FinancialTransaction>,
-    expiredMandates: List<FinancialTransaction>,
     hideBalances: Boolean,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
-    val displayedNotices = if (openMandates.isNotEmpty()) openMandates else expiredMandates
+    val displayedNotices = openMandates.filter { it.mandateStatus == MandateLifecycleStatus.OPEN }
     if (displayedNotices.isEmpty()) return
 
     Surface(
@@ -969,16 +1072,13 @@ private fun UpcomingAutoPayBanner(
                 val shortBank = notice.institution.substringBefore(" Bank")
                 val umnLabel = notice.umnOrMandateRef?.substringBefore("@") ?: defaultMandateRef
                 val statusDetail =
-                    if (notice.mandateStatus == MandateLifecycleStatus.OPEN) {
-                        stringResource(R.string.passbook_mandate_open_detail, scheduledText, umnLabel)
-                    } else {
-                        stringResource(R.string.passbook_mandate_expired_detail, scheduledText, umnLabel)
-                    }
+                    stringResource(R.string.passbook_mandate_open_detail, scheduledText, umnLabel)
 
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = inspectMandateLabel,
@@ -1031,6 +1131,7 @@ internal fun ActivityTransactionRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = inspectTxnLabel,
@@ -1228,7 +1329,11 @@ private fun TransactionDetailOverlay(
                         )
                         OutlinedButton(
                             onClick = { onOpenSourceSms(sourceSms.smsId) },
-                            modifier = Modifier.testTag("open_source_sms_button"),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("open_source_sms_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Sms,
@@ -1301,7 +1406,7 @@ private fun TransactionDetailOverlay(
                             FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = isSelected,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                borderColor = MaterialTheme.colorScheme.outline,
                                 selectedBorderColor = Color.Transparent,
                                 selectedBorderWidth = 0.dp,
                             ),
@@ -1322,9 +1427,10 @@ private fun TransactionDetailOverlay(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("save_override_button"),
             ) {
-                Text("Save Local Override")
+                Text(stringResource(R.string.passbook_save_override_button))
             }
         }
     }
@@ -1341,16 +1447,19 @@ private fun PassbookCsvExportDialog(
     AlertDialog(
         modifier = Modifier.testTag("passbook_export_csv_dialog"),
         onDismissRequest = onDismiss,
-        title = { Text("Export passbook CSV?") },
+        title = {
+            Text(
+                text = stringResource(R.string.passbook_export_csv_dialog_title),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text =
-                        "Warning: CSV exports are NOT encrypted. Anyone with access to the saved " +
-                            "file can read your exported transactions. Only masked last-4 account digits are included.",
+                    text = stringResource(R.string.passbook_export_csv_warning),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.Medium,
@@ -1362,8 +1471,10 @@ private fun PassbookCsvExportDialog(
                 ) {
                     val options =
                         listOf(
-                            PassbookCsvExportScope.ACTIVE_FILTERED to "Active filtered view ($filteredCount transactions)",
-                            PassbookCsvExportScope.FULL_SETTLED to "All settled transactions ($fullSettledCount transactions)",
+                            PassbookCsvExportScope.ACTIVE_FILTERED to
+                                stringResource(R.string.passbook_export_csv_scope_filtered, filteredCount),
+                            PassbookCsvExportScope.FULL_SETTLED to
+                                stringResource(R.string.passbook_export_csv_scope_full, fullSettledCount),
                         )
                     options.forEach { (scope, label) ->
                         val isSelected = selectedScope == scope
@@ -1398,7 +1509,7 @@ private fun PassbookCsvExportDialog(
                         .heightIn(min = 48.dp)
                         .testTag("passbook_export_csv_confirm_btn"),
             ) {
-                Text("Export unencrypted CSV")
+                Text(stringResource(R.string.passbook_export_csv_confirm))
             }
         },
         dismissButton = {
@@ -1406,7 +1517,7 @@ private fun PassbookCsvExportDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.passbook_cancel))
             }
         },
     )
