@@ -33,6 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.LocalOffer
@@ -94,6 +96,7 @@ import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import kotlin.math.roundToInt
 
+@Suppress("LongMethod")
 @Composable
 fun PassbookScreen(
     state: PassbookUiState,
@@ -108,13 +111,33 @@ fun PassbookScreen(
     onOpenOffersClick: () -> Unit = {},
     authFeedbackMessage: String? = null,
     modifier: Modifier = Modifier,
+    onPreviousMonthClick: () -> Unit = {},
+    onNextMonthClick: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
+    onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
+    onClearAllFilters: () -> Unit = {},
 ) {
     FlagSecureScreenEffect(enabled = true)
     val summary = state.summary
     val hideBalances = state.hideBalances
     val selectedAccount = remember(summary, state.selectedAccountId) { state.selectedAccount }
-    val filteredSettledActivity = remember(summary, state.selectedAccountId) { state.filteredSettledActivity }
-    val filteredMandateCaps = remember(summary, state.selectedAccountId) { state.filteredMandateCaps }
+    val filteredSettledActivity =
+        remember(
+            summary,
+            state.selectedAccountId,
+            state.searchQuery,
+            state.directionFilter,
+            state.selectedCategory,
+        ) { state.filteredSettledActivity }
+    val filteredMandateCaps =
+        remember(
+            summary,
+            state.selectedAccountId,
+            state.searchQuery,
+            state.directionFilter,
+            state.selectedCategory,
+        ) { state.filteredMandateCaps }
     val combinedSettledActivity =
         remember(filteredSettledActivity, filteredMandateCaps) {
             if (filteredMandateCaps.isEmpty()) {
@@ -227,6 +250,10 @@ fun PassbookScreen(
                             excludedMandateCapsPaise = summary.excludedMandateCapPaise,
                             buckets = summary.spendChartBuckets,
                             hideBalances = hideBalances,
+                            canNavigatePreviousMonth = state.canNavigatePreviousMonth,
+                            canNavigateNextMonth = state.canNavigateNextMonth,
+                            onPreviousMonthClick = onPreviousMonthClick,
+                            onNextMonthClick = onNextMonthClick,
                         )
                     }
                 }
@@ -262,9 +289,17 @@ fun PassbookScreen(
                     selectedAccount = selectedAccount,
                     hideBalances = hideBalances,
                     topPadding = settledTopPadding,
+                    searchQuery = state.searchQuery,
+                    directionFilter = state.directionFilter,
+                    selectedCategory = state.selectedCategory,
+                    hasActiveFilters = state.hasActiveActivityFilters,
+                    onSearchQueryChange = onSearchQueryChange,
+                    onSelectDirectionFilter = onSelectDirectionFilter,
+                    onToggleCategoryFilter = onToggleCategoryFilter,
                     onClearAccountFilter = {
                         state.selectedAccountId?.let(onToggleAccountFilter)
                     },
+                    onClearAllFilters = onClearAllFilters,
                     onRowClick = { onSelectTransaction(it.id) },
                 )
             }
@@ -574,6 +609,68 @@ private fun LockedPassbookCard(
 }
 
 @Composable
+private fun NetSpendMonthHeaderRow(
+    monthLabel: String,
+    canNavigatePreviousMonth: Boolean,
+    canNavigateNextMonth: Boolean,
+    onPreviousMonthClick: () -> Unit,
+    onNextMonthClick: () -> Unit,
+) {
+    val netSpendTitle =
+        if (monthLabel.isBlank()) {
+            "Net Spend"
+        } else {
+            "Net Spend · ${monthLabel.trim()}"
+        }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = netSpendTitle,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag("net_spend_title"),
+        )
+        if (monthLabel.isNotBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onPreviousMonthClick,
+                    enabled = canNavigatePreviousMonth,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("passbook_prev_month_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronLeft,
+                        contentDescription = "Previous month",
+                    )
+                }
+                IconButton(
+                    onClick = onNextMonthClick,
+                    enabled = canNavigateNextMonth,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("passbook_next_month_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = "Next month",
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Suppress("LongMethod")
+@Composable
 private fun NetSpendHeroCard(
     monthLabel: String,
     netSpendPaise: Long,
@@ -581,6 +678,10 @@ private fun NetSpendHeroCard(
     excludedMandateCapsPaise: Long,
     buckets: List<SpendBreakdownBucket>,
     hideBalances: Boolean,
+    canNavigatePreviousMonth: Boolean = false,
+    canNavigateNextMonth: Boolean = false,
+    onPreviousMonthClick: () -> Unit = {},
+    onNextMonthClick: () -> Unit = {},
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -595,17 +696,12 @@ private fun NetSpendHeroCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val netSpendTitle =
-                if (monthLabel.isBlank()) {
-                    "Net Spend"
-                } else {
-                    "Net Spend · ${monthLabel.trim()}"
-                }
-            Text(
-                text = netSpendTitle,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("net_spend_title"),
+            NetSpendMonthHeaderRow(
+                monthLabel = monthLabel,
+                canNavigatePreviousMonth = canNavigatePreviousMonth,
+                canNavigateNextMonth = canNavigateNextMonth,
+                onPreviousMonthClick = onPreviousMonthClick,
+                onNextMonthClick = onNextMonthClick,
             )
             Text(
                 text = InrCurrencyFormatter.formatMaskedOrValue(netSpendPaise, hideBalances),

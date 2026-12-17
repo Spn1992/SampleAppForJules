@@ -32,6 +32,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -77,6 +80,10 @@ fun OfflineSearchRoute(
         onCycleSimFilter = viewModel::cycleSimFilter,
         onToggleAttachmentsOnly = viewModel::toggleAttachmentsOnly,
         onToggleAmountOnly = viewModel::toggleAmountOnly,
+        onToggleUnreadOnly = viewModel::toggleUnreadOnly,
+        onToggleLinksOnly = viewModel::toggleLinksOnly,
+        onCycleMediaFilter = viewModel::cycleMediaFilter,
+        onContactFilterChange = viewModel::setContactFilter,
         onClearFilters = viewModel::clearFilters,
         onRetrySearch = viewModel::retrySearch,
         modifier = modifier,
@@ -109,8 +116,13 @@ fun OfflineSearchTab(
     onClearFilters: () -> Unit = {},
     onRetrySearch: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onToggleUnreadOnly: () -> Unit = {},
+    onToggleLinksOnly: () -> Unit = {},
+    onCycleMediaFilter: () -> Unit = {},
+    onContactFilterChange: (String) -> Unit = {},
 ) {
     val showSearchResultsMode = query.isNotBlank() || filters.hasActiveFilters
+    var showContactFilterField by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier =
@@ -145,8 +157,24 @@ fun OfflineSearchTab(
             onCycleSimFilter = onCycleSimFilter,
             onToggleAttachmentsOnly = onToggleAttachmentsOnly,
             onToggleAmountOnly = onToggleAmountOnly,
-            onClearFilters = onClearFilters,
+            onClearFilters = {
+                showContactFilterField = false
+                onClearFilters()
+            },
+            onToggleUnreadOnly = onToggleUnreadOnly,
+            onToggleLinksOnly = onToggleLinksOnly,
+            onCycleMediaFilter = onCycleMediaFilter,
+            isContactFilterExpanded = showContactFilterField,
+            onToggleContactFilterExpanded = { showContactFilterField = !showContactFilterField },
         )
+
+        if (showContactFilterField || filters.contactFilter.isNotBlank()) {
+            OfflineSearchContactFilterField(
+                contactFilter = filters.contactFilter,
+                onContactFilterChange = onContactFilterChange,
+                onClose = { showContactFilterField = false },
+            )
+        }
 
         if (errorMessage != null) {
             OfflineSearchErrorBanner(
