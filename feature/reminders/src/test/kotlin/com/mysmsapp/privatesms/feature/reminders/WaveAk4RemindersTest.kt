@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -280,5 +283,90 @@ class WaveAk4RemindersTest {
 
         assertTrue(retried)
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun remindersScreen_interactiveLabeledControlsComplyWithWcag253LabelInName() {
+        val activeReminders =
+            listOf(
+                ReminderCardUiModel(
+                    reminderId = "bill-253",
+                    reminderType = ReminderType.BILL,
+                    title = "BESCOM Electricity Bill",
+                    subtitle = "Due tomorrow",
+                    scheduleSummary = "Tomorrow, 9:00 AM",
+                ),
+                ReminderCardUiModel(
+                    reminderId = "travel-253",
+                    reminderType = ReminderType.TRAVEL,
+                    title = "Shatabdi Express 12009",
+                    subtitle = "IRCTC",
+                    scheduleSummary = "Today, 5:45 AM",
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme { RemindersScreen(state = RemindersUiState(activeReminders = activeReminders)) }
+        }
+        composeRule.waitForIdle()
+
+        val expectedControls =
+            listOf(
+                Triple("reminders_open_scheduler_button", false, "Scheduled SMS" to "Scheduled SMS, open queue"),
+                Triple("reminder_mark_done_bill-253", true, "Mark Paid" to "Mark Paid, BESCOM Electricity Bill"),
+                Triple("reminder_mark_done_travel-253", true, "Mark Done" to "Mark Done, Shatabdi Express 12009"),
+            )
+        expectedControls.forEach { (tag, needsScroll, expected) ->
+            val matcher = composeRule.onNodeWithTag(tag)
+            val node = (if (needsScroll) matcher.performScrollTo() else matcher).fetchSemanticsNode()
+            val visibleLabel =
+                node.config
+                    .getOrNull(SemanticsProperties.Text)
+                    ?.joinToString(" ") { it.text }
+                    .orEmpty()
+            val accessibleName =
+                node.config
+                    .getOrNull(SemanticsProperties.ContentDescription)
+                    ?.joinToString(" ")
+                    .orEmpty()
+            assertEquals("Visible label mismatch for $tag", expected.first, visibleLabel)
+            assertEquals("Accessible name mismatch for $tag", expected.second, accessibleName)
+        }
+
+        val interactiveNodes =
+            composeRule
+                .onAllNodes(SemanticsMatcher("clickable") { SemanticsActions.OnClick in it.config })
+                .fetchSemanticsNodes()
+        assertTrue("Expected interactive nodes in RemindersScreen", interactiveNodes.isNotEmpty())
+        interactiveNodes.forEach(::assertNodeCompliesWithLabelInName)
+    }
+
+    private fun assertNodeCompliesWithLabelInName(node: SemanticsNode) {
+        val visibleTexts =
+            node.config
+                .getOrNull(SemanticsProperties.Text)
+                ?.map { it.text.trim().replace(Regex("\\s+"), " ") }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+        val contentDescriptions =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.map { it.trim().replace(Regex("\\s+"), " ") }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+        if (visibleTexts.isEmpty() || contentDescriptions.isEmpty()) return
+
+        val accessibleName = contentDescriptions.joinToString(" ").lowercase()
+        val primaryVisibleLabel = visibleTexts.first().lowercase()
+        assertTrue(
+            "WCAG 2.5.3 violation: accessible name '$accessibleName' must start with visible label '$primaryVisibleLabel'",
+            accessibleName.startsWith(primaryVisibleLabel),
+        )
+        visibleTexts.forEach { label ->
+            assertTrue(
+                "WCAG 2.5.3 violation: accessible name '$accessibleName' must contain visible text '${label.lowercase()}'",
+                accessibleName.contains(label.lowercase()),
+            )
+        }
     }
 }

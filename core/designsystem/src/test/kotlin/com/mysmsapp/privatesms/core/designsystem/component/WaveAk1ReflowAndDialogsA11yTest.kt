@@ -6,7 +6,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -249,5 +252,85 @@ class WaveAk1ReflowAndDialogsA11yTest {
 
         assertEquals(4, adjustCount)
         assertTrue("Expected confirm callback to fire", confirmed)
+    }
+
+    @Test
+    fun scheduleSendBottomSheet_interactiveLabeledControlsComplyWithWcag253LabelInName() {
+        val tags = ScheduleSendSheetTestTags.Default
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduleSendBottomSheet(
+                    selectedPreset = ScheduleSendPreset.CUSTOM,
+                    customScheduledEpochMillis = 1_760_000_000_000L,
+                    simAndPartSummary = "SIM 1 · 1 SMS",
+                    canScheduleExactAlarms = true,
+                    onSelectPreset = {},
+                    onAdjustCustomSchedule = { _, _ -> },
+                    onConfirmClick = {},
+                    onCancelClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val expectedOffsets =
+            mapOf(
+                tags.customMinusDay to ("-1 Day" to "-1 Day, subtract one day"),
+                tags.customPlusDay to ("+1 Day" to "+1 Day, add one day"),
+                tags.customMinus15Min to ("-15m" to "-15m, subtract fifteen minutes"),
+                tags.customPlusHour to ("+1 Hr" to "+1 Hr, add one hour"),
+            )
+        expectedOffsets.forEach { (tag, expected) ->
+            val node = composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+            val visibleLabel =
+                node.config
+                    .getOrNull(SemanticsProperties.Text)
+                    ?.joinToString(" ") { it.text }
+                    .orEmpty()
+            val accessibleName =
+                node.config
+                    .getOrNull(SemanticsProperties.ContentDescription)
+                    ?.joinToString(" ")
+                    .orEmpty()
+            assertEquals("Visible label mismatch for $tag", expected.first, visibleLabel)
+            assertEquals("Accessible name mismatch for $tag", expected.second, accessibleName)
+        }
+
+        val interactiveNodes =
+            composeRule
+                .onAllNodes(SemanticsMatcher("clickable") { SemanticsActions.OnClick in it.config })
+                .fetchSemanticsNodes()
+        assertTrue("Expected interactive nodes in ScheduleSendBottomSheet", interactiveNodes.isNotEmpty())
+        interactiveNodes.forEach(::assertNodeCompliesWithLabelInName)
+    }
+
+    private fun assertNodeCompliesWithLabelInName(node: SemanticsNode) {
+        val visibleTexts =
+            node.config
+                .getOrNull(SemanticsProperties.Text)
+                ?.map { it.text.trim().replace(Regex("\\s+"), " ") }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+        val contentDescriptions =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.map { it.trim().replace(Regex("\\s+"), " ") }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+        if (visibleTexts.isEmpty() || contentDescriptions.isEmpty()) return
+
+        val accessibleName = contentDescriptions.joinToString(" ").lowercase()
+        val primaryVisibleLabel = visibleTexts.first().lowercase()
+        assertTrue(
+            "WCAG 2.5.3 violation: accessible name '$accessibleName' must start with visible label '$primaryVisibleLabel'",
+            accessibleName.startsWith(primaryVisibleLabel),
+        )
+        visibleTexts.forEach { label ->
+            assertTrue(
+                "WCAG 2.5.3 violation: accessible name '$accessibleName' must contain visible text '${label.lowercase()}'",
+                accessibleName.contains(label.lowercase()),
+            )
+        }
     }
 }

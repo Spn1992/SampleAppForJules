@@ -1,7 +1,8 @@
 <resources>
     <string name="reminders_title">Reminders</string>
     <string name="reminders_scheduled_sms_button">Scheduled SMS</string>
-    <string name="reminders_open_scheduler_cd">Open Scheduled Messages queue</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_scheduled_sms_button label. -->
+    <string name="reminders_open_scheduler_cd">Scheduled SMS, open queue</string>
     <string name="reminders_new_reminder_fab">New Reminder</string>
     <string name="reminders_filter_all">All</string>
     <string name="reminders_filter_bills">Bills</string>
@@ -35,8 +36,11 @@
     <string name="reminders_direct_boot_badge">Rang privacy-safe during Direct Boot · Full card unlocked</string>
     <string name="reminders_share_bill_action">Share Bill</string>
     <string name="reminders_mark_paid_action">Mark Paid</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_mark_paid_action label. -->
+    <string name="reminders_mark_paid_cd">Mark Paid, %1$s</string>
     <string name="reminders_mark_done_action">Mark Done</string>
-    <string name="reminders_mark_completed_cd">Mark %1$s completed</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_mark_done_action label. -->
+    <string name="reminders_mark_done_cd">Mark Done, %1$s</string>
     <string name="reminders_snooze_action">Snooze</string>
     <string name="reminders_edit_action">Edit</string>
     <string name="reminders_view_sms_action">View SMS</string>

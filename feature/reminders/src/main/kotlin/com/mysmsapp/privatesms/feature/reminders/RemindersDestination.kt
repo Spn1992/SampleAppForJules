@@ -1262,7 +1262,6 @@ private fun ReminderDetailCard(
     modifier: Modifier = Modifier,
 ) {
     val openSourceSmsLabel = stringResource(R.string.reminders_open_source_sms_action)
-    val markCompletedCd = stringResource(R.string.reminders_mark_completed_cd, item.title)
     Surface(
         modifier =
             modifier
@@ -1417,6 +1416,7 @@ private fun ReminderDetailCard(
                     ) {
                         Text(stringResource(R.string.reminders_share_bill_action), style = MaterialTheme.typography.labelLarge)
                     }
+                    val markPaidCd = stringResource(R.string.reminders_mark_paid_cd, item.title)
                     Button(
                         onClick = onMarkDoneClick,
                         shape = CircleShape,
@@ -1430,7 +1430,7 @@ private fun ReminderDetailCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("reminder_mark_done_${item.reminderId}")
                                 .semantics {
-                                    contentDescription = markCompletedCd
+                                    contentDescription = markPaidCd
                                 },
                     ) {
                         Text(stringResource(R.string.reminders_mark_paid_action), style = MaterialTheme.typography.labelLarge)
@@ -1464,6 +1464,7 @@ private fun ReminderDetailCard(
                             }
                         }
                     }
+                    val markDoneCd = stringResource(R.string.reminders_mark_done_cd, item.title)
                     TextButton(
                         onClick = onMarkDoneClick,
                         modifier =
@@ -1471,7 +1472,7 @@ private fun ReminderDetailCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("reminder_mark_done_${item.reminderId}")
                                 .semantics {
-                                    contentDescription = markCompletedCd
+                                    contentDescription = markDoneCd
                                 },
                     ) {
                         Text(stringResource(R.string.reminders_mark_done_action), style = MaterialTheme.typography.labelLarge)

@@ -11,13 +11,17 @@
     <string name="schedule_send_message_text_label">Message text</string>
     <string name="schedule_send_pick_date_time">Pick date &amp; time</string>
     <string name="schedule_send_subtract_day_label">-1 Day</string>
-    <string name="schedule_send_subtract_day_cd">Subtract one day</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated schedule_send_subtract_day_label text. -->
+    <string name="schedule_send_subtract_day_cd">-1 Day, subtract one day</string>
     <string name="schedule_send_add_day_label">+1 Day</string>
-    <string name="schedule_send_add_day_cd">Add one day</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated schedule_send_add_day_label text. -->
+    <string name="schedule_send_add_day_cd">+1 Day, add one day</string>
     <string name="schedule_send_subtract_15_min_label">-15m</string>
-    <string name="schedule_send_subtract_15_min_cd">Subtract fifteen minutes</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated schedule_send_subtract_15_min_label text. -->
+    <string name="schedule_send_subtract_15_min_cd">-15m, subtract fifteen minutes</string>
     <string name="schedule_send_add_hour_label">+1 Hr</string>
-    <string name="schedule_send_add_hour_cd">Add one hour</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated schedule_send_add_hour_label text. -->
+    <string name="schedule_send_add_hour_cd">+1 Hr, add one hour</string>
     <string name="schedule_send_exact_timing_enabled">Exact timing enabled · Works after reboot</string>
     <string name="schedule_send_approximate_timing_notice">Approximate timing (±10 min) · Exact alarm permission is off</string>
     <string name="schedule_send_cancel_label">Cancel</string>
