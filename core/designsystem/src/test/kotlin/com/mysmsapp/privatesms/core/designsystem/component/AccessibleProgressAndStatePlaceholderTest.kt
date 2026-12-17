@@ -239,24 +239,32 @@ class AccessibleProgressAndStatePlaceholderTest {
     }
 
     @Test
-    fun `ScheduleEmptyStateCard exposes Polite liveRegion, heading title, and optional actionContent`() {
+    fun `ScheduleEmptyStateCard exposes Polite liveRegion, optional heading title, and actionContent`() {
         var actionClicks = 0
 
         composeRule.setContent {
             MySmsTheme {
-                ScheduleEmptyStateCard(
-                    title = "No scheduled messages",
-                    body = "Queue a text to send later.",
-                    cardTestTag = "schedule_empty_card",
-                    actionContent = {
-                        PrivateSmsOutlinedButton(
-                            onClick = { actionClicks += 1 },
-                            modifier = Modifier.testTag("schedule_empty_cta"),
-                        ) {
-                            Text("Schedule message")
-                        }
-                    },
-                )
+                Column {
+                    ScheduleEmptyStateCard(
+                        title = "No scheduled messages",
+                        body = "Queue a text to send later.",
+                        cardTestTag = "schedule_empty_card",
+                        actionContent = {
+                            PrivateSmsOutlinedButton(
+                                onClick = { actionClicks += 1 },
+                                modifier = Modifier.testTag("schedule_empty_cta"),
+                            ) {
+                                Text("Schedule message")
+                            }
+                        },
+                    )
+                    ScheduleEmptyStateCard(
+                        title = "No reminders queued",
+                        body = "Add a reminder to see it here.",
+                        cardTestTag = "schedule_empty_heading_card",
+                        titleIsHeading = true,
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
@@ -268,6 +276,11 @@ class AccessibleProgressAndStatePlaceholderTest {
 
         composeRule
             .onNodeWithText("No scheduled messages")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+
+        composeRule
+            .onNodeWithText("No reminders queued")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 

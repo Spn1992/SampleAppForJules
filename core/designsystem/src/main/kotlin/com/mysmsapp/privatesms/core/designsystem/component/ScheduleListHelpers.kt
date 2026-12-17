@@ -87,6 +87,7 @@ fun ScheduleEmptyStateCard(
     body: String,
     cardTestTag: String,
     modifier: Modifier = Modifier,
+    titleIsHeading: Boolean = false,
     actionContent: (@Composable () -> Unit)? = null,
 ) {
     Surface(
@@ -107,11 +108,19 @@ fun ScheduleEmptyStateCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            SectionHeader(
-                title = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (titleIsHeading) {
+                SectionHeader(
+                    title = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            } else {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = body,
                 style = MaterialTheme.typography.bodyMedium,
@@ -184,12 +193,14 @@ fun LazyListScope.scheduleEmptyStateItem(
     title: String,
     body: String,
     cardTestTag: String,
+    titleIsHeading: Boolean = false,
 ) {
     item(key = key) {
         ScheduleEmptyStateCard(
             title = title,
             body = body,
             cardTestTag = cardTestTag,
+            titleIsHeading = titleIsHeading,
         )
     }
 }
