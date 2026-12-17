@@ -1,0 +1,573 @@
+package com.mysmsapp.privatesms.core.telephony
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.ContentProvider
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.provider.BaseColumns
+import android.provider.Telephony
+import android.telephony.SmsManager
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusMapper
+import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class SmsDeliveryReportCustodyTest {
+    private lateinit var context: Context
+    private lateinit var smsProvider: DeliveryStatusSmsProvider
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        shadowOf(context as Application).grantPermissions(
+            Manifest.permission.READ_SMS,
+            Manifest.permission.SEND_SMS,
+        )
+        smsProvider = Robolectric.setupContentProvider(DeliveryStatusSmsProvider::class.java, "sms")
+        Robolectric.setupContentProvider(EmptyMmsProvider::class.java, "mms")
+        smsProvider.clear()
+    }
+
+    @Test
+    fun `OutboundSmsCustodyHandler wires explicit unexported deliveryIntent and transitions STATUS_PENDING to STATUS_COMPLETE`() {
+        val transport = CapturingSmsTransportGateway()
+        val handler = createOutboundHandler(transport)
+
+        val result =
+            handler.sendAndPersistSms(
+                recipients = listOf("+919876543210"),
+                body = "Hello delivery report!",
+                subId = 1,
+            ) as OutboundSmsResult.Sent
+
+        val smsUri = result.messageUris.single()
+        val smsId = ContentUris.parseId(smsUri)
+        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+        assertEquals(1, transport.capturedDeliveryIntents.size)
+
+        val sentShadow = shadowOf(transport.capturedSentIntents.single())
+        val deliveryShadow = shadowOf(transport.capturedDeliveryIntents.single())
+        assertNotEquals(sentShadow.requestCode, deliveryShadow.requestCode)
+
+        val deliveryIntent = deliveryShadow.savedIntent
+        assertEquals(context.packageName, deliveryIntent.`package`)
+        assertEquals(SmsDeliveryStatusReceiver::class.java.name, deliveryIntent.component?.className)
+        assertEquals(smsUri, deliveryIntent.data)
+
+        handler.onSendStatusResult(
+            smsUri = smsUri,
+            recipient = "+919876543210",
+            partIndex = 0,
+            totalParts = 1,
+            resultCode = Activity.RESULT_OK,
+        )
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[smsId]?.type)
+        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+
+        val receiver = createDeliveryReceiver(roleHeld = true, handler = handler)
+        deliverBroadcast(receiver, deliveryIntent, Activity.RESULT_OK)
+        assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[smsId]?.status)
+    }
+
+    @Test
+    fun `multipart SMS stays STATUS_PENDING until all parts deliver and marks STATUS_FAILED if any part fails`() {
+        val handler = createOutboundHandler(CapturingSmsTransportGateway())
+
+        val okUri =
+            (handler.sendAndPersistSms(listOf("+919876543211"), "Part test ok", 1) as OutboundSmsResult.Sent)
+                .messageUris
+                .single()
+        val okId = ContentUris.parseId(okUri)
+
+        handler.onDeliveryStatusResult(okUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
+        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[okId]?.status)
+
+        handler.onDeliveryStatusResult(okUri, partIndex = 1, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
+        assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[okId]?.status)
+
+        val failUri =
+            (handler.sendAndPersistSms(listOf("+919876543212"), "Part test fail", 1) as OutboundSmsResult.Sent)
+                .messageUris
+                .single()
+        val failId = ContentUris.parseId(failUri)
+        handler.onDeliveryStatusResult(failUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_FAILED)
+        assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[failId]?.status)
+    }
+
+    @Test
+    fun `retryFailedSms resets status to STATUS_PENDING and wires deliveryIntent`() {
+        val transport = CapturingSmsTransportGateway()
+        val handler = createOutboundHandler(transport)
+
+        val initialUri =
+            (handler.sendAndPersistSms(listOf("+919876543213"), "Retry me", 1) as OutboundSmsResult.Sent)
+                .messageUris
+                .single()
+        val smsId = ContentUris.parseId(initialUri)
+        handler.onSendStatusResult(initialUri, "+919876543213", 0, 1, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+        handler.onDeliveryStatusResult(initialUri, 0, 1, Telephony.Sms.STATUS_FAILED)
+        assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[smsId]?.status)
+
+        transport.capturedDeliveryIntents.clear()
+        val retried = handler.retryFailedSms(initialUri)
+        assertTrue(retried is OutboundSmsResult.Sent)
+        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+        assertEquals(1, transport.capturedDeliveryIntents.size)
+    }
+
+    @Test
+    fun `SmsDeliveryStatusMapper maps 3GPP and 3GPP2 TP-Status codes and falls back safely on malformed PDU`() {
+        assertEquals(Telephony.Sms.STATUS_COMPLETE, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(0x00, "3gpp"))
+        assertEquals(Telephony.Sms.STATUS_COMPLETE, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(0x02, "3gpp"))
+        assertEquals(Telephony.Sms.STATUS_PENDING, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(0x20, "3gpp"))
+        assertEquals(Telephony.Sms.STATUS_PENDING, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(0x3F, "3gpp"))
+        assertEquals(Telephony.Sms.STATUS_FAILED, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(0x40, "3gpp"))
+        assertEquals(Telephony.Sms.STATUS_FAILED, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(0x7F, "3gpp"))
+        assertEquals(Telephony.Sms.STATUS_COMPLETE, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(0x00, "3gpp2"))
+        assertEquals(Telephony.Sms.STATUS_PENDING, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(2 shl 16, "3gpp2"))
+        assertEquals(Telephony.Sms.STATUS_FAILED, SmsDeliveryStatusMapper.mapTpStatusToProviderStatus(3 shl 16, "3gpp2"))
+
+        val malformedIntent =
+            Intent(context, SmsDeliveryStatusReceiver::class.java).apply {
+                putExtra("pdu", byteArrayOf(0x01, 0x02))
+                putExtra("format", "3gpp")
+            }
+        assertEquals(
+            Telephony.Sms.STATUS_COMPLETE,
+            SmsDeliveryStatusMapper.resolveProviderDeliveryStatus(malformedIntent, Activity.RESULT_OK),
+        )
+        assertEquals(
+            Telephony.Sms.STATUS_FAILED,
+            SmsDeliveryStatusMapper.resolveProviderDeliveryStatus(
+                malformedIntent,
+                SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+            ),
+        )
+    }
+
+    @Test
+    fun `SmsDeliveryStatusReceiver rejects malformed URIs, invalid part indices, and revoked SMS role, and is unexported`() {
+        val handler = createOutboundHandler(CapturingSmsTransportGateway())
+        val sentUri =
+            (handler.sendAndPersistSms(listOf("+919876543214"), "Guard test", 1) as OutboundSmsResult.Sent)
+                .messageUris
+                .single()
+        val smsId = ContentUris.parseId(sentUri)
+
+        val deniedReceiver = createDeliveryReceiver(roleHeld = false, handler = handler)
+        val validIntent =
+            Intent(context, SmsDeliveryStatusReceiver::class.java).apply {
+                data = sentUri
+                putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, 0)
+                putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, 1)
+            }
+        deliverBroadcast(deniedReceiver, validIntent, Activity.RESULT_OK)
+        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+
+        val receiver = createDeliveryReceiver(roleHeld = true, handler = handler)
+        deliverBroadcast(receiver, null, Activity.RESULT_OK)
+        deliverBroadcast(
+            receiver,
+            Intent(context, SmsDeliveryStatusReceiver::class.java).apply { data = Uri.parse("content://mms/$smsId") },
+            Activity.RESULT_OK,
+        )
+        deliverBroadcast(
+            receiver,
+            Intent(context, SmsDeliveryStatusReceiver::class.java).apply {
+                data = sentUri
+                putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, 5)
+                putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, 2)
+            },
+            Activity.RESULT_OK,
+        )
+        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+
+        val receiverInfo = context.packageManager.getReceiverInfo(ComponentName(context, SmsDeliveryStatusReceiver::class.java), 0)
+        assertFalse("SmsDeliveryStatusReceiver must be unexported", receiverInfo.exported)
+    }
+
+    @Test
+    fun `AndroidTelephonyThreadRepository exposes smsStatus and deliveryReportStatus and invalidates thread signature on status change`() =
+        runTest {
+            val smsUri =
+                smsProvider.insert(
+                    Telephony.Sms.CONTENT_URI,
+                    ContentValues().apply {
+                        put(Telephony.Sms.THREAD_ID, 42L)
+                        put(Telephony.Sms.ADDRESS, "+919876543215")
+                        put(Telephony.Sms.BODY, "Delivery visibility")
+                        put(Telephony.Sms.DATE, 1_730_000_100_000L)
+                        put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                        put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_PENDING)
+                        put(Telephony.Sms.READ, 1)
+                    },
+                )
+            val smsId = ContentUris.parseId(smsUri)
+
+            val repo =
+                AndroidTelephonyThreadRepository(
+                    context = context,
+                    accessGuard = guard(roleHeld = true),
+                    backgroundInboxSorter = NoOpInboxSorter(),
+                    ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
+
+            val initialRecord = repo.loadMessagesForThread(threadId = 42L).single()
+            assertEquals(Telephony.Sms.STATUS_PENDING, initialRecord.smsStatus)
+            assertEquals(SmsDeliveryReportStatus.PENDING, initialRecord.deliveryReportStatus)
+            val pendingSignature = repo.readThreadSignature(threadId = 42L, fallbackAddress = null)!!
+
+            smsProvider.rows[smsId] = smsProvider.rows[smsId]!!.copy(status = Telephony.Sms.STATUS_COMPLETE)
+
+            val deliveredRecord = repo.loadMessagesForThread(threadId = 42L).single()
+            assertEquals(Telephony.Sms.STATUS_COMPLETE, deliveredRecord.smsStatus)
+            assertEquals(SmsDeliveryReportStatus.DELIVERED, deliveredRecord.deliveryReportStatus)
+            val deliveredSignature = repo.readThreadSignature(threadId = 42L, fallbackAddress = null)!!
+
+            assertNotEquals(pendingSignature.latestSmsStatusHash, deliveredSignature.latestSmsStatusHash)
+        }
+
+    private fun createOutboundHandler(transport: SmsTransportGateway): OutboundSmsCustodyHandler =
+        OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway = transport,
+            notificationDispatcher = NoOpNotificationDispatcher(),
+            backgroundInboxSorter = NoOpInboxSorter(),
+        )
+
+    private fun createDeliveryReceiver(
+        roleHeld: Boolean,
+        handler: OutboundSmsCustodyHandler,
+    ): SmsDeliveryStatusReceiver =
+        SmsDeliveryStatusReceiver(
+            accessGuardOverride = guard(roleHeld),
+            outboundHandlerOverride = handler,
+            asyncDispatcher = UnconfinedTestDispatcher(),
+        )
+
+    private fun deliverBroadcast(
+        receiver: SmsDeliveryStatusReceiver,
+        intent: Intent?,
+        resultCode: Int,
+    ) {
+        val pendingResult =
+            ReflectionHelpers.callConstructor(
+                BroadcastReceiver.PendingResult::class.java,
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, resultCode),
+                ReflectionHelpers.ClassParameter.from(String::class.java, null),
+                ReflectionHelpers.ClassParameter.from(Bundle::class.java, null),
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+                ReflectionHelpers.ClassParameter.from(IBinder::class.java, null),
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            )
+        ReflectionHelpers.setField(receiver, "mPendingResult", pendingResult)
+        receiver.onReceive(context, intent)
+        runBlocking { receiver.lastAsyncJob?.join() }
+    }
+
+    private fun guard(roleHeld: Boolean): TelephonyAccessGuard =
+        TelephonyAccessGuard(
+            onboardingStateStore =
+                object : OnboardingStateStore {
+                    override val completionState: StateFlow<OnboardingCompletionState> =
+                        MutableStateFlow(OnboardingCompletionState.Completed)
+
+                    override suspend fun markOnboardingCompleted() = Unit
+
+                    override suspend fun resetOnboarding() = Unit
+                },
+            smsRoleController =
+                object : SmsRoleController {
+                    override val packageName: String = context.packageName
+                    override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+                    override fun isSmsRoleAvailable(): Boolean = true
+
+                    override fun isSmsRoleHeld(): Boolean = roleHeld
+
+                    override fun isNotificationsPermissionGranted(): Boolean = true
+
+                    override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                    override fun createAppInfoSettingsIntent(): Intent = Intent()
+                },
+        )
+
+    private class CapturingSmsTransportGateway : SmsTransportGateway {
+        val capturedSentIntents = mutableListOf<PendingIntent>()
+        val capturedDeliveryIntents = mutableListOf<PendingIntent>()
+
+        override fun sendTextSms(
+            subId: Int,
+            destinationAddress: String,
+            body: String,
+            sentIntent: PendingIntent?,
+        ) {
+            sentIntent?.let { capturedSentIntents += it }
+        }
+
+        override fun sendTextSms(
+            subId: Int,
+            destinationAddress: String,
+            body: String,
+            sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
+            deliveryIntentFactory: ((partIndex: Int, totalParts: Int) -> PendingIntent?)?,
+        ) {
+            sentIntentFactory(0, 1)?.let { capturedSentIntents += it }
+            deliveryIntentFactory?.invoke(0, 1)?.let { capturedDeliveryIntents += it }
+        }
+
+        override fun downloadMultimediaMessage(
+            subId: Int,
+            contentLocation: String,
+            destinationContentUri: Uri,
+            downloadedIntent: PendingIntent?,
+        ) = Unit
+    }
+
+    private class NoOpNotificationDispatcher : SmsNotificationDispatcher {
+        override fun ensureChannelsRegistered() = Unit
+
+        override fun notifyIncomingSms(
+            messageUri: Uri?,
+            sender: String,
+            body: String,
+            subId: Int,
+            threadId: Long?,
+        ) = Unit
+
+        override fun notifyIncomingMms(
+            mmsUri: Uri?,
+            sender: String?,
+            subject: String?,
+            retryableDownloadPending: Boolean,
+            subId: Int,
+            threadId: Long?,
+        ) = Unit
+
+        override fun notifyFailedMessage(
+            messageUri: Uri?,
+            recipient: String,
+        ) = Unit
+    }
+
+    private class NoOpInboxSorter : BackgroundInboxSorter {
+        override val sortingState: StateFlow<InboxSortingState> =
+            MutableStateFlow(InboxSortingState.BlockedUntilOnboardingComplete)
+
+        override fun syncAuthorizationState() = Unit
+
+        override fun startInitialSortIfAuthorized() = Unit
+    }
+
+    data class SmsRow(
+        val id: Long,
+        val threadId: Long,
+        val address: String,
+        val body: String,
+        val date: Long,
+        val type: Int,
+        val status: Int,
+        val read: Int,
+        val errorCode: Int,
+        val subId: Int,
+    )
+
+    class DeliveryStatusSmsProvider : ContentProvider() {
+        val rows = LinkedHashMap<Long, SmsRow>()
+        private var nextId = 1L
+
+        fun clear() {
+            rows.clear()
+            nextId = 1L
+        }
+
+        override fun onCreate(): Boolean = true
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
+            val id = nextId++
+            rows[id] =
+                SmsRow(
+                    id = id,
+                    threadId = values?.getAsLong(Telephony.Sms.THREAD_ID) ?: 1L,
+                    address = values?.getAsString(Telephony.Sms.ADDRESS).orEmpty(),
+                    body = values?.getAsString(Telephony.Sms.BODY).orEmpty(),
+                    date = values?.getAsLong(Telephony.Sms.DATE) ?: System.currentTimeMillis(),
+                    type = values?.getAsInteger(Telephony.Sms.TYPE) ?: Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    status = values?.getAsInteger(Telephony.Sms.STATUS) ?: Telephony.Sms.STATUS_NONE,
+                    read = values?.getAsInteger(Telephony.Sms.READ) ?: 0,
+                    errorCode = values?.getAsInteger(Telephony.Sms.ERROR_CODE) ?: 0,
+                    subId = values?.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: -1,
+                )
+            return ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id)
+        }
+
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int {
+            val id = runCatching { ContentUris.parseId(uri) }.getOrNull() ?: return 0
+            val existing = rows[id] ?: return 0
+            rows[id] =
+                existing.copy(
+                    type = values?.getAsInteger(Telephony.Sms.TYPE) ?: existing.type,
+                    status = values?.getAsInteger(Telephony.Sms.STATUS) ?: existing.status,
+                    errorCode = values?.getAsInteger(Telephony.Sms.ERROR_CODE) ?: existing.errorCode,
+                    date = values?.getAsLong(Telephony.Sms.DATE) ?: existing.date,
+                    read = values?.getAsInteger(Telephony.Sms.READ) ?: existing.read,
+                )
+            return 1
+        }
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            val cols = projection ?: DEFAULT_COLUMNS
+            val cursor = MatrixCursor(cols)
+            val targetId = runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }
+            val matching = filterRows(targetId, selection, selectionArgs)
+            for (row in matching) {
+                cursor.addRow(Array<Any?>(cols.size) { index -> columnValue(row, cols[index]) })
+            }
+            return cursor
+        }
+
+        private fun filterRows(
+            targetId: Long?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): List<SmsRow> =
+            rows.values.filter { row ->
+                when {
+                    targetId != null -> row.id == targetId
+                    selection?.contains(Telephony.Sms.THREAD_ID) == true && selectionArgs != null ->
+                        row.threadId == selectionArgs.firstOrNull()?.toLongOrNull()
+                    else -> true
+                }
+            }
+
+        private fun columnValue(
+            row: SmsRow,
+            col: String,
+        ): Any? =
+            when (col) {
+                BaseColumns._ID -> row.id
+                Telephony.Sms.THREAD_ID -> row.threadId
+                Telephony.Sms.ADDRESS -> row.address
+                Telephony.Sms.BODY -> row.body
+                Telephony.Sms.DATE -> row.date
+                Telephony.Sms.TYPE -> row.type
+                Telephony.Sms.STATUS -> row.status
+                Telephony.Sms.READ -> row.read
+                Telephony.Sms.ERROR_CODE -> row.errorCode
+                Telephony.Sms.SUBSCRIPTION_ID -> row.subId
+                else -> null
+            }
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
+        override fun getType(uri: Uri): String = "vnd.android-dir/mms-sms"
+
+        companion object {
+            private val DEFAULT_COLUMNS =
+                arrayOf(
+                    BaseColumns._ID,
+                    Telephony.Sms.THREAD_ID,
+                    Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY,
+                    Telephony.Sms.DATE,
+                    Telephony.Sms.TYPE,
+                    Telephony.Sms.STATUS,
+                    Telephony.Sms.READ,
+                    Telephony.Sms.ERROR_CODE,
+                    Telephony.Sms.SUBSCRIPTION_ID,
+                )
+        }
+    }
+
+    class EmptyMmsProvider : ContentProvider() {
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor = MatrixCursor(projection ?: arrayOf(BaseColumns._ID))
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri? = null
+
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
+        override fun getType(uri: Uri): String = "vnd.android-dir/mms"
+    }
+}

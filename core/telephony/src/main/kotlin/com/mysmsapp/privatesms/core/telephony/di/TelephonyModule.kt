@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.core.telephony.di
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -160,6 +162,7 @@ abstract class TelephonyModule {
         @Suppress("LongParameterList")
         fun provideTelephonySyncReconciler(
             @ApplicationContext context: Context,
+            database: PrivateSmsDatabase,
             dao: VaultTrashDao,
             providerGateway: TelephonyProviderGateway,
             stateMachine: VaultTrashStateMachine,
@@ -177,6 +180,7 @@ abstract class TelephonyModule {
                     val userManager = context.getSystemService(android.os.UserManager::class.java)
                     userManager?.isUserUnlocked != false
                 },
+                runInTransaction = { block -> database.withTransaction { block() } },
             )
 
         @Provides

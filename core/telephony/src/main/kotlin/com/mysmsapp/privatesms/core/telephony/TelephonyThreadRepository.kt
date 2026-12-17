@@ -30,11 +30,22 @@ import javax.inject.Singleton
 
 /**
  * Delivery state for outbound SMS or MMS rows stored in Android Telephony.
- * Note: Carrier delivery reports (`deliveryIntent`) are not requested, so `DELIVERED` is omitted.
+ * Carrier delivery report confirmation is tracked separately via [SmsDeliveryReportStatus]
+ * on [ThreadSmsRecord.deliveryReportStatus].
  */
 enum class OutboundDeliveryState {
     SENDING,
     SENT,
+    FAILED,
+}
+
+/**
+ * Carrier SMS delivery report confirmation state mapped from `Telephony.Sms.STATUS`.
+ */
+enum class SmsDeliveryReportStatus {
+    NONE,
+    PENDING,
+    DELIVERED,
     FAILED,
 }
 
@@ -99,6 +110,7 @@ data class ThreadSmsRecord(
     val mmsMessageSizeBytes: Long = 0L,
     val mmsSubject: String? = null,
     val participantAddresses: List<String> = emptyList(),
+    val smsStatus: Int = Telephony.Sms.STATUS_NONE,
 ) {
     val stableMessageId: String
         get() = if (isMms) "mms:$providerId" else "sms:$providerId"
@@ -128,6 +140,25 @@ data class ThreadSmsRecord(
                 Telephony.Sms.MESSAGE_TYPE_FAILED -> OutboundDeliveryState.FAILED
                 else -> null
             }
+
+    val deliveryReportStatus: SmsDeliveryReportStatus
+        get() {
+            if (isMms || !isOutbound) return SmsDeliveryReportStatus.NONE
+            return when (smsType) {
+                Telephony.Sms.MESSAGE_TYPE_FAILED -> SmsDeliveryReportStatus.FAILED
+                Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                Telephony.Sms.MESSAGE_TYPE_QUEUED,
+                -> SmsDeliveryReportStatus.PENDING
+                Telephony.Sms.MESSAGE_TYPE_SENT ->
+                    when {
+                        smsStatus == Telephony.Sms.STATUS_COMPLETE -> SmsDeliveryReportStatus.DELIVERED
+                        smsStatus >= Telephony.Sms.STATUS_FAILED -> SmsDeliveryReportStatus.FAILED
+                        smsStatus == Telephony.Sms.STATUS_PENDING -> SmsDeliveryReportStatus.PENDING
+                        else -> SmsDeliveryReportStatus.NONE
+                    }
+                else -> SmsDeliveryReportStatus.NONE
+            }
+        }
 
     fun toCursor(): ThreadMessageCursor =
         ThreadMessageCursor(
@@ -546,7 +577,7 @@ class AndroidTelephonyThreadRepository(
             context.contentResolver
                 .query(
                     Telephony.Sms.CONTENT_URI,
-                    arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.TYPE),
+                    arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.TYPE, Telephony.Sms.STATUS),
                     "${Telephony.Sms.THREAD_ID} = ?",
                     arrayOf(effectiveThreadId.toString()),
                     null,
@@ -556,9 +587,10 @@ class AndroidTelephonyThreadRepository(
                         val type = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
                         if (rowTid != effectiveThreadId || type == Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
                         val id = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
+                        val status = cursor.getIntOrDefault(Telephony.Sms.STATUS, Telephony.Sms.STATUS_NONE)
                         count += 1
                         if (id > maxId) maxId = id
-                        statusHash += mixSignatureBits(id, type)
+                        statusHash += mixSignatureBits(id, (type shl 8) xor (status and STATUS_HASH_BYTE_MASK))
                     }
                 }
         }
@@ -1305,6 +1337,7 @@ class AndroidTelephonyThreadRepository(
             subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1),
             isRead = cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0,
             isMms = false,
+            smsStatus = cursor.getIntOrDefault(Telephony.Sms.STATUS, Telephony.Sms.STATUS_NONE),
         )
     }
 
@@ -1424,6 +1457,7 @@ class AndroidTelephonyThreadRepository(
         private const val SIGNATURE_HASH_GOLDEN_RATIO = -0x61c88647 // 0x9E3779B9
         private const val SIGNATURE_HASH_MIX_A = -0x7a143595 // 0x85EBCA6B
         private const val SIGNATURE_HASH_MIX_B = -0x3d4d51cb // 0xC2B2AE35
+        private const val STATUS_HASH_BYTE_MASK = 0xFF
 
         private val THREAD_ASC_COMPARATOR =
             compareBy<ThreadSmsRecord> { it.timestampEpochMs }
@@ -1451,6 +1485,7 @@ class AndroidTelephonyThreadRepository(
                 Telephony.Sms.TYPE,
                 Telephony.Sms.SUBSCRIPTION_ID,
                 Telephony.Sms.READ,
+                Telephony.Sms.STATUS,
             )
 
         internal fun normalizeAddressForMatch(address: String): String {

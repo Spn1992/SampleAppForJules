@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.IBinder
 import android.provider.Telephony
+import android.telephony.SmsMessage
 import android.telephony.TelephonyManager
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
@@ -482,5 +483,139 @@ class QuickReplySendStatusReceiver(
         const val EXTRA_RECIPIENT = "com.mysmsapp.privatesms.extra.SMS_RECIPIENT"
         const val EXTRA_PART_INDEX = "com.mysmsapp.privatesms.extra.SMS_PART_INDEX"
         const val EXTRA_TOTAL_PARTS = "com.mysmsapp.privatesms.extra.SMS_TOTAL_PARTS"
+    }
+}
+
+/**
+ * Maps carrier SMS status-report PDU `TP-Status` values (3GPP TS 23.040 / 3GPP2 C.S0015) and
+ * broadcast result codes into `Telephony.Sms.STATUS_*` constants.
+ */
+internal object SmsDeliveryStatusMapper {
+    private const val TP_STATUS_DELIVERED_MAX = 0x1F
+    private const val TP_STATUS_PENDING_MAX = 0x3F
+    private const val CDMA_ERROR_CLASS_SHIFT = 16
+    private const val CDMA_ERROR_CLASS_TEMP = 2
+    private const val CDMA_ERROR_CLASS_PERM = 3
+
+    fun mapTpStatusToProviderStatus(
+        tpStatus: Int,
+        format: String?,
+    ): Int {
+        if (format.equals("3gpp2", ignoreCase = true)) {
+            val errorClass = tpStatus ushr CDMA_ERROR_CLASS_SHIFT
+            return when {
+                errorClass == CDMA_ERROR_CLASS_TEMP -> Telephony.Sms.STATUS_PENDING
+                errorClass >= CDMA_ERROR_CLASS_PERM || tpStatus >= Telephony.Sms.STATUS_FAILED ->
+                    Telephony.Sms.STATUS_FAILED
+                else -> Telephony.Sms.STATUS_COMPLETE
+            }
+        }
+        return when {
+            tpStatus in 0..TP_STATUS_DELIVERED_MAX -> Telephony.Sms.STATUS_COMPLETE
+            tpStatus in Telephony.Sms.STATUS_PENDING..TP_STATUS_PENDING_MAX -> Telephony.Sms.STATUS_PENDING
+            else -> Telephony.Sms.STATUS_FAILED
+        }
+    }
+
+    fun resolveProviderDeliveryStatus(
+        intent: Intent,
+        resultCode: Int,
+    ): Int {
+        val pduBytes = runCatching { intent.getByteArrayExtra(EXTRA_PDU) }.getOrNull()
+        val format = runCatching { intent.getStringExtra(EXTRA_FORMAT) }.getOrNull()
+        if (pduBytes != null && pduBytes.isNotEmpty()) {
+            val parsedMessage =
+                runCatching {
+                    if (!format.isNullOrBlank()) {
+                        SmsMessage.createFromPdu(pduBytes, format)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        SmsMessage.createFromPdu(pduBytes)
+                    }
+                }.getOrNull()
+            if (parsedMessage != null) {
+                return mapTpStatusToProviderStatus(parsedMessage.status, format)
+            }
+        }
+        return if (resultCode == Activity.RESULT_OK) {
+            Telephony.Sms.STATUS_COMPLETE
+        } else {
+            Telephony.Sms.STATUS_FAILED
+        }
+    }
+
+    const val EXTRA_PDU = "pdu"
+    const val EXTRA_FORMAT = "format"
+}
+
+/**
+ * Internal unexported receiver handling asynchronous `SmsManager` carrier delivery reports
+ * (`deliveryIntent`) for single-part and multipart outbound SMS messages.
+ */
+class SmsDeliveryStatusReceiver(
+    private val accessGuardOverride: TelephonyAccessGuard? = null,
+    private val outboundHandlerOverride: OutboundSmsCustodyHandler? = null,
+    private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : BroadcastReceiver() {
+    constructor() : this(
+        accessGuardOverride = null,
+        outboundHandlerOverride = null,
+        asyncDispatcher = Dispatchers.IO,
+    )
+
+    private val receiverScope =
+        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
+
+    @Volatile
+    internal var lastAsyncJob: Job? = null
+        private set
+
+    override fun onReceive(
+        context: Context,
+        intent: Intent?,
+    ) {
+        if (intent == null) return
+        val smsUri = intent.data?.takeIf(::isValidSmsRowUri) ?: return
+        val totalParts = runCatching { intent.getIntExtra(EXTRA_TOTAL_PARTS, 1) }.getOrDefault(1)
+        val partIndex = runCatching { intent.getIntExtra(EXTRA_PART_INDEX, 0) }.getOrDefault(0)
+        if (totalParts < 1 || partIndex < 0 || partIndex >= totalParts) return
+
+        val resolved =
+            if (accessGuardOverride != null && outboundHandlerOverride != null) {
+                null
+            } else {
+                TelephonyCustodyDependencyResolver.resolve(context)
+            }
+        val guard = accessGuardOverride ?: resolved!!.accessGuard
+        if (!guard.canAcceptInboundCustody()) return
+
+        val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
+        val providerDeliveryStatus =
+            SmsDeliveryStatusMapper.resolveProviderDeliveryStatus(
+                intent = intent,
+                resultCode = resultCode,
+            )
+        val pendingResult = goAsync()
+
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    handler.onDeliveryStatusResult(
+                        smsUri = smsUri,
+                        partIndex = partIndex,
+                        totalParts = totalParts,
+                        providerDeliveryStatus = providerDeliveryStatus,
+                    )
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
+    }
+
+    private fun isValidSmsRowUri(uri: Uri): Boolean = uri.scheme == "content" && uri.authority == "sms" && !uri.pathSegments.isNullOrEmpty()
+
+    companion object {
+        const val EXTRA_PART_INDEX = "com.mysmsapp.privatesms.extra.SMS_DELIVERY_PART_INDEX"
+        const val EXTRA_TOTAL_PARTS = "com.mysmsapp.privatesms.extra.SMS_DELIVERY_TOTAL_PARTS"
     }
 }
