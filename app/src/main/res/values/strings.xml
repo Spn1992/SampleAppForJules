@@ -1,0 +1,222 @@
+<resources>
+    <!-- Startup & general -->
+    <string name="app_loading_state_message">Preparing your private inbox…</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_open_settings">Open Settings</string>
+    <string name="action_copy">Copy</string>
+
+    <!-- Inbox top bar & FAB -->
+    <string name="inbox_open_offers_cd">Open Offers</string>
+    <string name="inbox_open_vault_cd">Vault &amp; Recycle Bin</string>
+    <string name="inbox_open_settings_cd">Open Settings</string>
+    <string name="inbox_new_message">New message</string>
+
+    <!-- Inbox selection actions -->
+    <string name="inbox_action_pin">Pin</string>
+    <string name="inbox_action_unpin">Unpin</string>
+    <string name="inbox_action_star">Star</string>
+    <string name="inbox_action_unstar">Unstar</string>
+    <string name="inbox_action_archive">Archive</string>
+    <string name="inbox_action_unarchive">Unarchive</string>
+    <string name="inbox_action_mark_read">Mark read</string>
+    <string name="inbox_action_mark_unread">Mark unread</string>
+    <string name="inbox_action_move_to">Move to</string>
+    <string name="inbox_action_mute">Mute</string>
+    <string name="inbox_action_unmute">Unmute</string>
+    <string name="inbox_action_lock_to_vault">Lock to Vault</string>
+    <string name="inbox_action_move_to_trash">Move to Trash</string>
+
+    <!-- Inbox unread filter & badge -->
+    <string name="inbox_unread_filter_label">Unread</string>
+    <string name="inbox_unread_filter_label_count">Unread (%1$d)</string>
+    <string name="inbox_unread_filter_active_cd">Unread filter active, %1$d unread conversations</string>
+    <string name="inbox_unread_filter_inactive_cd">Filter to unread conversations, %1$d unread</string>
+    <string name="inbox_unread_badge_overflow">99+</string>
+    <plurals name="inbox_unread_messages_cd">
+        <item quantity="one">1 unread message</item>
+        <item quantity="other">%1$d unread messages</item>
+    </plurals>
+
+    <!-- Inbox quick shortcuts & promotions banner -->
+    <string name="inbox_shortcut_reminders">Reminders</string>
+    <string name="inbox_shortcut_reminders_cd">Open Smart Reminders</string>
+    <string name="inbox_shortcut_scheduled">Scheduled</string>
+    <string name="inbox_shortcut_scheduled_cd">Open Scheduled Messages queue</string>
+    <string name="inbox_shortcut_blocked">Blocked</string>
+    <string name="inbox_shortcut_blocked_cd">Open Blocked &amp; Spam</string>
+    <string name="inbox_promotions_offers_title">Offers &amp; Coupon Codes</string>
+    <string name="inbox_promotions_offers_subtitle">Copy coupon codes from your promotional messages</string>
+    <string name="inbox_promotions_offers_cd">Open Offers hub</string>
+
+    <!-- Inbox sorting status -->
+    <string name="inbox_sorting_progress_cd">Sorting messages in the background</string>
+    <string name="inbox_sorting_pending">Setup pending · Inbox sorting waits until default SMS setup completes.</string>
+    <string name="inbox_sorting_paused">Background inbox sorting paused · Restore default SMS access in Settings.</string>
+    <string name="inbox_sorting_in_progress">Sorting inbox on-device</string>
+    <string name="inbox_sorting_in_progress_milestone">Sorting inbox on-device · %1$d+ SMS &amp; MMS scanned</string>
+    <string name="inbox_sorting_in_progress_complete">Sorting inbox on-device · %1$d SMS &amp; MMS scanned</string>
+    <string name="inbox_sorting_up_to_date">Smart inbox up to date · %1$d SMS &amp; MMS on this device</string>
+
+    <!-- Inbox thread row & badges -->
+    <string name="inbox_thread_deselect_cd">Deselect %1$s</string>
+    <string name="inbox_thread_open_cd">Open %1$s conversation</string>
+    <string name="inbox_thread_select_cd">Select %1$s for more actions</string>
+    <string name="inbox_indicator_pinned">Pinned</string>
+    <string name="inbox_indicator_starred">Starred</string>
+    <string name="inbox_indicator_muted">Muted</string>
+    <string name="inbox_indicator_mms">MMS attachment</string>
+    <string name="inbox_badge_otp">OTP</string>
+    <string name="inbox_badge_autopay">AutoPay</string>
+    <string name="inbox_badge_downloading">Downloading…</string>
+    <string name="inbox_badge_retry_mms">Retry MMS</string>
+    <string name="inbox_retry_mms_cd">Retry MMS download for %1$s</string>
+
+    <!-- Inbox empty state -->
+    <string name="inbox_empty_unread_title">No unread conversations in %1$s</string>
+    <string name="inbox_empty_title">No conversations in %1$s</string>
+    <string name="inbox_empty_starred_subtitle">Star a conversation or long-press any message to keep it handy here.</string>
+    <string name="inbox_empty_default_subtitle">Incoming SMS and MMS messages on this device appear here automatically.</string>
+    <string name="inbox_empty_view_all">View All Messages</string>
+
+    <!-- Inbox Move-To bottom sheet -->
+    <string name="inbox_move_to_title">Move %1$s</string>
+    <plurals name="inbox_move_to_conversations_count">
+        <item quantity="one">1 conversation</item>
+        <item quantity="other">%1$d conversations</item>
+    </plurals>
+    <string name="inbox_move_to_subtitle">Choose a tab and which messages to move. Moving never deletes messages — they always stay in All Messages.</string>
+    <string name="inbox_move_to_destination_label">Destination category</string>
+    <string name="inbox_move_to_scope_label">Apply to</string>
+    <string name="inbox_move_to_scope_similar_title">Similar messages from this sender</string>
+    <string name="inbox_move_to_scope_similar_subtitle">Moves similar messages from this sender without affecting OTPs or other alerts.</string>
+    <string name="inbox_move_to_scope_all_title">All non-OTP messages from this sender</string>
+    <string name="inbox_move_to_scope_all_subtitle">Routes future non-OTP messages from this sender while keeping bank OTPs protected.</string>
+    <string name="inbox_move_to_confirm">Move &amp; save rule</string>
+
+    <!-- Inbox feedback & error messages -->
+    <string name="inbox_feedback_code_copied">Code copied</string>
+    <string name="inbox_feedback_message_copied">Message copied to clipboard.</string>
+    <string name="inbox_feedback_message_clipboard_label">Message</string>
+    <string name="inbox_feedback_moved_to_recycle_bin">Moved to Recycle Bin</string>
+    <string name="inbox_feedback_restore_failed">Could not restore from Recycle Bin.</string>
+    <string name="inbox_feedback_lock_vault_failed">Could not lock messages into Private Vault.</string>
+    <string name="inbox_feedback_move_trash_failed">Could not move conversations to Recycle Bin.</string>
+    <string name="inbox_feedback_update_conversations_failed">Could not update conversations. Try again.</string>
+    <string name="inbox_feedback_move_rule_failed">Could not move conversations. Try again.</string>
+    <string name="inbox_feedback_read_role_required">Restore Default SMS access in Settings to change read status.</string>
+    <string name="inbox_feedback_mms_role_required">Restore Default SMS access in Settings to download MMS.</string>
+    <string name="inbox_feedback_mms_retry_started">Retrying MMS download…</string>
+    <string name="inbox_feedback_mms_retry_unavailable">No pending MMS download found for this conversation.</string>
+    <string name="inbox_feedback_mms_retry_failed">Could not retry MMS download. Try again.</string>
+    <string name="inbox_feedback_default_sms_picker_unavailable">Open Android Settings &gt; Apps &gt; Default apps to change your SMS app.</string>
+    <plurals name="inbox_feedback_locked_messages">
+        <item quantity="one">Locked 1 message into Private Vault.</item>
+        <item quantity="other">Locked %1$d messages into Private Vault.</item>
+    </plurals>
+    <plurals name="inbox_feedback_locked_conversations">
+        <item quantity="one">Locked 1 conversation to Private Vault.</item>
+        <item quantity="other">Locked %1$d conversations to Private Vault.</item>
+    </plurals>
+    <plurals name="inbox_feedback_pinned_conversations">
+        <item quantity="one">Pinned 1 conversation.</item>
+        <item quantity="other">Pinned %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_unpinned_conversations">
+        <item quantity="one">Unpinned 1 conversation.</item>
+        <item quantity="other">Unpinned %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_starred_conversations">
+        <item quantity="one">Starred 1 conversation.</item>
+        <item quantity="other">Starred %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_unstarred_conversations">
+        <item quantity="one">Removed star from 1 conversation.</item>
+        <item quantity="other">Removed star from %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_archived_conversations">
+        <item quantity="one">Archived 1 conversation. Reachable in Archived &amp; All Messages.</item>
+        <item quantity="other">Archived %1$d conversations. Reachable in Archived &amp; All Messages.</item>
+    </plurals>
+    <plurals name="inbox_feedback_unarchived_conversations">
+        <item quantity="one">Unarchived 1 conversation.</item>
+        <item quantity="other">Unarchived %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_muted_conversations">
+        <item quantity="one">Muted 1 conversation.</item>
+        <item quantity="other">Muted %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_unmuted_conversations">
+        <item quantity="one">Unmuted 1 conversation.</item>
+        <item quantity="other">Unmuted %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_marked_read">
+        <item quantity="one">Marked 1 conversation as read.</item>
+        <item quantity="other">Marked %1$d conversations as read.</item>
+    </plurals>
+    <plurals name="inbox_feedback_marked_unread">
+        <item quantity="one">Marked 1 conversation as unread.</item>
+        <item quantity="other">Marked %1$d conversations as unread.</item>
+    </plurals>
+    <plurals name="inbox_feedback_moved_category">
+        <item quantity="one">Moved 1 conversation to %2$s and saved rule.</item>
+        <item quantity="other">Moved %1$d conversations to %2$s and saved rule.</item>
+    </plurals>
+
+    <!-- Highlighted All Messages section -->
+    <string name="highlighted_all_messages_title">All Messages</string>
+    <string name="highlighted_all_messages_back_to_inbox">Back to Inbox</string>
+    <string name="highlighted_all_messages_locked_title">Finance Passbook is locked</string>
+    <string name="highlighted_all_messages_locked_subtitle">Unlock Finance Passbook to inspect source SMS messages.</string>
+    <string name="highlighted_all_messages_return_to_inbox">Return to Inbox</string>
+
+    <!-- Recent OTPs strip -->
+    <string name="recent_otps_header">Recent OTPs</string>
+    <string name="recent_otps_window_label">Last 10 min</string>
+    <string name="recent_otps_just_now">Just now</string>
+    <string name="recent_otps_minutes_ago">%1$dm ago</string>
+    <string name="recent_otps_sender_cd">OTP from %1$s</string>
+    <string name="recent_otps_copy_cd">Copy verification code from %1$s</string>
+
+    <!-- Pre-lock Vault PIN gate -->
+    <string name="vault_biometric_title">Unlock Private Vault</string>
+    <string name="vault_biometric_subtitle_set_pin">Verify your identity before setting a Vault PIN</string>
+    <string name="vault_biometric_unavailable">Biometrics or device screen lock are unavailable on this device.</string>
+    <string name="vault_biometric_cancelled">Biometric verification cancelled. Verify your identity to continue.</string>
+    <string name="vault_biometric_failed">Biometric verification failed. Try again.</string>
+    <string name="vault_pin_existing_items_error">Authenticate with biometrics or device lock before setting a Vault PIN for existing private items.</string>
+
+    <!-- Finance Passbook PIN & Biometric -->
+    <string name="finance_pin_title_enter">Enter Finance PIN</string>
+    <string name="finance_pin_title_create">Create Finance PIN</string>
+    <string name="finance_pin_title_confirm">Confirm Finance PIN</string>
+    <string name="finance_pin_subtitle_create">Choose a 4 to 8 digit PIN dedicated to Finance Passbook.</string>
+    <string name="finance_pin_subtitle_confirm">Re-enter your new Finance PIN to confirm.</string>
+    <string name="finance_pin_submit_save">Save Finance PIN</string>
+    <string name="finance_pin_forgot_cta">Forgot Finance PIN? Verify with device lock</string>
+    <string name="finance_pin_incorrect">Incorrect Finance PIN. Try again.</string>
+    <string name="finance_pin_verify_error">Could not verify Finance PIN. Try again.</string>
+    <string name="finance_pin_verify_device_lock_required">Verify device lock before setting a new Finance PIN.</string>
+    <string name="finance_biometric_title_enable">Enable Finance Passbook Lock</string>
+    <string name="finance_biometric_title_unlock">Unlock Finance Passbook</string>
+    <string name="finance_biometric_title_disable">Disable Finance Passbook Lock</string>
+    <string name="finance_biometric_title_recover">Reset Finance PIN</string>
+    <string name="finance_biometric_subtitle_enable">Confirm biometrics or set a Finance PIN to protect balances</string>
+    <string name="finance_biometric_subtitle_unlock">Verify your identity to view balances and transactions</string>
+    <string name="finance_biometric_subtitle_disable">Verify your identity to turn off Passbook lock</string>
+    <string name="finance_biometric_subtitle_recover">Verify your device screen lock to set a new Finance PIN</string>
+    <string name="finance_biometric_negative_set_pin">Set Finance PIN</string>
+    <string name="finance_biometric_negative_use_pin">Use Finance PIN</string>
+    <string name="finance_auth_recover_cancelled">Device lock verification cancelled. Try again.</string>
+    <string name="finance_auth_disable_cancelled_pin">Biometric verification cancelled. Enter your Finance PIN to disable Passbook lock.</string>
+    <string name="finance_auth_cancelled_fallback">Biometric verification cancelled. Try again or use your Finance PIN.</string>
+    <string name="finance_auth_recover_unavailable">Device lock unavailable on this device.</string>
+    <string name="finance_auth_unavailable_pin">Biometrics unavailable. Enter your Finance PIN.</string>
+    <string name="finance_auth_unavailable">Biometrics unavailable on this device.</string>
+    <string name="finance_auth_enable_failed">Biometrics failed. Set a Finance PIN instead.</string>
+    <string name="finance_auth_recover_failed">Device lock verification failed. Try again.</string>
+    <string name="finance_auth_disable_failed_pin">Biometric verification failed. Enter your Finance PIN to disable Passbook lock.</string>
+    <string name="finance_auth_failed_fallback">Biometric verification failed. Try again or use your Finance PIN.</string>
+</resources>
