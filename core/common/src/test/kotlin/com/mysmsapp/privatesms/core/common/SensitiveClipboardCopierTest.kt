@@ -35,6 +35,10 @@ class SensitiveClipboardCopierTest {
         override fun applySensitiveExtra(clip: ClipData) {
             sensitiveClips += clip
         }
+
+        override fun clearPrimaryClip(clipboardManager: ClipboardManager) {
+            clipboardManager.clearPrimaryClip()
+        }
     }
 
     private class RecordingScheduler : ClipboardClearScheduler {

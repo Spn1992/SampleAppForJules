@@ -28,6 +28,8 @@ internal interface ClipboardPlatform {
     ): ClipData
 
     fun applySensitiveExtra(clip: ClipData)
+
+    fun clearPrimaryClip(clipboardManager: ClipboardManager)
 }
 
 private object AndroidClipboardPlatform : ClipboardPlatform {
@@ -40,10 +42,20 @@ private object AndroidClipboardPlatform : ClipboardPlatform {
     ): ClipData = ClipData.newPlainText(label, text)
 
     override fun applySensitiveExtra(clip: ClipData) {
-        clip.description.extras =
-            PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras =
+                PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+        }
+    }
+
+    override fun clearPrimaryClip(clipboardManager: ClipboardManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            clipboardManager.clearPrimaryClip()
+        } else {
+            clipboardManager.setPrimaryClip(newPlainText("", ""))
+        }
     }
 }
 
@@ -175,7 +187,7 @@ object SensitiveClipboardCopier {
 
         try {
             if (platform.sdkInt >= Build.VERSION_CODES.P) {
-                clipboardManager.clearPrimaryClip()
+                platform.clearPrimaryClip(clipboardManager)
             } else {
                 clipboardManager.setPrimaryClip(platform.newPlainText("", ""))
             }
