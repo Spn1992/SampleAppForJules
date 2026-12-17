@@ -54,6 +54,48 @@ interface ActiveSimProvider {
             .mapNotNull { it.phoneNumber?.trim()?.takeIf(String::isNotEmpty) }
             .toSet()
 
+    /**
+     * Builds a snapshot map of active `subscriptionId -> ActiveSimSlot` when `READ_PHONE_STATE`
+     * is granted, or an empty map when permission is missing.
+     */
+    fun buildActiveSimSlotMap(): Map<Int, ActiveSimSlot> {
+        if (!hasReadPhoneStatePermission()) return emptyMap()
+        return getActiveSims().associateBy { it.subscriptionId }
+    }
+
+    /**
+     * Looks up the active [ActiveSimSlot] for [subscriptionId] using `SubscriptionManager`
+     * active subscription info. Returns `null` for invalid IDs, missing permissions, or
+     * inactive/removed SIMs without guessing slot numbers.
+     */
+    fun findSimBySubscriptionId(subscriptionId: Int): ActiveSimSlot? {
+        if (!hasReadPhoneStatePermission()) return null
+        return SubscriptionIdExtractor.resolveActiveSimSlot(subscriptionId, getActiveSims())
+    }
+
+    /**
+     * Resolves the 1-based physical SIM slot number (`simSlotIndex + 1`) for [subscriptionId],
+     * or `null` when permission is missing, the SIM is inactive/removed, or the ID is invalid.
+     */
+    fun resolveSimSlotNumber(subscriptionId: Int): Int? = findSimBySubscriptionId(subscriptionId)?.slotNumber
+
+    /**
+     * Resolves a user-facing SIM badge label (`"SIM 1"`, `"SIM 2"`, or `"SIM 1 · Carrier"` when
+     * [includeCarrier] is `true`) from active SIM slot metadata, returning `null` instead of
+     * guessing when the subscription cannot be matched to an active SIM.
+     */
+    fun resolveSimBadgeLabel(
+        subscriptionId: Int,
+        includeCarrier: Boolean = false,
+    ): String? {
+        if (!hasReadPhoneStatePermission()) return null
+        return SubscriptionIdExtractor.resolveActiveSimBadgeLabel(
+            subId = subscriptionId,
+            activeSims = getActiveSims(),
+            includeCarrier = includeCarrier,
+        )
+    }
+
     companion object {
         fun normalizePhoneKey(address: String): String {
             val trimmed = address.trim()

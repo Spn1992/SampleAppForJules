@@ -282,6 +282,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val threadTriageStateDaoLazy: Lazy<ThreadTriageStateDao?>,
     private val contactsResolver: ContactsResolver,
     private val inboxThreadSummaryDaoLazy: Lazy<InboxThreadSummaryDao?>,
+    private val activeSimProvider: ActiveSimProvider,
 ) : TelephonyInboxThreadLoader {
     constructor(
         context: Context,
@@ -294,6 +295,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         threadTriageStateDao: ThreadTriageStateDao? = null,
         contactsResolver: ContactsResolver = EmptyContactsResolver,
         inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
+        activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -305,6 +307,26 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         threadTriageStateDaoLazy = Lazy { threadTriageStateDao },
         contactsResolver = contactsResolver,
         inboxThreadSummaryDaoLazy = Lazy { inboxThreadSummaryDao },
+        activeSimProvider = activeSimProvider,
+    )
+
+    constructor(
+        context: Context,
+        accessGuard: TelephonyAccessGuard,
+        batchIngestor: Lazy<TelephonySmsBatchIngestor>,
+        watermarkStore: TelephonySyncWatermarkStore,
+        threadTriageStateDao: Lazy<ThreadTriageStateDao>,
+        contactsResolver: ContactsResolver,
+        inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
+    ) : this(
+        context = context,
+        accessGuard = accessGuard,
+        batchIngestor = batchIngestor,
+        watermarkStore = watermarkStore,
+        threadTriageStateDao = threadTriageStateDao,
+        contactsResolver = contactsResolver,
+        inboxThreadSummaryDao = inboxThreadSummaryDao,
+        activeSimProvider = EmptyActiveSimProvider,
     )
 
     @Inject
@@ -316,6 +338,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         threadTriageStateDao: Lazy<ThreadTriageStateDao>,
         contactsResolver: ContactsResolver,
         inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -327,6 +350,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         threadTriageStateDaoLazy = Lazy { threadTriageStateDao.get() },
         contactsResolver = contactsResolver,
         inboxThreadSummaryDaoLazy = Lazy { inboxThreadSummaryDao.get() },
+        activeSimProvider = activeSimProvider,
     )
 
     private val threadCacheLock = Any()
@@ -988,6 +1012,12 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             }
 
         val resolvedBySender = resolveUncachedContacts(snapshotInputs, hasContactsPermission)
+        val activeSims =
+            if (activeSimProvider.hasReadPhoneStatePermission()) {
+                activeSimProvider.getActiveSims()
+            } else {
+                emptyList()
+            }
 
         val sortedSummaries =
             snapshotInputs
@@ -1002,6 +1032,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                         input = input,
                         nowMs = nowMs,
                         resolvedContact = resolvedContact,
+                        activeSims = activeSims,
                     )
                 }.sortedWith(THREAD_SUMMARY_COMPARATOR)
 
@@ -1074,9 +1105,16 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         input: ThreadSnapshotInput,
         nowMs: Long,
         resolvedContact: ContactSummary?,
+        activeSims: List<ActiveSimSlot>,
     ): InboxThreadSummary {
         val resolvedDisplayTitle =
             resolvedContact?.displayName?.takeIf { it.isNotBlank() } ?: input.rawSender
+        val resolvedSimBadge =
+            if (activeSimProvider !== EmptyActiveSimProvider) {
+                SubscriptionIdExtractor.resolveActiveSimBadgeLabel(input.subId, activeSims)
+            } else {
+                SubscriptionIdExtractor.formatSimBadgeLabel(input.subId)
+            }
         return InboxThreadSummary(
             threadKey = input.threadKey,
             threadId = input.threadId,
@@ -1090,7 +1128,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             timestampEpochMs = input.timestampEpochMs,
             formattedTimestamp = formatRelativeThreadTime(input.timestampEpochMs, nowMs),
             unreadCount = input.unreadCount,
-            simBadgeLabel = SubscriptionIdExtractor.formatSimBadgeLabel(input.subId),
+            simBadgeLabel = resolvedSimBadge,
             isOtp = input.isOtp,
             category = input.resolvedCategory,
             isStarred = input.triage?.isStarred == true,

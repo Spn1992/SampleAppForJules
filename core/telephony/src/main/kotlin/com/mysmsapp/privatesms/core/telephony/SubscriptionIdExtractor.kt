@@ -41,6 +41,63 @@ object SubscriptionIdExtractor {
             else -> "SIM ${((subId - 1) % 2) + 1}"
         }
     }
+
+    /**
+     * Resolves [subId] against [activeSims] from `SubscriptionManager` without relying on
+     * `subId % 2` heuristics. Returns `null` for invalid subscription IDs (`< 0` or
+     * [SubscriptionManager.INVALID_SUBSCRIPTION_ID]) or inactive/removed SIMs.
+     */
+    fun resolveActiveSimSlot(
+        subId: Int,
+        activeSims: Collection<ActiveSimSlot>,
+    ): ActiveSimSlot? {
+        if (subId < 0 || subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) return null
+        return activeSims.firstOrNull { it.subscriptionId == subId }
+    }
+
+    /**
+     * Resolves the 1-based physical SIM slot number (`simSlotIndex + 1`) for [subId] from
+     * [activeSims], returning `null` when [subId] is invalid or no longer active.
+     */
+    fun resolveActiveSimSlotNumber(
+        subId: Int,
+        activeSims: Collection<ActiveSimSlot>,
+    ): Int? = resolveActiveSimSlot(subId, activeSims)?.slotNumber
+
+    /**
+     * Formats a SIM badge label (`"SIM 1"`, `"SIM 2"`, or `"SIM 1 · Carrier"` when [includeCarrier]
+     * is `true`) strictly from [activeSims] metadata. Returns `null` instead of guessing a slot
+     * number when [subId] is invalid or absent from [activeSims].
+     */
+    fun resolveActiveSimBadgeLabel(
+        subId: Int,
+        activeSims: Collection<ActiveSimSlot>,
+        includeCarrier: Boolean = false,
+    ): String? {
+        val slot = resolveActiveSimSlot(subId, activeSims) ?: return null
+        return if (includeCarrier) {
+            slot.chipLabel
+        } else {
+            "SIM ${slot.slotNumber}"
+        }
+    }
+
+    /**
+     * Formats a SIM badge label using [activeSimProvider], handling missing `READ_PHONE_STATE`
+     * permissions, removed SIMs, and invalid subscription IDs gracefully by returning `null`.
+     */
+    fun resolveActiveSimBadgeLabel(
+        subId: Int,
+        activeSimProvider: ActiveSimProvider,
+        includeCarrier: Boolean = false,
+    ): String? {
+        if (!activeSimProvider.hasReadPhoneStatePermission()) return null
+        return resolveActiveSimBadgeLabel(
+            subId = subId,
+            activeSims = activeSimProvider.getActiveSims(),
+            includeCarrier = includeCarrier,
+        )
+    }
 }
 
 /**
