@@ -33,8 +33,10 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.SystemCellularRoamingChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.mms.AndroidMmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
@@ -131,6 +133,10 @@ abstract class TelephonyModule {
     @Binds
     @Singleton
     abstract fun bindMobileDataAvailabilityChecker(impl: SystemMobileDataAvailabilityChecker): MobileDataAvailabilityChecker
+
+    @Binds
+    @Singleton
+    abstract fun bindCellularRoamingChecker(impl: SystemCellularRoamingChecker): CellularRoamingChecker
 
     @Binds
     @Singleton
