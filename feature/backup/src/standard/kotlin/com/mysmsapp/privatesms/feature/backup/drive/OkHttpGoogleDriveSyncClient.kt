@@ -572,6 +572,150 @@ class OkHttpGoogleDriveSyncClient(
             deleted
         }
 
+    override suspend fun deleteRemoteArchive(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileId: String,
+    ): DriveDeleteOutcome =
+        withContext(Dispatchers.IO) {
+            validateAllowedScope(scopeMode)
+            try {
+                val delReq =
+                    Request
+                        .Builder()
+                        .url("$baseApiUrl/drive/v3/files/$fileId")
+                        .header("Authorization", "Bearer $accessToken")
+                        .delete()
+                        .build()
+                httpClient.newCall(delReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful || resp.code == HTTP_NOT_FOUND) {
+                        logger.info(
+                            event = "drive_archive_deleted",
+                            attributes = mapOf("statusCode" to resp.code.toString()),
+                        )
+                        DriveDeleteOutcome.Success(deletedFileId = fileId)
+                    } else {
+                        if (resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
+                            evictFolderCache(accessToken, scopeMode)
+                        }
+                        val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
+                        logger.warn(
+                            event = "drive_archive_delete_failed",
+                            attributes = mapOf("statusCode" to resp.code.toString()),
+                        )
+                        DriveDeleteOutcome.Failure(errType, "delete_http_${resp.code}")
+                    }
+                }
+            } catch (_: IOException) {
+                logger.warn("drive_archive_delete_network_unavailable")
+                DriveDeleteOutcome.Failure(
+                    errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    diagnosticCode = "delete_io_exception",
+                )
+            }
+        }
+
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
+    override suspend fun deleteAllRemoteBackups(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): DriveDeleteAllOutcome =
+        withContext(Dispatchers.IO) {
+            validateAllowedScope(scopeMode)
+            try {
+                val rootFolderId =
+                    when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
+                        is FolderResolution.Ok -> root.folderId
+                        is FolderResolution.NotFound ->
+                            return@withContext DriveDeleteAllOutcome.Success(
+                                deletedArchiveCount = 0,
+                                deletedBlobCount = 0,
+                            )
+                        is FolderResolution.Error ->
+                            return@withContext DriveDeleteAllOutcome.Failure(
+                                errorType = root.failure.errorType,
+                                diagnosticCode = root.failure.diagnosticCode,
+                            )
+                    }
+
+                val archivesOutcome = listRemoteArchives(accessToken, scopeMode)
+                val archives =
+                    when (archivesOutcome) {
+                        is DriveArchiveListOutcome.Success -> archivesOutcome.archives
+                        is DriveArchiveListOutcome.Failure ->
+                            return@withContext DriveDeleteAllOutcome.Failure(
+                                errorType = archivesOutcome.errorType,
+                                diagnosticCode = archivesOutcome.diagnosticCode,
+                            )
+                    }
+
+                var deletedArchives = 0
+                for (archive in archives) {
+                    when (val del = deleteRemoteArchive(accessToken, scopeMode, archive.fileId)) {
+                        is DriveDeleteOutcome.Success -> deletedArchives++
+                        is DriveDeleteOutcome.Failure ->
+                            return@withContext DriveDeleteAllOutcome.Failure(
+                                errorType = del.errorType,
+                                diagnosticCode = del.diagnosticCode,
+                            )
+                    }
+                }
+
+                var deletedBlobs = 0
+                val blobsFolderId =
+                    when (
+                        val blobs =
+                            resolveSubfolder(
+                                accessToken,
+                                scopeMode,
+                                rootFolderId,
+                                DriveSyncClient.BLOBS_SUBFOLDER_NAME,
+                                createIfMissing = false,
+                            )
+                    ) {
+                        is FolderResolution.Ok -> blobs.folderId
+                        else -> null
+                    }
+                if (blobsFolderId != null) {
+                    val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
+                    for (blobItem in remoteBlobs) {
+                        val delReq =
+                            Request
+                                .Builder()
+                                .url("$baseApiUrl/drive/v3/files/${blobItem.id}")
+                                .header("Authorization", "Bearer $accessToken")
+                                .delete()
+                                .build()
+                        httpClient.newCall(delReq).execute().use { resp ->
+                            if (resp.isSuccessful || resp.code == HTTP_NOT_FOUND) {
+                                deletedBlobs++
+                            }
+                        }
+                    }
+                }
+
+                logger.info(
+                    event = "drive_delete_all_completed",
+                    attributes =
+                        mapOf(
+                            "deletedArchives" to deletedArchives.toString(),
+                            "deletedBlobs" to deletedBlobs.toString(),
+                        ),
+                )
+                DriveDeleteAllOutcome.Success(
+                    deletedArchiveCount = deletedArchives,
+                    deletedBlobCount = deletedBlobs,
+                )
+            } catch (_: IOException) {
+                logger.warn("drive_delete_all_network_unavailable")
+                DriveDeleteAllOutcome.Failure(
+                    errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    diagnosticCode = "delete_all_io_exception",
+                )
+            }
+        }
+
     private fun verifyEncryptedMagicPrefix(openArchiveStream: () -> InputStream) {
         val prefix = ByteArray(8)
         var totalRead = 0

@@ -1,0 +1,58 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+
+class PassbookCsvExporterTest {
+    @Test
+    fun `escapeCsvCell handles commas, quotes, and newlines per RFC 4180`() {
+        assertEquals("Swiggy", PassbookCsvExporter.escapeCsvCell("Swiggy"))
+        assertEquals("\"Cafe, Bistro\"", PassbookCsvExporter.escapeCsvCell("Cafe, Bistro"))
+        assertEquals("\"Joe's \"\"Best\"\" Coffee\"", PassbookCsvExporter.escapeCsvCell("Joe's \"Best\" Coffee"))
+        assertEquals("\"Line1\nLine2\"", PassbookCsvExporter.escapeCsvCell("Line1\nLine2"))
+    }
+
+    @Test
+    fun `csv export emits masked last4 digits only and redacts accidental long digit runs`() {
+        val txn =
+            FinancialTransaction(
+                id = "txn-1",
+                sourceSmsId = "sms-1",
+                accountId = "acct-hdfc-4321",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "4321",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                rrn = "412345678901",
+                merchantRaw = "AMZN, \"Prime\" 4111222233334444",
+                merchantNormalized = "amazon",
+                merchantDisplayName = "AMZN, \"Prime\" 4111222233334444",
+                amountPaise = 149950L,
+                occurredAtEpochMillis = 1_710_000_000_000L,
+                paymentRail = PaymentRail.CARD,
+                direction = TransactionDirection.DEBIT,
+            )
+
+        val out = ByteArrayOutputStream()
+        val count = PassbookCsvExporter.writeTransactionsToStream(listOf(txn), out)
+        assertEquals(1, count)
+
+        val csv = out.toString(StandardCharsets.UTF_8.name())
+        val lines = csv.trim().split("\r\n")
+        assertEquals(2, lines.size)
+        assertEquals(PassbookCsvExporter.CSV_HEADER, lines[0])
+        assertTrue("Expected masked last4 format", lines[1].contains("····4321"))
+        assertTrue("Expected formatted INR amount", lines[1].contains("1499.50"))
+        assertTrue("Expected RFC 4180 escaped merchant", lines[1].contains("\"AMZN, \"\"Prime\"\" ··4444\""))
+        assertFalse("Full 16-digit card number must never appear in CSV", csv.contains("4111222233334444"))
+    }
+}

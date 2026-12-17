@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -28,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +71,7 @@ internal fun LazyListScope.settledActivityItems(
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onClearAccountFilter: () -> Unit,
     onClearAllFilters: () -> Unit = onClearAccountFilter,
+    onExportCsvClick: (() -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     item(key = "settled_activity_header") {
@@ -76,6 +79,7 @@ internal fun LazyListScope.settledActivityItems(
             selectedAccount = selectedAccount,
             topPadding = topPadding,
             onClearAccountFilter = onClearAccountFilter,
+            onExportCsvClick = onExportCsvClick,
         )
     }
 
@@ -221,6 +225,7 @@ private fun SettledActivityHeaderRow(
     selectedAccount: FinancialAccountRef?,
     topPadding: Dp,
     onClearAccountFilter: () -> Unit,
+    onExportCsvClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier =
@@ -235,36 +240,61 @@ private fun SettledActivityHeaderRow(
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        if (selectedAccount != null) {
-            val clearFilterCd = stringResource(R.string.passbook_clear_account_filter_cd, selectedAccount.displayName)
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .clickable(onClick = onClearAccountFilter)
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            contentDescription = clearFilterCd
-                        }.testTag("clear_account_filter_chip"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (onExportCsvClick != null) {
+                TextButton(
+                    onClick = onExportCsvClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("passbook_export_csv_btn"),
                 ) {
-                    Text(
-                        text = selectedAccount.displayName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
                     Icon(
-                        imageVector = Icons.Outlined.Close,
+                        imageVector = Icons.Outlined.Download,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(16.dp),
                     )
+                    Text(
+                        text = "Export CSV",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
+            if (selectedAccount != null) {
+                val clearFilterCd = stringResource(R.string.passbook_clear_account_filter_cd, selectedAccount.displayName)
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = onClearAccountFilter)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = clearFilterCd
+                            }.testTag("clear_account_filter_chip"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = selectedAccount.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }

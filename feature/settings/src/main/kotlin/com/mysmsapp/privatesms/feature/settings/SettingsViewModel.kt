@@ -12,6 +12,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
 import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
+import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
+import com.mysmsapp.privatesms.core.logging.SensitiveDataRedactor
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
@@ -68,6 +70,11 @@ data class SettingsUiState(
     val savedMoveRules: List<SavedMoveRuleSummary> = emptyList(),
     val customFolders: List<CustomFolderSummary> = emptyList(),
     val smsDeliveryReportsEnabled: Boolean = SmsDeliveryReportPreferencesStore.DEFAULT_ENABLED,
+    val wholeAppFlagSecureEnabled: Boolean = WholeAppFlagSecurePreferencesStore.DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED,
+    val rootTamperStatus: RootTamperStatus = RootTamperStatus(),
+    val isRootWarningDismissed: Boolean = false,
+    val storageBreakdown: LocalStorageBreakdown = LocalStorageBreakdown(),
+    val dbMaintenanceResult: DbMaintenanceResult = DbMaintenanceResult(),
 )
 
 sealed interface SettingsEffect {
@@ -86,6 +93,11 @@ sealed interface SettingsEffect {
     data object OpenContactsAppInfoSettings : SettingsEffect
 
     data class CopyDiagnosticsReport(
+        val report: String,
+    ) : SettingsEffect
+
+    data class ExportDiagnosticsReport(
+        val suggestedFileName: String,
         val report: String,
     ) : SettingsEffect
 }
@@ -108,6 +120,10 @@ class SettingsViewModel private constructor(
     private val contactsResolver: ContactsResolver? = null,
     private val refreshContactDisplayTitlesAction: (suspend (Boolean) -> Int)? = null,
     private val smsDeliveryReportPreferencesStore: SmsDeliveryReportPreferencesStore? = null,
+    private val diagnosticLogger: DiagnosticLogger? = null,
+    private val wholeAppFlagSecurePreferencesStore: WholeAppFlagSecurePreferencesStore? = null,
+    private val localRootTamperChecker: LocalRootTamperChecker? = null,
+    private val dataMaintenanceGateway: SettingsDataMaintenanceGateway? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -125,6 +141,10 @@ class SettingsViewModel private constructor(
         contactsResolver: ContactsResolver,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
         smsDeliveryReportPreferencesStore: SmsDeliveryReportPreferencesStore,
+        diagnosticLogger: DiagnosticLogger,
+        wholeAppFlagSecurePreferencesStore: WholeAppFlagSecurePreferencesStore,
+        localRootTamperChecker: LocalRootTamperChecker,
+        dataMaintenanceGateway: SettingsDataMaintenanceGateway,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -142,6 +162,10 @@ class SettingsViewModel private constructor(
             telephonySyncReconciler.get().refreshContactDisplayTitlesIfNeeded(force = force)
         },
         smsDeliveryReportPreferencesStore = smsDeliveryReportPreferencesStore,
+        diagnosticLogger = diagnosticLogger,
+        wholeAppFlagSecurePreferencesStore = wholeAppFlagSecurePreferencesStore,
+        localRootTamperChecker = localRootTamperChecker,
+        dataMaintenanceGateway = dataMaintenanceGateway,
     )
 
     constructor(
@@ -213,6 +237,10 @@ class SettingsViewModel private constructor(
         refreshContactDisplayTitlesAction: (suspend (Boolean) -> Int)? = null,
         distributionFlavor: DistributionFlavor = defaultDistributionFlavor(),
         smsDeliveryReportPreferencesStore: SmsDeliveryReportPreferencesStore? = null,
+        diagnosticLogger: DiagnosticLogger? = null,
+        wholeAppFlagSecurePreferencesStore: WholeAppFlagSecurePreferencesStore? = null,
+        localRootTamperChecker: LocalRootTamperChecker? = null,
+        dataMaintenanceGateway: SettingsDataMaintenanceGateway? = null,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -233,6 +261,10 @@ class SettingsViewModel private constructor(
                     { force -> reconciler.refreshContactDisplayTitlesIfNeeded(force = force) }
                 },
         smsDeliveryReportPreferencesStore = smsDeliveryReportPreferencesStore,
+        diagnosticLogger = diagnosticLogger,
+        wholeAppFlagSecurePreferencesStore = wholeAppFlagSecurePreferencesStore,
+        localRootTamperChecker = localRootTamperChecker,
+        dataMaintenanceGateway = dataMaintenanceGateway,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -240,6 +272,7 @@ class SettingsViewModel private constructor(
     private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
     private val initialContactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
     private val initialTheme = themePreferenceStore.currentThemeStateSync()
+    private val initialRootTamperStatus = localRootTamperChecker?.evaluate() ?: RootTamperStatus()
 
     private val _uiState =
         MutableStateFlow(
@@ -256,6 +289,7 @@ class SettingsViewModel private constructor(
                 themePreference = initialTheme.themePreference,
                 dynamicColor = initialTheme.dynamicColor,
                 distributionFlavor = distributionFlavor,
+                rootTamperStatus = initialRootTamperStatus,
             ),
         )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -312,6 +346,21 @@ class SettingsViewModel private constructor(
                     _uiState.update { it.copy(smsDeliveryReportsEnabled = enabled) }
                 }
             }
+        }
+        if (wholeAppFlagSecurePreferencesStore != null) {
+            viewModelScope.launch {
+                wholeAppFlagSecurePreferencesStore.observeWholeAppFlagSecureEnabled().collect { enabled ->
+                    _uiState.update { it.copy(wholeAppFlagSecureEnabled = enabled) }
+                }
+            }
+            viewModelScope.launch {
+                wholeAppFlagSecurePreferencesStore.observeRootWarningDismissed().collect { dismissed ->
+                    _uiState.update { it.copy(isRootWarningDismissed = dismissed) }
+                }
+            }
+        }
+        if (dataMaintenanceGateway != null) {
+            onRefreshStorageUsage()
         }
         if (scopedMoveRuleDao != null) {
             viewModelScope.launch {
@@ -536,7 +585,11 @@ class SettingsViewModel private constructor(
         _effects.trySend(SettingsEffect.OpenContactsAppInfoSettings)
     }
 
-    fun buildDiagnosticsReport(): String = formatSettingsDiagnosticsReport(_uiState.value)
+    fun buildDiagnosticsReport(): String =
+        formatSettingsDiagnosticsReport(
+            state = _uiState.value,
+            diagnosticLogger = diagnosticLogger,
+        )
 
     fun onCopyDiagnosticsClicked() {
         val report = buildDiagnosticsReport()
@@ -544,6 +597,154 @@ class SettingsViewModel private constructor(
             it.copy(statusAnnouncement = "Privacy-safe diagnostics copied to clipboard.")
         }
         _effects.trySend(SettingsEffect.CopyDiagnosticsReport(report))
+    }
+
+    fun onExportDiagnosticsFileClicked() {
+        val report = buildDiagnosticsReport()
+        _effects.trySend(
+            SettingsEffect.ExportDiagnosticsReport(
+                suggestedFileName = "mysmsapp-diagnostics-redacted.txt",
+                report = report,
+            ),
+        )
+    }
+
+    fun onDiagnosticsFileExported(success: Boolean) {
+        _uiState.update {
+            it.copy(
+                statusAnnouncement =
+                    if (success) {
+                        "Redacted diagnostics exported to file."
+                    } else {
+                        "Could not export diagnostics file."
+                    },
+            )
+        }
+    }
+
+    fun onToggleWholeAppFlagSecure(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                wholeAppFlagSecureEnabled = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "Whole-app screenshot protection (FLAG_SECURE) enabled."
+                    } else {
+                        "Whole-app screenshot protection disabled. Sensitive screens remain protected."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            wholeAppFlagSecurePreferencesStore?.setWholeAppFlagSecureEnabled(enabled)
+        }
+    }
+
+    fun onDismissRootWarning() {
+        _uiState.update {
+            it.copy(
+                isRootWarningDismissed = true,
+                statusAnnouncement = "Rooted-device security notice dismissed.",
+            )
+        }
+        viewModelScope.launch {
+            wholeAppFlagSecurePreferencesStore?.setRootWarningDismissed(true)
+        }
+    }
+
+    fun onRefreshStorageUsage() {
+        val gateway = dataMaintenanceGateway ?: return
+        viewModelScope.launch {
+            val breakdown = runCatching { gateway.computeStorageBreakdown() }.getOrDefault(LocalStorageBreakdown())
+            _uiState.update { it.copy(storageBreakdown = breakdown) }
+        }
+    }
+
+    fun onRunDatabaseIntegrityCheck() {
+        val gateway = dataMaintenanceGateway ?: return
+        _uiState.update {
+            it.copy(
+                dbMaintenanceResult =
+                    DbMaintenanceResult(
+                        status = DbMaintenanceStatus.RUNNING,
+                        message = "Running encrypted database integrity check…",
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            val result = gateway.runIntegrityCheck()
+            _uiState.update {
+                it.copy(
+                    dbMaintenanceResult = result,
+                    statusAnnouncement = result.message,
+                )
+            }
+        }
+    }
+
+    fun onRunDatabaseVacuum() {
+        val gateway = dataMaintenanceGateway ?: return
+        _uiState.update {
+            it.copy(
+                dbMaintenanceResult =
+                    DbMaintenanceResult(
+                        status = DbMaintenanceStatus.RUNNING,
+                        message = "Compacting encrypted database (VACUUM)…",
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            val result = gateway.runVacuum()
+            val updatedStorage = runCatching { gateway.computeStorageBreakdown() }.getOrNull()
+            _uiState.update { current ->
+                current.copy(
+                    dbMaintenanceResult = result,
+                    storageBreakdown = updatedStorage ?: current.storageBreakdown,
+                    statusAnnouncement = result.message,
+                )
+            }
+        }
+    }
+
+    fun onClearCachesClicked() {
+        val gateway = dataMaintenanceGateway ?: return
+        viewModelScope.launch {
+            val message = gateway.clearCaches()
+            val updatedStorage = runCatching { gateway.computeStorageBreakdown() }.getOrNull()
+            _uiState.update { current ->
+                current.copy(
+                    storageBreakdown = updatedStorage ?: current.storageBreakdown,
+                    statusAnnouncement = message,
+                )
+            }
+        }
+    }
+
+    fun onClearSelectiveDataConfirmed(targets: Set<SelectiveClearTarget>) {
+        val gateway = dataMaintenanceGateway ?: return
+        viewModelScope.launch {
+            val message = gateway.clearSelectiveData(targets)
+            val updatedStorage = runCatching { gateway.computeStorageBreakdown() }.getOrNull()
+            _uiState.update { current ->
+                current.copy(
+                    storageBreakdown = updatedStorage ?: current.storageBreakdown,
+                    statusAnnouncement = message,
+                )
+            }
+        }
+    }
+
+    fun onEraseAllAppManagedDataConfirmed() {
+        val gateway = dataMaintenanceGateway ?: return
+        viewModelScope.launch {
+            val message = gateway.eraseAllAppManagedData()
+            val updatedStorage = runCatching { gateway.computeStorageBreakdown() }.getOrNull()
+            _uiState.update { current ->
+                current.copy(
+                    storageBreakdown = updatedStorage ?: current.storageBreakdown,
+                    statusAnnouncement = message,
+                )
+            }
+        }
     }
 
     private fun refreshContactTitlesAfterGrant() {
@@ -788,8 +989,22 @@ class SettingsViewModel private constructor(
     }
 }
 
-internal fun formatSettingsDiagnosticsReport(state: SettingsUiState): String {
+internal fun formatSettingsDiagnosticsReport(
+    state: SettingsUiState,
+    diagnosticLogger: DiagnosticLogger? = null,
+): String {
     val version = state.appVersionLabel.ifBlank { "Unavailable" }
+    val runtimeLines =
+        diagnosticLogger
+            ?.exportRedactedLogLines()
+            ?.map { SensitiveDataRedactor.scrubDiagnosticLine(it) }
+            .orEmpty()
+    val classificationLines =
+        diagnosticLogger
+            ?.formattedLines()
+            ?.map { SensitiveDataRedactor.scrubDiagnosticLine(it) }
+            .orEmpty()
+
     return buildString {
         appendLine("${state.appName} Privacy-Safe Diagnostics")
         appendLine("App version: $version")
@@ -799,6 +1014,19 @@ internal fun formatSettingsDiagnosticsReport(state: SettingsUiState): String {
         appendLine("Default SMS role held: ${state.isSmsRoleHeld}")
         appendLine("Notifications granted: ${state.isNotificationsGranted}")
         appendLine("Contacts granted: ${state.isContactsGranted}")
+        appendLine("Whole-app FLAG_SECURE enabled: ${state.wholeAppFlagSecureEnabled}")
+        appendLine("Local root/tamper risk detected: ${state.rootTamperStatus.isRiskDetected}")
         append("Sorting state: ${state.sortingState}")
-    }
+        if (runtimeLines.isNotEmpty()) {
+            appendLine()
+            appendLine()
+            appendLine("Redacted Runtime Logs (${runtimeLines.size}):")
+            runtimeLines.forEach { line -> appendLine(line) }
+        }
+        if (classificationLines.isNotEmpty()) {
+            appendLine()
+            appendLine("Redacted Classification Audit (${classificationLines.size}):")
+            classificationLines.forEach { line -> appendLine(line) }
+        }
+    }.trimEnd()
 }

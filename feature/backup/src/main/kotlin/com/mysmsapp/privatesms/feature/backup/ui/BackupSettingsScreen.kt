@@ -130,7 +130,9 @@ import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
+import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
+import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import java.util.Locale
 
 private enum class PendingBackupAuthAction(
@@ -332,6 +334,34 @@ fun BackupSettingsRoute(
         )
     }
 
+    var pendingPlaintextExport by remember { mutableStateOf<Pair<PlaintextExportFormat, Boolean>?>(null) }
+
+    val openXmlImportLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { selectedUri: Uri? ->
+            if (selectedUri != null) {
+                viewModel.onImportXmlStream(
+                    openInputStream = { context.contentResolver.openInputStream(selectedUri) },
+                )
+            }
+        }
+
+    val createPlaintextExportLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("*/*"),
+        ) { targetUri: Uri? ->
+            val request = pendingPlaintextExport
+            pendingPlaintextExport = null
+            if (targetUri != null && request != null) {
+                viewModel.onExportPlaintextToStream(
+                    format = request.first,
+                    includeVaultAndTrash = request.second,
+                    openOutputStream = { context.contentResolver.openOutputStream(targetUri) },
+                )
+            }
+        }
+
     val openDocumentTreeLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocumentTree(),
@@ -444,6 +474,23 @@ fun BackupSettingsRoute(
             onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
             onUpdateSchedule = viewModel::onUpdateSchedule,
             onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
+            onToggleChargingOnly = viewModel::onToggleChargingOnly,
+            onUpdateContentSelection = viewModel::onUpdateContentSelection,
+            onDeleteDriveArchive = viewModel::onDeleteDriveArchive,
+            onRequestDeleteAllDriveBackups = viewModel::onRequestDeleteAllDriveBackups,
+            onDismissDeleteAllDriveBackups = viewModel::onDismissDeleteAllDriveBackups,
+            onConfirmDeleteAllDriveBackups = viewModel::onConfirmDeleteAllDriveBackups,
+            onClickImportXml = {
+                openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+            },
+            onClickExportPlaintext = { viewModel.onOpenPlaintextExportDialog(true) },
+            onDismissPlaintextExportDialog = { viewModel.onOpenPlaintextExportDialog(false) },
+            onConfirmPlaintextExport = { format, includeVaultAndTrash ->
+                viewModel.onOpenPlaintextExportDialog(false)
+                pendingPlaintextExport = format to includeVaultAndTrash
+                createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
+            },
+            onCancelPlaintextExport = viewModel::onCancelPlaintextExport,
             onClickRetention = { viewModel.onOpenRetentionDialog(true) },
             onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
             onUpdateRetention = viewModel::onUpdateRetention,
@@ -583,6 +630,17 @@ fun BackupSettingsScreen(
     onDismissScheduleDialog: () -> Unit = {},
     onUpdateSchedule: (ScheduleFrequency, Boolean) -> Unit = { _, _ -> },
     onToggleWifiOnlyForDriveMirror: (Boolean) -> Unit = {},
+    onToggleChargingOnly: (Boolean) -> Unit = {},
+    onUpdateContentSelection: (BackupContentSelection) -> Unit = {},
+    onDeleteDriveArchive: (DriveRemoteArchive) -> Unit = {},
+    onRequestDeleteAllDriveBackups: () -> Unit = {},
+    onDismissDeleteAllDriveBackups: () -> Unit = {},
+    onConfirmDeleteAllDriveBackups: () -> Unit = {},
+    onClickImportXml: () -> Unit = {},
+    onClickExportPlaintext: () -> Unit = {},
+    onDismissPlaintextExportDialog: () -> Unit = {},
+    onConfirmPlaintextExport: (PlaintextExportFormat, Boolean) -> Unit = { _, _ -> },
+    onCancelPlaintextExport: () -> Unit = {},
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
     onUpdateRetention: (Int) -> Unit = {},
@@ -725,6 +783,49 @@ fun BackupSettingsScreen(
                     onClickRestoreDrive = onClickRestoreDrive,
                 )
 
+                BackupContentSelectionCard(
+                    selection = state.contentSelection,
+                    onUpdateSelection = onUpdateContentSelection,
+                )
+
+                BackupImportAndPlaintextExportCard(
+                    isImportingXml = state.isImportingXml,
+                    xmlImportProgressLabel = state.xmlImportProgressLabel,
+                    isExportingPlaintext = state.isExportingPlaintext,
+                    plaintextExportProgressLabel = state.plaintextExportProgressLabel,
+                    onClickImportXml = onClickImportXml,
+                    onClickExportPlaintext = onClickExportPlaintext,
+                    onCancelPlaintextExport = onCancelPlaintextExport,
+                )
+
+                if (state.isDriveSupportedInFlavor && state.driveStatus.enabled) {
+                    OutlinedButton(
+                        onClick = onRequestDeleteAllDriveBackups,
+                        enabled = !state.isDeletingDriveBackups && !state.isBackingUp,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN),
+                    ) {
+                        Text(
+                            text =
+                                if (state.isDeletingDriveBackups) {
+                                    "Deleting cloud backups…"
+                                } else {
+                                    "Delete all cloud backups"
+                                },
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+
                 val restoreSummary = state.lastRestoreSummary
                 if (restoreSummary != null) {
                     RestoreSummaryCard(summary = restoreSummary)
@@ -744,6 +845,7 @@ fun BackupSettingsScreen(
                     onDismissDriveRestorePicker()
                     onClickRestoreFile()
                 },
+                onDeleteArchive = onDeleteDriveArchive,
             )
         }
 
@@ -899,6 +1001,36 @@ fun BackupSettingsScreen(
                         }
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Only while charging",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Wait until the device is plugged in before running scheduled backups",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        PrivateSmsSwitch(
+                            checked = state.scheduleConfig.chargingOnly,
+                            onCheckedChange = onToggleChargingOnly,
+                            modifier = Modifier.testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
+                        )
+                    }
+
                     if (state.isDriveSupportedInFlavor) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
@@ -1032,6 +1164,20 @@ fun BackupSettingsScreen(
                     Text(stringResource(R.string.backup_restore_conflict_merge))
                 }
             },
+        )
+    }
+    if (state.showDeleteAllDriveDialog && state.isDriveSupportedInFlavor) {
+        DeleteAllCloudBackupsDialog(
+            scopeMode = state.driveStatus.scopeMode,
+            onDismiss = onDismissDeleteAllDriveBackups,
+            onConfirm = onConfirmDeleteAllDriveBackups,
+        )
+    }
+
+    if (state.showPlaintextExportDialog) {
+        PlaintextExportConfirmationDialog(
+            onDismiss = onDismissPlaintextExportDialog,
+            onConfirm = onConfirmPlaintextExport,
         )
     }
 }

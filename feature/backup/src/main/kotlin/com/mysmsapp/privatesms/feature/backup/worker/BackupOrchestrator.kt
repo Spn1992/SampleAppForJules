@@ -45,6 +45,10 @@ interface BackupConfigRepository {
 
     fun updateScheduleConfig(config: BackupScheduleConfig)
 
+    fun getContentSelection(): BackupContentSelection = BackupContentSelection()
+
+    fun updateContentSelection(selection: BackupContentSelection) {}
+
     fun getPassphraseChars(): CharArray
 
     fun updatePassphraseChars(passphrase: CharArray) {}
@@ -134,6 +138,7 @@ class BackupOrchestrator
                 val passphrase = configRepository.getPassphraseChars()
                 val recoveryKey = RecoveryKey.parse(configRepository.getPrintableRecoveryKey())
                 val schedule = configRepository.getScheduleConfig()
+                val contentSelection = configRepository.getContentSelection()
                 val backupId = UUID.randomUUID()
 
                 var newBlobsEncrypted = 0
@@ -180,7 +185,7 @@ class BackupOrchestrator
                                         backupId = backupId.toString(),
                                         createdAtEpochMs = dataSource.createdAtEpochMs,
                                         appVersion = dataSource.appVersion,
-                                        settings = dataSource.settings,
+                                        settings = if (contentSelection.includeSettings) dataSource.settings else emptyMap(),
                                     ),
                                 )
 
@@ -193,7 +198,7 @@ class BackupOrchestrator
                                     val resolvedParts = ArrayList<MmsPartRecord>(mmsSource.parts.size)
                                     for (part in mmsSource.parts) {
                                         val streamOpener = part.openBinaryStream
-                                        if (streamOpener != null) {
+                                        if (streamOpener != null && contentSelection.includeMmsAttachments) {
                                             val digest =
                                                 streamOpener().use { input ->
                                                     PartPayloadHasher.hashStream(input)
@@ -221,7 +226,7 @@ class BackupOrchestrator
                                                     byteSize = digest.byteSize,
                                                 ),
                                             )
-                                        } else {
+                                        } else if (streamOpener == null) {
                                             val textBytes =
                                                 part.inlineText
                                                     ?.toByteArray(StandardCharsets.UTF_8)
@@ -260,16 +265,22 @@ class BackupOrchestrator
                                     mmsCount++
                                 }
 
-                                for (rule in dataSource.senderRules()) {
-                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.Rule(rule))
-                                    senderRuleCount++
+                                if (contentSelection.includeRules) {
+                                    for (rule in dataSource.senderRules()) {
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.Rule(rule))
+                                        senderRuleCount++
+                                    }
                                 }
-                                for (reminder in dataSource.reminders()) {
-                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.Reminder(reminder))
+                                if (contentSelection.includeReminders) {
+                                    for (reminder in dataSource.reminders()) {
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.Reminder(reminder))
+                                    }
                                 }
-                                for (finance in dataSource.financeTransactions()) {
-                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
-                                    financeRecordCount++
+                                if (contentSelection.includeFinance) {
+                                    for (finance in dataSource.financeTransactions()) {
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
+                                        financeRecordCount++
+                                    }
                                 }
                                 val vaultBlobDelta =
                                     writeVaultAndTrashRecords(

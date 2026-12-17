@@ -34,6 +34,9 @@ import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.SenderAddressNormalizer
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
+import com.mysmsapp.privatesms.feature.backup.export.SmsBackupRestoreXmlImporter
+import com.mysmsapp.privatesms.feature.backup.export.XmlImportProgress
+import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
 import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
@@ -603,12 +606,32 @@ object MessageDeduplicator {
     fun normalizeAddress(rawAddress: String): String = addressNormalizer.normalize(rawAddress)
 }
 
+@Suppress("TooManyFunctions")
 class BackupRestoreManager(
     private val store: SmsRestoreStore,
     private val logger: PrivacySafeLogger,
     private val streamingEngine: StreamingBackupEngine = StreamingBackupEngine(),
     private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
 ) {
+    /**
+     * Streams a standard *SMS Backup & Restore* `.xml` file (`<sms>` and `<mms>` elements) into
+     * [store] with [RestoreFingerprinter] deduplication so existing messages are never duplicated
+     * or overwritten unless [overwriteExisting] is explicitly true.
+     */
+    suspend fun importSmsBackupRestoreXml(
+        inputStream: InputStream,
+        overwriteExisting: Boolean = false,
+        onProgress: ((XmlImportProgress) -> Unit)? = null,
+    ): XmlImportReport =
+        withContext(dispatcherProvider.io) {
+            SmsBackupRestoreXmlImporter().importStream(
+                inputStream = inputStream,
+                restoreStore = store,
+                overwriteExisting = overwriteExisting,
+                onProgress = onProgress,
+            )
+        }
+
     /**
      * Test convenience wrapper that delegates to the suspending [restoreFromArchiveStream] implementation.
      */
