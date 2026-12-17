@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
+import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -56,6 +57,7 @@ data class SearchFilterCriteria(
     val linksOnly: Boolean = false,
     val mediaFilter: SearchMediaFilter = SearchMediaFilter.ANY,
     val contactFilter: String = "",
+    val starredOnly: Boolean = false,
 ) {
     val hasActiveFilters: Boolean
         get() =
@@ -67,7 +69,8 @@ data class SearchFilterCriteria(
                 unreadOnly ||
                 linksOnly ||
                 mediaFilter != SearchMediaFilter.ANY ||
-                contactFilter.isNotBlank()
+                contactFilter.isNotBlank() ||
+                starredOnly
 }
 
 data class SearchQueryResults(
@@ -90,9 +93,27 @@ class MessageSearchRepository private constructor(
     private val recentSearchQueryDao: RecentSearchQueryDao?,
     private val classificationAuditDao: ClassificationAuditDao?,
     private val activeSimProvider: ActiveSimProvider,
+    private val starredMessageDao: StarredMessageDao?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
+    constructor(
+        dao: VaultTrashDao,
+        boundedQueryDao: BoundedMessageQueryDao,
+        recentSearchQueryDao: RecentSearchQueryDao,
+        classificationAuditDao: ClassificationAuditDao,
+        activeSimProvider: ActiveSimProvider,
+        starredMessageDao: StarredMessageDao,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = boundedQueryDao,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = classificationAuditDao,
+        activeSimProvider = activeSimProvider,
+        starredMessageDao = starredMessageDao,
+        internalMarker = 0,
+    )
+
     constructor(
         dao: VaultTrashDao,
         boundedQueryDao: BoundedMessageQueryDao,
@@ -105,6 +126,7 @@ class MessageSearchRepository private constructor(
         recentSearchQueryDao = recentSearchQueryDao,
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = activeSimProvider,
+        starredMessageDao = null,
         internalMarker = 0,
     )
 
@@ -113,12 +135,14 @@ class MessageSearchRepository private constructor(
         recentSearchQueryDao: RecentSearchQueryDao,
         classificationAuditDao: ClassificationAuditDao,
         activeSimProvider: ActiveSimProvider,
+        starredMessageDao: StarredMessageDao? = null,
     ) : this(
         dao = dao,
         boundedQueryDao = null,
         recentSearchQueryDao = recentSearchQueryDao,
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = activeSimProvider,
+        starredMessageDao = starredMessageDao,
         internalMarker = 0,
     )
 
@@ -128,6 +152,20 @@ class MessageSearchRepository private constructor(
         recentSearchQueryDao = null,
         classificationAuditDao = null,
         activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = null,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        starredMessageDao: StarredMessageDao,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = null,
+        recentSearchQueryDao = null,
+        classificationAuditDao = null,
+        activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = starredMessageDao,
         internalMarker = 0,
     )
 
@@ -140,6 +178,7 @@ class MessageSearchRepository private constructor(
         recentSearchQueryDao = recentSearchQueryDao,
         classificationAuditDao = null,
         activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = null,
         internalMarker = 0,
     )
 
@@ -153,6 +192,7 @@ class MessageSearchRepository private constructor(
         recentSearchQueryDao = recentSearchQueryDao,
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = null,
         internalMarker = 0,
     )
 
@@ -252,6 +292,12 @@ class MessageSearchRepository private constructor(
         }
 
         val categoriesByMetaId = loadCategoriesByMetaId(baseResults)
+        val starredMessageIds =
+            if (filters.starredOnly) {
+                starredMessageDao?.getStarredMessageIds()?.toHashSet().orEmpty()
+            } else {
+                emptySet()
+            }
         val matchedRecords =
             baseResults
                 .asSequence()
@@ -262,6 +308,7 @@ class MessageSearchRepository private constructor(
                         cutoffMillis = cutoffMillis,
                         categoriesByMetaId = categoriesByMetaId,
                         slotBySubId = slotBySubId,
+                        starredMessageIds = starredMessageIds,
                     )
                 }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
                 .take(effectivePageSize)
@@ -327,6 +374,7 @@ class MessageSearchRepository private constructor(
                         fallbackSubIds = sqlFallbackSubIds,
                         attachmentsOnly = sqlAttachmentsOnly,
                         category = sqlCategory,
+                        starredOnly = filters.starredOnly,
                         cursorTimestampMillis = cursorTimestamp,
                         cursorMessageMetaId = cursorMetaId,
                         limit = pageSize,
@@ -339,6 +387,7 @@ class MessageSearchRepository private constructor(
                         fallbackSubIds = sqlFallbackSubIds,
                         attachmentsOnly = sqlAttachmentsOnly,
                         category = sqlCategory,
+                        starredOnly = filters.starredOnly,
                         cursorTimestampMillis = cursorTimestamp,
                         cursorMessageMetaId = cursorMetaId,
                         limit = pageSize,
@@ -480,12 +529,17 @@ class MessageSearchRepository private constructor(
         cutoffMillis: Long?,
         categoriesByMetaId: Map<Long, SmsCategory>,
         slotBySubId: Map<Int, Int>,
+        starredMessageIds: Set<String> = emptySet(),
     ): Boolean {
         if (record.storageState != MessageStorageState.PROVIDER_BACKED) return false
         if (cutoffMillis != null && record.timestampMillis < cutoffMillis) return false
         if (filters.attachmentsOnly && !hasAttachment(record)) return false
         if (filters.category != null && !matchesCategory(record, filters.category, categoriesByMetaId)) {
             return false
+        }
+        if (filters.starredOnly) {
+            val canonicalId = record.canonicalMessageId()
+            if (canonicalId == null || canonicalId !in starredMessageIds) return false
         }
         return matchesPostFilters(record, filters, slotBySubId)
     }

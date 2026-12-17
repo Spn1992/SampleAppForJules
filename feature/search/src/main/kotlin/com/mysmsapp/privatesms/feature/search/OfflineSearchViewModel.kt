@@ -187,6 +187,14 @@ class OfflineSearchViewModel(
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
+    fun toggleStarredOnly() {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(starredOnly = !current.filters.starredOnly))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
     fun toggleUnreadOnly() {
         pendingRetryAction = null
         _uiState.update { current ->

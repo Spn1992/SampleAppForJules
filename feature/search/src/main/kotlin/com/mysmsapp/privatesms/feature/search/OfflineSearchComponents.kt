@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CurrencyRupee
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -99,7 +101,7 @@ internal fun OfflineSearchHeader() {
     }
 }
 
-@Suppress("LongMethod")
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun OfflineSearchFilterRow(
     filters: SearchFilterCriteria,
@@ -115,6 +117,7 @@ internal fun OfflineSearchFilterRow(
     onCycleMediaFilter: () -> Unit = {},
     isContactFilterExpanded: Boolean = false,
     onToggleContactFilterExpanded: () -> Unit = {},
+    onToggleStarredOnly: () -> Unit = {},
 ) {
     Row(
         modifier =
@@ -125,6 +128,22 @@ internal fun OfflineSearchFilterRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        FilterChip(
+            selected = filters.starredOnly,
+            onClick = onToggleStarredOnly,
+            leadingIcon = {
+                Icon(
+                    imageVector = if (filters.starredOnly) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = { Text("Starred") },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("search_filter_starred"),
+        )
         CategoryFilterChip(
             selected = filters.category == SmsCategory.TRANSACTIONS,
             label = "Transactions",
