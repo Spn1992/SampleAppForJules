@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
@@ -55,8 +56,8 @@ fun AllMessagesScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ScreenTopBar(
-            title = "All Messages (${messages.size})",
-            subtitle = "System Telephony source of truth · Every SMS preserved",
+            title = stringResource(R.string.all_messages_title, messages.size),
+            subtitle = stringResource(R.string.all_messages_subtitle),
             titleSubtitleSpacing = 2.dp,
         )
 
@@ -72,12 +73,12 @@ fun AllMessagesScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "No matching messages yet",
+                        text = stringResource(R.string.all_messages_empty_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Device SMS synced from Android Telephony into your encrypted local database appear here.",
+                        text = stringResource(R.string.all_messages_empty_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -127,7 +128,7 @@ fun AllMessagesScreen(
                                 .heightIn(min = 48.dp)
                                 .clickable(
                                     role = Role.Button,
-                                    onClickLabel = "Open $displayTitle conversation",
+                                    onClickLabel = stringResource(R.string.all_messages_open_conversation_action, displayTitle),
                                     onClick = { onMessageClick(sms) },
                                 ).testTag("all_messages_card_${sms.smsId}"),
                     ) {
@@ -149,26 +150,18 @@ fun AllMessagesScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color =
-                                            if (isHighlighted) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainer
-                                            },
-                                    ) {
-                                        Text(
-                                            text = if (isHighlighted) "Linked Source · ${sms.smsId}" else sms.smsId,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color =
-                                                if (isHighlighted) {
-                                                    MaterialTheme.colorScheme.onPrimary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
+                                    if (isHighlighted) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.primary,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.all_messages_linked_message_badge),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 Text(

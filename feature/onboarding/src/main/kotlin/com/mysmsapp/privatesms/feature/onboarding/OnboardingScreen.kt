@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -258,7 +259,7 @@ private fun RoleExplanationScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         Text(
-                            text = "Set ${uiState.appName} as default SMS",
+                            text = stringResource(R.string.onboarding_set_default_sms_cta, uiState.appName),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -277,15 +278,13 @@ private fun RoleExplanationScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Make ${uiState.appName} your default SMS app",
+                    text = stringResource(R.string.onboarding_role_headline, uiState.appName),
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text =
-                        "Android requires your default SMS handler to receive, send, " +
-                            "and organize messages on-device before any SMS permissions are used.",
+                    text = stringResource(R.string.onboarding_role_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -312,27 +311,25 @@ private fun RoleExplanationScreen(
 
             PromiseFeatureCard(
                 icon = Icons.Filled.Lock,
-                title = "100% On-device & Offline",
-                description =
-                    "Zero cloud servers, zero ads, and zero network permissions. " +
-                        "OTPs, bank alerts, and personal chats stay on your phone.",
+                title = stringResource(R.string.onboarding_promise_offline_title),
+                description = stringResource(R.string.onboarding_promise_offline_body),
             )
 
             PromiseFeatureCard(
                 icon = Icons.Filled.Sms,
-                title = "Existing messages stay untouched",
-                description =
-                    "Your Android SMS history is never read, modified, or deleted during setup. " +
-                        "Categorization runs locally after setup completes.",
+                title = stringResource(R.string.onboarding_promise_untouched_title),
+                description = stringResource(R.string.onboarding_promise_untouched_body),
             )
 
             if (uiState.installSource.isRestrictedSettingsGuarded) {
                 PromiseFeatureCard(
                     icon = Icons.Filled.Security,
-                    title = "Extra unlock step needed (${uiState.installSource.androidVersionLabel})",
-                    description =
-                        "Because ${uiState.appName} was installed outside an app store, tap below first " +
-                            "so Android makes 'Allow restricted settings' available in App Info.",
+                    title =
+                        stringResource(
+                            R.string.onboarding_promise_extra_unlock_title,
+                            uiState.installSource.androidVersionLabel,
+                        ),
+                    description = stringResource(R.string.onboarding_promise_extra_unlock_body, uiState.appName),
                 )
             }
         }
@@ -381,11 +378,13 @@ private fun NotificationsStepScreen(
                     ) {
                         Text(
                             text =
-                                if (uiState.requiresRuntimeNotificationPrompt) {
-                                    "Allow notifications"
-                                } else {
-                                    "Finish setup & sort inbox"
-                                },
+                                stringResource(
+                                    if (uiState.requiresRuntimeNotificationPrompt) {
+                                        R.string.onboarding_notifications_allow_cta
+                                    } else {
+                                        R.string.onboarding_notifications_finish_cta
+                                    },
+                                ),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -401,7 +400,7 @@ private fun NotificationsStepScreen(
                             shape = CircleShape,
                         ) {
                             Text(
-                                text = "Skip for now",
+                                text = stringResource(R.string.onboarding_skip_for_now_cta),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -422,15 +421,13 @@ private fun NotificationsStepScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Instant OTP & personal alerts",
+                    text = stringResource(R.string.onboarding_notifications_headline),
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text =
-                        "Default SMS access is active. Enable notifications so personal chats and " +
-                            "one-tap OTP cards alert you immediately while promotions stay silent.",
+                    text = stringResource(R.string.onboarding_notifications_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -438,14 +435,14 @@ private fun NotificationsStepScreen(
 
             PromiseFeatureCard(
                 icon = Icons.Filled.CheckCircle,
-                title = "Default SMS role active",
-                description = "${uiState.appName} is ready to organize Personal, Transactions, and Promotions offline.",
+                title = stringResource(R.string.onboarding_notifications_role_active_title),
+                description = stringResource(R.string.onboarding_notifications_role_active_body, uiState.appName),
             )
 
             PromiseFeatureCard(
                 icon = Icons.Filled.NotificationsActive,
-                title = "Lock-screen OTP privacy",
-                description = "Verification codes stay hidden on your lock screen by default and promotions never ring.",
+                title = stringResource(R.string.onboarding_notifications_lockscreen_title),
+                description = stringResource(R.string.onboarding_notifications_lockscreen_body),
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -494,7 +491,7 @@ private fun ContactsStepScreen(
                             ),
                     ) {
                         Text(
-                            text = "Allow contacts",
+                            text = stringResource(R.string.onboarding_contacts_allow_cta),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -509,7 +506,7 @@ private fun ContactsStepScreen(
                         shape = CircleShape,
                     ) {
                         Text(
-                            text = "Skip for now",
+                            text = stringResource(R.string.onboarding_skip_for_now_cta),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -529,15 +526,13 @@ private fun ContactsStepScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "See names instead of numbers",
+                    text = stringResource(R.string.onboarding_contacts_headline),
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text =
-                        "Allow contacts access to display saved contact names across your inbox, " +
-                            "notifications, offline search, and new messages.",
+                    text = stringResource(R.string.onboarding_contacts_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -545,14 +540,14 @@ private fun ContactsStepScreen(
 
             PromiseFeatureCard(
                 icon = Icons.Filled.Person,
-                title = "Search & compose by name",
-                description = "Find messages and pick recipients by contact name without memorizing phone numbers.",
+                title = stringResource(R.string.onboarding_contacts_search_title),
+                description = stringResource(R.string.onboarding_contacts_search_body),
             )
 
             PromiseFeatureCard(
                 icon = Icons.Filled.Lock,
-                title = "100% private & on-device",
-                description = "Contacts are read locally only to match numbers and never leave your phone.",
+                title = stringResource(R.string.onboarding_contacts_private_title),
+                description = stringResource(R.string.onboarding_contacts_private_body),
             )
 
             Spacer(modifier = Modifier.height(8.dp))
