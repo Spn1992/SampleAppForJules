@@ -58,9 +58,13 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val DRIVE_ARCHIVE_TIMESTAMP_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d, hh:mm a", Locale.US)
 
 @Composable
 internal fun DriveRestorePickerBottomSheet(
@@ -444,11 +448,18 @@ private fun DriveRemoteArchiveRow(
     }
 }
 
-internal fun formatDriveArchiveMetadata(archive: DriveRemoteArchive): String {
+internal fun formatDriveArchiveMetadata(
+    archive: DriveRemoteArchive,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
     val parts = mutableListOf<String>()
     archive.createdTimeEpochMs?.let { epochMs ->
-        val formatter = SimpleDateFormat("MMM d, hh:mm a", Locale.US)
-        parts.add(formatter.format(Date(epochMs)))
+        parts.add(
+            Instant
+                .ofEpochMilli(epochMs)
+                .atZone(zoneId)
+                .format(DRIVE_ARCHIVE_TIMESTAMP_FORMATTER),
+        )
     }
     archive.sizeBytes?.let { bytes ->
         parts.add(formatDriveArchiveSize(bytes))

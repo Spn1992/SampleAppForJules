@@ -41,10 +41,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val SEARCH_SAME_DAY_TIME_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+private val SEARCH_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d", Locale.US)
 
 @Composable
 internal fun OfflineSearchHeader() {
@@ -416,15 +421,18 @@ internal fun buildHighlightedPreview(
 internal fun formatSearchTimestamp(
     timestampMillis: Long,
     nowMillis: Long = System.currentTimeMillis(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ): String {
     if (timestampMillis <= 0L) return ""
-    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-    val msgCal = Calendar.getInstance().apply { timeInMillis = timestampMillis }
-    val sameDay =
-        nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
-            nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR)
-    val pattern = if (sameDay) "h:mm a" else "MMM d"
-    return SimpleDateFormat(pattern, Locale.US).format(Date(timestampMillis))
+    val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
+    val messageTime = Instant.ofEpochMilli(timestampMillis).atZone(zoneId)
+    val formatter =
+        if (nowDate == messageTime.toLocalDate()) {
+            SEARCH_SAME_DAY_TIME_FORMATTER
+        } else {
+            SEARCH_DATE_FORMATTER
+        }
+    return messageTime.format(formatter)
 }
 
 internal fun categoryBadgeLabel(category: SmsCategory): String =
