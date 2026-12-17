@@ -34,14 +34,16 @@ object SubscriptionIdExtractor {
         return SubscriptionManager.INVALID_SUBSCRIPTION_ID
     }
 
-    fun formatSimBadgeLabel(subId: Int): String? {
-        if (subId < 0) return null
-        return when (subId) {
-            0, 1 -> "SIM 1"
-            2 -> "SIM 2"
-            else -> "SIM ${((subId - 1) % 2) + 1}"
-        }
-    }
+    /**
+     * Neutralized legacy helper kept for source/binary compatibility.
+     *
+     * Android subscription IDs are opaque database row IDs and cannot be mapped reliably to
+     * physical SIM slots (e.g. via `subId % 2`), so this method never guesses `"SIM 1"` or
+     * `"SIM 2"` and always returns `null`. Callers must use [resolveActiveSimBadgeLabel] with
+     * active `SubscriptionManager` metadata instead.
+     */
+    @Suppress("UnusedParameter", "FunctionOnlyReturningConstant")
+    fun formatSimBadgeLabel(subId: Int): String? = null
 
     /**
      * Resolves [subId] against [activeSims] from `SubscriptionManager` without relying on
