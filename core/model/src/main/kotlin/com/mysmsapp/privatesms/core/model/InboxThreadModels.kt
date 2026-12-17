@@ -69,12 +69,14 @@ enum class MmsDownloadState {
 }
 
 /**
- * Pre-filled recipient and body draft parsed from external `sms:`, `smsto:`, `mms:`, or `mmsto:`
- * intents by `ComposeSmsEntryActivity` and forwarded to `:feature:compose` for user-confirmed sending.
+ * Pre-filled recipient, body, and optional MMS attachment URI draft parsed from external
+ * `sms:`, `smsto:`, `mms:`, `mmsto:`, or share intents by `ComposeSmsEntryActivity` and
+ * forwarded to `:feature:compose` for user-confirmed sending.
  */
 data class ComposeDraftPayload(
     val recipients: String,
     val body: String,
+    val attachmentUris: List<String> = emptyList(),
 )
 
 /**

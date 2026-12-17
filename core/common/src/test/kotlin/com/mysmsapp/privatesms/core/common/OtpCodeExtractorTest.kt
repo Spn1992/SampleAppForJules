@@ -13,6 +13,7 @@ class OtpCodeExtractorTest {
         assertEquals("8392", OtpCodeExtractor.extractOtpCode("8392 is your verification code for ExampleApp."))
         assertEquals("12345678", OtpCodeExtractor.extractOtpCode("Use security passcode 12345678 to confirm login."))
         assertEquals("604219", OtpCodeExtractor.extractOtpCode("G-604219 is your Google verification code."))
+        assertEquals("849201", OtpCodeExtractor.extractOtpCode("Your OTP is 849201."))
         assertTrue(OtpCodeExtractor.isOtpMessage("Your login code is 482915"))
     }
 
@@ -30,6 +31,50 @@ class OtpCodeExtractorTest {
     fun `extracts OTP even when message also mentions an amount or masked account`() {
         val sms = "OTP for txn of Rs. 2500.00 on card XX4829 is 739104. Do not share with anyone."
         assertEquals("739104", OtpCodeExtractor.extractOtpCode(sms))
+    }
+
+    @Test
+    fun `extracts alphanumeric OTP codes near OTP keywords`() {
+        assertEquals("A7B9C2", OtpCodeExtractor.extractOtpCode("Your OTP is A7B9C2. Valid for 10 mins."))
+        assertEquals("9K4M2P", OtpCodeExtractor.extractOtpCode("9K4M2P is your code to sign in to ExampleBank."))
+        assertEquals("AB12CD", OtpCodeExtractor.extractOtpCode("Use confirmation code AB12CD. Do not share."))
+        assertEquals("4X8Y2Z", OtpCodeExtractor.extractOtpCode("2FA code: 4X8Y2Z for your account."))
+        assertTrue(OtpCodeExtractor.isOtpMessage("Your verification code is A7B9C2"))
+    }
+
+    @Test
+    fun `guards against currency suffixes, masked cards, dates, reference numbers, durations, and URLs even with OTP keywords`() {
+        assertEquals(
+            "9K4M2P",
+            OtpCodeExtractor.extractOtpCode(
+                "OTP for txn of 2500 INR on card XX4829 dated 14/06/2026 Ref No: REF90812 is 9K4M2P valid for 10mins.",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Do not share OTP. 2500 INR spent on card ending 4829 on 14/06/2026 Ref: TXN98765.",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Your verification code was not requested for Rs2500 on A/c XX4829 dated 14Jun26.",
+            ),
+        )
+        assertEquals(
+            "7A8B9C",
+            OtpCodeExtractor.extractOtpCode(
+                "Sign-in code: 7A8B9C. Visit https://example.com/a1b2c3 or email ab12cd@okaxis for help.",
+            ),
+        )
+    }
+
+    @Test
+    fun `prefers candidate closest to OTP keyword using symmetric edge-to-edge proximity`() {
+        val smsBeforeKeyword = "Ref 991122 processed. 849201 is your verification code for login."
+        assertEquals("849201", OtpCodeExtractor.extractOtpCode(smsBeforeKeyword))
+
+        val smsAfterKeyword = "Order #549201 update: verification code is 614829 for delivery."
+        assertEquals("614829", OtpCodeExtractor.extractOtpCode(smsAfterKeyword))
     }
 
     @Test

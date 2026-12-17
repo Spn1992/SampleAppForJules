@@ -30,6 +30,9 @@ object NotificationActionContract {
     const val EXTRA_SUB_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_SUB_ID"
     const val EXTRA_NOTIFICATION_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_ID"
     const val EXTRA_OTP_CODE = "com.mysmsapp.privatesms.extra.NOTIFICATION_OTP_CODE"
+    const val EXTRA_CLIPBOARD_AUTO_CLEAR_SECONDS = "com.mysmsapp.privatesms.extra.CLIPBOARD_AUTO_CLEAR_SECONDS"
+    const val EXTRA_OTP_RECEIVED_AT_EPOCH_MS = "com.mysmsapp.privatesms.extra.OTP_RECEIVED_AT_EPOCH_MS"
+    const val EXTRA_OTP_EXPIRES_AT_EPOCH_MS = "com.mysmsapp.privatesms.extra.OTP_EXPIRES_AT_EPOCH_MS"
     const val EXTRA_MESSAGE_URI = "com.mysmsapp.privatesms.extra.NOTIFICATION_MESSAGE_URI"
     const val EXTRA_SCHEDULE_UUID = "com.mysmsapp.privatesms.extra.NOTIFICATION_SCHEDULE_UUID"
     const val EXTRA_REMINDER_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_REMINDER_ID"
@@ -41,4 +44,35 @@ object NotificationActionContract {
 
     const val DESTINATION_REMINDERS = "reminders"
     const val DESTINATION_SCHEDULER = "scheduler"
+
+    const val DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS = 0
+    const val DEFAULT_OTP_EXPIRY_MINUTES = 10
+    const val DEFAULT_OTP_EXPIRY_MILLIS = DEFAULT_OTP_EXPIRY_MINUTES * 60L * 1000L
+}
+
+/**
+ * Optional OTP notification metadata carrying opt-in clipboard auto-clear delay and OTP expiry
+ * timestamps (`SPEC.md` Section 4.4).
+ *
+ * @property clipboardAutoClearSeconds Opt-in delay in seconds before clearing a copied OTP from
+ * the clipboard (`0` disables auto-clear by default).
+ * @property otpExpiryDurationMillis Duration in milliseconds after which the OTP expires
+ * (defaults to 10 minutes per `SPEC.md` Section 4.4). Set to `0L` to omit expiry metadata.
+ * @property receivedAtEpochMs Optional receipt timestamp in epoch millis; defaults to dispatch time.
+ */
+data class OtpNotificationMetadata(
+    val clipboardAutoClearSeconds: Int = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+    val otpExpiryDurationMillis: Long = NotificationActionContract.DEFAULT_OTP_EXPIRY_MILLIS,
+    val receivedAtEpochMs: Long? = null,
+) {
+    init {
+        require(clipboardAutoClearSeconds >= 0) { "clipboardAutoClearSeconds must be non-negative" }
+        require(otpExpiryDurationMillis >= 0L) { "otpExpiryDurationMillis must be non-negative" }
+    }
+
+    fun resolveExpiresAtEpochMs(nowEpochMs: Long): Long? {
+        if (otpExpiryDurationMillis <= 0L) return null
+        val base = receivedAtEpochMs ?: nowEpochMs
+        return base + otpExpiryDurationMillis
+    }
 }
