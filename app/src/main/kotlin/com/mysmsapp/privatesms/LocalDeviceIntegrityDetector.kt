@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -74,7 +75,18 @@ class AndroidLocalDeviceIntegrityDetector(
         },
     )
 
+    @Volatile
+    private var cachedAssessment: DeviceIntegrityAssessment? = null
+    private val cacheLock = Any()
+
     override fun assess(): DeviceIntegrityAssessment {
+        cachedAssessment?.let { return it }
+        return synchronized(cacheLock) {
+            cachedAssessment ?: computeAssessment().also { cachedAssessment = it }
+        }
+    }
+
+    private fun computeAssessment(): DeviceIntegrityAssessment {
         val detected = LinkedHashSet<DeviceIntegrityIndicator>()
 
         if (SU_BINARY_PATHS.any { path -> runCatching { fileExists(path) }.getOrDefault(false) }) {
@@ -117,7 +129,15 @@ class AndroidLocalDeviceIntegrityDetector(
         ): Boolean =
             kotlin
                 .runCatching {
-                    context.packageManager.getPackageInfo(packageName, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        context.packageManager.getPackageInfo(
+                            packageName,
+                            PackageManager.PackageInfoFlags.of(0L),
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        context.packageManager.getPackageInfo(packageName, 0)
+                    }
                     true
                 }.getOrDefault(false)
 
