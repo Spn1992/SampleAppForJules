@@ -45,9 +45,13 @@ import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersist
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
 import com.mysmsapp.privatesms.core.telephony.mms.staging.WorkManagerMmsStagedFilePruneScheduler
 import com.mysmsapp.privatesms.core.telephony.mms.transport.AndroidMmsSmsManagerGateway
+import com.mysmsapp.privatesms.core.telephony.mms.transport.DefaultMmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.DefaultMmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferJournal
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -107,6 +111,14 @@ abstract class TelephonyModule {
     @Binds
     @Singleton
     abstract fun bindMmsTransportCoordinator(impl: DefaultMmsTransportCoordinator): MmsTransportCoordinator
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsTransferJournal(impl: SharedPreferencesMmsTransferJournal): MmsTransferJournal
+
+    @Binds
+    @Singleton
+    abstract fun bindMmsTransferLifecycleHooks(impl: DefaultMmsTransferLifecycleHooks): MmsTransferLifecycleHooks
 
     @Binds
     @Singleton

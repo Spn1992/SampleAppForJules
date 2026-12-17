@@ -45,6 +45,7 @@ class MmsTransferResultReceiver(
 
         val responseData = intent.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA)
         val httpStatus = intent.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0)
+        val transferMetadata = extractTransferMetadata(intent, transferId)
         val capturedResultCode = resultCode
         val dispatcher = asyncDispatcher ?: testDispatcherOverride ?: Dispatchers.IO
         val pendingResult = goAsync()
@@ -52,18 +53,52 @@ class MmsTransferResultReceiver(
         val job =
             CoroutineScope(SupervisorJob() + dispatcher + receiverExceptionHandler).launch {
                 try {
-                    resolvedCoordinator.onPendingIntentResult(
-                        transferId = transferId,
-                        resultCode = capturedResultCode,
-                        responseData = responseData,
-                        httpStatusCode = httpStatus,
-                    )
+                    if (transferMetadata != null) {
+                        resolvedCoordinator.onPendingIntentResult(
+                            transferId = transferId,
+                            resultCode = capturedResultCode,
+                            responseData = responseData,
+                            httpStatusCode = httpStatus,
+                            transferMetadata = transferMetadata,
+                        )
+                    } else {
+                        resolvedCoordinator.onPendingIntentResult(
+                            transferId = transferId,
+                            resultCode = capturedResultCode,
+                            responseData = responseData,
+                            httpStatusCode = httpStatus,
+                        )
+                    }
                 } finally {
                     pendingResult?.finish()
                 }
             }
         lastAsyncJob = job
         lastDispatchedJob = job
+    }
+
+    private fun extractTransferMetadata(
+        intent: Intent,
+        transferId: String,
+    ): MmsTransferMetadata? {
+        val rawKind = intent.getStringExtra(EXTRA_TRANSFER_KIND) ?: return null
+        val kind = runCatching { MmsTransferKind.valueOf(rawKind) }.getOrNull() ?: return null
+        val slotId = intent.getStringExtra(EXTRA_SLOT_ID)?.takeIf { it.isNotBlank() } ?: return null
+        val mmsId = intent.getLongExtra(EXTRA_MMS_ID, 0L)
+        val subscriptionId =
+            intent.getIntExtra(
+                EXTRA_SUBSCRIPTION_ID,
+                android.telephony.SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
+            )
+        val sendAckOnDownload = intent.getBooleanExtra(EXTRA_SEND_ACK_ON_DOWNLOAD, false)
+        return MmsTransferMetadata(
+            transferId = transferId,
+            kind = kind,
+            slotId = slotId,
+            mmsId = mmsId,
+            subscriptionId = subscriptionId,
+            sendAckOnDownload = sendAckOnDownload,
+        )
     }
 
     private fun resolveCoordinator(context: Context): MmsTransportCoordinator? {
@@ -82,6 +117,11 @@ class MmsTransferResultReceiver(
         const val ACTION_MMS_SENT: String = "com.mysmsapp.privatesms.core.telephony.ACTION_MMS_SENT"
         const val ACTION_MMS_DOWNLOADED: String = "com.mysmsapp.privatesms.core.telephony.ACTION_MMS_DOWNLOADED"
         const val EXTRA_TRANSFER_ID: String = "extra_mms_transfer_id"
+        const val EXTRA_TRANSFER_KIND: String = "extra_mms_transfer_kind"
+        const val EXTRA_SLOT_ID: String = "extra_mms_slot_id"
+        const val EXTRA_MMS_ID: String = "extra_mms_row_id"
+        const val EXTRA_SUBSCRIPTION_ID: String = "extra_mms_subscription_id"
+        const val EXTRA_SEND_ACK_ON_DOWNLOAD: String = "extra_mms_send_ack_on_download"
 
         @Volatile
         internal var testCoordinatorOverride: MmsTransportCoordinator? = null

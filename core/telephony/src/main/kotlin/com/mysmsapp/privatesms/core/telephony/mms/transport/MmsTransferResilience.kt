@@ -1,0 +1,488 @@
+package com.mysmsapp.privatesms.core.telephony.mms.transport
+
+import android.content.ContentUris
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import android.provider.Telephony
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsTransferRow
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
+import dagger.Lazy
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Classifies an in-flight MMS carrier transfer without carrying any PII.
+ */
+enum class MmsTransferKind {
+    OUTBOUND_SEND,
+    OUTBOUND_ACK,
+    INBOUND_DOWNLOAD,
+}
+
+/**
+ * Strictly PII-free metadata persisted across process death (via `PendingIntent` extras and
+ * [MmsTransferJournal]) so `MmsTransferResultReceiver` and `DefaultMmsTransportCoordinator`
+ * can complete or clean up transfers after Android kills the app process.
+ *
+ * Security invariant: NEVER store phone numbers, message bodies, carrier `contentLocation` URLs,
+ * or `transactionId` values in this model.
+ */
+data class MmsTransferMetadata(
+    val transferId: String,
+    val kind: MmsTransferKind,
+    val slotId: String,
+    val mmsId: Long,
+    val subscriptionId: Int,
+    val sendAckOnDownload: Boolean = false,
+    val createdAtEpochMs: Long = 0L,
+)
+
+/**
+ * Lightweight, strictly PII-free persistence store for in-flight MMS transfers.
+ * Avoids requiring a Room schema migration in `:core:database`.
+ */
+interface MmsTransferJournal {
+    fun record(metadata: MmsTransferMetadata)
+
+    fun find(transferId: String): MmsTransferMetadata?
+
+    fun remove(transferId: String): MmsTransferMetadata?
+
+    fun listOlderThan(cutoffEpochMs: Long): List<MmsTransferMetadata>
+
+    fun listAll(): List<MmsTransferMetadata>
+}
+
+/**
+ * `SharedPreferences`-backed [MmsTransferJournal] storing strictly PII-free transfer identifiers
+ * (`transferId`, `kind`, `slotId`, `mmsId`, `subscriptionId`, `sendAckOnDownload`, `createdAtEpochMs`).
+ */
+@Singleton
+class SharedPreferencesMmsTransferJournal
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+    ) : MmsTransferJournal {
+        private val prefs: SharedPreferences =
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        override fun record(metadata: MmsTransferMetadata) {
+            if (metadata.transferId.isBlank() || metadata.slotId.isBlank()) return
+            prefs
+                .edit()
+                .putString(keyFor(metadata.transferId), encode(metadata))
+                .apply()
+        }
+
+        override fun find(transferId: String): MmsTransferMetadata? {
+            if (transferId.isBlank()) return null
+            val raw = prefs.getString(keyFor(transferId), null) ?: return null
+            return decode(transferId, raw)
+        }
+
+        override fun remove(transferId: String): MmsTransferMetadata? {
+            if (transferId.isBlank()) return null
+            val key = keyFor(transferId)
+            val existing = prefs.getString(key, null)?.let { decode(transferId, it) }
+            prefs.edit().remove(key).apply()
+            return existing
+        }
+
+        override fun listOlderThan(cutoffEpochMs: Long): List<MmsTransferMetadata> =
+            listAll().filter { entry ->
+                entry.createdAtEpochMs <= cutoffEpochMs
+            }
+
+        override fun listAll(): List<MmsTransferMetadata> =
+            prefs.all.entries.mapNotNull { (key, value) ->
+                if (!key.startsWith(ENTRY_KEY_PREFIX)) return@mapNotNull null
+                val transferId = key.removePrefix(ENTRY_KEY_PREFIX)
+                val raw = value as? String ?: return@mapNotNull null
+                decode(transferId, raw)
+            }
+
+        private fun keyFor(transferId: String): String = "$ENTRY_KEY_PREFIX$transferId"
+
+        private fun encode(metadata: MmsTransferMetadata): String =
+            listOf(
+                metadata.kind.name,
+                metadata.slotId,
+                metadata.mmsId.toString(),
+                metadata.subscriptionId.toString(),
+                if (metadata.sendAckOnDownload) "1" else "0",
+                metadata.createdAtEpochMs.toString(),
+            ).joinToString(FIELD_DELIMITER)
+
+        private fun decode(
+            transferId: String,
+            raw: String,
+        ): MmsTransferMetadata? {
+            val parts = raw.split(FIELD_DELIMITER)
+            if (parts.size < EXPECTED_FIELD_COUNT) return null
+            val kind = runCatching { MmsTransferKind.valueOf(parts[0]) }.getOrNull() ?: return null
+            val slotId = parts[1].takeIf { it.isNotBlank() } ?: return null
+            val mmsId = parts[2].toLongOrNull() ?: return null
+            val subscriptionId = parts[3].toIntOrNull() ?: return null
+            val sendAckOnDownload = parts[4] == "1"
+            val createdAtEpochMs = parts[5].toLongOrNull() ?: 0L
+            return MmsTransferMetadata(
+                transferId = transferId,
+                kind = kind,
+                slotId = slotId,
+                mmsId = mmsId,
+                subscriptionId = subscriptionId,
+                sendAckOnDownload = sendAckOnDownload,
+                createdAtEpochMs = createdAtEpochMs,
+            )
+        }
+
+        companion object {
+            const val PREFS_NAME: String = "privatesms_mms_transfer_journal"
+            private const val ENTRY_KEY_PREFIX: String = "tx_"
+            private const val FIELD_DELIMITER: String = "|"
+            private const val EXPECTED_FIELD_COUNT: Int = 6
+        }
+    }
+
+data class InboundMmsCompletedEvent(
+    val mmsId: Long,
+    val mmsUri: Uri,
+    val subscriptionId: Int,
+    val threadId: Long?,
+    val senderAddress: String?,
+    val subject: String?,
+    val textSnippet: String?,
+    val receivedAtEpochMs: Long,
+)
+
+data class InboundMmsDownloadFailedEvent(
+    val mmsId: Long,
+    val mmsUri: Uri,
+    val subscriptionId: Int,
+    val threadId: Long?,
+    val senderAddress: String?,
+    val subject: String?,
+    val error: MmsUiErrorState,
+    val occurredAtEpochMs: Long,
+)
+
+data class OutboundMmsFailedEvent(
+    val mmsId: Long,
+    val mmsUri: Uri,
+    val subscriptionId: Int,
+    val recipientSummary: String,
+    val error: MmsUiErrorState,
+)
+
+/**
+ * Post-completion and failure callbacks invoked by [DefaultMmsTransportCoordinator] after
+ * persisting MMS outcomes to `Telephony.Mms`.
+ */
+interface MmsTransferLifecycleHooks {
+    fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) = Unit
+
+    fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) = Unit
+
+    fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) = Unit
+}
+
+object NoOpMmsTransferLifecycleHooks : MmsTransferLifecycleHooks
+
+/**
+ * Default production implementation of [MmsTransferLifecycleHooks] matching
+ * `InboundMmsPersistenceHandler` semantics: vault sync/reconciliation, privacy-filtered
+ * notifications, failed-message alerts, and debounced inbox refresh.
+ */
+@Singleton
+@Suppress("LongParameterList")
+class DefaultMmsTransferLifecycleHooks private constructor(
+    private val notificationDispatcher: SmsNotificationDispatcher,
+    private val backgroundInboxSorter: BackgroundInboxSorter,
+    private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
+    private val notificationAllowPredicate: (suspend (threadId: Long?, senderAddress: String?, providerMessageUri: String?) -> Boolean)?,
+    private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
+    private val contactsResolver: ContactsResolver,
+    private val smsScorer: JointSmsScorer,
+) : MmsTransferLifecycleHooks {
+    @Inject
+    constructor(
+        notificationDispatcher: SmsNotificationDispatcher,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        notificationPrivacyFilter: Lazy<MessageNotificationPrivacyFilter>,
+        telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        contactsResolver: ContactsResolver,
+    ) : this(
+        notificationDispatcher = notificationDispatcher,
+        backgroundInboxSorter = backgroundInboxSorter,
+        notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
+        notificationAllowPredicate = null,
+        telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
+        contactsResolver = contactsResolver,
+        smsScorer = JointSmsScorer(),
+    )
+
+    constructor(
+        notificationDispatcher: SmsNotificationDispatcher,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        notificationPrivacyFilter: MessageNotificationPrivacyFilter? = null,
+        telephonySyncReconciler: TelephonySyncReconciler? = null,
+        contactsResolver: ContactsResolver = EmptyContactsResolver,
+        smsScorer: JointSmsScorer = JointSmsScorer(),
+        notificationAllowPredicate: (suspend (threadId: Long?, senderAddress: String?, providerMessageUri: String?) -> Boolean)? = null,
+    ) : this(
+        notificationDispatcher = notificationDispatcher,
+        backgroundInboxSorter = backgroundInboxSorter,
+        notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
+        notificationAllowPredicate = notificationAllowPredicate,
+        telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
+        contactsResolver = contactsResolver,
+        smsScorer = smsScorer,
+    )
+
+    override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {
+        reconcileVaultSafely(event.mmsUri)
+        val allowNotification =
+            shouldPostInboundNotification(
+                threadId = event.threadId,
+                senderAddress = event.senderAddress,
+                mmsUri = event.mmsUri,
+            )
+        if (allowNotification) {
+            dispatchInboundMmsNotification(
+                InboundNotificationPayload(
+                    mmsUri = event.mmsUri,
+                    sender = event.senderAddress,
+                    subject = event.subject,
+                    previewText = event.textSnippet ?: event.subject.orEmpty(),
+                    retryableDownloadPending = false,
+                    subId = event.subscriptionId,
+                    threadId = event.threadId,
+                    timestampEpochMs = event.receivedAtEpochMs,
+                ),
+            )
+        }
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+    }
+
+    override fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) {
+        val allowNotification =
+            shouldPostInboundNotification(
+                threadId = event.threadId,
+                senderAddress = event.senderAddress,
+                mmsUri = event.mmsUri,
+            )
+        if (allowNotification) {
+            dispatchInboundMmsNotification(
+                InboundNotificationPayload(
+                    mmsUri = event.mmsUri,
+                    sender = event.senderAddress,
+                    subject = event.subject,
+                    previewText = event.subject.orEmpty(),
+                    retryableDownloadPending = event.error.canRetry,
+                    subId = event.subscriptionId,
+                    threadId = event.threadId,
+                    timestampEpochMs = event.occurredAtEpochMs,
+                ),
+            )
+        }
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+    }
+
+    override fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) {
+        runCatching {
+            notificationDispatcher.notifyFailedMessage(
+                messageUri = event.mmsUri,
+                recipient = event.recipientSummary.ifBlank { "MMS recipient" },
+            )
+        }
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+    }
+
+    private fun reconcileVaultSafely(mmsUri: Uri) {
+        telephonySyncReconcilerProvider?.let { provider ->
+            runCatching {
+                provider.invoke()?.let { reconciler ->
+                    runBlocking(Dispatchers.IO) {
+                        reconciler.reconcileWithProvider(triggeredUri = mmsUri.toString())
+                    }
+                }
+            }
+        }
+    }
+
+    private fun shouldPostInboundNotification(
+        threadId: Long?,
+        senderAddress: String?,
+        mmsUri: Uri,
+    ): Boolean {
+        notificationAllowPredicate?.let { predicate ->
+            return runCatching {
+                runBlocking(Dispatchers.IO) {
+                    predicate(threadId, senderAddress, mmsUri.toString())
+                }
+            }.getOrDefault(false)
+        }
+        return notificationPrivacyFilterProvider?.let { provider ->
+            runCatching {
+                provider.invoke()?.let { filter ->
+                    runBlocking(Dispatchers.IO) {
+                        filter.shouldPostIncomingNotification(
+                            threadId = threadId,
+                            senderAddress = senderAddress,
+                            providerMessageUri = mmsUri.toString(),
+                        )
+                    }
+                }
+            }.getOrNull()
+        } ?: false
+    }
+
+    private fun dispatchInboundMmsNotification(payload: InboundNotificationPayload) {
+        val senderDisplayName =
+            payload.sender?.takeIf { it.isNotBlank() }?.let { address ->
+                runCatching {
+                    if (contactsResolver.hasReadContactsPermission()) {
+                        contactsResolver.lookupByPhoneNumber(address)?.displayName?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                }.getOrNull()
+            }
+        val classifiedCategory =
+            runCatching {
+                smsScorer
+                    .classify(
+                        IncomingSms(
+                            messageId = payload.mmsUri.toString(),
+                            sender = payload.sender.orEmpty(),
+                            body = payload.previewText,
+                            timestampEpochMs = payload.timestampEpochMs,
+                            isSavedContact = senderDisplayName != null,
+                        ),
+                    ).category
+            }.getOrNull()
+        runCatching {
+            notificationDispatcher.notifyIncomingMms(
+                mmsUri = payload.mmsUri,
+                sender = payload.sender,
+                subject = payload.subject,
+                retryableDownloadPending = payload.retryableDownloadPending,
+                subId = payload.subId,
+                threadId = payload.threadId,
+                senderDisplayName = senderDisplayName,
+                category = classifiedCategory,
+            )
+        }
+    }
+
+    private data class InboundNotificationPayload(
+        val mmsUri: Uri,
+        val sender: String?,
+        val subject: String?,
+        val previewText: String,
+        val retryableDownloadPending: Boolean,
+        val subId: Int,
+        val threadId: Long?,
+        val timestampEpochMs: Long,
+    )
+}
+
+internal object MmsTransferHookDispatcher {
+    @Suppress("LongParameterList")
+    fun dispatchInboundCompleted(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        persistedMmsId: Long,
+        retrieveConf: RetrieveConfPdu,
+        subscriptionId: Int,
+        receivedAtEpochMs: Long,
+    ) {
+        val persistedRow = runCatching { persistenceAdapter.readTransferRowForCustody(persistedMmsId) }.getOrNull()
+        val textPreview =
+            retrieveConf.parts
+                .firstOrNull { it.contentType.equals("text/plain", ignoreCase = true) }
+                ?.decodeTextPayload()
+        val event =
+            InboundMmsCompletedEvent(
+                mmsId = persistedMmsId,
+                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, persistedMmsId),
+                subscriptionId = subscriptionId,
+                threadId = persistedRow?.threadId?.takeIf { it > 0L },
+                senderAddress = retrieveConf.from?.address ?: persistedRow?.senderAddress,
+                subject = retrieveConf.subject?.text ?: persistedRow?.subject,
+                textSnippet = textPreview,
+                receivedAtEpochMs = receivedAtEpochMs,
+            )
+        runCatching { lifecycleHooks.onInboundMmsCompleted(event) }
+    }
+
+    @Suppress("LongParameterList")
+    fun dispatchInboundDownloadFailed(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        occurredAtEpochMs: Long,
+        notificationMmsId: Long,
+        subscriptionId: Int,
+        error: MmsUiErrorState,
+        notificationRow: PersistedMmsTransferRow?,
+    ) {
+        val resolvedRow =
+            notificationRow
+                ?: if (notificationMmsId > 0L) {
+                    runCatching { persistenceAdapter.readTransferRowForCustody(notificationMmsId) }.getOrNull()
+                } else {
+                    null
+                }
+        val event =
+            InboundMmsDownloadFailedEvent(
+                mmsId = notificationMmsId,
+                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, notificationMmsId.coerceAtLeast(0L)),
+                subscriptionId = subscriptionId,
+                threadId = resolvedRow?.threadId?.takeIf { it > 0L },
+                senderAddress = resolvedRow?.senderAddress,
+                subject = resolvedRow?.subject,
+                error = error,
+                occurredAtEpochMs = occurredAtEpochMs,
+            )
+        runCatching { lifecycleHooks.onInboundMmsDownloadFailed(event) }
+    }
+
+    fun dispatchOutboundFailed(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        mmsId: Long,
+        subscriptionId: Int,
+        error: MmsUiErrorState,
+    ) {
+        val persistedRow =
+            if (mmsId > 0L) {
+                runCatching { persistenceAdapter.readTransferRowForCustody(mmsId) }.getOrNull()
+            } else {
+                null
+            }
+        val recipientSummary = persistedRow?.recipientAddresses?.joinToString(", ").orEmpty()
+        val event =
+            OutboundMmsFailedEvent(
+                mmsId = mmsId,
+                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId.coerceAtLeast(0L)),
+                subscriptionId = subscriptionId,
+                recipientSummary = recipientSummary,
+                error = error,
+            )
+        runCatching { lifecycleHooks.onOutboundMmsFailed(event) }
+    }
+}

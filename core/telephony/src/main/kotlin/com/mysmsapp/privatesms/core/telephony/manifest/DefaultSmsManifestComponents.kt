@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandl
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -112,6 +113,8 @@ interface TelephonyReceiverEntryPoint {
     fun accessGuard(): TelephonyAccessGuard
 
     fun mmsTransportCoordinator(): MmsTransportCoordinator
+
+    fun mmsProviderPersistenceAdapter(): MmsProviderPersistenceAdapter
 }
 
 /**

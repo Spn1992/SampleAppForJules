@@ -52,7 +52,13 @@ internal object TelephonyReceiverFallbackFactory {
         val roleController = AndroidSmsRoleController(appContext)
         val guard = TelephonyAccessGuard(onboardingStore, roleController)
         val counter = ContentResolverTelephonyInboxCounter(appContext, guard)
-        val threadLoader = ContentResolverTelephonyInboxThreadLoader(appContext, guard)
+        val activeSimProvider = AndroidActiveSimProvider(appContext)
+        val threadLoader =
+            ContentResolverTelephonyInboxThreadLoader(
+                context = appContext,
+                accessGuard = guard,
+                activeSimProvider = activeSimProvider,
+            )
         val sorter: BackgroundInboxSorter =
             DefaultBackgroundInboxSorter(
                 onboardingStateStore = onboardingStore,
