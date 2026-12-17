@@ -16,7 +16,8 @@ import java.util.Locale
  * Defends against:
  * - Non-`content://` schemes (`file://`, `android.resource://`, `http://`, etc.)
  * - Internal/private app content providers owned by this application
- * - Sensitive system provider authorities (`settings`, `com.android.providers.settings`)
+ * - Sensitive system provider authorities (`settings`, `com.android.providers.settings`,
+ *   `sms`, `mms`, `mms-sms`, `contacts`, `com.android.contacts`)
  * - Authority `userInfo` spoofing (`content://attacker@com.example/...`)
  * - Path traversal segments (`..`, `.`, null bytes, backslashes, or percent-encoded equivalents)
  * - Unsolicited URIs delivered without `FLAG_GRANT_READ_URI_PERMISSION`
@@ -27,6 +28,11 @@ internal object IncomingComposeUriValidator {
         setOf(
             "settings",
             "com.android.providers.settings",
+            "sms",
+            "mms",
+            "mms-sms",
+            "contacts",
+            "com.android.contacts",
         )
     private val FORBIDDEN_ENCODED_SEQUENCES =
         listOf(
@@ -42,6 +48,7 @@ internal object IncomingComposeUriValidator {
         rawUris: List<String>,
     ): List<String> {
         if (sourceIntent == null || rawUris.isEmpty()) return emptyList()
+        if ((sourceIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) return emptyList()
         val ownPackage = context.packageName
         val pm = runCatching { context.packageManager }.getOrNull()
         return rawUris

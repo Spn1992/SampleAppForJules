@@ -20,7 +20,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -102,7 +101,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -4316,8 +4315,7 @@ internal fun InboxThreadRow(
                 .fillMaxWidth()
                 .heightIn(min = 76.dp)
                 .background(rowBg)
-                .focusable()
-                .onPreviewKeyEvent { keyEvent ->
+                .onKeyEvent { keyEvent ->
                     if (keyEvent.type == KeyEventType.KeyUp &&
                         (keyEvent.key == Key.Spacebar || keyEvent.key == Key.X)
                     ) {
@@ -4357,8 +4355,7 @@ internal fun InboxThreadRow(
                     .background(
                         color = if (isSelected) selectedAvatarColors.container else avatarBg,
                         shape = CircleShape,
-                    ).focusable()
-                    .toggleable(
+                    ).toggleable(
                         value = isSelected,
                         role = Role.Checkbox,
                         onValueChange = { onLongClick() },

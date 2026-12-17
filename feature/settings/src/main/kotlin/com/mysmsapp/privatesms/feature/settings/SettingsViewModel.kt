@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.DefaultInboxTabPreferencesStore
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
 import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceStore
@@ -831,27 +832,30 @@ class SettingsViewModel private constructor(
             executeEraseAllAppManagedData()
             return
         }
-        if (manager.hasPinStorageReadError.value && !isBiometricAvailable) {
-            _uiState.update {
-                it.copy(
-                    isEraseAllAuthPending = false,
-                    statusAnnouncement =
-                        "Unable to verify Vault PIN storage. App-managed data was not erased.",
-                )
+        viewModelScope.launch {
+            manager.awaitHydration()
+            if (manager.hasPinStorageReadError.value && !isBiometricAvailable) {
+                _uiState.update {
+                    it.copy(
+                        isEraseAllAuthPending = false,
+                        statusAnnouncement =
+                            "Unable to verify Vault PIN storage. App-managed data was not erased.",
+                    )
+                }
+                return@launch
             }
-            return
-        }
-        if (requiresAuthenticationForDataErasure(isBiometricAvailable = isBiometricAvailable)) {
-            _uiState.update {
-                it.copy(
-                    isEraseAllAuthPending = true,
-                    statusAnnouncement = "Verify your identity to confirm erasing all app-managed data.",
-                )
+            if (requiresAuthenticationForDataErasure(isBiometricAvailable = isBiometricAvailable)) {
+                _uiState.update {
+                    it.copy(
+                        isEraseAllAuthPending = true,
+                        statusAnnouncement = "Verify your identity to confirm erasing all app-managed data.",
+                    )
+                }
+                _effects.trySend(SettingsEffect.RequestEraseAllAuthentication)
+                return@launch
             }
-            _effects.trySend(SettingsEffect.RequestEraseAllAuthentication)
-            return
+            executeEraseAllAppManagedData()
         }
-        executeEraseAllAppManagedData()
     }
 
     fun onEraseAllAuthenticationSucceeded() {
@@ -882,11 +886,7 @@ class SettingsViewModel private constructor(
     }
 
     fun onEraseAllAppManagedDataConfirmed() {
-        if (requiresAuthenticationForDataErasure(isBiometricAvailable = false)) {
-            onRequestEraseAllAppManagedData(isBiometricAvailable = false)
-            return
-        }
-        executeEraseAllAppManagedData()
+        onRequestEraseAllAppManagedData(isBiometricAvailable = false)
     }
 
     private fun executeEraseAllAppManagedData() {
@@ -1335,16 +1335,19 @@ class SettingsViewModel private constructor(
         scope: RuleScope,
         customFolderName: String? = null,
     ) {
+        if (scope == RuleScope.JUST_THIS_MESSAGE) return
         val cleanedFolder = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
         viewModelScope.launch {
             val existing = scopedMoveRuleDao?.getAllRules()?.firstOrNull { it.ruleId == ruleId }
             if (existing != null) {
                 scopedMoveRuleDao.upsertRule(
-                    existing.copy(
-                        scope = scope.name,
-                        targetCategory = destinationCategory.name,
-                        customFolderName = cleanedFolder,
-                        updatedAtEpochMs = System.currentTimeMillis(),
+                    ScopedMoveRuleEntity.fromModel(
+                        existing.toModel().copy(
+                            scope = scope,
+                            targetCategory = destinationCategory,
+                            customFolderName = cleanedFolder,
+                            updatedAtEpochMs = System.currentTimeMillis(),
+                        ),
                     ),
                 )
             }
