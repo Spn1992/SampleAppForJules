@@ -84,6 +84,7 @@ fun OfflineSearchRoute(
         onToggleLinksOnly = viewModel::toggleLinksOnly,
         onCycleMediaFilter = viewModel::cycleMediaFilter,
         onContactFilterChange = viewModel::setContactFilter,
+        onToggleStarredOnly = viewModel::toggleStarredOnly,
         onClearFilters = viewModel::clearFilters,
         onRetrySearch = viewModel::retrySearch,
         modifier = modifier,
@@ -120,6 +121,7 @@ fun OfflineSearchTab(
     onToggleLinksOnly: () -> Unit = {},
     onCycleMediaFilter: () -> Unit = {},
     onContactFilterChange: (String) -> Unit = {},
+    onToggleStarredOnly: () -> Unit = {},
 ) {
     val showSearchResultsMode = query.isNotBlank() || filters.hasActiveFilters
     var showContactFilterField by rememberSaveable { mutableStateOf(false) }
@@ -166,6 +168,7 @@ fun OfflineSearchTab(
             onCycleMediaFilter = onCycleMediaFilter,
             isContactFilterExpanded = showContactFilterField,
             onToggleContactFilterExpanded = { showContactFilterField = !showContactFilterField },
+            onToggleStarredOnly = onToggleStarredOnly,
         )
 
         if (showContactFilterField || filters.contactFilter.isNotBlank()) {
