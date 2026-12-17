@@ -74,4 +74,59 @@ class WaveEAllMessagesContactsTest {
         composeRule.onNodeWithText("AD-HDFCBK-S", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("all_messages_address_sms-2", useUnmergedTree = true).assertDoesNotExist()
     }
+
+    @Test
+    fun allMessagesScreen_ordersHighlightedFirstThenNewestDescending() {
+        val messages =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "sms-oldest",
+                    senderAddress = "AD-HDFCBK-S",
+                    body = "Oldest statement alert",
+                    timestampEpochMillis = 1_710_000_000_000L,
+                    category = "Transactions",
+                ),
+                PassbookSmsRecord(
+                    smsId = "sms-newest",
+                    senderAddress = "AD-ICICIB-S",
+                    body = "Newest debit alert",
+                    timestampEpochMillis = 1_710_000_500_000L,
+                    category = "Transactions",
+                ),
+                PassbookSmsRecord(
+                    smsId = "sms-highlighted",
+                    senderAddress = "AD-SBIBNK-S",
+                    body = "Highlighted middle alert",
+                    timestampEpochMillis = 1_710_000_250_000L,
+                    category = "Transactions",
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                AllMessagesScreen(
+                    messages = messages,
+                    highlightedSmsId = "sms-highlighted",
+                )
+            }
+        }
+
+        val highlightedTop =
+            composeRule
+                .onNodeWithTag("all_messages_card_sms-highlighted")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val newestTop =
+            composeRule
+                .onNodeWithTag("all_messages_card_sms-newest")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val oldestTop =
+            composeRule
+                .onNodeWithTag("all_messages_card_sms-oldest")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        org.junit.Assert.assertTrue("Highlighted SMS should appear first", highlightedTop < newestTop)
+        org.junit.Assert.assertTrue("Remaining SMS should sort newest first", newestTop < oldestTop)
+    }
 }

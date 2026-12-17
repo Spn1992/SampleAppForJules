@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,10 +40,12 @@ fun AllMessagesScreen(
     onMessageClick: (PassbookSmsRecord) -> Unit = {},
 ) {
     val ordered =
-        messages.sortedWith(
-            compareByDescending<PassbookSmsRecord> { it.smsId == highlightedSmsId }
-                .thenByDescending { it.timestampEpochMillis },
-        )
+        remember(messages, highlightedSmsId) {
+            messages.sortedWith(
+                compareByDescending<PassbookSmsRecord> { it.smsId == highlightedSmsId }
+                    .thenByDescending { it.timestampEpochMillis },
+            )
+        }
 
     Column(
         modifier =
@@ -92,6 +95,14 @@ fun AllMessagesScreen(
                     val showAddressCaption =
                         resolvedName != null &&
                             !resolvedName.equals(sms.senderAddress.trim(), ignoreCase = true)
+                    val formattedDate =
+                        remember(sms.timestampEpochMillis) {
+                            SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis)
+                        }
+                    val redactedBody =
+                        remember(sms.body) {
+                            AccountMaskValidator.redactAccountRuns(sms.body)
+                        }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color =
@@ -161,7 +172,7 @@ fun AllMessagesScreen(
                                     }
                                 }
                                 Text(
-                                    text = SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis),
+                                    text = formattedDate,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -175,7 +186,7 @@ fun AllMessagesScreen(
                                 )
                             }
                             Text(
-                                text = AccountMaskValidator.redactAccountRuns(sms.body),
+                                text = redactedBody,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

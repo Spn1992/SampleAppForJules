@@ -51,6 +51,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1920,28 +1921,74 @@ class LiveConversationViewModel(
             return
         }
 
-        _replyDraftState.value = ConversationReplyDraftState()
-        _uiState.update {
-            it.copy(
-                isSendingReply = true,
-                replyDraft = "",
-                isDraftSaved = false,
-                mmsStatusMessage = null,
-            )
-        }
+        sendSmsReply(
+            recipient = recipient,
+            draft = draft,
+            subId = snapshot.selectedSubscriptionId,
+        )
+    }
+
+    private fun sendSmsReply(
+        recipient: String,
+        draft: String,
+        subId: Int,
+    ) {
+        _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null) }
         viewModelScope.launch {
-            clearPersistedDraft(threadId = boundThreadId, address = recipient)
-            withContext(ioDispatcher) {
-                outboundSmsCustodyHandler.sendAndPersistSms(
-                    recipients = listOf(recipient),
-                    body = draft,
-                    subId = snapshot.selectedSubscriptionId,
-                )
-            }
+            val sendResult =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        outboundSmsCustodyHandler.sendAndPersistSms(
+                            recipients = listOf(recipient),
+                            body = draft,
+                            subId = subId,
+                        )
+                    }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    OutboundSmsResult.Failed(
+                        failedUris = emptyList(),
+                        reason = error.message ?: "Unable to send message",
+                    )
+                }
+
+            applySmsSendOutcome(sendResult, recipient, draft)
             val resolvedTid = resolveBoundOrLookupThreadId(recipient)
             boundThreadId = resolvedTid
             refreshThreadFromTelephony(recipient, resolvedTid)
             _uiState.update { it.copy(isSendingReply = false) }
+        }
+    }
+
+    private suspend fun applySmsSendOutcome(
+        sendResult: OutboundSmsResult,
+        recipient: String,
+        draft: String,
+    ) {
+        when (sendResult) {
+            is OutboundSmsResult.Sent -> {
+                clearPersistedDraft(threadId = boundThreadId, address = recipient)
+                _replyDraftState.update { current ->
+                    if (current.draft == draft) ConversationReplyDraftState() else current
+                }
+                _uiState.update { current ->
+                    if (current.replyDraft == draft || current.replyDraft.isEmpty()) {
+                        current.copy(replyDraft = "", isDraftSaved = false, mmsStatusMessage = null)
+                    } else {
+                        current.copy(mmsStatusMessage = null)
+                    }
+                }
+            }
+            is OutboundSmsResult.Failed -> {
+                val failureDetail = sendResult.reason.trim()
+                val feedbackMessage =
+                    if (failureDetail.isNotEmpty()) {
+                        "Failed to send message ($failureDetail). Your draft was preserved so you can retry."
+                    } else {
+                        "Failed to send message. Your draft was preserved so you can retry."
+                    }
+                _uiState.update { it.copy(mmsStatusMessage = feedbackMessage) }
+            }
         }
     }
 

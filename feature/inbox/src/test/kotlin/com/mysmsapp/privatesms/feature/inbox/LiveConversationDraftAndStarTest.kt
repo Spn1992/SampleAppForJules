@@ -435,6 +435,127 @@ class LiveConversationDraftAndStarTest {
             assertEquals("SIM 1", afterSimLoad.mmsMetaByMessageId["mms:52"]?.simLabel)
         }
 
+    @Test
+    fun `onSendReply preserves reply draft and surfaces failure message when send fails`() =
+        runBlocking {
+            val fakeTelephonyRepo = FakeDraftTelephonyThreadRepository()
+            val failingHandler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway =
+                        object : SmsTransportGateway {
+                            override fun sendTextSms(
+                                subId: Int,
+                                destinationAddress: String,
+                                body: String,
+                                sentIntent: PendingIntent?,
+                            ) {
+                                error("Carrier transport offline")
+                            }
+
+                            override fun downloadMultimediaMessage(
+                                subId: Int,
+                                contentLocation: String,
+                                destinationContentUri: Uri,
+                                downloadedIntent: PendingIntent?,
+                            ) = Unit
+                        },
+                    notificationDispatcher =
+                        object : SmsNotificationDispatcher {
+                            override fun ensureChannelsRegistered() = Unit
+
+                            override fun notifyIncomingSms(
+                                messageUri: Uri?,
+                                sender: String,
+                                body: String,
+                                subId: Int,
+                                threadId: Long?,
+                            ) = Unit
+
+                            override fun notifyIncomingMms(
+                                mmsUri: Uri?,
+                                sender: String?,
+                                subject: String?,
+                                retryableDownloadPending: Boolean,
+                                subId: Int,
+                                threadId: Long?,
+                            ) = Unit
+
+                            override fun notifyFailedMessage(
+                                messageUri: Uri?,
+                                recipient: String,
+                            ) = Unit
+                        },
+                    backgroundInboxSorter =
+                        object : BackgroundInboxSorter {
+                            override val sortingState: StateFlow<InboxSortingState> =
+                                MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                            override fun syncAuthorizationState() = Unit
+
+                            override fun startInitialSortIfAuthorized() = Unit
+                        },
+                )
+
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = fakeTelephonyRepo,
+                    outboundSmsCustodyHandler = failingHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = db.starredMessageDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            val draftText = "Please keep this draft if sending fails"
+            vm.onReplyDraftChanged(draftText)
+
+            vm.onSendReply()
+
+            assertEquals(draftText, vm.replyDraftState.value.draft)
+            assertTrue(vm.replyDraftState.value.isDraftSaved)
+            assertEquals(draftText, fakeTelephonyRepo.draftsByThread[42L])
+            val errorBanner = vm.uiState.value.mmsStatusMessage
+            assertTrue(
+                "Expected clear send failure feedback, got: $errorBanner",
+                errorBanner != null && errorBanner.contains("draft was preserved", ignoreCase = true),
+            )
+            assertFalse(vm.uiState.value.isSendingReply)
+        }
+
+    @Test
+    fun `onSendReply clears reply draft and persisted draft when send succeeds`() =
+        runBlocking {
+            val fakeTelephonyRepo = FakeDraftTelephonyThreadRepository()
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = fakeTelephonyRepo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = db.starredMessageDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            vm.onReplyDraftChanged("Confirmed, see you at 5 PM")
+            assertEquals("Confirmed, see you at 5 PM", fakeTelephonyRepo.draftsByThread[42L])
+
+            vm.onSendReply()
+
+            assertEquals("", vm.replyDraftState.value.draft)
+            assertEquals("", vm.uiState.value.replyDraft)
+            assertFalse(vm.replyDraftState.value.isDraftSaved)
+            assertNull(fakeTelephonyRepo.draftsByThread[42L])
+            assertNull(vm.uiState.value.mmsStatusMessage)
+            assertFalse(vm.uiState.value.isSendingReply)
+        }
+
     private fun testMmsRecord(
         providerId: Long,
         threadId: Long,

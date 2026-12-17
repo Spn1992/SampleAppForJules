@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -47,13 +48,11 @@ internal fun AccountAndCardGrid(
 ) {
     if (accounts.isEmpty()) return
 
-    val carouselAccounts =
-        accounts.filter {
-            it.accountKind == AccountKind.BANK_ACCOUNT || it.accountKind == AccountKind.RUPAY_CREDIT_CARD
-        }
-    val walletAccounts = accounts.filter { it.accountKind == AccountKind.WALLET }
-    val firstBankId = carouselAccounts.firstOrNull { it.accountKind == AccountKind.BANK_ACCOUNT }?.accountId
-    val firstRuPayId = carouselAccounts.firstOrNull { it.accountKind == AccountKind.RUPAY_CREDIT_CARD }?.accountId
+    val partitionedAccounts = remember(accounts) { partitionPassbookAccounts(accounts) }
+    val carouselAccounts = partitionedAccounts.carouselAccounts
+    val walletAccounts = partitionedAccounts.walletAccounts
+    val firstBankId = partitionedAccounts.firstBankId
+    val firstRuPayId = partitionedAccounts.firstRuPayId
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -137,6 +136,39 @@ internal fun AccountAndCardGrid(
             }
         }
     }
+}
+
+private data class PartitionedPassbookAccounts(
+    val carouselAccounts: List<FinancialAccountRef>,
+    val walletAccounts: List<FinancialAccountRef>,
+    val firstBankId: String?,
+    val firstRuPayId: String?,
+)
+
+private fun partitionPassbookAccounts(accounts: List<FinancialAccountRef>): PartitionedPassbookAccounts {
+    val carousel = ArrayList<FinancialAccountRef>(accounts.size)
+    val wallets = ArrayList<FinancialAccountRef>()
+    var bankId: String? = null
+    var rupayId: String? = null
+    for (account in accounts) {
+        when (account.accountKind) {
+            AccountKind.BANK_ACCOUNT -> {
+                carousel.add(account)
+                if (bankId == null) bankId = account.accountId
+            }
+            AccountKind.RUPAY_CREDIT_CARD -> {
+                carousel.add(account)
+                if (rupayId == null) rupayId = account.accountId
+            }
+            AccountKind.WALLET -> wallets.add(account)
+        }
+    }
+    return PartitionedPassbookAccounts(
+        carouselAccounts = carousel,
+        walletAccounts = wallets,
+        firstBankId = bankId,
+        firstRuPayId = rupayId,
+    )
 }
 
 @Composable

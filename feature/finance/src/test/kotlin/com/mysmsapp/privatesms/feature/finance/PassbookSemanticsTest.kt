@@ -9,22 +9,29 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -219,5 +226,129 @@ class PassbookSemanticsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER").assertIsSelected()
         composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").assertIsNotSelected()
+    }
+
+    @Test
+    fun netSpendHeroCard_omitsMiddotWhenMonthLabelIsBlankAndShowsItWhenPresent() {
+        val monthLabelState = mutableStateOf("   ")
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = emptyList(),
+                            summary = sampleSummary().copy(monthLabel = monthLabelState.value),
+                        ),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("net_spend_title").assertTextEquals("Net Spend")
+
+        monthLabelState.value = "Nov 2026"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("net_spend_title").assertTextEquals("Net Spend · Nov 2026")
+    }
+
+    @Test
+    fun passbookUiState_memoizesComputedSelectors() {
+        val account =
+            FinancialAccountRef(
+                accountId = "acct-hdfc-1234",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "1234",
+                displayName = "HDFC ··1234",
+                reportedBalancePaise = 250_000L,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = 1_764_400_000_000L,
+                lastSmsId = "SMS-T1",
+            )
+        val summary = sampleSummary().copy(accounts = listOf(account))
+        val sms =
+            PassbookSmsRecord(
+                smsId = "SMS-T1",
+                senderAddress = "AX-HDFCBK-S",
+                body = "Debited INR 500 at Swiggy",
+                timestampEpochMillis = 1_764_400_000_000L,
+                category = "TRANSACTIONS",
+            )
+        val state =
+            PassbookUiState(
+                messages = listOf(sms),
+                summary = summary,
+                selectedAccountId = "acct-hdfc-1234",
+                selectedTransactionId = "txn-1",
+            )
+
+        assertSame(state.selectedAccount, state.selectedAccount)
+        assertSame(state.filteredSettledActivity, state.filteredSettledActivity)
+        assertSame(state.filteredMandateCaps, state.filteredMandateCaps)
+        assertSame(state.selectedTransaction, state.selectedTransaction)
+        assertSame(state.selectedSourceSms, state.selectedSourceSms)
+        assertEquals("acct-hdfc-1234", state.selectedAccount?.accountId)
+        assertEquals(1, state.filteredSettledActivity.size)
+        assertEquals("SMS-T1", state.selectedSourceSms?.smsId)
+    }
+
+    @Test
+    fun passbookScreen_virtualizesSettledActivityRowsInLazyColumn() {
+        val manyTxns =
+            (0 until 60).map { idx ->
+                FinancialTransaction(
+                    id = "txn-$idx",
+                    sourceSmsId = "SMS-$idx",
+                    accountId = "acct-hdfc-1234",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "1234",
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    merchantRaw = "MERCHANT $idx",
+                    merchantNormalized = "merchant $idx",
+                    merchantDisplayName = "Merchant $idx",
+                    amountPaise = 10_000L + idx * 100L,
+                    occurredAtEpochMillis = 1_764_400_000_000L - idx * 60_000L,
+                    paymentRail = PaymentRail.UPI,
+                    direction = TransactionDirection.DEBIT,
+                )
+            }
+        val summary =
+            sampleSummary().copy(
+                openUpcomingMandates = emptyList(),
+                settledActivity = manyTxns,
+                allTransactions = manyTxns,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = PassbookUiState(messages = emptyList(), summary = summary),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("txn_row_SMS-0").assertIsDisplayed()
+        // Far offscreen item is not eagerly composed in LazyColumn
+        composeRule.onNodeWithTag("txn_row_SMS-59").assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("txn_row_SMS-59"))
+        composeRule.onNodeWithTag("txn_row_SMS-59").assertIsDisplayed()
     }
 }

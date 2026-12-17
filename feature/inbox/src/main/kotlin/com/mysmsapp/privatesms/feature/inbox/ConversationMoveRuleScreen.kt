@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -1889,7 +1890,7 @@ private fun ConversationTopBar(
                 },
                 modifier =
                     Modifier
-                        .height(64.dp)
+                        .heightIn(min = 64.dp)
                         .padding(horizontal = 4.dp),
             )
             HorizontalDivider(
@@ -3116,7 +3117,7 @@ private fun ConversationReplySendButton(
             Modifier
                 .size(48.dp)
                 .testTag("conversation_send_button")
-                .clickable(enabled = canSend, onClick = onSendClick),
+                .clickable(enabled = canSend, role = Role.Button, onClick = onSendClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (isGroupMmsThread) {
@@ -3406,6 +3407,7 @@ fun MessageActionsBottomSheetContent(
         modifier =
             modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = 18.dp),
     ) {
         Row(
@@ -3601,6 +3603,7 @@ private fun CustomFolderPickerOverlay(
             Modifier
                 .fillMaxSize()
                 .background(colors.onSurface.copy(alpha = 0.45f))
+                .imePadding()
                 .clickable(onClick = onDismiss)
                 .testTag("custom_folder_picker_overlay"),
         contentAlignment = Alignment.Center,
@@ -3620,6 +3623,7 @@ private fun CustomFolderPickerOverlay(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -3759,6 +3763,7 @@ fun MoveMessageBottomSheetContent(
         modifier =
             modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 18.dp),
     ) {
@@ -4071,6 +4076,7 @@ fun WhyIsThisHereSheetContent(
         modifier =
             modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -42,34 +42,39 @@ data class PassbookUiState(
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
 ) {
-    val selectedAccount: FinancialAccountRef?
-        get() = summary.accounts.firstOrNull { it.accountId == selectedAccountId }
-
-    val filteredSettledActivity: List<FinancialTransaction>
-        get() =
-            if (selectedAccountId == null) {
-                summary.settledActivity
-            } else {
-                summary.settledActivity.filter { it.accountId == selectedAccountId }
-            }
-
-    val filteredMandateCaps: List<FinancialTransaction>
-        get() =
-            if (selectedAccountId == null) {
-                summary.mandateRegistrations
-            } else {
-                summary.mandateRegistrations.filter { it.accountId == selectedAccountId }
-            }
-
-    val selectedTransaction: FinancialTransaction?
-        get() = summary.allTransactions.firstOrNull { it.id == selectedTransactionId }
-
-    val selectedSourceSms: PassbookSmsRecord?
-        get() {
-            val txn = selectedTransaction ?: return null
-            return loadedSelectedSourceSms?.takeIf { it.smsId == txn.sourceSmsId }
-                ?: messages.firstOrNull { it.smsId == txn.sourceSmsId }
+    val selectedAccount: FinancialAccountRef? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        selectedAccountId?.let { targetId ->
+            summary.accounts.firstOrNull { it.accountId == targetId }
         }
+    }
+
+    val filteredSettledActivity: List<FinancialTransaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (selectedAccountId == null) {
+            summary.settledActivity
+        } else {
+            summary.settledActivity.filter { it.accountId == selectedAccountId }
+        }
+    }
+
+    val filteredMandateCaps: List<FinancialTransaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (selectedAccountId == null) {
+            summary.mandateRegistrations
+        } else {
+            summary.mandateRegistrations.filter { it.accountId == selectedAccountId }
+        }
+    }
+
+    val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        selectedTransactionId?.let { targetId ->
+            summary.allTransactions.firstOrNull { it.id == targetId }
+        }
+    }
+
+    val selectedSourceSms: PassbookSmsRecord? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val txn = selectedTransaction ?: return@lazy null
+        loadedSelectedSourceSms?.takeIf { it.smsId == txn.sourceSmsId }
+            ?: messages.firstOrNull { it.smsId == txn.sourceSmsId }
+    }
 
     companion object {
         fun empty(
