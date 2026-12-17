@@ -676,14 +676,7 @@ class MainActivity : FragmentActivity() {
                         onConfirmReset = { databaseRecoveryController.resetCorruptedAppDatabase() },
                         onContinueTemporarySession = { dismissedKeyRecoveryForSession = true },
                         onRestartApp = {
-                            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-                            if (launchIntent != null) {
-                                launchIntent.addFlags(
-                                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
-                                )
-                                startActivity(launchIntent)
-                            }
-                            finishAffinity()
+                            restartApplicationProcess(this@MainActivity)
                         },
                     )
                 } else if (onboardingState == OnboardingCompletionState.Loading || !isAuthStateHydrated) {
@@ -706,12 +699,24 @@ class MainActivity : FragmentActivity() {
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
                     var isConfiguringPreLockPin by remember { mutableStateOf(false) }
                     var activeSection by rememberSaveable { mutableStateOf(PrimarySectionTab.MESSAGES) }
+                    var launchedBackupFromOnboarding by rememberSaveable { mutableStateOf(false) }
+                    var completedBackupRestoreDuringOnboarding by rememberSaveable { mutableStateOf(false) }
+                    val launchRemindersFinanceUnlock =
+                        rememberFinanceUnlockLauncher(
+                            activity = this@MainActivity,
+                            financeAuthSessionManager = financeAuthSessionManager.get(),
+                            vaultBiometricAuthenticator = vaultBiometricAuthenticator,
+                        )
                     val isAppLocked = isAppLockRequired && !isAppUnlocked
 
                     fun selectHubSection(nextSection: PrimarySectionTab) {
-                        if (activeSection == PrimarySectionTab.FINANCE &&
-                            nextSection != PrimarySectionTab.FINANCE
-                        ) {
+                        val leavingFinance =
+                            activeSection == PrimarySectionTab.FINANCE && nextSection != PrimarySectionTab.FINANCE
+                        val leavingRemindersToNonFinance =
+                            activeSection == PrimarySectionTab.REMINDERS &&
+                                nextSection != PrimarySectionTab.REMINDERS &&
+                                nextSection != PrimarySectionTab.FINANCE
+                        if (leavingFinance || leavingRemindersToNonFinance) {
                             financeAuthSessionManager.get().lockSession()
                         }
                         activeSection = nextSection
@@ -906,9 +911,18 @@ class MainActivity : FragmentActivity() {
                             ) {
                                 composable(AppRoutes.ONBOARDING) {
                                     val vm: OnboardingViewModel = hiltViewModel()
+                                    LaunchedEffect(completedBackupRestoreDuringOnboarding) {
+                                        if (completedBackupRestoreDuringOnboarding) {
+                                            launchedBackupFromOnboarding = false
+                                            completedBackupRestoreDuringOnboarding = false
+                                            vm.onBackupRestoreCompleted()
+                                        }
+                                    }
                                     OnboardingRoute(
                                         viewModel = vm,
                                         onOnboardingCompleted = {
+                                            launchedBackupFromOnboarding = false
+                                            completedBackupRestoreDuringOnboarding = false
                                             if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
                                                 navController.navigate(AppRoutes.INBOX) {
                                                     popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
@@ -917,9 +931,8 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onOpenBackupRestore = {
                                             if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                                navController.navigate(AppRoutes.INBOX) {
-                                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
-                                                }
+                                                launchedBackupFromOnboarding = true
+                                                completedBackupRestoreDuringOnboarding = false
                                                 navController.navigate(AppRoutes.BACKUP) {
                                                     launchSingleTop = true
                                                 }
@@ -1306,6 +1319,7 @@ class MainActivity : FragmentActivity() {
                                         snackbarHostState = inboxSnackbarHostState,
                                         activeSection = activeSection,
                                         onSelectSection = ::selectHubSection,
+                                        onUnlockFinanceClick = launchRemindersFinanceUnlock,
                                         highlightedSmsId = highlightedSmsId,
                                         onHighlightSms = { highlightedSmsId = it },
                                         capabilities = capabilities,
@@ -1895,6 +1909,15 @@ class MainActivity : FragmentActivity() {
                                                 ComposeDestination.createRoute(body = msg.sms.body),
                                             )
                                         },
+                                        onForwardMessageWithAttachments = { msg, attachmentUris ->
+                                            conversationViewModel.dismissSheet()
+                                            navController.navigate(
+                                                AppRoutes.composeRouteWithAttachments(
+                                                    body = msg.sms.body,
+                                                    attachmentUris = attachmentUris,
+                                                ),
+                                            )
+                                        },
                                         onToggleStarMessage = conversationViewModel::toggleStarMessage,
                                         onDeleteMessage = { msg ->
                                             conversationViewModel.dismissSheet()
@@ -2128,6 +2151,91 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled,
+                                        replyDraftStateFlow = conversationViewModel.replyDraftState,
+                                        onAddAttachments = conversationViewModel::onAddAttachments,
+                                        onOpenGroupParticipants = conversationViewModel::openGroupParticipantsSheet,
+                                        onShowActionFeedback = conversationViewModel::showActionFeedback,
+                                        onOpenThreadSearch = conversationViewModel::openThreadSearch,
+                                        onCloseThreadSearch = conversationViewModel::closeThreadSearch,
+                                        onThreadSearchQueryChange = conversationViewModel::onThreadSearchQueryChange,
+                                        onNavigateToPreviousThreadMatch = conversationViewModel::navigateToPreviousThreadMatch,
+                                        onNavigateToNextThreadMatch = conversationViewModel::navigateToNextThreadMatch,
+                                        onEnterSelectionMode = conversationViewModel::enterSelectionMode,
+                                        onToggleMessageSelection = conversationViewModel::toggleMessageSelection,
+                                        onSelectAllMessages = conversationViewModel::selectAllMessages,
+                                        onClearMessageSelection = conversationViewModel::clearMessageSelection,
+                                        onBatchToggleStarSelected = conversationViewModel::batchToggleStarSelectedMessages,
+                                        onBatchDeleteSelected = {
+                                            conversationViewModel.deleteSelectedMessages { deletedMessages ->
+                                                deletedMessages.forEach { msg ->
+                                                    val trashJob =
+                                                        preLockScope.async(Dispatchers.IO) {
+                                                            moveSingleMessageToTrash(msg.sms.messageId)
+                                                        }
+                                                    trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
+                                                }
+                                            }
+                                        },
+                                        onUndoLastAction = {
+                                            conversationViewModel.undoLastAction { restoredMessages ->
+                                                preLockScope.launch(Dispatchers.IO) {
+                                                    val allIdsToRestore =
+                                                        restoredMessages
+                                                            .flatMap { msg ->
+                                                                val inFlightTrash =
+                                                                    trashedMetaIdsByMessageId.remove(msg.sms.messageId)
+                                                                resolveTrashedMetaIdsForUndo(
+                                                                    messageId = msg.sms.messageId,
+                                                                    inFlightTrashDeferred = inFlightTrash,
+                                                                    vaultTrashDao =
+                                                                        privateSmsDatabase.get().vaultTrashDao(),
+                                                                )
+                                                            }.distinct()
+                                                    if (allIdsToRestore.isNotEmpty()) {
+                                                        runCatching {
+                                                            vaultTrashStateMachine
+                                                                .get()
+                                                                .restoreFromTrash(allIdsToRestore)
+                                                        }
+                                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                        conversationViewModel.refreshThreadAfterMutation()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onDismissPendingUndo = conversationViewModel::dismissPendingUndoAction,
+                                        onInsertQuickReplyTemplate = conversationViewModel::onInsertQuickReplyTemplate,
+                                        onVoiceTypingResult = conversationViewModel::onVoiceTypingTextRecognized,
+                                        onLockConversationToVaultResult = {
+                                            if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                                preLockPinError = null
+                                                pendingVaultLockAction =
+                                                    PendingVaultLockAction.Conversation(
+                                                        senderAddress = senderAddress,
+                                                        threadId = threadId,
+                                                        onLocked = { navController.popBackStack() },
+                                                    )
+                                                Result.success(Unit)
+                                            } else {
+                                                runCatching {
+                                                    val lockedIds =
+                                                        withContext(Dispatchers.IO) {
+                                                            transitionSenderInVaultTrash(
+                                                                senderAddress = senderAddress,
+                                                                threadId = threadId,
+                                                                moveToTrash = false,
+                                                            )
+                                                        }
+                                                    check(lockedIds.isNotEmpty())
+                                                    navController.popBackStack()
+                                                    Unit
+                                                }
+                                            }
+                                        },
+                                        onOpenMessageDetails = { conversationViewModel.openMessageDetails() },
+                                        onOpenThreadGallery = conversationViewModel::openThreadGallery,
+                                        onCloseThreadGallery = conversationViewModel::closeThreadGallery,
+                                        onJumpToMessageFromGallery = conversationViewModel::jumpToMessageFromGallery,
                                     )
                                 }
 
@@ -2288,6 +2396,7 @@ class MainActivity : FragmentActivity() {
 
                                 composable(AppRoutes.BACKUP) {
                                     val vm: BackupSettingsViewModel = hiltViewModel()
+                                    val backupState by vm.uiState.collectAsStateWithLifecycle()
                                     val hiddenMessages by
                                         remember {
                                             privateSmsDatabase
@@ -2295,9 +2404,31 @@ class MainActivity : FragmentActivity() {
                                                 .vaultTrashDao()
                                                 .observeAllHiddenMessages()
                                         }.collectAsStateWithLifecycle(initialValue = null)
+                                    LaunchedEffect(
+                                        launchedBackupFromOnboarding,
+                                        backupState.lastRestoreSummary,
+                                        backupState.isImportingXml,
+                                        backupState.xmlImportProgressLabel,
+                                    ) {
+                                        val xmlImportCompleted =
+                                            !backupState.isImportingXml &&
+                                                !backupState.xmlImportProgressLabel.isNullOrBlank()
+                                        val restoreCompleted =
+                                            backupState.lastRestoreSummary != null || xmlImportCompleted
+                                        if (launchedBackupFromOnboarding && restoreCompleted) {
+                                            completedBackupRestoreDuringOnboarding = true
+                                        }
+                                    }
                                     BackupSettingsRoute(
                                         viewModel = vm,
-                                        onNavigateBack = { navController.popBackStack() },
+                                        onNavigateBack = {
+                                            if (launchedBackupFromOnboarding &&
+                                                !completedBackupRestoreDuringOnboarding
+                                            ) {
+                                                launchedBackupFromOnboarding = false
+                                            }
+                                            navController.popBackStack()
+                                        },
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
                                         hasExistingProtectedVaultItems =
@@ -2972,6 +3103,7 @@ internal fun MainWorkspaceShell(
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
     showDeviceIntegrityWarning: Boolean = false,
     onDismissDeviceIntegrityWarning: () -> Unit = {},
+    onUnlockFinanceClick: (() -> Unit)? = null,
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -3066,6 +3198,7 @@ internal fun MainWorkspaceShell(
                                 onHighlightSms(smsId)
                                 onSelectSection(PrimarySectionTab.MESSAGES)
                             },
+                            onUnlockFinanceClick = onUnlockFinanceClick,
                         )
 
                     PrimarySectionTab.SEARCH -> {

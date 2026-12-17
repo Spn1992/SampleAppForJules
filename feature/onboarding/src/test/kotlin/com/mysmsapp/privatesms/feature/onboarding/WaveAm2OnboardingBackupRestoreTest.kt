@@ -242,6 +242,69 @@ class WaveAm2OnboardingBackupRestoreTest {
         saveDecorScreenshot("/tmp/onboarding_backup_restore_standard.png")
     }
 
+    @Test
+    fun `notificationsStep_whenRuntimePromptNotRequired_showsContinueInsteadOfFinishSetup`() {
+        val source = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2)
+        var primaryClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                OnboardingScreen(
+                    uiState =
+                        OnboardingUiState(
+                            step = OnboardingStep.NOTIFICATIONS,
+                            installSource = source,
+                            requiresRuntimeNotificationPrompt = false,
+                        ),
+                    onRequestInitialSmsRoleClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onBackFromUnlockClick = {},
+                    onPrimaryNotificationsClick = { primaryClicks++ },
+                    onSkipNotificationsClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Continue").assertIsDisplayed()
+        composeRule.onNodeWithText("Finish setup & sort inbox").assertDoesNotExist()
+        composeRule.onNodeWithTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON).performClick()
+        assertEquals(1, primaryClicks)
+    }
+
+    @Test
+    fun `completedStep_doesNotFlashNotificationsStepScreen`() {
+        val source = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2)
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                OnboardingScreen(
+                    uiState =
+                        OnboardingUiState(
+                            step = OnboardingStep.COMPLETED,
+                            installSource = source,
+                        ),
+                    onRequestInitialSmsRoleClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onBackFromUnlockClick = {},
+                    onPrimaryNotificationsClick = {},
+                    onSkipNotificationsClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(OnboardingTestTags.NOTIFICATIONS_SKIP_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON).assertDoesNotExist()
+    }
+
     private fun saveDecorScreenshot(path: String) {
         val outFile = File(path)
         outFile.parentFile?.mkdirs()

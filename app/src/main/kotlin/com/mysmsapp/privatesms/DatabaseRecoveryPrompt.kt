@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms
 
+import android.app.Activity
+import android.content.Intent
+import android.os.Process
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,6 +59,28 @@ object DatabaseRecoveryTestTags {
     const val ERROR_MESSAGE = "database_recovery_error_message"
     const val RESET_COMPLETED_CARD = "database_recovery_reset_completed_card"
     const val RESTART_APP_BUTTON = "database_recovery_restart_app_button"
+}
+
+/**
+ * Launches a fresh root task for the application and terminates the current OS process so
+ * process-scoped Hilt singletons (including [PrivateSmsDatabase] and [DatabaseRecoveryController])
+ * re-initialize cleanly against the newly provisioned encrypted database instead of looping back
+ * to the recovery screen on an in-memory fallback instance.
+ */
+internal fun restartApplicationProcess(
+    activity: Activity,
+    terminateProcess: () -> Unit = {
+        Process.killProcess(Process.myPid())
+        Runtime.getRuntime().exit(0)
+    },
+) {
+    val launchIntent =
+        activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        } ?: Intent.makeRestartActivityTask(activity.componentName)
+    activity.startActivity(launchIntent)
+    activity.finishAffinity()
+    terminateProcess()
 }
 
 /**

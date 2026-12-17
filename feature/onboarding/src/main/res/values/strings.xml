@@ -9,7 +9,7 @@
     <string name="onboarding_promise_extra_unlock_title">Extra unlock step needed (%1$s)</string>
     <string name="onboarding_promise_extra_unlock_body">Because %1$s was installed outside an app store, tap below first so Android makes \'Allow restricted settings\' available in App Info.</string>
     <string name="onboarding_notifications_allow_cta">Allow notifications</string>
-    <string name="onboarding_notifications_finish_cta">Finish setup &amp; sort inbox</string>
+    <string name="onboarding_notifications_continue_cta">Continue</string>
     <string name="onboarding_skip_for_now_cta">Skip for now</string>
     <string name="onboarding_notifications_headline">Instant OTP &amp; personal alerts</string>
     <string name="onboarding_notifications_body">Default SMS access is active. Enable notifications so personal chats and one-tap OTP cards alert you immediately while promotions stay silent.</string>

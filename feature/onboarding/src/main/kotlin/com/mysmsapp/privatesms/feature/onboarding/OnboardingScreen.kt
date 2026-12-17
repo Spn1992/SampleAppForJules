@@ -231,15 +231,20 @@ fun OnboardingScreen(
             )
         }
 
-        OnboardingStep.NOTIFICATIONS,
-        OnboardingStep.COMPLETED,
-        -> {
+        OnboardingStep.NOTIFICATIONS -> {
             NotificationsStepScreen(
                 uiState = uiState,
                 onPrimaryClick = onPrimaryNotificationsClick,
                 onSkipClick = onSkipNotificationsClick,
                 modifier = modifier,
             )
+        }
+
+        OnboardingStep.COMPLETED -> {
+            Surface(
+                modifier = modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.surface,
+            ) {}
         }
     }
 }
@@ -420,7 +425,7 @@ private fun NotificationsStepScreen(
                                     if (uiState.requiresRuntimeNotificationPrompt) {
                                         R.string.onboarding_notifications_allow_cta
                                     } else {
-                                        R.string.onboarding_notifications_finish_cta
+                                        R.string.onboarding_notifications_continue_cta
                                     },
                                 ),
                             style = MaterialTheme.typography.labelLarge,
