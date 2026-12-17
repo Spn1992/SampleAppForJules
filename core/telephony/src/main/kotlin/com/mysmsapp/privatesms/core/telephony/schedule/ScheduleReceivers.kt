@@ -18,9 +18,9 @@ import kotlinx.coroutines.launch
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface ScheduleReceiverEntryPoint {
-    fun coordinator(): dagger.Lazy<DirectBootScheduleCoordinator>
+    fun coordinatorLazy(): dagger.Lazy<DirectBootScheduleCoordinator>
 
-    fun radioDispatcher(): dagger.Lazy<ScheduledSmsRadioDispatcher>
+    fun radioDispatcherLazy(): dagger.Lazy<ScheduledSmsRadioDispatcher>
 }
 
 /**
@@ -60,7 +60,7 @@ class ScheduleLifecycleReceiver() : BroadcastReceiver() {
                             .fromApplication(
                                 appContext,
                                 ScheduleReceiverEntryPoint::class.java,
-                            ).coordinator()
+                            ).coordinatorLazy()
                             .get()
                     coordinator.reconcileAll(reason)
                 }
@@ -124,7 +124,7 @@ class ScheduleTriggerReceiver() : BroadcastReceiver() {
                             .fromApplication(
                                 appContext,
                                 ScheduleReceiverEntryPoint::class.java,
-                            ).coordinator()
+                            ).coordinatorLazy()
                             .get()
                     coordinator.onAlarmTriggered(
                         itemType = itemType,
@@ -187,7 +187,7 @@ class SmsSegmentSentReceiver() : BroadcastReceiver() {
                             .fromApplication(
                                 appContext,
                                 ScheduleReceiverEntryPoint::class.java,
-                            ).radioDispatcher()
+                            ).radioDispatcherLazy()
                             .get()
                     radioDispatcher.onSegmentRadioResult(
                         scheduleUuid = scheduleUuid,

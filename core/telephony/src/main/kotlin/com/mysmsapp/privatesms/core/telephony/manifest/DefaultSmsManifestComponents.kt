@@ -37,15 +37,15 @@ import kotlinx.coroutines.launch
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface TelephonyManifestEntryPoint {
-    fun accessGuard(): dagger.Lazy<TelephonyAccessGuard>
+    fun accessGuardLazy(): dagger.Lazy<TelephonyAccessGuard>
 
-    fun inboundSmsPersistenceHandler(): dagger.Lazy<InboundSmsPersistenceHandler>
+    fun inboundSmsPersistenceHandlerLazy(): dagger.Lazy<InboundSmsPersistenceHandler>
 
-    fun inboundMmsPersistenceHandler(): dagger.Lazy<InboundMmsPersistenceHandler>
+    fun inboundMmsPersistenceHandlerLazy(): dagger.Lazy<InboundMmsPersistenceHandler>
 
-    fun outboundSmsCustodyHandler(): dagger.Lazy<OutboundSmsCustodyHandler>
+    fun outboundSmsCustodyHandlerLazy(): dagger.Lazy<OutboundSmsCustodyHandler>
 
-    fun mmsTransportCoordinator(): dagger.Lazy<MmsTransportCoordinator>
+    fun mmsTransportCoordinatorLazy(): dagger.Lazy<MmsTransportCoordinator>
 }
 
 internal class ResolvedTelephonyCustodyDependencies(
@@ -75,11 +75,11 @@ internal object TelephonyCustodyDependencyResolver {
                     TelephonyManifestEntryPoint::class.java,
                 )
             return ResolvedTelephonyCustodyDependencies(
-                accessGuardProvider = { ep.accessGuard().get() },
-                inboundSmsHandlerProvider = { ep.inboundSmsPersistenceHandler().get() },
-                inboundMmsHandlerProvider = { ep.inboundMmsPersistenceHandler().get() },
-                outboundSmsHandlerProvider = { ep.outboundSmsCustodyHandler().get() },
-                mmsTransportCoordinatorProvider = { ep.mmsTransportCoordinator().get() },
+                accessGuardProvider = { ep.accessGuardLazy().get() },
+                inboundSmsHandlerProvider = { ep.inboundSmsPersistenceHandlerLazy().get() },
+                inboundMmsHandlerProvider = { ep.inboundMmsPersistenceHandlerLazy().get() },
+                outboundSmsHandlerProvider = { ep.outboundSmsCustodyHandlerLazy().get() },
+                mmsTransportCoordinatorProvider = { ep.mmsTransportCoordinatorLazy().get() },
             )
         }
         val fallback = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TelephonyReceiverFallbackFactory.create(appContext) }
