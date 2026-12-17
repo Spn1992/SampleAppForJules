@@ -260,7 +260,8 @@ internal fun applyRestoreOutcomeState(
                 pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
                 pendingRestoreConfirmation = null,
                 lastRestoreSummary = outcome.summary,
-                statusMessage = formatRestoreCompletedStatus(outcome.summary),
+                lastRestoreOrganizationCounts = outcome.organizationCounts.takeIf { it.totalItems > 0 },
+                statusMessage = formatRestoreCompletedStatus(outcome.summary, outcome.organizationCounts),
             ) to false
 
         is RestoreOutcome.ConfirmationRequired ->

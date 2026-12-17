@@ -39,6 +39,7 @@ sealed interface NdjsonArchiveRecord {
     @SerialName("sms")
     data class Sms(
         val record: SmsMessageRecord,
+        val customFolderName: String? = null,
     ) : NdjsonArchiveRecord
 
     @Serializable
@@ -51,6 +52,14 @@ sealed interface NdjsonArchiveRecord {
     @SerialName("rule")
     data class Rule(
         val record: SenderRuleRecord,
+        val ruleId: String? = null,
+        val displaySender: String? = null,
+        val scope: String? = null,
+        val customFolderName: String? = null,
+        val normalizedTemplateHash: String? = null,
+        val scopedCompositeKey: String? = null,
+        val intentLabelsCsv: String? = null,
+        val createdAtEpochMs: Long? = null,
     ) : NdjsonArchiveRecord
 
     @Serializable
@@ -93,6 +102,36 @@ sealed interface NdjsonArchiveRecord {
     @SerialName("suppression_tombstone")
     data class SuppressionTombstone(
         val record: SuppressionTombstoneRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("block_rule")
+    data class BlockRule(
+        val record: BlockRuleBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("custom_folder")
+    data class CustomFolder(
+        val record: CustomFolderBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("starred_message")
+    data class StarredMessage(
+        val record: StarredMessageBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("single_message_override")
+    data class SingleMessageOverride(
+        val record: SingleMessageOverrideBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("thread_triage_state")
+    data class ThreadTriageState(
+        val record: ThreadTriageStateBackupRecord,
     ) : NdjsonArchiveRecord
 }
 

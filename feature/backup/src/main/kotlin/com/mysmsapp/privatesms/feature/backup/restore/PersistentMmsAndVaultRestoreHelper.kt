@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.backup.restore
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.RestoredVaultTrashMmsBatchItem
+import com.mysmsapp.privatesms.core.database.RestoredVaultTrashSmsBatchItem
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -21,6 +23,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import java.util.UUID
 import javax.inject.Provider
 
+@Suppress("TooManyFunctions")
 internal class PersistentMmsAndVaultRestoreHelper(
     private val databaseProvider: Provider<PrivateSmsDatabase>,
     private val providerGateway: TelephonyProviderGateway?,
@@ -29,7 +32,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
     private val logger: PrivacySafeLogger,
 ) {
     private val originalToRestoredMetaId = HashMap<Long, Long>()
-    private var existingMmsFingerprints: MutableSet<String>? = null
+    private var existingMmsProviderIdByFingerprint: MutableMap<String, Long>? = null
     private var existingVaultTrashSmsByKey: MutableMap<String, Long>? = null
     private var existingVaultTrashMmsByKey: MutableMap<String, Long>? = null
 
@@ -37,16 +40,25 @@ internal class PersistentMmsAndVaultRestoreHelper(
 
     fun beginSession() {
         originalToRestoredMetaId.clear()
-        existingMmsFingerprints = null
+        existingMmsProviderIdByFingerprint = null
         existingVaultTrashSmsByKey = null
         existingVaultTrashMmsByKey = null
     }
 
     fun endSession() {
         originalToRestoredMetaId.clear()
-        existingMmsFingerprints = null
+        existingMmsProviderIdByFingerprint = null
         existingVaultTrashSmsByKey = null
         existingVaultTrashMmsByKey = null
+    }
+
+    fun findMmsProviderIdByFingerprint(fingerprint: String): Long? {
+        val cached = existingMmsProviderIdByFingerprint
+        if (cached != null) return cached[fingerprint]
+        val gateway = providerGateway ?: return null
+        val loaded = buildExistingProviderMmsProviderIdsByFingerprint(gateway)
+        existingMmsProviderIdByFingerprint = loaded
+        return loaded[fingerprint]
     }
 
     fun insertRestoredMms(
@@ -59,33 +71,35 @@ internal class PersistentMmsAndVaultRestoreHelper(
             logger.warn(event = "restore_mms_skipped_not_default_role")
             return MmsRestoreRecordResult()
         }
-        val fingerprints =
-            existingMmsFingerprints ?: buildExistingProviderMmsFingerprints(gateway).also { existingMmsFingerprints = it }
+        val providerIdByFingerprint =
+            existingMmsProviderIdByFingerprint
+                ?: buildExistingProviderMmsProviderIdsByFingerprint(gateway).also { existingMmsProviderIdByFingerprint = it }
         val fp = MessageDeduplicator.mmsFingerprint(record)
-        if (fp in fingerprints) {
+        if (providerIdByFingerprint.containsKey(fp)) {
             return MmsRestoreRecordResult(inserted = false, duplicateSkipped = true)
         }
 
         val warnings = mutableListOf<String>()
         val (envelope, missingAttachments) = buildProviderMmsEnvelopeForRestore(record, blobTable, blobSource, warnings)
         var attachmentsRestored = 0
-        gateway.insertMms(envelope) { partEntry, outputStream ->
-            val sha = partEntry.encryptedAttachment?.plaintextSha256 ?: return@insertMms
-            val blobRef = blobTable[sha] ?: return@insertMms
-            val source = blobSource ?: return@insertMms
-            val originUuid = UUID.fromString(blobRef.originBackupId)
-            source.openBlobInputStream(sha).use { encryptedIn ->
-                SidecarBlobCipher.decryptBlob(
-                    ciphertextInput = encryptedIn,
-                    plaintextOutput = outputStream,
-                    keyBase64 = blobRef.keyBase64,
-                    expectedSha256Hex = sha,
-                    originBackupId = originUuid,
-                )
+        val inserted =
+            gateway.insertMms(envelope) { partEntry, outputStream ->
+                val sha = partEntry.encryptedAttachment?.plaintextSha256 ?: return@insertMms
+                val blobRef = blobTable[sha] ?: return@insertMms
+                val source = blobSource ?: return@insertMms
+                val originUuid = UUID.fromString(blobRef.originBackupId)
+                source.openBlobInputStream(sha).use { encryptedIn ->
+                    SidecarBlobCipher.decryptBlob(
+                        ciphertextInput = encryptedIn,
+                        plaintextOutput = outputStream,
+                        keyBase64 = blobRef.keyBase64,
+                        expectedSha256Hex = sha,
+                        originBackupId = originUuid,
+                    )
+                }
+                attachmentsRestored++
             }
-            attachmentsRestored++
-        }
-        fingerprints.add(fp)
+        providerIdByFingerprint[fp] = inserted.providerId
         return MmsRestoreRecordResult(
             inserted = true,
             duplicateSkipped = false,
@@ -170,6 +184,200 @@ internal class PersistentMmsAndVaultRestoreHelper(
             missingAttachments = partsResult.missingAttachments,
             warnings = partsResult.warnings,
         )
+    }
+
+    suspend fun restoreVaultTrashSmsBatch(records: List<VaultTrashSmsRecord>): VaultTrashBatchRestoreResult {
+        if (records.isEmpty()) return VaultTrashBatchRestoreResult()
+        val existingByKey = getOrLoadExistingVaultTrashSmsKeys()
+        val pendingItems = ArrayList<RestoredVaultTrashSmsBatchItem>(records.size)
+        val pendingMeta = ArrayList<Triple<VaultTrashSmsRecord, MessageStorageState, String>>(records.size)
+        val pendingKeys = HashSet<String>(records.size * 2)
+
+        for (record in records) {
+            val state = parseHiddenStorageState(record.storageState) ?: continue
+            val key = buildVaultTrashSmsDedupKey(state, record.address, record.dateMillis, record.smsType, record.body)
+            val existingMetaId = existingByKey[key]
+            if (existingMetaId != null) {
+                originalToRestoredMetaId[record.originalMessageMetaId] = existingMetaId
+                continue
+            }
+            if (!pendingKeys.add(key)) continue
+            val (meta, envelope) = record.toEntities(state)
+            pendingItems.add(RestoredVaultTrashSmsBatchItem(meta = meta, smsEnvelope = envelope))
+            pendingMeta.add(Triple(record, state, key))
+        }
+
+        if (pendingItems.isEmpty()) return VaultTrashBatchRestoreResult()
+        val insertedIds = databaseProvider.get().vaultTrashDao().insertRestoredVaultTrashSmsBatch(pendingItems)
+        var vaultCount = 0
+        var trashCount = 0
+        for (i in pendingMeta.indices) {
+            val (record, state, key) = pendingMeta[i]
+            val insertedMetaId = insertedIds[i]
+            existingByKey[key] = insertedMetaId
+            originalToRestoredMetaId[record.originalMessageMetaId] = insertedMetaId
+            if (state == MessageStorageState.VAULT_OWNED) vaultCount++
+            if (state == MessageStorageState.TRASH_OWNED) trashCount++
+        }
+        return VaultTrashBatchRestoreResult(
+            vaultItemsRestored = vaultCount,
+            trashItemsRestored = trashCount,
+        )
+    }
+
+    @Suppress("TooGenericExceptionCaught", "LongMethod")
+    suspend fun restoreVaultTrashMmsBatch(
+        records: List<VaultTrashMmsRecord>,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): VaultTrashBatchRestoreResult {
+        if (records.isEmpty()) return VaultTrashBatchRestoreResult()
+        val existingByKey = getOrLoadExistingVaultTrashMmsKeys()
+        val pendingItems = ArrayList<RestoredVaultTrashMmsBatchItem>(records.size)
+        val pendingMeta = ArrayList<Triple<VaultTrashMmsRecord, MessageStorageState, String>>(records.size)
+        val pendingKeys = HashSet<String>(records.size * 2)
+        val allWrittenTinkPaths = ArrayList<String>()
+        val warnings = LinkedHashSet<String>()
+        var attachmentsRestored = 0
+        var missingAttachments = 0
+
+        try {
+            for (record in records) {
+                val state = parseHiddenStorageState(record.storageState) ?: continue
+                val key =
+                    buildVaultTrashMmsDedupKey(
+                        VaultTrashMmsDedupInput(
+                            storageState = state,
+                            address = record.address,
+                            timestampMillis = record.timestampMillis,
+                            msgBox = record.pdu.msgBox,
+                            messageIdHeader = record.pdu.messageIdHeader,
+                            partDigests = record.parts.map { it.blobSha256 ?: it.textContent.orEmpty() },
+                        ),
+                    )
+                val existingMetaId = existingByKey[key]
+                if (existingMetaId != null) {
+                    originalToRestoredMetaId[record.originalMessageMetaId] = existingMetaId
+                    val backfill =
+                        backfillMissingVaultTrashMmsParts(
+                            database = databaseProvider.get(),
+                            attachmentCrypto = attachmentCrypto,
+                            existingMetaId = existingMetaId,
+                            blobTable = blobTable,
+                            blobSource = blobSource,
+                        )
+                    attachmentsRestored += backfill.attachmentsRestored
+                    missingAttachments += backfill.missingAttachments
+                    warnings.addAll(backfill.warnings)
+                    continue
+                }
+                if (!pendingKeys.add(key)) continue
+                val partsResult = restoreVaultTrashMmsParts(record.parts, blobTable, blobSource, attachmentCrypto)
+                allWrittenTinkPaths.addAll(partsResult.entities.mapNotNull { it.encryptedFileRelativePath })
+                attachmentsRestored += partsResult.attachmentsRestored
+                missingAttachments += partsResult.missingAttachments
+                warnings.addAll(partsResult.warnings)
+                val (meta, pdu) = record.toMetaAndPduEntities(state)
+                val addrs = record.toArchivedAddrEntities()
+                pendingItems.add(
+                    RestoredVaultTrashMmsBatchItem(
+                        meta = meta,
+                        pdu = pdu,
+                        addrs = addrs,
+                        parts = partsResult.entities,
+                    ),
+                )
+                pendingMeta.add(Triple(record, state, key))
+            }
+
+            if (pendingItems.isEmpty()) {
+                return VaultTrashBatchRestoreResult(
+                    attachmentsRestored = attachmentsRestored,
+                    missingAttachments = missingAttachments,
+                    warnings = warnings.toList(),
+                )
+            }
+            return commitVaultTrashMmsBatch(
+                pendingItems = pendingItems,
+                pendingMeta = pendingMeta,
+                existingByKey = existingByKey,
+                attachmentsRestored = attachmentsRestored,
+                missingAttachments = missingAttachments,
+                warnings = warnings,
+            )
+        } catch (t: Throwable) {
+            deleteWrittenTinkAttachments(attachmentCrypto, allWrittenTinkPaths)
+            throw t
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun commitVaultTrashMmsBatch(
+        pendingItems: List<RestoredVaultTrashMmsBatchItem>,
+        pendingMeta: List<Triple<VaultTrashMmsRecord, MessageStorageState, String>>,
+        existingByKey: MutableMap<String, Long>,
+        attachmentsRestored: Int,
+        missingAttachments: Int,
+        warnings: Set<String>,
+    ): VaultTrashBatchRestoreResult {
+        val insertedIds = databaseProvider.get().vaultTrashDao().insertRestoredVaultTrashMmsBatch(pendingItems)
+        var vaultCount = 0
+        var trashCount = 0
+        for (i in pendingMeta.indices) {
+            val (record, state, key) = pendingMeta[i]
+            val insertedMetaId = insertedIds[i]
+            existingByKey[key] = insertedMetaId
+            originalToRestoredMetaId[record.originalMessageMetaId] = insertedMetaId
+            if (state == MessageStorageState.VAULT_OWNED) vaultCount++
+            if (state == MessageStorageState.TRASH_OWNED) trashCount++
+        }
+        return VaultTrashBatchRestoreResult(
+            vaultItemsRestored = vaultCount,
+            trashItemsRestored = trashCount,
+            attachmentsRestored = attachmentsRestored,
+            missingAttachments = missingAttachments,
+            warnings = warnings.toList(),
+        )
+    }
+
+    suspend fun restoreVaultedThreadsAndTombstonesBatch(
+        vaultedThreads: List<VaultedThreadRecord>,
+        tombstones: List<SuppressionTombstoneRecord>,
+    ): Pair<Int, Int> {
+        val threadEntities =
+            vaultedThreads.map { record ->
+                VaultedThreadEntity(
+                    threadId = record.threadId,
+                    normalizedAddressKey = record.normalizedAddressKey,
+                    lockedAtMillis = record.lockedAtMillis,
+                )
+            }
+        val tombstoneEntities =
+            tombstones.mapNotNull { record ->
+                val mappedMetaId = originalToRestoredMetaId[record.originalMessageMetaId] ?: return@mapNotNull null
+                val protocol =
+                    MessageProtocol.entries.firstOrNull { it.name.equals(record.protocol, ignoreCase = true) }
+                        ?: return@mapNotNull null
+                val ownershipState = parseHiddenStorageState(record.ownershipState) ?: return@mapNotNull null
+                SuppressionTombstoneEntity(
+                    tombstoneId = 0L,
+                    messageMetaId = mappedMetaId,
+                    protocol = protocol,
+                    suppressedProviderId = record.suppressedProviderId,
+                    suppressedProviderUri = record.suppressedProviderUri,
+                    envelopeFingerprint = record.envelopeFingerprint,
+                    ownershipState = ownershipState,
+                    createdAtMillis = record.createdAtMillis,
+                )
+            }
+        if (threadEntities.isEmpty() && tombstoneEntities.isEmpty()) {
+            return 0 to 0
+        }
+        databaseProvider.get().vaultTrashDao().upsertVaultedThreadsAndTombstonesBatch(
+            vaultedThreads = threadEntities,
+            tombstones = tombstoneEntities,
+        )
+        return threadEntities.size to tombstoneEntities.size
     }
 
     suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean {

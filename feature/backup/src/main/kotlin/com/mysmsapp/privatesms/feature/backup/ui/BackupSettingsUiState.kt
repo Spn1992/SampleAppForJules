@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
@@ -95,6 +96,7 @@ data class BackupSettingsUiState(
     val pendingRestoreUnlock: PendingRestoreUnlock? = null,
     val pendingRestoreConfirmation: PendingRestoreConfirmation? = null,
     val lastRestoreSummary: RestoreSummary? = null,
+    val lastRestoreOrganizationCounts: RestoredOrganizationCounts? = null,
     val statusMessage: String? = null,
 ) {
     companion object {

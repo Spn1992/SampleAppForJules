@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.backup.restore
 
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
@@ -36,12 +38,16 @@ internal data class RestoredVaultMmsPartsResult(
     val warnings: List<String>,
 )
 
-internal fun buildExistingProviderMmsFingerprints(gateway: TelephonyProviderGateway): MutableSet<String> {
-    val result = HashSet<String>()
+internal fun buildExistingProviderMmsFingerprints(gateway: TelephonyProviderGateway): MutableSet<String> =
+    buildExistingProviderMmsProviderIdsByFingerprint(gateway).keys.toMutableSet()
+
+internal fun buildExistingProviderMmsProviderIdsByFingerprint(gateway: TelephonyProviderGateway): MutableMap<String, Long> {
+    val result = HashMap<String, Long>()
     runCatching {
         gateway.openMmsRecordStream().use { stream ->
             for (mms in stream.asSequence()) {
-                result.add(providerMmsRecordToFingerprint(mms, gateway))
+                val fp = providerMmsRecordToFingerprint(mms, gateway)
+                result[fp] = mms.pdu.originalPduId
             }
         }
     }
