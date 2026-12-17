@@ -298,4 +298,191 @@ class JointSmsScorerOptimizationTest {
         }
         assertEquals(samples.size, logger.entries().size)
     }
+
+    private fun referenceEightPassNormalizeStructure(rawBody: String): String {
+        val urlRegex =
+            Regex(
+                "(?:https?://\\S+|\\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.(?:in|com|io|co|org|net|gov|me|ly|gl|link|page|app)(?:/\\S*)?)",
+            )
+        val dateRegex =
+            Regex(
+                "(?:\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b|\\b\\d{1,2}[\\s-](?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\\s,-]*\\d{2,4}\\b|\\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\s+\\d{1,2},?\\s+\\d{2,4}\\b)",
+            )
+        val timeRegex = Regex("\\b\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*(?:am|pm|hrs|ist))?\\b")
+        val amountRegex =
+            Regex("(?:(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d{1,2})?|[\\d,]+(?:\\.\\d{1,2})?\\s*(?:rs\\.?|inr|₹))")
+        val maskedAccountRegex = Regex("\\b(?:[x*]{1,8}\\d{2,6}|\\d{2}[x*]{2,8}\\d{2,4})\\b")
+        val digitTokenRegex = Regex("\\b[a-z]*\\d+[a-z0-9]*%?\\b")
+        val whitespaceRegex = Regex("\\s+")
+        val punctCleanupRegex = Regex("[^a-zA-Z0-9<>\\s&*-]")
+
+        var step = rawBody.lowercase(Locale.ROOT).trim()
+        step = urlRegex.replace(step, " <URL> ")
+        step = dateRegex.replace(step, " <DATE> ")
+        step = timeRegex.replace(step, " <TIME> ")
+        step = amountRegex.replace(step, " <AMT> ")
+        step = maskedAccountRegex.replace(step, " <ACCT> ")
+        step = digitTokenRegex.replace(step, " <NUM> ")
+        step = punctCleanupRegex.replace(step, " ")
+        return whitespaceRegex.replace(step, " ").trim()
+    }
+
+    @Test
+    fun `single-pass SmsTemplateNormalizer matches reference eight-pass regex across golden dataset and edge cases`() {
+        val raw =
+            javaClass.classLoader!!
+                .getResourceAsStream("sms_samples/trai_dlt_golden_samples.json")!!
+                .bufferedReader()
+                .use { it.readText() }
+        val goldenBodies = json.decodeFromString<List<GoldenSmsSample>>(raw).map { it.body }
+        val edgeCases =
+            listOf(
+                "",
+                "   \t\n  ",
+                "Visit sbi.co.in/topup or https://example.com/pay?id=99&ref=abc now!",
+                "Check a.info and a-b.com/path and 123456.in today",
+                "Dates: 05-12-2026, 5/1/26, 05-Dec-2026, 5 December, 2026, Dec 05, 2026, 05-12-20267",
+                "Times: 10:14 AM, 23:45:10, 9:05pm, 10:15 IST, 10:15 amsterdam",
+                "Amounts: Rs. 5,00,000, INR 18,450.00, ₹999, 500 Rs., Rs. 5,00,000.123, Rs. 05-12-2026, Rs. 10:15",
+                "Masked: XX4821, xx1902, **4321, a**4321, 12**4321, XXXXX1234, xx1234567",
+                "Tokens: TXN998877 50% a_123 OTP1234 e-statement *T&C <url> A/c",
+            )
+
+        for (body in goldenBodies + edgeCases) {
+            val expected = referenceEightPassNormalizeStructure(body)
+            val actual = SmsTemplateNormalizer.normalizeStructure(body)
+            assertEquals("Normalization mismatch for: $body", expected, actual)
+        }
+    }
+
+    @Test
+    fun `CompiledPatternMatcher matches raw IGNORE_CASE regexes across golden dataset`() {
+        val raw =
+            javaClass.classLoader!!
+                .getResourceAsStream("sms_samples/trai_dlt_golden_samples.json")!!
+                .bufferedReader()
+                .use { it.readText() }
+        val samples = json.decodeFromString<List<GoldenSmsSample>>(raw)
+        val rulePack = RulePackLoader.loadDefault()
+        val testBodies =
+            samples.map { it.body } +
+                listOf(
+                    "SPEND Rs. 5000 on your card and GET 10% cashback voucher!",
+                    "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. Convert to EMI *T&C",
+                    "Rs. 1,250.00 debited from A/c XX4821 at SWIGGY on 05-Dec-2026.",
+                    "Plain personal message with no keywords at all.",
+                )
+
+        for (body in testBodies) {
+            assertRulePackMatcherParity(rulePack, body)
+        }
+    }
+
+    private fun assertRulePackMatcherParity(
+        rulePack: CompiledRulePack,
+        body: String,
+    ) {
+        val lower = body.lowercase(Locale.ROOT)
+        assertEquals(rulePack.failedTxnRegex.containsMatchIn(body), rulePack.failedTxnMatcher.matchesLower(lower))
+        assertEquals(
+            rulePack.conditionalOfferExclusionRegex.containsMatchIn(body),
+            rulePack.conditionalOfferExclusionMatcher.matchesLower(lower),
+        )
+        for (anchor in rulePack.compiledPositiveAnchors) {
+            assertEquals("Anchor ${anchor.rule.id}", anchor.regex.containsMatchIn(body), anchor.matcher.matchesLower(lower))
+        }
+        for (service in rulePack.compiledServiceRules) {
+            assertEquals("Service ${service.rule.id}", service.regex.containsMatchIn(body), service.matcher.matchesLower(lower))
+        }
+        for (bfsi in rulePack.compiledBfsiRules) {
+            assertEquals("BFSI ${bfsi.rule.id}", bfsi.regex.containsMatchIn(body), bfsi.matcher.matchesLower(lower))
+        }
+        for (promo in rulePack.compiledGeneralPromoRules) {
+            assertEquals("Promo ${promo.rule.id}", promo.regex.containsMatchIn(body), promo.matcher.matchesLower(lower))
+        }
+        for (phish in rulePack.compiledPhishingRules) {
+            assertEquals("Phishing ${phish.rule.id}", phish.regex.containsMatchIn(body), phish.matcher.matchesLower(lower))
+        }
+        assertEquals(
+            rulePack.compiledGeneralPromoRules.any { it.regex.containsMatchIn(body) },
+            rulePack.hasGeneralPromoMatch(lower),
+        )
+    }
+
+    @Test
+    fun `JointSmsScorer preserves anchor footer summary semantics`() {
+        val scorer = JointSmsScorer()
+        val withFooter =
+            scorer.classify(
+                IncomingSms(
+                    messageId = "footer-yes",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. " +
+                            "To check EMI eligibility log on hdfcbk.io/emi T&C Apply",
+                ),
+            )
+        assertTrue(withFooter.anchorLocked)
+        assertTrue(withFooter.whyIsThisHere.compactCardSummary.contains("(EMI/T&C footer ignored)"))
+
+        val withoutFooter =
+            scorer.classify(
+                IncomingSms(
+                    messageId = "footer-no",
+                    sender = "AX-HDFCBK-S",
+                    body = "Rs. 1,250.00 debited from A/c XX4821 at SWIGGY on 05-Dec-2026.",
+                ),
+            )
+        assertTrue(withoutFooter.anchorLocked)
+        assertTrue(withoutFooter.whyIsThisHere.compactCardSummary.contains("verified by"))
+        assertFalse(withoutFooter.whyIsThisHere.compactCardSummary.contains("EMI/T&C footer ignored"))
+    }
+
+    @Test
+    fun `5000-SMS classification and single-pass normalization beat eight-pass baseline under latency budget`() {
+        val raw =
+            javaClass.classLoader!!
+                .getResourceAsStream("sms_samples/trai_dlt_golden_samples.json")!!
+                .bufferedReader()
+                .use { it.readText() }
+        val samples = json.decodeFromString<List<GoldenSmsSample>>(raw)
+        val batch =
+            List(5_000) { idx ->
+                val sample = samples[idx % samples.size]
+                IncomingSms(
+                    messageId = "perf-$idx",
+                    sender = sample.sender,
+                    body = sample.body,
+                )
+            }
+
+        val scorer = JointSmsScorer()
+        // Warm up JIT across both classification and reference normalization
+        scorer.classifyBatch(batch.take(1_000), includeTemplateHash = true)
+        batch.take(1_000).forEach { referenceEightPassNormalizeStructure(it.body) }
+
+        val refStart = System.nanoTime()
+        batch.forEach { referenceEightPassNormalizeStructure(it.body) }
+        val refNormMs = (System.nanoTime() - refStart) / 1_000_000.0
+
+        val optNormStart = System.nanoTime()
+        batch.forEach { SmsTemplateNormalizer.normalizeStructure(it.body) }
+        val optNormMs = (System.nanoTime() - optNormStart) / 1_000_000.0
+
+        val classifyStart = System.nanoTime()
+        val decisions = scorer.classifyBatch(batch, includeTemplateHash = true)
+        val classifyMs = (System.nanoTime() - classifyStart) / 1_000_000.0
+
+        assertEquals(5_000, decisions.size)
+        assertTrue(decisions.all { it.normalizedTemplateHash.length == 64 })
+        assertTrue(
+            "Expected single-pass normalizer (${"%.2f".format(optNormMs)} ms) to be at least 3x faster than " +
+                "8-pass regex (${"%.2f".format(refNormMs)} ms)",
+            optNormMs * 3.0 < refNormMs,
+        )
+        assertTrue(
+            "Expected 5,000-SMS classifyBatch under 1000 ms on CI hardware, took ${"%.2f".format(classifyMs)} ms",
+            classifyMs < 1_000.0,
+        )
+    }
 }
