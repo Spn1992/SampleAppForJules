@@ -14,6 +14,7 @@ internal data class OffersFilterInputs(
     val selectedOfferId: String?,
     val nowMillis: Long,
     val errorMessage: String?,
+    val canRetryLastMutation: Boolean = false,
 )
 
 internal object OffersUiStateMapper {
@@ -87,6 +88,7 @@ internal object OffersUiStateMapper {
             usedCount = usedItems.size,
             selectedOffer = selectedOffer,
             errorMessage = inputs.errorMessage,
+            canRetryLastMutation = inputs.canRetryLastMutation,
         )
     }
 
