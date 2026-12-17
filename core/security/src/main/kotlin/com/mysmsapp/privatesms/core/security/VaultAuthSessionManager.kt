@@ -262,7 +262,8 @@ class VaultAuthSessionManager(
     fun onAppUserInteraction() {
         sessionCore.withStateLock {
             val now = clockMillis()
-            if (_isAppUnlocked.value && persistedAppLockEnabled) {
+            val appLockActive = persistedAppLockEnabled || sessionCore.hasReadErrorLocked
+            if (_isAppUnlocked.value && appLockActive) {
                 if (now - lastAppActivityMillis > persistedInactivityTimeoutMillis) {
                     _isAppUnlocked.value = false
                 } else {
@@ -306,8 +307,9 @@ class VaultAuthSessionManager(
     fun checkAppLockAutoLockOnTimeout() {
         sessionCore.withStateLock {
             val now = clockMillis()
+            val appLockActive = persistedAppLockEnabled || sessionCore.hasReadErrorLocked
             if (_isAppUnlocked.value &&
-                persistedAppLockEnabled &&
+                appLockActive &&
                 now - lastAppActivityMillis >= persistedInactivityTimeoutMillis
             ) {
                 _isAppUnlocked.value = false
@@ -361,6 +363,9 @@ class VaultAuthSessionManager(
             )
 
         override fun onHydratedFailureLocked() {
+            if (!appLockMutatedBeforeHydration) {
+                persistedAppLockEnabled = true
+            }
             if (!sessionUnlockedBeforeHydration) {
                 _isUnlocked.value = false
                 _isAppUnlocked.value = false
@@ -372,7 +377,7 @@ class VaultAuthSessionManager(
             hasReadError: Boolean,
         ) {
             if (!appLockMutatedBeforeHydration) {
-                persistedAppLockEnabled = record.appLockEnabled
+                persistedAppLockEnabled = hasReadError || record.appLockEnabled
             }
             if (!timeoutMutatedBeforeHydration) {
                 val keepCustomDefault =
@@ -395,7 +400,8 @@ class VaultAuthSessionManager(
         ): Boolean = hasPinMaterial
 
         override fun onStatePublishedLocked(hasReadError: Boolean) {
-            _isAppLockEnabled.value = persistedAppLockEnabled
+            // Fail closed: storage/decryption read errors must never reset isAppLockEnabled to false.
+            _isAppLockEnabled.value = hasReadError || persistedAppLockEnabled
             _inactivityTimeoutMillis.value = persistedInactivityTimeoutMillis
         }
     }

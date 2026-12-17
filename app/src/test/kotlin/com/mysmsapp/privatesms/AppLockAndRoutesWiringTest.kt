@@ -54,6 +54,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -265,6 +266,60 @@ class AppLockAndRoutesWiringTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun failClosedStartup_keepsGateAccessibilityRedactionAndFlagSecureOnPinStorageReadError() {
+        val readStarted = CountDownLatch(1)
+        val allowRead = CountDownLatch(1)
+        val failingStore =
+            object : VaultPinStore {
+                override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy()
+
+                override fun read(): VaultPinRecord {
+                    readStarted.countDown()
+                    allowRead.await(5, TimeUnit.SECONDS)
+                    throw IOException("Simulated Keystore AEAD read error")
+                }
+
+                override fun write(record: VaultPinRecord) = Unit
+
+                override fun clear() = Unit
+            }
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "startup-read-err-io") }
+        try {
+            val authSession =
+                VaultAuthSessionManager(
+                    pinStore = failingStore,
+                    pbkdf2Iterations = 10_000,
+                    ioDispatcher = executor.asCoroutineDispatcher(),
+                )
+            assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+            composeRule.setContent {
+                FailClosedStartupHarness(
+                    authSession = authSession,
+                    biometricAuthenticator = noOpAvailableBiometricAuthenticator(),
+                )
+            }
+            allowRead.countDown()
+            runBlocking { authSession.awaitHydration() }
+            composeRule.waitForIdle()
+
+            assertTrue(authSession.hasPinStorageReadError.value)
+            assertTrue(authSession.isAppLockEnabled.value)
+            composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("underlying_navhost_content").fetchSemanticsNodes().size)
+            assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+
+            // Biometric recovery dismisses overlay while keeping FLAG_SECURE active
+            authSession.unlockAppWithBiometricSuccess()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("underlying_navhost_content").assertIsDisplayed()
+            assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+        } finally {
+            allowRead.countDown()
+            executor.shutdownNow()
+        }
+    }
 }
 
 private fun createLatchGatedVaultPinStore(
@@ -308,10 +363,12 @@ private fun FailClosedStartupHarness(
     MySmsTheme {
         val isAuthStateHydrated by authSession.isAuthStateHydrated.collectAsState()
         val isAppLockEnabled by authSession.isAppLockEnabled.collectAsState()
+        val hasPinStorageReadError by authSession.hasPinStorageReadError.collectAsState()
         val isAppUnlocked by authSession.isAppUnlocked.collectAsState()
-        val isAppLocked = isAppLockEnabled && !isAppUnlocked
+        val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
+        val isAppLocked = isAppLockRequired && !isAppUnlocked
 
-        FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockEnabled)
+        FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockRequired)
         if (!isAuthStateHydrated) {
             Surface(
                 modifier =
@@ -322,10 +379,23 @@ private fun FailClosedStartupHarness(
             ) {}
         } else {
             Box(modifier = Modifier.fillMaxSize()) {
-                Text(
-                    text = "Private Inbox Thread",
-                    modifier = Modifier.testTag("underlying_navhost_content"),
-                )
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (isAppLocked) {
+                                    Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                ) {
+                    Text(
+                        text = "Private Inbox Thread",
+                        modifier = Modifier.testTag("underlying_navhost_content"),
+                    )
+                }
                 if (isAppLocked) {
                     AppLockGateOverlay(
                         authSessionManager = authSession,

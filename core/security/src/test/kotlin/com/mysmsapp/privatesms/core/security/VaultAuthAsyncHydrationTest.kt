@@ -148,6 +148,7 @@ class VaultAuthAsyncHydrationTest {
                 assertTrue(session.isAuthStateHydrated.value)
                 assertTrue(session.hasPinStorageReadError.value)
                 assertTrue(session.isPinConfigured.value)
+                assertTrue(session.isAppLockEnabled.value)
                 assertEquals(0, writeCount.get())
             } finally {
                 allowRead.countDown()
@@ -187,6 +188,97 @@ class VaultAuthAsyncHydrationTest {
                 assertTrue(session.isAuthStateHydrated.value)
                 assertTrue(session.hasPinStorageReadError.value)
                 assertTrue(session.isPinConfigured.value)
+                assertTrue(session.isAppLockEnabled.value)
+                assertEquals(0, writeCount.get())
+            } finally {
+                allowRead.countDown()
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `whole-app lock fails closed on storage read exception and enforces timeout after biometric recovery`() =
+        runBlocking {
+            val readStarted = CountDownLatch(1)
+            val allowRead = CountDownLatch(1)
+            val writeCount = AtomicInteger(0)
+            var now = 10_000_000L
+            val store =
+                gatedVaultStore(readStarted, allowRead, writeCount) {
+                    throw IOException("Simulated Keystore AEAD failure")
+                }
+            val executor = Executors.newSingleThreadExecutor { Thread(it, "vault-applock-read-err-io") }
+            try {
+                val session =
+                    VaultAuthSessionManager(
+                        pinStore = store,
+                        clockMillis = { now },
+                        inactivityTimeoutMillis = VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+                        pbkdf2Iterations = 10_000,
+                        ioDispatcher = executor.asCoroutineDispatcher(),
+                    )
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+                allowRead.countDown()
+                withTimeout(5_000L) { session.awaitHydration() }
+
+                assertTrue(session.isAuthStateHydrated.value)
+                assertTrue(session.hasPinStorageReadError.value)
+                assertTrue(session.isPinConfigured.value)
+                assertTrue(session.isAppLockEnabled.value)
+                assertFalse(session.isAppUnlocked.value)
+
+                // Biometric recovery unlocks app session while keeping read-error lock enforcement active
+                session.unlockAppWithBiometricSuccess()
+                assertTrue(session.isAppUnlocked.value)
+                assertTrue(session.isAppLockEnabled.value)
+
+                // Inactivity timeout re-locks app via checkAppLockAutoLockOnTimeout
+                now += VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS
+                session.checkAppLockAutoLockOnTimeout()
+                assertFalse(session.isAppUnlocked.value)
+
+                // Inactivity timeout also re-locks app via onAppUserInteraction
+                session.unlockAppWithBiometricSuccess()
+                assertTrue(session.isAppUnlocked.value)
+                now += VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS + 1L
+                session.onAppUserInteraction()
+                assertFalse(session.isAppUnlocked.value)
+            } finally {
+                allowRead.countDown()
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `whole-app lock fails closed on corrupted base64 even when record flag is false`() =
+        runBlocking {
+            val readStarted = CountDownLatch(1)
+            val allowRead = CountDownLatch(1)
+            val writeCount = AtomicInteger(0)
+            val corruptedRecord =
+                VaultPinRecord(
+                    saltBase64 = "!!!invalid-salt!!!",
+                    pinHashBase64 = "!!!invalid-hash!!!",
+                    appLockEnabled = false,
+                )
+            val store = gatedVaultStore(readStarted, allowRead, writeCount) { corruptedRecord }
+            val executor = Executors.newSingleThreadExecutor { Thread(it, "vault-applock-corrupt-io") }
+            try {
+                val session =
+                    VaultAuthSessionManager(
+                        pinStore = store,
+                        pbkdf2Iterations = 10_000,
+                        ioDispatcher = executor.asCoroutineDispatcher(),
+                    )
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+                allowRead.countDown()
+                withTimeout(5_000L) { session.awaitHydration() }
+
+                assertTrue(session.isAuthStateHydrated.value)
+                assertTrue(session.hasPinStorageReadError.value)
+                assertTrue(session.isPinConfigured.value)
+                assertTrue(session.isAppLockEnabled.value)
+                assertFalse(session.isAppUnlocked.value)
                 assertEquals(0, writeCount.get())
             } finally {
                 allowRead.countDown()
