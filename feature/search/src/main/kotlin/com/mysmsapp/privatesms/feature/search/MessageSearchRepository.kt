@@ -265,16 +265,28 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         pageSize: Int,
     ): SearchQueryResults {
-        // Push SIM slot into SQL when no dynamic subscription-to-slot fallback is needed.
         val sqlSimSlot =
-            if (slotBySubId.isEmpty()) {
-                when (filters.simFilter) {
-                    SearchSimFilter.ANY -> null
-                    SearchSimFilter.SIM_1 -> 1
-                    SearchSimFilter.SIM_2 -> 2
-                }
+            when (filters.simFilter) {
+                SearchSimFilter.ANY -> null
+                SearchSimFilter.SIM_1 -> 1
+                SearchSimFilter.SIM_2 -> 2
+            }
+        val matchingFallbackSubIds =
+            if (sqlSimSlot != null) {
+                slotBySubId
+                    .asSequence()
+                    .filter { (subId, slot) -> subId >= 0 && slot == sqlSimSlot }
+                    .map { (subId, _) -> subId }
+                    .toList()
             } else {
-                null
+                emptyList()
+            }
+        val hasFallbackSubIds = matchingFallbackSubIds.isNotEmpty()
+        val sqlFallbackSubIds =
+            if (hasFallbackSubIds) {
+                matchingFallbackSubIds
+            } else {
+                BoundedMessageQueryDao.EMPTY_SUB_ID_SENTINEL
             }
         val sqlCategory = filters.category?.name
 
@@ -290,6 +302,8 @@ class MessageSearchRepository private constructor(
                         ftsQuery = ftsMatchExpression,
                         minTimestampMillis = cutoffMillis,
                         simSlot = sqlSimSlot,
+                        hasFallbackSubIds = hasFallbackSubIds,
+                        fallbackSubIds = sqlFallbackSubIds,
                         attachmentsOnly = filters.attachmentsOnly,
                         category = sqlCategory,
                         cursorTimestampMillis = cursorTimestamp,
@@ -300,6 +314,8 @@ class MessageSearchRepository private constructor(
                     boundedDao.queryProviderBackedFilteredPage(
                         minTimestampMillis = cutoffMillis,
                         simSlot = sqlSimSlot,
+                        hasFallbackSubIds = hasFallbackSubIds,
+                        fallbackSubIds = sqlFallbackSubIds,
                         attachmentsOnly = filters.attachmentsOnly,
                         category = sqlCategory,
                         cursorTimestampMillis = cursorTimestamp,

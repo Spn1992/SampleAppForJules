@@ -13,40 +13,14 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
  */
 @Dao
 interface BoundedMessageQueryDao {
-    @Query(
-        """
-        SELECT m.* FROM message_meta AS m
-        INNER JOIN message_search_fts AS fts ON m.message_meta_id = fts.rowid
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND message_search_fts MATCH :ftsQuery
-          AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
-          AND (:simSlot IS NULL OR m.sim_slot = :simSlot)
-          AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
-          AND (
-              :category IS NULL OR EXISTS (
-                  SELECT 1 FROM classification_audit_records AS a
-                  WHERE a.category = :category
-                    AND a.messageId = CASE m.protocol
-                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
-                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
-                        ELSE ''
-                    END
-              )
-          )
-          AND (
-              :cursorTimestampMillis IS NULL
-              OR m.timestamp_millis < :cursorTimestampMillis
-              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
-          )
-        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
-        LIMIT :limit
-        """,
-    )
+    @Query(SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedFtsPage(
         ftsQuery: String,
         minTimestampMillis: Long? = null,
         simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
         attachmentsOnly: Boolean = false,
         category: String? = null,
         cursorTimestampMillis: Long? = null,
@@ -59,7 +33,15 @@ interface BoundedMessageQueryDao {
         SELECT m.* FROM message_meta AS m
         WHERE m.storage_state = 'PROVIDER_BACKED'
           AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
-          AND (:simSlot IS NULL OR m.sim_slot = :simSlot)
+          AND (
+              :simSlot IS NULL
+              OR m.sim_slot = :simSlot
+              OR (
+                  :hasFallbackSubIds = 1
+                  AND (m.sim_slot IS NULL OR m.sim_slot <= 0)
+                  AND m.subscription_id IN (:fallbackSubIds)
+              )
+          )
           AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
           AND (
               :category IS NULL OR EXISTS (
@@ -85,6 +67,8 @@ interface BoundedMessageQueryDao {
     suspend fun queryProviderBackedFilteredPage(
         minTimestampMillis: Long? = null,
         simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
         attachmentsOnly: Boolean = false,
         category: String? = null,
         cursorTimestampMillis: Long? = null,
@@ -134,5 +118,43 @@ interface BoundedMessageQueryDao {
 
     companion object {
         const val DEFAULT_PAGE_LIMIT = 200
+        val EMPTY_SUB_ID_SENTINEL: List<Int> = listOf(-1)
+
+        internal const val SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL =
+            """
+        SELECT m.* FROM message_search_fts AS fts
+        CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
+        WHERE message_search_fts MATCH :ftsQuery
+          AND m.storage_state = 'PROVIDER_BACKED'
+          AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
+          AND (
+              :simSlot IS NULL
+              OR m.sim_slot = :simSlot
+              OR (
+                  :hasFallbackSubIds = 1
+                  AND (m.sim_slot IS NULL OR m.sim_slot <= 0)
+                  AND m.subscription_id IN (:fallbackSubIds)
+              )
+          )
+          AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
+          AND (
+              :category IS NULL OR EXISTS (
+                  SELECT 1 FROM classification_audit_records AS a
+                  WHERE a.category = :category
+                    AND a.messageId = CASE m.protocol
+                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
+                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
+                        ELSE ''
+                    END
+              )
+          )
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis < :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
+          )
+        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
     }
 }
