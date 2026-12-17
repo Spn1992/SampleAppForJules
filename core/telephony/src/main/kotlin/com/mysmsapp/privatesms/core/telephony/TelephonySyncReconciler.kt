@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.telephony
 
+import android.content.Context
 import android.net.Uri
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
@@ -46,6 +47,7 @@ class TelephonySyncReconciler(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val isUserUnlocked: () -> Boolean = { true },
     private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
+    private val collectionWatermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
 ) {
     private val syncMutex = Mutex()
     private var lastRefreshedContactsPermission: Boolean? = null
@@ -308,9 +310,10 @@ class TelephonySyncReconciler(
 
     private data class PulledProtocolDelta(
         val newProviderIds: List<Long>,
-        val rawNewRowCount: Int,
+        val untrackedNewRowCount: Int,
         val totalProviderRowCount: Int?,
         val suppressedCount: Int,
+        val nextWatermark: Long,
     )
 
     private suspend fun countHiddenMessagesBounded(): HiddenStateCounts {
@@ -412,9 +415,6 @@ class TelephonySyncReconciler(
         }
         if (existingMeta == null) {
             val autoVaulted = importSmsEnvelope(sms, now, vaultedThreadsById, vaultedAddresses)
-            if (sms.originalProviderId > lastSyncedSmsProviderId) {
-                lastSyncedSmsProviderId = sms.originalProviderId
-            }
             if (!autoVaulted) {
                 dao.findByProviderMessage(MessageProtocol.SMS, sms.originalProviderId)?.let {
                     trackedSmsMetaByProviderId[sms.originalProviderId] = it.messageMetaId
@@ -468,9 +468,6 @@ class TelephonySyncReconciler(
         }
         if (existingMeta == null) {
             val autoVaulted = importMmsRecord(mms, now, vaultedThreadsById, vaultedAddresses)
-            if (mms.pdu.originalPduId > lastSyncedMmsProviderId) {
-                lastSyncedMmsProviderId = mms.pdu.originalPduId
-            }
             if (!autoVaulted) {
                 dao.findByProviderMessage(MessageProtocol.MMS, mms.pdu.originalPduId)?.let {
                     trackedMmsMetaByProviderId[mms.pdu.originalPduId] = it.messageMetaId
@@ -546,6 +543,8 @@ class TelephonySyncReconciler(
             if (page.size < PROJECTION_PAGE_SIZE || lastId <= afterId) break
             afterId = lastId
         }
+        lastSyncedSmsProviderId = collectionWatermarkStore.getLastSmsId()
+        lastSyncedMmsProviderId = collectionWatermarkStore.getLastMmsId()
         hasHydratedBaseline = true
     }
 
@@ -555,18 +554,8 @@ class TelephonySyncReconciler(
         messageMetaId: Long,
     ) {
         when (protocol) {
-            MessageProtocol.SMS -> {
-                trackedSmsMetaByProviderId[providerMessageId] = messageMetaId
-                if (providerMessageId > lastSyncedSmsProviderId) {
-                    lastSyncedSmsProviderId = providerMessageId
-                }
-            }
-            MessageProtocol.MMS -> {
-                trackedMmsMetaByProviderId[providerMessageId] = messageMetaId
-                if (providerMessageId > lastSyncedMmsProviderId) {
-                    lastSyncedMmsProviderId = providerMessageId
-                }
-            }
+            MessageProtocol.SMS -> trackedSmsMetaByProviderId[providerMessageId] = messageMetaId
+            MessageProtocol.MMS -> trackedMmsMetaByProviderId[providerMessageId] = messageMetaId
         }
     }
 
@@ -650,6 +639,8 @@ class TelephonySyncReconciler(
                 vaultedAddresses = vaultedAddresses,
                 slotBySubId = slotBySubId,
             )
+        setWatermark(MessageProtocol.SMS, smsDelta.nextWatermark)
+        setWatermark(MessageProtocol.MMS, mmsDelta.nextWatermark)
 
         return SyncReconciliationReport(
             importedProviderMessages = importedCount,
@@ -667,7 +658,6 @@ class TelephonySyncReconciler(
         suppressedIds: Set<Long>,
     ): PulledProtocolDelta {
         val newIds = ArrayList<Long>()
-        var rawNewRowCount = 0
         var suppressedCount = 0
         var totalProviderRowCount: Int? = null
         var watermark = getWatermark(protocol)
@@ -681,19 +671,18 @@ class TelephonySyncReconciler(
 
             val (maxSeenInPage, pageSuppressed) =
                 collectDeltaPage(delta.newRows, watermark, trackedMap, suppressedIds, newIds)
-            rawNewRowCount += delta.newRows.size
             suppressedCount += pageSuppressed
             if (maxSeenInPage <= watermark) break
             watermark = maxSeenInPage
             if (!delta.hasMore) break
         }
 
-        setWatermark(protocol, watermark)
         return PulledProtocolDelta(
             newProviderIds = newIds,
-            rawNewRowCount = rawNewRowCount,
+            untrackedNewRowCount = newIds.size + suppressedCount,
             totalProviderRowCount = totalProviderRowCount,
             suppressedCount = suppressedCount,
+            nextWatermark = watermark,
         )
     }
 
@@ -708,8 +697,18 @@ class TelephonySyncReconciler(
         watermark: Long,
     ) {
         when (protocol) {
-            MessageProtocol.SMS -> lastSyncedSmsProviderId = watermark
-            MessageProtocol.MMS -> lastSyncedMmsProviderId = watermark
+            MessageProtocol.SMS -> {
+                if (watermark > lastSyncedSmsProviderId) {
+                    lastSyncedSmsProviderId = watermark
+                    collectionWatermarkStore.setLastSmsId(watermark)
+                }
+            }
+            MessageProtocol.MMS -> {
+                if (watermark > lastSyncedMmsProviderId) {
+                    lastSyncedMmsProviderId = watermark
+                    collectionWatermarkStore.setLastMmsId(watermark)
+                }
+            }
         }
     }
 
@@ -788,7 +787,7 @@ class TelephonySyncReconciler(
         if (trackedMap.isEmpty()) return emptyList()
         val totalCount = delta.totalProviderRowCount
         if (totalCount != null) {
-            return if (totalCount >= trackedMap.size + delta.rawNewRowCount) {
+            return if (totalCount >= trackedMap.size + delta.untrackedNewRowCount) {
                 emptyList()
             } else {
                 trackedMap.keys.toList()
@@ -1300,5 +1299,53 @@ class TelephonySyncReconciler(
                 "failed",
                 "queued",
             )
+    }
+}
+
+/**
+ * Persists contiguous collection sync watermarks for [TelephonySyncReconciler] independently of
+ * opportunistic single-row imports and [SharedPreferencesTelephonySyncWatermarkStore].
+ */
+class SharedPreferencesReconcilerWatermarkStore(
+    context: Context,
+) : TelephonySyncWatermarkStore {
+    private val prefs by lazy {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    override fun getLastSmsId(): Long = runCatching { prefs.getLong(KEY_LAST_SMS_ID, 0L).coerceAtLeast(0L) }.getOrDefault(0L)
+
+    override fun getLastMmsId(): Long = runCatching { prefs.getLong(KEY_LAST_MMS_ID, 0L).coerceAtLeast(0L) }.getOrDefault(0L)
+
+    override fun setLastSmsId(id: Long) {
+        runCatching {
+            if (id > getLastSmsId()) {
+                prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply()
+            }
+        }
+    }
+
+    override fun setLastMmsId(id: Long) {
+        runCatching {
+            if (id > getLastMmsId()) {
+                prefs.edit().putLong(KEY_LAST_MMS_ID, id).apply()
+            }
+        }
+    }
+
+    override fun reset() {
+        runCatching {
+            prefs
+                .edit()
+                .putLong(KEY_LAST_SMS_ID, 0L)
+                .putLong(KEY_LAST_MMS_ID, 0L)
+                .apply()
+        }
+    }
+
+    companion object {
+        internal const val PREFS_NAME = "mysms_reconciler_collection_watermarks"
+        private const val KEY_LAST_SMS_ID = "last_contiguous_sms_id"
+        private const val KEY_LAST_MMS_ID = "last_contiguous_mms_id"
     }
 }

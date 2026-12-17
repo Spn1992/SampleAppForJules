@@ -20,11 +20,13 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
@@ -135,6 +137,69 @@ class InboundCategoryNotificationWiringTest {
         assertEquals("Rohan Mehta", dispatcher.mmsCalls[0].senderDisplayName)
     }
 
+    @Test
+    fun `inbound SMS and MMS persistence handlers forward saved OTP clipboard auto-clear setting in OtpNotificationMetadata`() {
+        val dispatcher = RecordingNotificationDispatcher()
+        val preferenceReader = TelephonyMetadataPreferenceReader.fixed(otpClipboardAutoClearSeconds = 90)
+        val smsHandler =
+            InboundSmsPersistenceHandler(
+                context = context,
+                notificationDispatcher = dispatcher,
+                backgroundInboxSorter = NoOpInboxSorter(),
+                notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                preferenceReader = preferenceReader,
+            )
+        val mmsHandler =
+            InboundMmsPersistenceHandler(
+                context = context,
+                smsTransportGateway = NoOpSmsTransportGateway(),
+                mobileDataChecker =
+                    object : MobileDataAvailabilityChecker {
+                        override fun isMobileDataAvailable(): Boolean = false
+                    },
+                notificationDispatcher = dispatcher,
+                backgroundInboxSorter = NoOpInboxSorter(),
+                notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                preferenceReader = preferenceReader,
+            )
+
+        val receivedAt = 1_730_000_050_000L
+        persistSingleSms(smsHandler, "VM-HDFCBK", "Your OTP is 482910.", receivedAt)
+        val pduBytes =
+            MmsPduCodec.encode(
+                NotificationIndPdu(
+                    transactionId = "tx-wave-ao1-otp",
+                    contentLocation = "http://mmsc.example.net/mms/ao1",
+                    messageSizeBytes = 2048L,
+                    expirySeconds = 86_400L,
+                    from = MmsAddress("+919800007777"),
+                    subject = MmsEncodedText("OTP MMS"),
+                ),
+            )
+        assertNotNull(mmsHandler.persistAndDownloadInboundMms(wapPushPduBytes = pduBytes, subId = 1))
+
+        assertEquals(1, dispatcher.smsCalls.size)
+        assertEquals(
+            90,
+            dispatcher.smsCalls
+                .single()
+                .otpMetadata.clipboardAutoClearSeconds,
+        )
+        assertEquals(
+            receivedAt,
+            dispatcher.smsCalls
+                .single()
+                .otpMetadata.receivedAtEpochMs,
+        )
+        assertEquals(1, dispatcher.mmsCalls.size)
+        assertEquals(
+            90,
+            dispatcher.mmsCalls
+                .single()
+                .otpMetadata.clipboardAutoClearSeconds,
+        )
+    }
+
     private fun persistSingleSms(
         handler: InboundSmsPersistenceHandler,
         sender: String,
@@ -219,6 +284,7 @@ class InboundCategoryNotificationWiringTest {
     private data class RecordedNotification(
         val senderDisplayName: String?,
         val category: SmsCategory?,
+        val otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
     )
 
     private class RecordingNotificationDispatcher : SmsNotificationDispatcher {
@@ -249,6 +315,19 @@ class InboundCategoryNotificationWiringTest {
             smsCalls += RecordedNotification(senderDisplayName, category)
         }
 
+        override fun notifyIncomingSms(
+            messageUri: Uri?,
+            sender: String,
+            body: String,
+            subId: Int,
+            threadId: Long?,
+            senderDisplayName: String?,
+            category: SmsCategory?,
+            otpMetadata: OtpNotificationMetadata,
+        ) {
+            smsCalls += RecordedNotification(senderDisplayName, category, otpMetadata)
+        }
+
         override fun notifyIncomingMms(
             mmsUri: Uri?,
             sender: String?,
@@ -271,6 +350,20 @@ class InboundCategoryNotificationWiringTest {
             category: SmsCategory?,
         ) {
             mmsCalls += RecordedNotification(senderDisplayName, category)
+        }
+
+        override fun notifyIncomingMms(
+            mmsUri: Uri?,
+            sender: String?,
+            subject: String?,
+            retryableDownloadPending: Boolean,
+            subId: Int,
+            threadId: Long?,
+            senderDisplayName: String?,
+            category: SmsCategory?,
+            otpMetadata: OtpNotificationMetadata,
+        ) {
+            mmsCalls += RecordedNotification(senderDisplayName, category, otpMetadata)
         }
 
         override fun notifyFailedMessage(

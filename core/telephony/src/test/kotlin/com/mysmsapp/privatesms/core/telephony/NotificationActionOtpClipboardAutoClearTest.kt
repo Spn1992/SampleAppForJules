@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -211,6 +212,66 @@ class NotificationActionOtpClipboardAutoClearTest {
             val clipboard = context.getSystemService(ClipboardManager::class.java)!!
             assertEquals("512904", clipboardText(clipboard))
             assertEquals("Auto-clear must not schedule when extra is omitted or negative", 0, scheduledCount)
+        }
+
+    @Test
+    fun `OTP copy actions fall back to saved clipboard auto-clear preference when extra is missing or zero`() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val notifications = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            val threadRepo = buildThreadRepository(dispatcher)
+            val scheduledDelays = mutableListOf<Long>()
+            val savedPrefs = TelephonyMetadataPreferenceReader.fixed(otpClipboardAutoClearSeconds = 45)
+            val receiver =
+                NotificationActionReceiver(
+                    threadRepositoryOverride = threadRepo,
+                    notificationDispatcherOverride = notifications,
+                    vaultAuthSessionManagerOverride = unlockedAuthManager(),
+                    asyncDispatcher = dispatcher,
+                    userUnlockedOverride = { true },
+                    clipboardClearSchedulerOverride =
+                        ClipboardClearScheduler { delayMillis, _ ->
+                            scheduledDelays += delayMillis
+                        },
+                    preferenceReaderOverride = savedPrefs,
+                )
+
+            // Missing extra on ACTION_COPY_OTP -> falls back to 45s
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_COPY_OTP).apply {
+                    putExtra(NotificationActionContract.EXTRA_OTP_CODE, "640123")
+                    putExtra(NotificationActionContract.EXTRA_THREAD_ID, 48L)
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "AD-HDFCBK-S")
+                },
+            )
+            receiver.lastAsyncJob?.join()
+
+            // Zero extra on ACTION_COPY_AND_DELETE_OTP -> falls back to 45s
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_COPY_AND_DELETE_OTP).apply {
+                    putExtra(NotificationActionContract.EXTRA_OTP_CODE, "640124")
+                    putExtra(NotificationActionContract.EXTRA_THREAD_ID, 48L)
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "AD-HDFCBK-S")
+                    putExtra(NotificationActionContract.EXTRA_CLIPBOARD_AUTO_CLEAR_SECONDS, 0)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+
+            // Explicit positive extra takes precedence over saved preference
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_COPY_OTP).apply {
+                    putExtra(NotificationActionContract.EXTRA_OTP_CODE, "640125")
+                    putExtra(NotificationActionContract.EXTRA_THREAD_ID, 48L)
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "AD-HDFCBK-S")
+                    putExtra(NotificationActionContract.EXTRA_CLIPBOARD_AUTO_CLEAR_SECONDS, 120)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+
+            assertEquals(listOf(45_000L, 45_000L, 120_000L), scheduledDelays)
         }
 
     @Test

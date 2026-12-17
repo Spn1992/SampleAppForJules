@@ -403,6 +403,14 @@ class DefaultMmsTransportCoordinator(
                             )
                         if (!autoDownload) {
                             sendQuietNotifyResp(pdu.transactionId, MmsDeliveryStatus.DEFERRED, subscriptionId)
+                            MmsTransferHookDispatcher.dispatchInboundDeferred(
+                                persistenceAdapter = persistenceAdapter,
+                                lifecycleHooks = lifecycleHooks,
+                                notificationMmsId = notifMmsId,
+                                notificationInd = pdu,
+                                subscriptionId = subscriptionId,
+                                receivedAtEpochMs = now.value,
+                            )
                             return InboundWapPushOutcome.DownloadStarted(
                                 transferId = "",
                                 notificationMmsId = notifMmsId,

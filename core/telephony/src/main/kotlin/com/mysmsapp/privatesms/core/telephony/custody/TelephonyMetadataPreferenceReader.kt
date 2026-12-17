@@ -26,6 +26,7 @@ class TelephonyMetadataPreferenceReader private constructor(
     private val quarantineUnknownSendersOverride: (() -> Boolean)?,
     private val mmsAutoDownloadOverride: (() -> Boolean)? = null,
     private val mmsAutoDownloadRoamingOverride: (() -> Boolean)? = null,
+    private val otpClipboardAutoClearSecondsOverride: (() -> Int)? = null,
 ) {
     @Inject
     constructor(
@@ -113,6 +114,26 @@ class TelephonyMetadataPreferenceReader private constructor(
             isMmsAutoDownloadEnabled()
         }
 
+    fun getOtpClipboardAutoClearSeconds(): Int =
+        otpClipboardAutoClearSecondsOverride?.let { override ->
+            runCatching { override() }
+                .getOrDefault(DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                .coerceAtLeast(0)
+        } ?: readIntBlocking(
+            key = KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+            defaultValue = DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+        )
+
+    suspend fun getOtpClipboardAutoClearSecondsSuspend(): Int =
+        otpClipboardAutoClearSecondsOverride?.let { override ->
+            runCatching { override() }
+                .getOrDefault(DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                .coerceAtLeast(0)
+        } ?: readIntSuspend(
+            key = KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+            defaultValue = DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+        )
+
     private fun readBooleanBlocking(
         key: String,
         defaultValue: Boolean = DEFAULT_ENABLED,
@@ -139,6 +160,37 @@ class TelephonyMetadataPreferenceReader private constructor(
         }.getOrDefault(defaultValue)
     }
 
+    private fun readIntBlocking(
+        key: String,
+        defaultValue: Int,
+    ): Int {
+        if (!isUserUnlockedSafely()) return defaultValue
+        val provider = appMetadataDaoProvider ?: return defaultValue
+        return runCatching {
+            val dao = provider() ?: return defaultValue
+            runBlocking(Dispatchers.IO) {
+                parseNonNegativeIntMetadata(dao.getByKey(key)?.metadataValue, defaultValue)
+            }
+        }.getOrDefault(defaultValue)
+    }
+
+    private suspend fun readIntSuspend(
+        key: String,
+        defaultValue: Int,
+    ): Int {
+        if (!isUserUnlockedSafely()) return defaultValue
+        val provider = appMetadataDaoProvider ?: return defaultValue
+        return runCatching {
+            val dao = provider() ?: return defaultValue
+            parseNonNegativeIntMetadata(dao.getByKey(key)?.metadataValue, defaultValue)
+        }.getOrDefault(defaultValue)
+    }
+
+    private fun parseNonNegativeIntMetadata(
+        rawValue: String?,
+        defaultValue: Int,
+    ): Int = rawValue?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: defaultValue
+
     private fun isUserUnlockedSafely(): Boolean {
         val ctx = context ?: return true
         return runCatching {
@@ -157,9 +209,11 @@ class TelephonyMetadataPreferenceReader private constructor(
         const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
         const val KEY_MMS_AUTO_DOWNLOAD_ENABLED = "mms_auto_download_enabled"
         const val KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED = "mms_auto_download_roaming_enabled"
+        const val KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
         const val DEFAULT_ENABLED = false
         const val DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED = true
         const val DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED = false
+        const val DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = 0
 
         fun defaultDisabled(): TelephonyMetadataPreferenceReader =
             TelephonyMetadataPreferenceReader(
@@ -174,6 +228,7 @@ class TelephonyMetadataPreferenceReader private constructor(
             quarantineUnknownSendersEnabled: Boolean = DEFAULT_ENABLED,
             mmsAutoDownloadEnabled: Boolean = DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED,
             mmsAutoDownloadRoamingEnabled: Boolean = DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
+            otpClipboardAutoClearSeconds: Int = DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
         ): TelephonyMetadataPreferenceReader =
             TelephonyMetadataPreferenceReader(
                 context = null,
@@ -182,6 +237,7 @@ class TelephonyMetadataPreferenceReader private constructor(
                 quarantineUnknownSendersOverride = { quarantineUnknownSendersEnabled },
                 mmsAutoDownloadOverride = { mmsAutoDownloadEnabled },
                 mmsAutoDownloadRoamingOverride = { mmsAutoDownloadRoamingEnabled },
+                otpClipboardAutoClearSecondsOverride = { otpClipboardAutoClearSeconds },
             )
     }
 }

@@ -27,6 +27,7 @@ import androidx.work.workDataOf
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
@@ -34,6 +35,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
@@ -408,6 +410,65 @@ class MmsTransportResilienceRobolectricTest {
         assertEquals(3, sorter.refreshCalls)
     }
 
+    @Test
+    fun `deferred inbound MMS triggers lifecycle hook, privacy-filtered notification with OTP metadata, and inbox refresh`() {
+        val notifications = RecordingNotificationDispatcher()
+        val sorter = RecordingInboxSorter()
+        val observedDeferredEvents = mutableListOf<com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsDeferredEvent>()
+        var allowNotification = true
+        val defaultHooks =
+            DefaultMmsTransferLifecycleHooks(
+                notificationDispatcher = notifications,
+                backgroundInboxSorter = sorter,
+                notificationAllowPredicate = { _, _, _ -> allowNotification },
+                preferenceReader = TelephonyMetadataPreferenceReader.fixed(otpClipboardAutoClearSeconds = 60),
+            )
+        val observingHooks =
+            object : MmsTransferLifecycleHooks by defaultHooks {
+                override fun onInboundMmsDeferred(event: com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsDeferredEvent) {
+                    observedDeferredEvents += event
+                    defaultHooks.onInboundMmsDeferred(event)
+                }
+            }
+        val coordinator = createCoordinator(hooks = observingHooks)
+
+        // 1. Deferred inbound MMS (autoDownload = false) when allowed -> hook invoked, notification posted, inbox refreshed
+        val deferred =
+            coordinator.handleInboundWapPush(
+                rawPduBytes = encodeNotificationInd("tx-deferred-1", "+919877771111", "http://10.1.1.1/deferred1"),
+                subscriptionId = 1,
+                autoDownload = false,
+            ) as InboundWapPushOutcome.DownloadStarted
+
+        val expectedUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, deferred.notificationMmsId)
+        assertEquals(1, observedDeferredEvents.size)
+        assertEquals(expectedUri, observedDeferredEvents.single().mmsUri)
+        assertEquals("+919877771111", observedDeferredEvents.single().senderAddress)
+        assertEquals(1, notifications.incomingMmsCalls.size)
+        assertEquals(expectedUri, notifications.incomingMmsCalls.single().first)
+        assertTrue(
+            "Deferred inbound MMS notification must set retryableDownloadPending = true",
+            notifications.incomingMmsCalls.single().second,
+        )
+        assertEquals(60, notifications.capturedOtpMetadata.single().clipboardAutoClearSeconds)
+        assertEquals(1, sorter.refreshCalls)
+
+        // 2. Deferred inbound MMS when suppressed by Vault privacy filter -> hook & inbox refresh still run, no notification
+        allowNotification = false
+        val deferredVaulted =
+            coordinator.handleInboundWapPush(
+                rawPduBytes = encodeNotificationInd("tx-deferred-2", "+919877772222", "http://10.1.1.1/deferred2"),
+                subscriptionId = 2,
+                autoDownload = false,
+            ) as InboundWapPushOutcome.DownloadStarted
+
+        val expectedVaultedUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, deferredVaulted.notificationMmsId)
+        assertEquals(2, observedDeferredEvents.size)
+        assertEquals(expectedVaultedUri, observedDeferredEvents.last().mmsUri)
+        assertEquals(1, notifications.incomingMmsCalls.size)
+        assertEquals(2, sorter.refreshCalls)
+    }
+
     private fun createCoordinator(hooks: MmsTransferLifecycleHooks = NoOpMmsTransferLifecycleHooks): DefaultMmsTransportCoordinator =
         DefaultMmsTransportCoordinator(
             context = context,
@@ -528,6 +589,7 @@ class MmsTransportResilienceRobolectricTest {
 
     private class RecordingNotificationDispatcher : SmsNotificationDispatcher {
         val incomingMmsCalls = mutableListOf<Pair<Uri?, Boolean>>()
+        val capturedOtpMetadata = mutableListOf<OtpNotificationMetadata>()
         val failedMessageCalls = mutableListOf<Pair<Uri?, String>>()
 
         override fun ensureChannelsRegistered() = Unit
@@ -562,6 +624,21 @@ class MmsTransportResilienceRobolectricTest {
             category: SmsCategory?,
         ) {
             incomingMmsCalls += mmsUri to retryableDownloadPending
+        }
+
+        override fun notifyIncomingMms(
+            mmsUri: Uri?,
+            sender: String?,
+            subject: String?,
+            retryableDownloadPending: Boolean,
+            subId: Int,
+            threadId: Long?,
+            senderDisplayName: String?,
+            category: SmsCategory?,
+            otpMetadata: OtpNotificationMetadata,
+        ) {
+            incomingMmsCalls += mmsUri to retryableDownloadPending
+            capturedOtpMetadata += otpMetadata
         }
 
         override fun notifyFailedMessage(

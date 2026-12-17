@@ -34,6 +34,8 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
@@ -794,22 +796,186 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertEquals(part3Updated, smsRadioTransport.singlePartCalls.single().partText)
         }
 
-    private fun createRadioDispatcher(ioDispatcher: CoroutineDispatcher = Dispatchers.IO): ScheduledSmsRadioDispatcher {
+    @Test
+    fun `interrupted in-flight scheduled SMS recovers on BOOT_COMPLETED and USER_UNLOCKED with failed outbox and alert`() =
+        runTest {
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val now = 1_750_000_000_000L
+            val radioDispatcher = createRadioDispatcher(ioDispatcher = testDispatcher)
+            val coordinator = createCoordinator(radioDispatcher, ioDispatcher = testDispatcher)
+            val notificationManager = context.getSystemService(NotificationManager::class.java)!!
+
+            suspend fun seedInFlightSchedule(uuid: String): Long {
+                radioDispatcher.scheduleMessage(
+                    scheduleUuid = uuid,
+                    conversationId = 90L,
+                    recipientAddress = "+919820199999",
+                    recipientDisplayName = "Aarav",
+                    bodyText = "Scheduled before reboot",
+                    subId = 1,
+                    simLabel = "SIM 1",
+                    scheduledForEpochMillis = now,
+                    nowEpochMillis = now,
+                )
+                assertTrue(radioDispatcher.dispatchDueMessage(uuid, nowEpochMillis = now))
+                val inFlight = database.scheduledMessageLedgerDao().getMessageWithParts(uuid)!!
+                assertEquals(ScheduledMessageState.SENDING.name, inFlight.message.state)
+                val outboxUri = Uri.parse(requireNotNull(inFlight.message.providerMessageUri))
+                val outboxId = ContentUris.parseId(outboxUri)
+                assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, smsProvider.smsRows[outboxId]?.getAsInteger(Telephony.Sms.TYPE))
+                return outboxId
+            }
+
+            // Case 1: BOOT_COMPLETED recovery
+            val bootUuid = "91111111-1111-4111-8111-111111111111"
+            val bootOutboxId = seedInFlightSchedule(bootUuid)
+            notificationManager.cancelAll()
+            coordinator.reconcileAll(ReconcileReason.BOOT_COMPLETED, nowEpochMillis = now + 5_000L)
+
+            val bootRecovered = database.scheduledMessageLedgerDao().getMessageWithParts(bootUuid)!!
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, bootRecovered.message.state)
+            assertEquals(
+                Telephony.Sms.MESSAGE_TYPE_FAILED,
+                smsProvider.smsRows[bootOutboxId]?.getAsInteger(Telephony.Sms.TYPE),
+            )
+            assertTrue(
+                "Expected failure alert notification after BOOT_COMPLETED recovery",
+                shadowOf(notificationManager).allNotifications.isNotEmpty(),
+            )
+
+            // Case 2: USER_UNLOCKED recovery
+            val unlockUuid = "92222222-2222-4222-8222-222222222222"
+            val unlockOutboxId = seedInFlightSchedule(unlockUuid)
+            notificationManager.cancelAll()
+            coordinator.reconcileAll(ReconcileReason.USER_UNLOCKED, nowEpochMillis = now + 10_000L)
+
+            val unlockRecovered = database.scheduledMessageLedgerDao().getMessageWithParts(unlockUuid)!!
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, unlockRecovered.message.state)
+            assertEquals(
+                Telephony.Sms.MESSAGE_TYPE_FAILED,
+                smsProvider.smsRows[unlockOutboxId]?.getAsInteger(Telephony.Sms.TYPE),
+            )
+            assertTrue(
+                "Expected failure alert notification after USER_UNLOCKED recovery",
+                shadowOf(notificationManager).allNotifications.isNotEmpty(),
+            )
+
+            // Case 3: Stale timeout recovery on APP_STARTUP
+            val staleUuid = "93333333-3333-4333-8333-333333333333"
+            val staleOutboxId = seedInFlightSchedule(staleUuid)
+            notificationManager.cancelAll()
+            coordinator.reconcileAll(
+                ReconcileReason.APP_STARTUP,
+                nowEpochMillis = now + DirectBootScheduleCoordinator.RADIO_CALLBACK_GRACE_WINDOW_MILLIS + 1_000L,
+            )
+
+            val staleRecovered = database.scheduledMessageLedgerDao().getMessageWithParts(staleUuid)!!
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, staleRecovered.message.state)
+            assertEquals(
+                Telephony.Sms.MESSAGE_TYPE_FAILED,
+                smsProvider.smsRows[staleOutboxId]?.getAsInteger(Telephony.Sms.TYPE),
+            )
+            assertTrue(
+                "Expected failure alert notification after stale timeout recovery",
+                shadowOf(notificationManager).allNotifications.isNotEmpty(),
+            )
+        }
+
+    @Test
+    fun `scheduled SMS dispatch and retry fail cleanly without radio transmit when stored SIM is no longer active`() =
+        runTest {
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val now = 1_750_000_000_000L
+            val activeSims =
+                object : ActiveSimProvider {
+                    var sims: List<ActiveSimSlot> =
+                        listOf(
+                            ActiveSimSlot(
+                                subscriptionId = 1,
+                                simSlotIndex = 0,
+                                carrierName = "Airtel",
+                                displayName = "SIM 1",
+                            ),
+                        )
+
+                    override fun hasReadPhoneStatePermission(): Boolean = true
+
+                    override fun getActiveSims(): List<ActiveSimSlot> = sims
+
+                    override fun getDefaultSmsSubscriptionId(): Int = 1
+                }
+            val radioDispatcher = createRadioDispatcher(ioDispatcher = testDispatcher, activeSimProvider = activeSims)
+            val notificationManager = context.getSystemService(NotificationManager::class.java)!!
+
+            // Dispatch with removed SIM subId=2 -> fails cleanly without radio transmission
+            val dispatchUuid = "94444444-4444-4444-8444-444444444444"
+            radioDispatcher.scheduleMessage(
+                scheduleUuid = dispatchUuid,
+                conversationId = 91L,
+                recipientAddress = "+919820188888",
+                recipientDisplayName = "Dev",
+                bodyText = "SIM 2 message",
+                subId = 2,
+                simLabel = "SIM 2",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now,
+            )
+            notificationManager.cancelAll()
+            smsRadioTransport.clearRecordedCalls()
+
+            assertFalse(radioDispatcher.dispatchDueMessage(dispatchUuid, nowEpochMillis = now))
+            assertEquals(0, smsRadioTransport.totalTransmissions)
+            val failedDispatch = database.scheduledMessageLedgerDao().getMessageWithParts(dispatchUuid)!!
+            assertEquals(ScheduledMessageState.FAILED.name, failedDispatch.message.state)
+            assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failedDispatch.orderedParts.single().failureReason)
+            assertTrue(shadowOf(notificationManager).allNotifications.isNotEmpty())
+
+            // Retry with removed SIM -> fails cleanly without radio transmission
+            notificationManager.cancelAll()
+            smsRadioTransport.clearRecordedCalls()
+            assertEquals(0, radioDispatcher.retryFailedParts(dispatchUuid, nowEpochMillis = now + 5_000L))
+            assertEquals(0, smsRadioTransport.totalTransmissions)
+            val failedRetry = database.scheduledMessageLedgerDao().getMessageWithParts(dispatchUuid)!!
+            assertEquals(ScheduledMessageState.FAILED.name, failedRetry.message.state)
+            assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failedRetry.orderedParts.single().failureReason)
+            assertTrue(shadowOf(notificationManager).allNotifications.isNotEmpty())
+        }
+
+    private fun createRadioDispatcher(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        activeSimProvider: ActiveSimProvider? = null,
+    ): ScheduledSmsRadioDispatcher {
         lateinit var dispatcher: ScheduledSmsRadioDispatcher
         lateinit var coordinator: DirectBootScheduleCoordinator
         dispatcher =
-            ScheduledSmsRadioDispatcher(
-                context = context,
-                ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
-                directBootIndexStore = directBootIndexStore,
-                notificationHelper = notificationHelper,
-                exactAlarmCapability = exactAlarmCapability,
-                smsRadioTransport = smsRadioTransport,
-                providerStore = providerStore,
-                smsRoleController = smsRoleController,
-                coordinatorProvider = Provider { coordinator },
-                ioDispatcher = ioDispatcher,
-            )
+            if (activeSimProvider != null) {
+                ScheduledSmsRadioDispatcher(
+                    context = context,
+                    ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+                    directBootIndexStore = directBootIndexStore,
+                    notificationHelper = notificationHelper,
+                    exactAlarmCapability = exactAlarmCapability,
+                    smsRadioTransport = smsRadioTransport,
+                    providerStore = providerStore,
+                    smsRoleController = smsRoleController,
+                    coordinatorProvider = Provider { coordinator },
+                    activeSimProvider = activeSimProvider,
+                    ioDispatcher = ioDispatcher,
+                )
+            } else {
+                ScheduledSmsRadioDispatcher(
+                    context = context,
+                    ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+                    directBootIndexStore = directBootIndexStore,
+                    notificationHelper = notificationHelper,
+                    exactAlarmCapability = exactAlarmCapability,
+                    smsRadioTransport = smsRadioTransport,
+                    providerStore = providerStore,
+                    smsRoleController = smsRoleController,
+                    coordinatorProvider = Provider { coordinator },
+                    ioDispatcher = ioDispatcher,
+                )
+            }
         coordinator = createCoordinator(dispatcher, ioDispatcher = ioDispatcher)
         return dispatcher
     }

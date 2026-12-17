@@ -1,0 +1,196 @@
+package com.mysmsapp.privatesms.core.telephony.custody
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/**
+ * Strictly PII-free persisted state for an in-flight multipart outbound SMS send tracker.
+ *
+ * Security invariant: NEVER store phone numbers, message bodies, or sender names in this model.
+ */
+data class PersistedSendTrackerState(
+    val totalParts: Int,
+    val succeededParts: Set<Int> = emptySet(),
+    val failedParts: Set<Int> = emptySet(),
+    val hasFailed: Boolean = false,
+    val notifiedFailure: Boolean = false,
+)
+
+/**
+ * Strictly PII-free persisted state for an in-flight multipart outbound SMS delivery tracker.
+ */
+data class PersistedDeliveryTrackerState(
+    val totalParts: Int,
+    val deliveredParts: Set<Int> = emptySet(),
+    val failedParts: Set<Int> = emptySet(),
+    val hasFailed: Boolean = false,
+)
+
+/**
+ * Durable store for in-flight multipart outbound SMS send and delivery callback trackers so
+ * remaining carrier callbacks complete cleanly after background process death.
+ */
+interface OutboundSmsTrackerStore {
+    fun loadAllSendTrackers(): Map<String, PersistedSendTrackerState>
+
+    fun saveSendTracker(
+        trackerKey: String,
+        state: PersistedSendTrackerState,
+    )
+
+    fun removeSendTracker(trackerKey: String)
+
+    fun loadAllDeliveryTrackers(): Map<String, PersistedDeliveryTrackerState>
+
+    fun saveDeliveryTracker(
+        trackerKey: String,
+        state: PersistedDeliveryTrackerState,
+    )
+
+    fun removeDeliveryTracker(trackerKey: String)
+}
+
+/**
+ * `SharedPreferences`-backed [OutboundSmsTrackerStore] storing strictly PII-free part indices and
+ * flags keyed by local `content://sms/...` URI, using synchronous `commit()` so partial progress
+ * survives immediate process death after `BroadcastReceiver.PendingResult.finish()`.
+ */
+class SharedPreferencesOutboundSmsTrackerStore(
+    context: Context,
+) : OutboundSmsTrackerStore {
+    private val appContext: Context = context.applicationContext ?: context
+    private val prefs: SharedPreferences?
+        get() = runCatching { appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
+
+    override fun loadAllSendTrackers(): Map<String, PersistedSendTrackerState> {
+        val entries = runCatching { prefs?.all }.getOrNull() ?: return emptyMap()
+        val restored = LinkedHashMap<String, PersistedSendTrackerState>()
+        for ((key, value) in entries) {
+            if (!key.startsWith(SEND_KEY_PREFIX)) continue
+            val raw = value as? String ?: continue
+            val decoded = decodeSendState(raw) ?: continue
+            restored[key.removePrefix(SEND_KEY_PREFIX)] = decoded
+        }
+        return restored
+    }
+
+    override fun saveSendTracker(
+        trackerKey: String,
+        state: PersistedSendTrackerState,
+    ) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            prefs
+                ?.edit()
+                ?.putString("$SEND_KEY_PREFIX$trackerKey", encodeSendState(state))
+                ?.commit()
+        }
+    }
+
+    override fun removeSendTracker(trackerKey: String) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            prefs
+                ?.edit()
+                ?.remove("$SEND_KEY_PREFIX$trackerKey")
+                ?.commit()
+        }
+    }
+
+    override fun loadAllDeliveryTrackers(): Map<String, PersistedDeliveryTrackerState> {
+        val entries = runCatching { prefs?.all }.getOrNull() ?: return emptyMap()
+        val restored = LinkedHashMap<String, PersistedDeliveryTrackerState>()
+        for ((key, value) in entries) {
+            if (!key.startsWith(DELIVERY_KEY_PREFIX)) continue
+            val raw = value as? String ?: continue
+            val decoded = decodeDeliveryState(raw) ?: continue
+            restored[key.removePrefix(DELIVERY_KEY_PREFIX)] = decoded
+        }
+        return restored
+    }
+
+    override fun saveDeliveryTracker(
+        trackerKey: String,
+        state: PersistedDeliveryTrackerState,
+    ) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            prefs
+                ?.edit()
+                ?.putString("$DELIVERY_KEY_PREFIX$trackerKey", encodeDeliveryState(state))
+                ?.commit()
+        }
+    }
+
+    override fun removeDeliveryTracker(trackerKey: String) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            prefs
+                ?.edit()
+                ?.remove("$DELIVERY_KEY_PREFIX$trackerKey")
+                ?.commit()
+        }
+    }
+
+    companion object {
+        const val PREFS_NAME: String = "privatesms_outbound_sms_trackers"
+        private const val SEND_KEY_PREFIX: String = "send_"
+        private const val DELIVERY_KEY_PREFIX: String = "deliv_"
+        private const val FIELD_DELIMITER: String = "|"
+        private const val ITEM_DELIMITER: String = ","
+        private const val SEND_FIELD_COUNT: Int = 5
+        private const val DELIVERY_FIELD_COUNT: Int = 4
+
+        private fun encodeSendState(state: PersistedSendTrackerState): String =
+            listOf(
+                state.totalParts.coerceAtLeast(1).toString(),
+                encodeIntSet(state.succeededParts),
+                encodeIntSet(state.failedParts),
+                if (state.hasFailed) "1" else "0",
+                if (state.notifiedFailure) "1" else "0",
+            ).joinToString(FIELD_DELIMITER)
+
+        private fun decodeSendState(raw: String): PersistedSendTrackerState? {
+            val parts = raw.split(FIELD_DELIMITER)
+            if (parts.size < SEND_FIELD_COUNT) return null
+            val totalParts = parts[0].toIntOrNull()?.takeIf { it >= 1 } ?: return null
+            return PersistedSendTrackerState(
+                totalParts = totalParts,
+                succeededParts = decodeIntSet(parts[1]),
+                failedParts = decodeIntSet(parts[2]),
+                hasFailed = parts[3] == "1",
+                notifiedFailure = parts[4] == "1",
+            )
+        }
+
+        private fun encodeDeliveryState(state: PersistedDeliveryTrackerState): String =
+            listOf(
+                state.totalParts.coerceAtLeast(1).toString(),
+                encodeIntSet(state.deliveredParts),
+                encodeIntSet(state.failedParts),
+                if (state.hasFailed) "1" else "0",
+            ).joinToString(FIELD_DELIMITER)
+
+        private fun decodeDeliveryState(raw: String): PersistedDeliveryTrackerState? {
+            val parts = raw.split(FIELD_DELIMITER)
+            if (parts.size < DELIVERY_FIELD_COUNT) return null
+            val totalParts = parts[0].toIntOrNull()?.takeIf { it >= 1 } ?: return null
+            return PersistedDeliveryTrackerState(
+                totalParts = totalParts,
+                deliveredParts = decodeIntSet(parts[1]),
+                failedParts = decodeIntSet(parts[2]),
+                hasFailed = parts[3] == "1",
+            )
+        }
+
+        private fun encodeIntSet(values: Set<Int>): String = values.sorted().joinToString(ITEM_DELIMITER)
+
+        private fun decodeIntSet(raw: String): Set<Int> {
+            if (raw.isBlank()) return emptySet()
+            return raw
+                .split(ITEM_DELIMITER)
+                .mapNotNull { it.toIntOrNull()?.takeIf { idx -> idx >= 0 } }
+                .toSet()
+        }
+    }
+}

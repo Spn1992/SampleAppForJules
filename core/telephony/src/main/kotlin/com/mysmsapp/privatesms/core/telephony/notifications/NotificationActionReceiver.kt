@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.hilt.EntryPoint
@@ -74,6 +75,8 @@ interface NotificationActionEntryPoint {
     fun scheduledSmsRadioDispatcher(): ScheduledSmsRadioDispatcher
 
     fun backgroundInboxSorter(): BackgroundInboxSorter
+
+    fun preferenceReader(): TelephonyMetadataPreferenceReader
 }
 
 private data class ResolvedNotificationActionDependencies(
@@ -89,6 +92,7 @@ private data class ResolvedNotificationActionDependencies(
     val directBootScheduleCoordinator: DirectBootScheduleCoordinator? = null,
     val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     val backgroundInboxSorter: BackgroundInboxSorter? = null,
+    val preferenceReader: TelephonyMetadataPreferenceReader? = null,
 )
 
 private object NotificationActionDependencyResolver {
@@ -103,6 +107,19 @@ private object NotificationActionDependencyResolver {
             return ep.vaultAuthSessionManager()
         }
         return TelephonyReceiverFallbackFactory.createVaultAuthSessionManager(appContext)
+    }
+
+    fun resolvePreferenceReader(context: Context): TelephonyMetadataPreferenceReader {
+        val appContext = context.applicationContext ?: context
+        if (appContext is GeneratedComponentManagerHolder) {
+            val ep =
+                EntryPointAccessors.fromApplication(
+                    appContext,
+                    NotificationActionEntryPoint::class.java,
+                )
+            return ep.preferenceReader()
+        }
+        return TelephonyMetadataPreferenceReader.defaultDisabled()
     }
 
     fun resolve(context: Context): ResolvedNotificationActionDependencies {
@@ -126,6 +143,7 @@ private object NotificationActionDependencyResolver {
                 directBootScheduleCoordinator = ep.directBootScheduleCoordinator(),
                 scheduledSmsRadioDispatcher = ep.scheduledSmsRadioDispatcher(),
                 backgroundInboxSorter = ep.backgroundInboxSorter(),
+                preferenceReader = ep.preferenceReader(),
             )
         }
         val fallback = TelephonyReceiverFallbackFactory.create(appContext)
@@ -175,6 +193,7 @@ class NotificationActionReceiver(
     private val backgroundInboxSorterOverride: BackgroundInboxSorter? = null,
     private val userUnlockedOverride: (() -> Boolean)? = null,
     private val clipboardClearSchedulerOverride: ClipboardClearScheduler? = null,
+    private val preferenceReaderOverride: TelephonyMetadataPreferenceReader? = null,
 ) : BroadcastReceiver() {
     constructor() : this(
         outboundSmsHandlerOverride = null,
@@ -351,24 +370,29 @@ class NotificationActionReceiver(
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
-        val autoClearDelaySeconds = readClipboardAutoClearDelaySeconds(intent)
         val pendingResult = goAsync()
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
                     if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    copySensitiveCodeToClipboard(
-                        context = context,
-                        code = verificationCode,
-                        autoClearDelaySeconds = autoClearDelaySeconds,
-                    )
                     val resolved =
                         if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
                             null
                         } else {
                             NotificationActionDependencyResolver.resolve(context)
                         }
+                    val autoClearDelaySeconds =
+                        resolveClipboardAutoClearDelaySeconds(
+                            context = context,
+                            intent = intent,
+                            resolved = resolved,
+                        )
+                    copySensitiveCodeToClipboard(
+                        context = context,
+                        code = verificationCode,
+                        autoClearDelaySeconds = autoClearDelaySeconds,
+                    )
                     val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
                     val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
                     threadRepo.markThreadAsRead(
@@ -384,7 +408,7 @@ class NotificationActionReceiver(
             }
     }
 
-    @Suppress("CyclomaticComplexMethod", "ComplexCondition")
+    @Suppress("CyclomaticComplexMethod", "ComplexCondition", "LongMethod")
     private fun handleCopyAndDeleteOtp(
         context: Context,
         intent: Intent,
@@ -400,14 +424,12 @@ class NotificationActionReceiver(
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         val messageUriString = intent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI)?.trim()
-        val autoClearDelaySeconds = readClipboardAutoClearDelaySeconds(intent)
         val pendingResult = goAsync()
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
                     if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    copySensitiveCodeToClipboard(context, verificationCode, autoClearDelaySeconds)
                     val resolved =
                         if (
                             threadRepositoryOverride != null &&
@@ -419,6 +441,13 @@ class NotificationActionReceiver(
                         } else {
                             NotificationActionDependencyResolver.resolve(context)
                         }
+                    val autoClearDelaySeconds =
+                        resolveClipboardAutoClearDelaySeconds(
+                            context = context,
+                            intent = intent,
+                            resolved = resolved,
+                        )
+                    copySensitiveCodeToClipboard(context, verificationCode, autoClearDelaySeconds)
                     val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
                     val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
                     val vaultDao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao
@@ -608,6 +637,24 @@ class NotificationActionReceiver(
                     pendingResult?.finish()
                 }
             }
+    }
+
+    private suspend fun resolveClipboardAutoClearDelaySeconds(
+        context: Context,
+        intent: Intent,
+        resolved: ResolvedNotificationActionDependencies?,
+    ): Int {
+        val intentDelay = readClipboardAutoClearDelaySeconds(intent)
+        if (intentDelay > NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS) {
+            return intentDelay
+        }
+        val reader =
+            preferenceReaderOverride
+                ?: resolved?.preferenceReader
+                ?: NotificationActionDependencyResolver.resolvePreferenceReader(context)
+        return reader
+            .getOtpClipboardAutoClearSecondsSuspend()
+            .coerceAtLeast(NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS)
     }
 
     private fun readClipboardAutoClearDelaySeconds(intent: Intent): Int =

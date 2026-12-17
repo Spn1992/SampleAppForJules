@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
+import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
@@ -199,6 +200,7 @@ abstract class TelephonyModule {
                     userManager?.isUserUnlocked != false
                 },
                 runInTransaction = { block -> database.withTransaction { block() } },
+                collectionWatermarkStore = SharedPreferencesReconcilerWatermarkStore(context),
             )
 
         @Provides

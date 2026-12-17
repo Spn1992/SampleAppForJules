@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -416,6 +417,11 @@ class InboundSmsPersistenceHandler private constructor(
                             isSavedContact = resolvedContact != null,
                         ),
                 )
+            val otpMetadata =
+                OtpNotificationMetadata(
+                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSeconds(),
+                    receivedAtEpochMs = receivedAtEpochMs,
+                )
             notificationDispatcher.notifyIncomingSms(
                 messageUri = insertedUri,
                 sender = sender,
@@ -424,6 +430,7 @@ class InboundSmsPersistenceHandler private constructor(
                 threadId = resolvedThreadId,
                 senderDisplayName = senderDisplayName,
                 category = classifiedCategory,
+                otpMetadata = otpMetadata,
             )
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
@@ -701,6 +708,11 @@ class InboundMmsPersistenceHandler private constructor(
                             isSavedContact = resolvedContact != null,
                         ),
                 )
+            val otpMetadata =
+                OtpNotificationMetadata(
+                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSeconds(),
+                    receivedAtEpochMs = receivedAtEpochMs,
+                )
             notificationDispatcher.notifyIncomingMms(
                 mmsUri = mmsUri,
                 sender = parsed.fromAddress,
@@ -710,6 +722,7 @@ class InboundMmsPersistenceHandler private constructor(
                 threadId = threadId,
                 senderDisplayName = senderDisplayName,
                 category = classifiedCategory,
+                otpMetadata = otpMetadata,
             )
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
@@ -791,7 +804,7 @@ sealed interface OutboundSmsResult {
  * `MESSAGE_TYPE_FAILED` with a `failed_messages` alert on error.
  */
 @Singleton
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 class OutboundSmsCustodyHandler(
     private val context: Context,
     private val smsTransportGateway: SmsTransportGateway,
@@ -801,6 +814,7 @@ class OutboundSmsCustodyHandler(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val logger: AppLogger = PrivacySafeLogger(),
     private val preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
+    private val trackerStore: OutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context),
 ) {
     @Inject
     constructor(
@@ -844,18 +858,74 @@ class OutboundSmsCustodyHandler(
     private class OutboundPartTracker(
         val totalParts: Int,
         val succeededParts: MutableSet<Int> = mutableSetOf(),
+        val failedParts: MutableSet<Int> = mutableSetOf(),
         var hasFailed: Boolean = false,
         var notifiedFailure: Boolean = false,
-    )
+    ) {
+        fun toPersistedState(): PersistedSendTrackerState =
+            PersistedSendTrackerState(
+                totalParts = totalParts,
+                succeededParts = succeededParts.toSet(),
+                failedParts = failedParts.toSet(),
+                hasFailed = hasFailed,
+                notifiedFailure = notifiedFailure,
+            )
+
+        fun isComplete(): Boolean = (succeededParts.size + failedParts.size) >= totalParts
+    }
 
     private class OutboundDeliveryTracker(
         val totalParts: Int,
         val deliveredParts: MutableSet<Int> = mutableSetOf(),
+        val failedParts: MutableSet<Int> = mutableSetOf(),
         var hasFailed: Boolean = false,
-    )
+    ) {
+        fun toPersistedState(): PersistedDeliveryTrackerState =
+            PersistedDeliveryTrackerState(
+                totalParts = totalParts,
+                deliveredParts = deliveredParts.toSet(),
+                failedParts = failedParts.toSet(),
+                hasFailed = hasFailed,
+            )
+
+        fun isComplete(): Boolean = (deliveredParts.size + failedParts.size) >= totalParts
+    }
 
     private val partTrackers = ConcurrentHashMap<String, OutboundPartTracker>()
     private val deliveryTrackers = ConcurrentHashMap<String, OutboundDeliveryTracker>()
+
+    init {
+        restorePersistedTrackers()
+    }
+
+    private fun restorePersistedTrackers() {
+        for ((key, state) in trackerStore.loadAllSendTrackers()) {
+            partTrackers[key] =
+                OutboundPartTracker(
+                    totalParts = state.totalParts.coerceAtLeast(1),
+                    succeededParts = state.succeededParts.toMutableSet(),
+                    failedParts = state.failedParts.toMutableSet(),
+                    hasFailed = state.hasFailed,
+                    notifiedFailure = state.notifiedFailure,
+                )
+        }
+        for ((key, state) in trackerStore.loadAllDeliveryTrackers()) {
+            deliveryTrackers[key] =
+                OutboundDeliveryTracker(
+                    totalParts = state.totalParts.coerceAtLeast(1),
+                    deliveredParts = state.deliveredParts.toMutableSet(),
+                    failedParts = state.failedParts.toMutableSet(),
+                    hasFailed = state.hasFailed,
+                )
+        }
+    }
+
+    private fun clearTrackers(trackerKey: String) {
+        partTrackers.remove(trackerKey)
+        deliveryTrackers.remove(trackerKey)
+        trackerStore.removeSendTracker(trackerKey)
+        trackerStore.removeDeliveryTracker(trackerKey)
+    }
 
     fun sendAndPersistSms(
         recipients: List<String>,
@@ -885,8 +955,7 @@ class OutboundSmsCustodyHandler(
                     requestDeliveryReport = requestDeliveryReport,
                 )
             if (outboxUri != null) {
-                partTrackers.remove(outboxUri.toString())
-                deliveryTrackers.remove(outboxUri.toString())
+                clearTrackers(outboxUri.toString())
             }
             try {
                 dispatchSmsWithStatusIntents(
@@ -963,8 +1032,7 @@ class OutboundSmsCustodyHandler(
                 ?: row.subId
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabled()
-        partTrackers.remove(smsUri.toString())
-        deliveryTrackers.remove(smsUri.toString())
+        clearTrackers(smsUri.toString())
         providerStore.resetRowToOutbox(
             smsUri = smsUri,
             subId = effectiveSubId,
@@ -1048,6 +1116,7 @@ class OutboundSmsCustodyHandler(
         )
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
     internal fun onSendStatusResult(
         smsUri: Uri?,
         recipient: String,
@@ -1057,6 +1126,7 @@ class OutboundSmsCustodyHandler(
         timestampEpochMs: Long = System.currentTimeMillis(),
     ) {
         val effectiveTotalParts = totalParts.coerceAtLeast(1)
+        val effectivePartIndex = partIndex.coerceIn(0, effectiveTotalParts - 1)
         val trackerKey = smsUri?.toString()
         val tracker =
             if (trackerKey != null) {
@@ -1069,11 +1139,27 @@ class OutboundSmsCustodyHandler(
 
         if (resultCode != Activity.RESULT_OK) {
             var shouldNotify = false
+            var finalized = false
+            var persistedSnapshot: PersistedSendTrackerState? = null
             synchronized(tracker) {
                 tracker.hasFailed = true
+                tracker.succeededParts.remove(effectivePartIndex)
+                tracker.failedParts.add(effectivePartIndex)
                 if (!tracker.notifiedFailure) {
                     tracker.notifiedFailure = true
                     shouldNotify = true
+                }
+                finalized = tracker.isComplete()
+                if (!finalized && trackerKey != null) {
+                    persistedSnapshot = tracker.toPersistedState()
+                }
+            }
+            if (trackerKey != null) {
+                if (finalized) {
+                    partTrackers.remove(trackerKey)
+                    trackerStore.removeSendTracker(trackerKey)
+                } else {
+                    persistedSnapshot?.let { trackerStore.saveSendTracker(trackerKey, it) }
                 }
             }
             if (smsUri != null) {
@@ -1105,12 +1191,30 @@ class OutboundSmsCustodyHandler(
         }
 
         var allPartsSucceeded = false
+        var finalized = false
+        var persistedSnapshot: PersistedSendTrackerState? = null
         synchronized(tracker) {
             if (!tracker.hasFailed) {
-                tracker.succeededParts.add(partIndex.coerceAtLeast(0))
+                tracker.succeededParts.add(effectivePartIndex)
                 if (tracker.succeededParts.size >= tracker.totalParts) {
                     allPartsSucceeded = true
+                    finalized = true
                 }
+            } else {
+                tracker.succeededParts.add(effectivePartIndex)
+                finalized = tracker.isComplete()
+            }
+            if (!finalized && trackerKey != null) {
+                persistedSnapshot = tracker.toPersistedState()
+            }
+        }
+
+        if (trackerKey != null) {
+            if (finalized) {
+                partTrackers.remove(trackerKey)
+                trackerStore.removeSendTracker(trackerKey)
+            } else {
+                persistedSnapshot?.let { trackerStore.saveSendTracker(trackerKey, it) }
             }
         }
 
@@ -1121,13 +1225,11 @@ class OutboundSmsCustodyHandler(
                     dateSentEpochMs = timestampEpochMs,
                 )
             }
-            if (trackerKey != null) {
-                partTrackers.remove(trackerKey)
-            }
             providerStore.refreshInboxIfAuthorized()
         }
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     internal fun onDeliveryStatusResult(
         smsUri: Uri?,
         partIndex: Int,
@@ -1145,8 +1247,22 @@ class OutboundSmsCustodyHandler(
 
         when {
             providerDeliveryStatus >= Telephony.Sms.STATUS_FAILED -> {
+                var finalized = false
+                var persistedSnapshot: PersistedDeliveryTrackerState? = null
                 synchronized(tracker) {
                     tracker.hasFailed = true
+                    tracker.deliveredParts.remove(effectivePartIndex)
+                    tracker.failedParts.add(effectivePartIndex)
+                    finalized = tracker.isComplete()
+                    if (!finalized) {
+                        persistedSnapshot = tracker.toPersistedState()
+                    }
+                }
+                if (finalized) {
+                    deliveryTrackers.remove(trackerKey)
+                    trackerStore.removeDeliveryTracker(trackerKey)
+                } else {
+                    persistedSnapshot?.let { trackerStore.saveDeliveryTracker(trackerKey, it) }
                 }
                 providerStore.markRowDeliveryStatus(
                     smsUri = smsUri,
@@ -1155,8 +1271,13 @@ class OutboundSmsCustodyHandler(
                 providerStore.refreshInboxIfAuthorized()
             }
             providerDeliveryStatus == Telephony.Sms.STATUS_PENDING -> {
-                val shouldMarkPending = synchronized(tracker) { !tracker.hasFailed }
+                val (shouldMarkPending, snapshot) =
+                    synchronized(tracker) {
+                        val pending = !tracker.hasFailed
+                        pending to if (pending) tracker.toPersistedState() else null
+                    }
                 if (shouldMarkPending) {
+                    snapshot?.let { trackerStore.saveDeliveryTracker(trackerKey, it) }
                     providerStore.markRowDeliveryStatus(
                         smsUri = smsUri,
                         deliveryStatus = Telephony.Sms.STATUS_PENDING,
@@ -1166,20 +1287,30 @@ class OutboundSmsCustodyHandler(
             }
             providerDeliveryStatus == Telephony.Sms.STATUS_COMPLETE -> {
                 var allPartsDelivered = false
+                var finalized = false
+                var persistedSnapshot: PersistedDeliveryTrackerState? = null
                 synchronized(tracker) {
-                    if (!tracker.hasFailed) {
-                        tracker.deliveredParts.add(effectivePartIndex)
-                        if (tracker.deliveredParts.size >= tracker.totalParts) {
-                            allPartsDelivered = true
-                        }
+                    tracker.deliveredParts.add(effectivePartIndex)
+                    if (!tracker.hasFailed && tracker.deliveredParts.size >= tracker.totalParts) {
+                        allPartsDelivered = true
+                        finalized = true
+                    } else if (tracker.hasFailed && tracker.isComplete()) {
+                        finalized = true
+                    } else {
+                        persistedSnapshot = tracker.toPersistedState()
                     }
+                }
+                if (finalized) {
+                    deliveryTrackers.remove(trackerKey)
+                    trackerStore.removeDeliveryTracker(trackerKey)
+                } else {
+                    persistedSnapshot?.let { trackerStore.saveDeliveryTracker(trackerKey, it) }
                 }
                 if (allPartsDelivered) {
                     providerStore.markRowDeliveryStatus(
                         smsUri = smsUri,
                         deliveryStatus = Telephony.Sms.STATUS_COMPLETE,
                     )
-                    deliveryTrackers.remove(trackerKey)
                     providerStore.refreshInboxIfAuthorized()
                 }
             }

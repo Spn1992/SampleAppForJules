@@ -22,6 +22,8 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
@@ -340,7 +342,7 @@ object SmsSegmentSentIntentFactory {
  *    re-transmits `SENT` or in-flight `DISPATCHED_TO_RADIO` segments.
  */
 @Singleton
-@Suppress("LongParameterList", "LargeClass")
+@Suppress("LongParameterList", "LargeClass", "TooManyFunctions")
 class ScheduledSmsRadioDispatcher(
     private val context: Context,
     private val ledgerDaoProvider: Provider<ScheduledMessageLedgerDao>,
@@ -353,6 +355,7 @@ class ScheduledSmsRadioDispatcher(
     private val coordinatorProvider: Provider<DirectBootScheduleCoordinator>,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
 ) {
     @Inject
     constructor(
@@ -366,6 +369,7 @@ class ScheduledSmsRadioDispatcher(
         smsRoleController: SmsRoleController,
         coordinatorProvider: Provider<DirectBootScheduleCoordinator>,
         preferenceReader: TelephonyMetadataPreferenceReader,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         context = context,
         ledgerDaoProvider = ledgerDaoProvider,
@@ -378,6 +382,7 @@ class ScheduledSmsRadioDispatcher(
         coordinatorProvider = coordinatorProvider,
         ioDispatcher = Dispatchers.IO,
         preferenceReader = preferenceReader,
+        activeSimProvider = activeSimProvider,
     )
 
     suspend fun scheduleMessage(
@@ -685,24 +690,26 @@ class ScheduledSmsRadioDispatcher(
             }
 
             if (!smsRoleController.isSmsRoleHeld()) {
-                val remainingCount =
-                    directBootIndexStore.removeEntry(
-                        itemType = DirectBootItemType.SCHEDULED_SMS,
-                        scheduleUuid = canonicalUuid,
-                        nowEpochMillis = nowEpochMillis,
-                    )
-                coordinatorProvider.get().updateArmedDirectBootCount(remainingCount)
-                queuedParts.forEach { part ->
-                    dao.updatePartRadioOutcome(
-                        scheduleUuid = canonicalUuid,
-                        partIndex = part.partIndex,
-                        state = ScheduledMessagePartState.FAILED.name,
-                        completedAtEpochMillis = nowEpochMillis,
-                        radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
-                        failureReason = "Default SMS role required",
-                    )
-                }
-                recomputeAggregateMessageState(canonicalUuid, nowEpochMillis)
+                failDueMessageBeforeDispatch(
+                    dao = dao,
+                    canonicalUuid = canonicalUuid,
+                    queuedParts = queuedParts,
+                    radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                    failureReason = "Default SMS role required",
+                    nowEpochMillis = nowEpochMillis,
+                )
+                return@withContext false
+            }
+
+            if (isStoredSubIdInactive(current.message.subId)) {
+                failDueMessageBeforeDispatch(
+                    dao = dao,
+                    canonicalUuid = canonicalUuid,
+                    queuedParts = queuedParts,
+                    radioResultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+                    failureReason = FAILURE_REASON_INACTIVE_SIM,
+                    nowEpochMillis = nowEpochMillis,
+                )
                 return@withContext false
             }
 
@@ -813,6 +820,17 @@ class ScheduledSmsRadioDispatcher(
                     it.state == ScheduledMessagePartState.FAILED.name
                 }
             if (failedParts.isEmpty()) {
+                return@withContext 0
+            }
+
+            if (isStoredSubIdInactive(current.message.subId)) {
+                handleInactiveSimOnRetry(
+                    dao = dao,
+                    canonicalUuid = canonicalUuid,
+                    current = current,
+                    failedParts = failedParts,
+                    nowEpochMillis = nowEpochMillis,
+                )
                 return@withContext 0
             }
 
@@ -1049,7 +1067,89 @@ class ScheduledSmsRadioDispatcher(
         return outboxUri
     }
 
+    internal fun markOutboxRowFailedIfAuthorized(providerUri: Uri) {
+        if (!smsRoleController.isSmsRoleHeld()) return
+        providerStore.markRowFailed(providerUri)
+        providerStore.refreshInboxIfAuthorized()
+    }
+
+    private fun isStoredSubIdInactive(subId: Int?): Boolean {
+        if (
+            subId == null ||
+            subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID ||
+            subId == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        ) {
+            return false
+        }
+        if (!activeSimProvider.hasReadPhoneStatePermission()) {
+            return false
+        }
+        return activeSimProvider.findSimBySubscriptionId(subId) == null
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun failDueMessageBeforeDispatch(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        queuedParts: List<ScheduledMessagePartEntity>,
+        radioResultCode: Int,
+        failureReason: String,
+        nowEpochMillis: Long,
+    ) {
+        val remainingCount =
+            directBootIndexStore.removeEntry(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+        coordinatorProvider.get().updateArmedDirectBootCount(remainingCount)
+        queuedParts.forEach { part ->
+            dao.updatePartRadioOutcome(
+                scheduleUuid = canonicalUuid,
+                partIndex = part.partIndex,
+                state = ScheduledMessagePartState.FAILED.name,
+                completedAtEpochMillis = nowEpochMillis,
+                radioResultCode = radioResultCode,
+                failureReason = failureReason,
+            )
+        }
+        recomputeAggregateMessageState(canonicalUuid, nowEpochMillis)
+    }
+
+    private suspend fun handleInactiveSimOnRetry(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        current: ScheduledMessageWithParts,
+        failedParts: List<ScheduledMessagePartEntity>,
+        nowEpochMillis: Long,
+    ) {
+        failedParts.forEach { part ->
+            dao.updatePartRadioOutcome(
+                scheduleUuid = canonicalUuid,
+                partIndex = part.partIndex,
+                state = ScheduledMessagePartState.FAILED.name,
+                completedAtEpochMillis = nowEpochMillis,
+                radioResultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+                failureReason = FAILURE_REASON_INACTIVE_SIM,
+            )
+        }
+        current.message.providerMessageUri?.let { rawUri ->
+            markOutboxRowFailedIfAuthorized(Uri.parse(rawUri))
+        }
+        val previousState = current.message.state
+        val aggregate = recomputeAggregateMessageState(canonicalUuid, nowEpochMillis)
+        if (aggregate != null && previousState == aggregate.name) {
+            notificationHelper.postScheduledSmsOutcomeAlert(
+                scheduleUuid = canonicalUuid,
+                succeeded = false,
+                summaryText = "$FAILURE_REASON_INACTIVE_SIM — edit the scheduled message to choose an active SIM.",
+            )
+        }
+    }
+
     companion object {
+        const val FAILURE_REASON_INACTIVE_SIM = "Selected SIM is no longer active"
+
         fun describeRadioResultCode(resultCode: Int): String =
             when (resultCode) {
                 Activity.RESULT_OK -> ""

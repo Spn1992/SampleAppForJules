@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusMapper
@@ -73,6 +74,11 @@ class SmsDeliveryReportCustodyTest {
         smsProvider = Robolectric.setupContentProvider(DeliveryStatusSmsProvider::class.java, "sms")
         Robolectric.setupContentProvider(EmptyMmsProvider::class.java, "mms")
         smsProvider.clear()
+        context
+            .getSharedPreferences(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
     }
 
     @Test
@@ -139,6 +145,113 @@ class SmsDeliveryReportCustodyTest {
         val failId = ContentUris.parseId(failUri)
         handler.onDeliveryStatusResult(failUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_FAILED)
         assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[failId]?.status)
+    }
+
+    @Test
+    fun `multipart SMS send and delivery trackers survive process death without storing PII`() {
+        val sensitiveRecipient = "+919876540001"
+        val sensitiveBody = "Confidential multipart secret 998877"
+        val firstHandler = createOutboundHandler(CapturingSmsTransportGateway(partCount = 2))
+        val okUri =
+            (firstHandler.sendAndPersistSms(listOf(sensitiveRecipient), sensitiveBody, 1) as OutboundSmsResult.Sent)
+                .messageUris
+                .single()
+        val okId = ContentUris.parseId(okUri)
+
+        // Part 0 succeeds before process death
+        firstHandler.onSendStatusResult(okUri, sensitiveRecipient, partIndex = 0, totalParts = 2, resultCode = Activity.RESULT_OK)
+        firstHandler.onDeliveryStatusResult(okUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, smsProvider.rows[okId]?.type)
+        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[okId]?.status)
+
+        val prefs = context.getSharedPreferences(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefsDump = prefs.all.toString()
+        assertFalse("Persisted tracker store must not contain phone numbers", prefsDump.contains(sensitiveRecipient))
+        assertFalse("Persisted tracker store must not contain message body", prefsDump.contains(sensitiveBody))
+
+        // Simulate process death: instantiate a fresh OutboundSmsCustodyHandler backed by the same Context
+        val restartedHandler = createOutboundHandler(CapturingSmsTransportGateway(partCount = 2))
+        restartedHandler.onSendStatusResult(okUri, sensitiveRecipient, partIndex = 1, totalParts = 2, resultCode = Activity.RESULT_OK)
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[okId]?.type)
+
+        restartedHandler.onDeliveryStatusResult(
+            okUri,
+            partIndex = 1,
+            totalParts = 2,
+            providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+        )
+        assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[okId]?.status)
+        assertTrue(prefs.all.isEmpty())
+    }
+
+    @Test
+    fun `multipart SMS failure notification is deduplicated across process death`() {
+        val sensitiveRecipient = "+919876540002"
+        val failedNotifications = mutableListOf<Pair<Uri?, String>>()
+        val recordingDispatcher =
+            object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+
+                override fun notifyIncomingSms(
+                    messageUri: Uri?,
+                    sender: String,
+                    body: String,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyIncomingMms(
+                    mmsUri: Uri?,
+                    sender: String?,
+                    subject: String?,
+                    retryableDownloadPending: Boolean,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyFailedMessage(
+                    messageUri: Uri?,
+                    recipient: String,
+                ) {
+                    failedNotifications += messageUri to recipient
+                }
+            }
+
+        val firstHandler =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway = CapturingSmsTransportGateway(partCount = 2),
+                notificationDispatcher = recordingDispatcher,
+                backgroundInboxSorter = NoOpInboxSorter(),
+                preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
+            )
+        val failUri =
+            (firstHandler.sendAndPersistSms(listOf(sensitiveRecipient), "Fail across restart", 1) as OutboundSmsResult.Sent)
+                .messageUris
+                .single()
+        val failId = ContentUris.parseId(failUri)
+        firstHandler.onSendStatusResult(failUri, sensitiveRecipient, 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, smsProvider.rows[failId]?.type)
+        assertEquals(1, failedNotifications.size)
+
+        // Process dies and restarts before part 1 fails -> must NOT emit duplicate failure notification
+        val restartedHandler =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway = CapturingSmsTransportGateway(partCount = 2),
+                notificationDispatcher = recordingDispatcher,
+                backgroundInboxSorter = NoOpInboxSorter(),
+                preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
+            )
+        restartedHandler.onSendStatusResult(failUri, sensitiveRecipient, 1, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+        assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, smsProvider.rows[failId]?.type)
+        assertEquals("Failure notification must be deduplicated across process death", 1, failedNotifications.size)
+        assertTrue(
+            context
+                .getSharedPreferences(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, Context.MODE_PRIVATE)
+                .all
+                .isEmpty(),
+        )
     }
 
     @Test
