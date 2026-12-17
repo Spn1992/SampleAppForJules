@@ -156,7 +156,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.resolveUseDarkTheme
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
-import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
@@ -183,6 +182,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
@@ -244,6 +244,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -261,6 +262,8 @@ object AppRoutes {
             "&$CONVERSATION_ARG_THREAD_ID={$CONVERSATION_ARG_THREAD_ID}" +
             "&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID={$CONVERSATION_ARG_HIGHLIGHT_SMS_ID}"
     const val COMPOSE = ComposeDestination.ROUTE
+    const val COMPOSE_PATTERN_WITH_ATTACHMENTS =
+        "${ComposeDestination.ROUTE_PATTERN}&${ComposeDestination.ARG_ATTACHMENT_URIS}={${ComposeDestination.ARG_ATTACHMENT_URIS}}"
     const val BLOCKING = BlockingDestination.ROUTE
     const val REMINDERS = RemindersDestination.ROUTE
     const val OFFERS = OffersDestination.ROUTE
@@ -281,6 +284,22 @@ object AppRoutes {
             "&$CONVERSATION_ARG_HIGHLIGHT_SMS_ID=${Uri.encode(highlightSmsId.orEmpty())}"
 
     fun schedulerRoute(scheduleUuid: String? = null): String = SchedulerDestination.createRoute(scheduleUuid)
+
+    fun composeRouteWithAttachments(
+        recipients: String = "",
+        body: String = "",
+        attachmentUris: List<String> = emptyList(),
+    ): String {
+        val baseRoute =
+            ComposeDestination.createRoute(
+                recipients = recipients,
+                body = body,
+            )
+        val encodedAttachments = ComposeDestination.encodeAttachmentUris(attachmentUris)
+        if (encodedAttachments.isEmpty()) return baseRoute
+        val separator = if ('?' in baseRoute) '&' else '?'
+        return "$baseRoute$separator${ComposeDestination.ARG_ATTACHMENT_URIS}=${Uri.encode(encodedAttachments)}"
+    }
 }
 
 object InboxTestTags {
@@ -434,6 +453,9 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var localDeviceIntegrityDetector: LocalDeviceIntegrityDetector
 
+    @Inject
+    lateinit var otpExpiryPreferencesStore: OtpExpiryPreferencesStore
+
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
     private val lastProviderReconcileEpochMs = AtomicLong(0L)
 
@@ -442,7 +464,13 @@ class MainActivity : FragmentActivity() {
         val threadId: Long,
     )
 
-    private val pendingComposeDraft = MutableStateFlow<ComposeDraftPayload?>(null)
+    internal data class PendingComposeLaunchDraft(
+        val recipients: String,
+        val body: String,
+        val attachmentUris: List<String> = emptyList(),
+    )
+
+    private val pendingComposeDraft = MutableStateFlow<PendingComposeLaunchDraft?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
     private val pendingNotificationDestination = MutableStateFlow<String?>(null)
 
@@ -532,6 +560,7 @@ class MainActivity : FragmentActivity() {
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
                 val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
                 val wholeAppFlagSecureEnabled by appSecurityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
+                val otpExpiryMinutes by otpExpiryPreferencesStore.expiryMinutes.collectAsStateWithLifecycle()
                 val deviceIntegrityAssessment =
                     remember(localDeviceIntegrityDetector) {
                         localDeviceIntegrityDetector.assess()
@@ -673,9 +702,10 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                         navController.navigate(
-                            ComposeDestination.createRoute(
+                            AppRoutes.composeRouteWithAttachments(
                                 recipients = draft.recipients,
                                 body = draft.body,
+                                attachmentUris = draft.attachmentUris,
                             ),
                         ) {
                             launchSingleTop = true
@@ -1239,6 +1269,10 @@ class MainActivity : FragmentActivity() {
                                             )
                                             showInboxStatus(getString(R.string.inbox_feedback_code_copied))
                                         },
+                                        otpExpiryMinutes = otpExpiryMinutes,
+                                        onOtpExpiryMinutesChange = { minutes ->
+                                            otpExpiryPreferencesStore.setExpiryMinutes(minutes)
+                                        },
                                         onOpenOffersClick = {
                                             navController.navigate(AppRoutes.OFFERS) {
                                                 launchSingleTop = true
@@ -1616,7 +1650,7 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 composable(
-                                    route = ComposeDestination.ROUTE_PATTERN,
+                                    route = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
                                     arguments =
                                         listOf(
                                             navArgument(ComposeDestination.ARG_RECIPIENTS) {
@@ -1635,6 +1669,10 @@ class MainActivity : FragmentActivity() {
                                                 type = NavType.BoolType
                                                 defaultValue = false
                                             },
+                                            navArgument(ComposeDestination.ARG_ATTACHMENT_URIS) {
+                                                type = NavType.StringType
+                                                defaultValue = ""
+                                            },
                                         ),
                                 ) { backStackEntry ->
                                     val vm: ComposeViewModel = hiltViewModel()
@@ -1646,10 +1684,15 @@ class MainActivity : FragmentActivity() {
                                         backStackEntry.arguments
                                             ?.getString(ComposeDestination.ARG_BODY)
                                             .orEmpty()
+                                    val attachmentUrisArg =
+                                        ComposeDestination.decodeAttachmentUris(
+                                            backStackEntry.arguments?.getString(ComposeDestination.ARG_ATTACHMENT_URIS),
+                                        )
                                     ComposeRoute(
                                         viewModel = vm,
                                         initialRecipients = recipientsArg,
                                         initialBody = bodyArg,
+                                        initialAttachmentUris = attachmentUrisArg,
                                         onBackClick = { navController.popBackStack() },
                                         onMessageScheduled = { navController.popBackStack() },
                                     )
@@ -2504,21 +2547,11 @@ class MainActivity : FragmentActivity() {
         backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
-    private fun extractComposeDraftFromActivityIntent(source: Intent?): ComposeDraftPayload? {
-        if (source == null) return null
-        if (!source.getBooleanExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, false)) {
-            return null
-        }
-        return ComposeDraftPayload(
-            recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
-            body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
-        )
-    }
-
     private fun clearComposeExtras(target: Intent?) {
         target?.removeExtra(ComposeDestination.EXTRA_OPEN_COMPOSE)
         target?.removeExtra(ComposeDestination.EXTRA_RECIPIENTS)
         target?.removeExtra(ComposeDestination.EXTRA_BODY)
+        target?.removeExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS)
     }
 
     private fun extractConversationDeepLinkFromActivityIntent(source: Intent?): ConversationDeepLinkPayload? {
@@ -2556,6 +2589,45 @@ class MainActivity : FragmentActivity() {
     private fun clearNotificationDestinationExtras(target: Intent?) {
         target?.removeExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION)
     }
+}
+
+private const val SAFE_ATTACHMENT_URI_SCHEME = "content"
+
+internal fun extractComposeDraftFromActivityIntent(source: Intent?): MainActivity.PendingComposeLaunchDraft? {
+    if (source == null) return null
+    if (!source.getBooleanExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, false)) {
+        return null
+    }
+    val extraAttachmentList =
+        source
+            .getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS)
+            .orEmpty()
+    val extraAttachmentEncoded =
+        if (extraAttachmentList.isEmpty()) {
+            ComposeDestination.decodeAttachmentUris(
+                source.getStringExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS),
+            )
+        } else {
+            emptyList()
+        }
+    val parsedIntentAttachments = ComposeSmsUriParser.parseComposeAttachmentUris(source)
+    val attachmentUris =
+        (extraAttachmentList + extraAttachmentEncoded + parsedIntentAttachments)
+            .map { it.trim() }
+            .filter(::isSafeContentAttachmentUri)
+            .distinct()
+    return MainActivity.PendingComposeLaunchDraft(
+        recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
+        body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
+        attachmentUris = attachmentUris,
+    )
+}
+
+private fun isSafeContentAttachmentUri(rawUri: String): Boolean {
+    if (rawUri.isEmpty()) return false
+    val parsed = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return false
+    val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return false
+    return scheme == SAFE_ATTACHMENT_URI_SCHEME && !parsed.authority.isNullOrBlank()
 }
 
 private sealed interface PendingVaultLockAction {
@@ -2791,6 +2863,8 @@ internal fun MainWorkspaceShell(
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
     onCopyRecentOtp: (RecentOtpItem) -> Unit = {},
+    otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
+    onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
     showDeviceIntegrityWarning: Boolean = false,
     onDismissDeviceIntegrityWarning: () -> Unit = {},
 ) {
@@ -2865,6 +2939,8 @@ internal fun MainWorkspaceShell(
                                 retryingMmsThreadKeys = retryingMmsThreadKeys,
                                 onRetryMmsClick = onRetryMmsClick,
                                 onCopyRecentOtp = onCopyRecentOtp,
+                                otpExpiryMinutes = otpExpiryMinutes,
+                                onOtpExpiryMinutesChange = onOtpExpiryMinutesChange,
                                 onOpenGuidedOffboarding = {
                                     onOpenVaultAndRecycleBinClick?.invoke()
                                 },
@@ -2970,6 +3046,8 @@ fun InboxHomeScreen(
     onOpenGuidedOffboarding: () -> Unit = { onOpenVaultAndRecycleBinClick?.invoke() },
     onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
     onCopyRecentOtp: ((RecentOtpItem) -> Unit)? = null,
+    otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
+    onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     modifier: Modifier = Modifier,
 ) {
@@ -3592,6 +3670,8 @@ fun InboxHomeScreen(
                         RecentOtpsSection(
                             threads = threads,
                             enabled = capabilities.otpStripEnabled,
+                            expiryMinutes = otpExpiryMinutes,
+                            onSelectExpiryMinutes = onOtpExpiryMinutesChange,
                             nowEpochMsProvider = nowEpochMsProvider,
                             onCopyOtp = { otpItem ->
                                 if (onCopyRecentOtp != null) {
