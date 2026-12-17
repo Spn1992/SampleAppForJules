@@ -39,6 +39,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -633,6 +635,7 @@ internal fun SettingsSmartSortingCard(
         destinationCategory: SmsCategory,
         customFolderName: String?,
     ) -> Unit = { _, _, _, _, _ -> },
+    onToggleKeywordRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteKeywordRule: (String) -> Unit = {},
 ) {
     var isManagerExpanded by remember { mutableStateOf(false) }
@@ -796,6 +799,24 @@ internal fun SettingsSmartSortingCard(
                     )
                 } else {
                     savedKeywordRules.forEach { kwRule ->
+                        val toggleCd =
+                            stringResource(
+                                R.string.settings_smart_sorting_toggle_keyword_rule_cd,
+                                kwRule.keyword,
+                            )
+                        val matchLabel =
+                            when (kwRule.matchStrategy) {
+                                KeywordRuleMatchStrategy.CONTAINS ->
+                                    stringResource(R.string.settings_keyword_match_contains)
+                                KeywordRuleMatchStrategy.WHOLE_WORD ->
+                                    stringResource(R.string.settings_keyword_match_whole_word)
+                            }
+                        val subtitleText =
+                            if (kwRule.isEnabled) {
+                                matchLabel
+                            } else {
+                                "$matchLabel · ${stringResource(R.string.settings_keyword_rule_paused_badge)}"
+                            }
                         Row(
                             modifier =
                                 Modifier
@@ -808,23 +829,40 @@ internal fun SettingsSmartSortingCard(
                                 Text(
                                     text = "\"${kwRule.keyword}\" -> ${kwRule.destinationLabel}",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color =
+                                        if (kwRule.isEnabled) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text =
-                                        when (kwRule.matchStrategy) {
-                                            KeywordRuleMatchStrategy.CONTAINS ->
-                                                stringResource(R.string.settings_keyword_match_contains)
-                                            KeywordRuleMatchStrategy.WHOLE_WORD ->
-                                                stringResource(R.string.settings_keyword_match_whole_word)
-                                        },
+                                    text = subtitleText,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                Switch(
+                                    checked = kwRule.isEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onToggleKeywordRuleEnabled(kwRule.ruleId, enabled)
+                                    },
+                                    colors =
+                                        SwitchDefaults.colors(
+                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        ),
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsWaveAm1TestTags.toggleKeywordRuleSwitch(kwRule.ruleId))
+                                            .semantics { contentDescription = toggleCd },
+                                )
                                 IconButton(
                                     onClick = {
                                         editingKeywordRule = kwRule

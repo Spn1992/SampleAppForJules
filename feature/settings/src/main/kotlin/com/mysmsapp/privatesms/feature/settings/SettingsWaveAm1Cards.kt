@@ -79,6 +79,8 @@ object SettingsWaveAm1TestTags {
 
     fun editKeywordRuleButton(ruleId: String): String = "settings_edit_keyword_rule_$ruleId"
 
+    fun toggleKeywordRuleSwitch(ruleId: String): String = "settings_toggle_keyword_rule_$ruleId"
+
     fun deleteKeywordRuleButton(ruleId: String): String = "settings_delete_keyword_rule_$ruleId"
 
     fun keywordMatchModeOption(strategy: KeywordRuleMatchStrategy): String = "settings_keyword_match_mode_${strategy.name.lowercase()}"

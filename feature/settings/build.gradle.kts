@@ -29,7 +29,6 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":core:database"))
     implementation(project(":core:logging"))
-    implementation(project(":feature:inbox"))
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)

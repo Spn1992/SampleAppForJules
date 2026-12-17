@@ -1106,6 +1106,81 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v14 -> v15 migration adding encrypted SQLCipher tables for Passbook category
+     * overrides (`passbook_category_overrides`), monthly spend budgets (`passbook_monthly_budgets`),
+     * and keyword sorting rules (`keyword_sorting_rules`).
+     */
+    val MIGRATION_14_15: Migration =
+        object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_category_overrides` (
+                        `transaction_id` TEXT NOT NULL,
+                        `category_name` TEXT NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`transaction_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_category_overrides_updated_at_epoch_millis` " +
+                        "ON `passbook_category_overrides` (`updated_at_epoch_millis`)",
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_monthly_budgets` (
+                        `scope_key` TEXT NOT NULL,
+                        `year_month` TEXT NOT NULL,
+                        `limit_paise` INTEGER NOT NULL,
+                        `dismissed_alert_level` TEXT,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`scope_key`, `year_month`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_monthly_budgets_year_month` " +
+                        "ON `passbook_monthly_budgets` (`year_month`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_monthly_budgets_updated_at_epoch_millis` " +
+                        "ON `passbook_monthly_budgets` (`updated_at_epoch_millis`)",
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `keyword_sorting_rules` (
+                        `rule_id` TEXT NOT NULL,
+                        `keyword` TEXT NOT NULL,
+                        `target_category` TEXT NOT NULL,
+                        `custom_folder_name` TEXT,
+                        `match_mode` TEXT NOT NULL,
+                        `is_enabled` INTEGER NOT NULL,
+                        `priority` INTEGER NOT NULL,
+                        `created_at_epoch_ms` INTEGER NOT NULL,
+                        `updated_at_epoch_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`rule_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_keyword_sorting_rules_is_enabled` " +
+                        "ON `keyword_sorting_rules` (`is_enabled`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_keyword_sorting_rules_updated_at_epoch_ms` " +
+                        "ON `keyword_sorting_rules` (`updated_at_epoch_ms`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_keyword_sorting_rules_custom_folder_name` " +
+                        "ON `keyword_sorting_rules` (`custom_folder_name`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1121,6 +1196,7 @@ object DatabaseMigrations {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
+            MIGRATION_14_15,
         )
 }
 
@@ -1154,8 +1230,11 @@ object DatabaseMigrations {
         ThreadTriageStateEntity::class,
         InboxThreadSummaryEntity::class,
         ExtractedOfferEntity::class,
+        PassbookCategoryOverrideEntity::class,
+        PassbookMonthlyBudgetEntity::class,
+        KeywordSortingRuleEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -1194,6 +1273,12 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun extractedOfferDao(): ExtractedOfferDao
 
     abstract fun boundedMessageQueryDao(): BoundedMessageQueryDao
+
+    abstract fun passbookCategoryOverrideDao(): PassbookCategoryOverrideDao
+
+    abstract fun passbookMonthlyBudgetDao(): PassbookMonthlyBudgetDao
+
+    abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -1426,6 +1511,16 @@ object DatabaseModule {
 
     @Provides
     fun provideBoundedMessageQueryDao(database: PrivateSmsDatabase): BoundedMessageQueryDao = database.boundedMessageQueryDao()
+
+    @Provides
+    fun providePassbookCategoryOverrideDao(database: PrivateSmsDatabase): PassbookCategoryOverrideDao =
+        database.passbookCategoryOverrideDao()
+
+    @Provides
+    fun providePassbookMonthlyBudgetDao(database: PrivateSmsDatabase): PassbookMonthlyBudgetDao = database.passbookMonthlyBudgetDao()
+
+    @Provides
+    fun provideKeywordSortingRuleDao(database: PrivateSmsDatabase): KeywordSortingRuleDao = database.keywordSortingRuleDao()
 
     @Provides
     @Singleton

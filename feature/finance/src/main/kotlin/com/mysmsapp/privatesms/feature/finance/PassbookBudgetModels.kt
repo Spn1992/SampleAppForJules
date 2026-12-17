@@ -1,0 +1,279 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import java.math.BigDecimal
+import java.math.RoundingMode
+import kotlin.math.max
+
+/**
+ * Spend budget alert threshold level for monthly Passbook budgets.
+ */
+enum class BudgetAlertLevel {
+    NORMAL,
+    WARNING_80,
+    EXCEEDED_100,
+    ;
+
+    companion object {
+        fun fromPersistedNameOrNull(raw: String?): BudgetAlertLevel? =
+            raw?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+                entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            }
+    }
+}
+
+/**
+ * Persisted budget configuration for either overall monthly spend or a specific expense category.
+ */
+data class PassbookBudgetConfig(
+    val scopeKey: String,
+    val yearMonth: String,
+    val limitPaise: Long,
+    val dismissedAlertLevel: BudgetAlertLevel? = null,
+) {
+    val isMonthOverride: Boolean
+        get() = yearMonth.isNotBlank()
+
+    val category: PassbookExpenseCategory?
+        get() =
+            if (scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL) {
+                null
+            } else {
+                val rawName = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
+                PassbookExpenseCategory.fromPersistedNameOrNull(rawName)
+            }
+}
+
+/**
+ * Computed budget progress for a single monthly target (overall or per-category).
+ */
+data class PassbookBudgetProgress(
+    val scopeKey: String,
+    val yearMonth: String,
+    val isMonthOverride: Boolean,
+    val category: PassbookExpenseCategory?,
+    val limitPaise: Long,
+    val spentPaise: Long,
+    val remainingPaise: Long,
+    val overspentPaise: Long,
+    val utilizationRatio: Float,
+    val utilizationPercent: Int,
+    val alertLevel: BudgetAlertLevel,
+    val isAlertDismissed: Boolean,
+)
+
+/**
+ * Inline dismissible alert banner model for 80% warning or 100% overspend thresholds.
+ */
+data class PassbookBudgetAlertBanner(
+    val scopeKey: String,
+    val yearMonth: String,
+    val category: PassbookExpenseCategory?,
+    val limitPaise: Long,
+    val spentPaise: Long,
+    val overspentPaise: Long,
+    val utilizationPercent: Int,
+    val alertLevel: BudgetAlertLevel,
+)
+
+/**
+ * Aggregated monthly budget overview exposed in [PassbookUiState].
+ */
+data class PassbookBudgetSummary(
+    val activeYearMonth: String = "",
+    val overallProgress: PassbookBudgetProgress? = null,
+    val categoryProgresses: List<PassbookBudgetProgress> = emptyList(),
+    val activeAlerts: List<PassbookBudgetAlertBanner> = emptyList(),
+) {
+    val hasAnyBudget: Boolean
+        get() = overallProgress != null || categoryProgresses.isNotEmpty()
+
+    companion object {
+        val EMPTY = PassbookBudgetSummary()
+    }
+}
+
+/**
+ * Pure deterministic calculator for monthly spend budgets, rupee-to-paise parsing, and
+ * 80% / 100% alert threshold evaluation.
+ */
+object PassbookBudgetCalculator {
+    private const val WARNING_THRESHOLD_PERCENT = 80L
+    private const val EXCEEDED_THRESHOLD_PERCENT = 100L
+    private const val MAX_RUPEES_PAISE = 99_999_999_999_00L // ₹999 crore safety cap
+
+    /**
+     * Parses a user-entered rupee string (e.g. `"15000"`, `"15,000.50"`, `"₹5,000"`) into positive
+     * paise (`Long`). Returns `null` for blank, non-numeric, zero, negative, or >2 decimal inputs.
+     */
+    fun parseRupeeInputToPaise(rawInput: String): Long? {
+        val cleaned =
+            rawInput
+                .trim()
+                .replace("₹", "")
+                .replace(",", "")
+                .replace(" ", "")
+        if (cleaned.isEmpty()) return null
+        val decimal = runCatching { BigDecimal(cleaned) }.getOrNull() ?: return null
+        if (decimal.signum() <= 0) return null
+        if (decimal.scale() > 2) return null
+        val paiseDecimal = decimal.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY)
+        val paise = runCatching { paiseDecimal.longValueExact() }.getOrNull() ?: return null
+        return paise.takeIf { it in 1L..MAX_RUPEES_PAISE }
+    }
+
+    /**
+     * Formats a paise amount cleanly for pre-filling the budget amount input field.
+     */
+    fun formatPaiseForInput(paise: Long): String {
+        if (paise <= 0L) return ""
+        val rupees = paise / 100L
+        val remainder = paise % 100L
+        return if (remainder == 0L) {
+            rupees.toString()
+        } else {
+            "$rupees.${remainder.toString().padStart(2, '0')}"
+        }
+    }
+
+    /**
+     * Evaluates threshold state using exact integer arithmetic to avoid floating-point drift.
+     */
+    fun computeAlertLevel(
+        spentPaise: Long,
+        limitPaise: Long,
+    ): BudgetAlertLevel {
+        if (limitPaise <= 0L || spentPaise <= 0L) return BudgetAlertLevel.NORMAL
+        return when {
+            spentPaise >= limitPaise -> BudgetAlertLevel.EXCEEDED_100
+            spentPaise * EXCEEDED_THRESHOLD_PERCENT >= limitPaise * WARNING_THRESHOLD_PERCENT ->
+                BudgetAlertLevel.WARNING_80
+            else -> BudgetAlertLevel.NORMAL
+        }
+    }
+
+    fun computeSummary(
+        activeYearMonth: String,
+        netSpendPaise: Long,
+        categoryTotalsPaise: Map<PassbookExpenseCategory, Long>,
+        budgets: List<PassbookBudgetConfig>,
+    ): PassbookBudgetSummary {
+        if (budgets.isEmpty()) {
+            return PassbookBudgetSummary(activeYearMonth = activeYearMonth)
+        }
+        val effectiveByScope = resolveEffectiveBudgets(activeYearMonth, budgets)
+        val overallConfig = effectiveByScope[PassbookMonthlyBudgetEntity.SCOPE_OVERALL]
+        val overallProgress =
+            overallConfig?.let { cfg ->
+                buildProgress(
+                    config = cfg,
+                    spentPaise = max(0L, netSpendPaise),
+                )
+            }
+
+        val categoryProgresses =
+            effectiveByScope.values
+                .asSequence()
+                .filter { it.scopeKey != PassbookMonthlyBudgetEntity.SCOPE_OVERALL && it.category != null }
+                .map { cfg ->
+                    val spent = max(0L, categoryTotalsPaise[cfg.category] ?: 0L)
+                    buildProgress(config = cfg, spentPaise = spent)
+                }.sortedWith(
+                    compareByDescending<PassbookBudgetProgress> { it.utilizationRatio }
+                        .thenBy { it.category?.label.orEmpty() },
+                ).toList()
+
+        val activeAlerts =
+            buildList {
+                overallProgress?.toBannerIfActive()?.let { add(it) }
+                categoryProgresses.forEach { progress ->
+                    progress.toBannerIfActive()?.let { add(it) }
+                }
+            }
+
+        return PassbookBudgetSummary(
+            activeYearMonth = activeYearMonth,
+            overallProgress = overallProgress,
+            categoryProgresses = categoryProgresses,
+            activeAlerts = activeAlerts,
+        )
+    }
+
+    private fun resolveEffectiveBudgets(
+        activeYearMonth: String,
+        budgets: List<PassbookBudgetConfig>,
+    ): Map<String, PassbookBudgetConfig> {
+        val recurring = LinkedHashMap<String, PassbookBudgetConfig>()
+        val monthSpecific = LinkedHashMap<String, PassbookBudgetConfig>()
+        for (budget in budgets) {
+            if (budget.limitPaise <= 0L) continue
+            if (budget.yearMonth.isBlank()) {
+                recurring[budget.scopeKey] = budget
+            } else if (activeYearMonth.isNotBlank() && budget.yearMonth == activeYearMonth) {
+                monthSpecific[budget.scopeKey] = budget
+            }
+        }
+        val merged = LinkedHashMap<String, PassbookBudgetConfig>(recurring)
+        merged.putAll(monthSpecific)
+        return merged
+    }
+
+    private fun buildProgress(
+        config: PassbookBudgetConfig,
+        spentPaise: Long,
+    ): PassbookBudgetProgress {
+        val limit = config.limitPaise
+        val remaining = max(0L, limit - spentPaise)
+        val overspent = max(0L, spentPaise - limit)
+        val ratio =
+            if (limit > 0L) {
+                (spentPaise.toDouble() / limit.toDouble()).toFloat()
+            } else {
+                0f
+            }
+        val percent =
+            if (limit > 0L) {
+                ((spentPaise * 100L) / limit).toInt()
+            } else {
+                0
+            }
+        val alertLevel = computeAlertLevel(spentPaise = spentPaise, limitPaise = limit)
+        val isDismissed =
+            when {
+                alertLevel == BudgetAlertLevel.NORMAL -> false
+                config.dismissedAlertLevel == null -> false
+                config.dismissedAlertLevel == BudgetAlertLevel.EXCEEDED_100 -> true
+                config.dismissedAlertLevel == BudgetAlertLevel.WARNING_80 &&
+                    alertLevel == BudgetAlertLevel.WARNING_80 -> true
+                else -> false
+            }
+        return PassbookBudgetProgress(
+            scopeKey = config.scopeKey,
+            yearMonth = config.yearMonth,
+            isMonthOverride = config.isMonthOverride,
+            category = config.category,
+            limitPaise = limit,
+            spentPaise = spentPaise,
+            remainingPaise = remaining,
+            overspentPaise = overspent,
+            utilizationRatio = ratio,
+            utilizationPercent = percent,
+            alertLevel = alertLevel,
+            isAlertDismissed = isDismissed,
+        )
+    }
+
+    private fun PassbookBudgetProgress.toBannerIfActive(): PassbookBudgetAlertBanner? {
+        if (alertLevel == BudgetAlertLevel.NORMAL || isAlertDismissed) return null
+        return PassbookBudgetAlertBanner(
+            scopeKey = scopeKey,
+            yearMonth = yearMonth,
+            category = category,
+            limitPaise = limitPaise,
+            spentPaise = spentPaise,
+            overspentPaise = overspentPaise,
+            utilizationPercent = utilizationPercent,
+            alertLevel = alertLevel,
+        )
+    }
+}

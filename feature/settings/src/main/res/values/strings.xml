@@ -260,6 +260,8 @@
     <string name="settings_keyword_rule_match_mode_label">Match mode</string>
     <string name="settings_keyword_match_contains">Contains</string>
     <string name="settings_keyword_match_whole_word">Whole word</string>
+    <string name="settings_keyword_rule_paused_badge">Paused</string>
+    <string name="settings_smart_sorting_toggle_keyword_rule_cd">Toggle keyword rule %1$s</string>
     <string name="settings_rule_destination_label">Move matching messages to</string>
     <string name="settings_move_rule_edit_title">Edit rule for %1$s</string>
     <string name="settings_move_rule_scope_label">Rule scope</string>

@@ -71,6 +71,9 @@ interface DatabaseRecoveryController {
     val isInRecoveryMode: Boolean
         get() = recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed
 
+    val requiresAppRestart: Boolean
+        get() = (recoveryState.value as? DatabaseKeyRecoveryState.ResetCompleted)?.requiresAppRestart == true
+
     fun recordHealthyOpen()
 
     fun recordKeyUnwrapFailure(
@@ -79,6 +82,14 @@ interface DatabaseRecoveryController {
         preservedDatabasePath: String?,
         message: String,
     )
+
+    /**
+     * Cleanly clears any transient recovery or `ResetCompleted` / restart-required state back to
+     * [DatabaseKeyRecoveryState.Healthy] (e.g., on successful reinitialization or explicit state reset).
+     */
+    fun resetRecoveryState() {
+        recordHealthyOpen()
+    }
 
     suspend fun resetCorruptedAppDatabase(): DatabaseResetResult
 }
@@ -108,7 +119,16 @@ class DefaultDatabaseRecoveryController internal constructor(
     override val isResetInProgress: StateFlow<Boolean> = mutableIsResetInProgress.asStateFlow()
 
     override fun recordHealthyOpen() {
-        mutableRecoveryState.value = DatabaseKeyRecoveryState.Healthy
+        lock.withLock {
+            mutableRecoveryState.value = DatabaseKeyRecoveryState.Healthy
+        }
+    }
+
+    override fun resetRecoveryState() {
+        lock.withLock {
+            mutableRecoveryState.value = DatabaseKeyRecoveryState.Healthy
+            mutableIsResetInProgress.value = false
+        }
     }
 
     override fun recordKeyUnwrapFailure(
@@ -117,17 +137,19 @@ class DefaultDatabaseRecoveryController internal constructor(
         preservedDatabasePath: String?,
         message: String,
     ) {
-        logger.warn(
-            TAG,
-            "db_key_unwrap_failed reason=${reason.name} existing_db_preserved=$existingDatabasePreserved",
-        )
-        mutableRecoveryState.value =
-            DatabaseKeyRecoveryState.KeyUnwrapFailed(
-                reason = reason,
-                existingDatabasePreserved = existingDatabasePreserved,
-                preservedDatabasePath = preservedDatabasePath,
-                message = message,
+        lock.withLock {
+            logger.warn(
+                TAG,
+                "db_key_unwrap_failed reason=${reason.name} existing_db_preserved=$existingDatabasePreserved",
             )
+            mutableRecoveryState.value =
+                DatabaseKeyRecoveryState.KeyUnwrapFailed(
+                    reason = reason,
+                    existingDatabasePreserved = existingDatabasePreserved,
+                    preservedDatabasePath = preservedDatabasePath,
+                    message = message,
+                )
+        }
     }
 
     /**

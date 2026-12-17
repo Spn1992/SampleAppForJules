@@ -1389,6 +1389,15 @@ class SettingsViewModel private constructor(
         val cleanedFolder = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
         val isEditing = !ruleId.isNullOrBlank()
         val effectiveId = ruleId?.takeIf { it.isNotBlank() } ?: "kw_${System.currentTimeMillis()}"
+        val existingEnabled =
+            if (isEditing) {
+                _uiState.value.savedKeywordRules
+                    .firstOrNull { it.ruleId == effectiveId }
+                    ?.isEnabled
+                    ?: true
+            } else {
+                true
+            }
         val savedRule =
             SavedKeywordRuleSummary(
                 ruleId = effectiveId,
@@ -1396,7 +1405,7 @@ class SettingsViewModel private constructor(
                 matchStrategy = matchStrategy,
                 destinationCategory = destinationCategory,
                 customFolderName = cleanedFolder,
-                isEnabled = true,
+                isEnabled = existingEnabled,
             )
         viewModelScope.launch {
             val updated =
@@ -1420,6 +1429,34 @@ class SettingsViewModel private constructor(
                             "Keyword rule updated."
                         } else {
                             "Keyword rule created."
+                        },
+                )
+            }
+            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+        }
+    }
+
+    fun onToggleKeywordRuleEnabled(
+        ruleId: String,
+        isEnabled: Boolean,
+    ) {
+        viewModelScope.launch {
+            val updated =
+                if (keywordSortingRulesStore != null) {
+                    keywordSortingRulesStore.setRuleEnabled(ruleId = ruleId, isEnabled = isEnabled)
+                } else {
+                    _uiState.value.savedKeywordRules.map { existing ->
+                        if (existing.ruleId == ruleId) existing.copy(isEnabled = isEnabled) else existing
+                    }
+                }
+            _uiState.update {
+                it.copy(
+                    savedKeywordRules = updated,
+                    statusAnnouncement =
+                        if (isEnabled) {
+                            "Keyword rule enabled."
+                        } else {
+                            "Keyword rule paused."
                         },
                 )
             }

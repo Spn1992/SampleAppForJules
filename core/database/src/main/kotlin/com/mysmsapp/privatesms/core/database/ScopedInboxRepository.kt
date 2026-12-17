@@ -51,6 +51,7 @@ class ScopedInboxRepository(
     private val blockRuleMatcher: BlockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
     private val scamDetector: ScamSignalBoundary = DeterministicScamDetector(),
     private val otpExtractor: OtpExtractorBoundary = DeterministicOtpExtractor(),
+    private val keywordSortingRuleDao: KeywordSortingRuleDao = database.keywordSortingRuleDao(),
 ) {
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
@@ -67,12 +68,14 @@ class ScopedInboxRepository(
                     .singleMessageOverrideDao()
                     .getAllOverrides()
                     .associate { it.messageId to it.toModel() }
+            val keywordRules = keywordSortingRuleDao.getEnabledSnapshot().map { it.toMatchSpec() }
 
             val batchDecisions =
                 scorer.classifyBatch(
                     messages = messages,
                     scopedRules = rules,
                     singleMessageOverrides = overrides,
+                    keywordRules = keywordRules,
                     includeTemplateHash = false,
                 )
             val decisions =
@@ -272,6 +275,7 @@ class ScopedInboxRepository(
         if (trimmedName.isNotEmpty()) {
             database.scopedMoveRuleDao().deleteRulesByCustomFolderName(trimmedName)
             database.singleMessageOverrideDao().deleteByCustomFolderName(trimmedName)
+            keywordSortingRuleDao.deleteByCustomFolderName(trimmedName)
         }
         database.customFolderDao().deleteFolderById(folderId)
     }
@@ -302,6 +306,11 @@ class ScopedInboxRepository(
                     updatedAtEpochMs = nowEpochMs,
                 )
                 database.singleMessageOverrideDao().renameCustomFolderInOverrides(
+                    oldFolderName = folder.displayName,
+                    newFolderName = cleaned,
+                    updatedAtEpochMs = nowEpochMs,
+                )
+                keywordSortingRuleDao.renameCustomFolder(
                     oldFolderName = folder.displayName,
                     newFolderName = cleaned,
                     updatedAtEpochMs = nowEpochMs,
@@ -337,11 +346,13 @@ class ScopedInboxRepository(
                     .singleMessageOverrideDao()
                     .getAllOverrides()
                     .associate { it.messageId to it.toModel() }
+            val keywordRules = keywordSortingRuleDao.getEnabledSnapshot().map { it.toMatchSpec() }
             val batchDecisions =
                 scorer.classifyBatch(
                     messages = messages,
                     scopedRules = rules,
                     singleMessageOverrides = overrides,
+                    keywordRules = keywordRules,
                     includeTemplateHash = false,
                 )
             val enrichedAuditDecisions = ArrayList<ClassificationDecision>()
@@ -469,7 +480,9 @@ class ScopedInboxRepository(
             val maxRuleUpdated = database.scopedMoveRuleDao().getMaxUpdatedAt()
             val overrideCount = database.singleMessageOverrideDao().countAll()
             val maxOverrideUpdated = database.singleMessageOverrideDao().getMaxUpdatedAt()
-            "$ruleCount:$maxRuleUpdated:$overrideCount:$maxOverrideUpdated"
+            val keywordRuleCount = keywordSortingRuleDao.countAll()
+            val maxKeywordRuleUpdated = keywordSortingRuleDao.getMaxUpdatedAt()
+            "$ruleCount:$maxRuleUpdated:$overrideCount:$maxOverrideUpdated:$keywordRuleCount:$maxKeywordRuleUpdated"
         }
 
     suspend fun getAllScopedRules(): List<ScopedMoveRule> =

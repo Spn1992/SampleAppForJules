@@ -77,4 +77,27 @@
     <string name="passbook_export_csv_confirm">Export unencrypted CSV</string>
     <string name="passbook_cancel">Cancel</string>
     <string name="passbook_spend_breakdown_prefix">Spend breakdown: </string>
+    <string name="passbook_budget_set_cta">Set budget</string>
+    <string name="passbook_budget_edit_cta">Edit budget</string>
+    <string name="passbook_budget_overall_label">Monthly budget</string>
+    <string name="passbook_budget_progress_remaining">%1$s of %2$s · %3$s left</string>
+    <string name="passbook_budget_progress_overspent">%1$s of %2$s · Over by %3$s</string>
+    <string name="passbook_budget_progress_cd">%1$s: %2$d percent used, %3$s spent of %4$s</string>
+    <string name="passbook_budget_alert_warning_title">%1$s at %2$d%% of budget</string>
+    <string name="passbook_budget_alert_warning_body">Spent %1$s of %2$s monthly limit.</string>
+    <string name="passbook_budget_alert_exceeded_title">%1$s budget exceeded (%2$d%%)</string>
+    <string name="passbook_budget_alert_exceeded_body">Over budget by %1$s (%2$s spent of %3$s).</string>
+    <string name="passbook_budget_alert_dismiss_cd">Dismiss budget alert for %1$s</string>
+    <string name="passbook_budget_categories_title">Category Budgets</string>
+    <string name="passbook_budget_dialog_title">Monthly Spend Budget</string>
+    <string name="passbook_budget_dialog_scope_label">Budget target</string>
+    <string name="passbook_budget_dialog_scope_overall">Overall</string>
+    <string name="passbook_budget_dialog_amount_label">Monthly limit (₹)</string>
+    <string name="passbook_budget_dialog_amount_placeholder">e.g. 25000</string>
+    <string name="passbook_budget_dialog_amount_error">Enter a valid positive amount in rupees.</string>
+    <string name="passbook_budget_dialog_month_only">Apply to %1$s only</string>
+    <string name="passbook_budget_dialog_recurring_hint">Saved as your default recurring monthly target.</string>
+    <string name="passbook_budget_dialog_save">Save budget</string>
+    <string name="passbook_budget_dialog_clear">Clear budget</string>
+    <string name="passbook_budget_month_badge">%1$s only</string>
 </resources>
