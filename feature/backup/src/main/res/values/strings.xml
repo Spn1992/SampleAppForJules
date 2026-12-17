@@ -78,6 +78,7 @@
     <string name="backup_passphrase_error_short">Passphrase must be at least %1$d characters</string>
     <string name="backup_passphrase_error_mismatch">Passphrases do not match</string>
     <string name="backup_setup_vault_pin">Set up Vault PIN</string>
+    <string name="backup_finance_pin_title_enter">Enter Finance Passbook PIN</string>
     <string name="backup_drive_restore_subtitle">Select an encrypted backup to unlock and restore SMS and MMS media</string>
     <string name="backup_drive_restore_loading_cd">Loading encrypted backups from Google Drive</string>
     <string name="backup_drive_restore_loading">Loading encrypted backups from Google Drive…</string>

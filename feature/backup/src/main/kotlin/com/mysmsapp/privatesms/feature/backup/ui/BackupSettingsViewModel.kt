@@ -219,7 +219,12 @@ class BackupSettingsViewModel
                     configRepository.updateDriveSyncStatus(currentStatus.copy(enabled = true))
                     refreshState()
                     _uiState.update {
-                        it.copy(isAuthorizingDrive = false, pendingDriveOAuthUrl = null, statusMessage = "Google Drive sync enabled")
+                        it.copy(
+                            isAuthorizingDrive = false,
+                            pendingDriveOAuthUrl = null,
+                            statusMessage = "Google Drive sync enabled",
+                            failedOperation = null,
+                        )
                     }
                 } else {
                     startDriveOAuthFlow()
@@ -287,7 +292,14 @@ class BackupSettingsViewModel
                     return
                 }
             val pendingRequest = request.toPending(createdAtEpochMs = clockEpochMs())
-            _uiState.update { it.copy(isAuthorizingDrive = true, pendingDriveOAuthUrl = null, statusMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isAuthorizingDrive = true,
+                    pendingDriveOAuthUrl = null,
+                    statusMessage = null,
+                    failedOperation = null,
+                )
+            }
             viewModelScope.launch {
                 persistPendingDriveOAuthRequest(configRepository, pendingRequest, effectiveIoDispatcher)
                 _uiState.update {
@@ -410,11 +422,33 @@ class BackupSettingsViewModel
                 it.copy(
                     contentSelection = selection,
                     statusMessage = "Backup content updated: ${selection.summaryLabel()}",
+                    failedOperation = null,
                 )
             }
         }
 
-        fun onDeleteDriveArchiveAuthenticated(archive: DriveRemoteArchive) {
+        private fun isFinanceLockLocked(): Boolean =
+            financeAuthSessionManager?.let { it.isFinanceLockEnabled.value && !it.isFinanceUnlocked.value } == true
+
+        fun onDeleteDriveArchiveAuthenticated(
+            archive: DriveRemoteArchive,
+            financeVerified: Boolean = false,
+        ) {
+            if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) {
+                authGate.revokeDriveDelete()
+                return
+            }
+            if (isFinanceLockLocked() && !financeVerified) {
+                authGate.revokeDriveDelete()
+                _uiState.update {
+                    it.copy(
+                        driveArchivePickerError = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
+                    )
+                }
+                return
+            }
             authGate.authorizeDriveDelete()
             onDeleteDriveArchive(archive)
         }
@@ -501,7 +535,22 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(showDeleteAllDriveDialog = false) }
         }
 
-        fun onConfirmDeleteAllDriveBackupsAuthenticated() {
+        fun onConfirmDeleteAllDriveBackupsAuthenticated(financeVerified: Boolean = false) {
+            if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) {
+                authGate.revokeDriveDelete()
+                return
+            }
+            if (isFinanceLockLocked() && !financeVerified) {
+                authGate.revokeDriveDelete()
+                _uiState.update {
+                    it.copy(
+                        showDeleteAllDriveDialog = false,
+                        statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        failedOperation = BackupRetryOperation.DriveDeleteAll,
+                    )
+                }
+                return
+            }
             authGate.authorizeDriveDelete()
             onConfirmDeleteAllDriveBackups()
         }
@@ -805,7 +854,7 @@ class BackupSettingsViewModel
 
         fun onRevokeBackupAuthState(preservePendingPlaintextExport: Boolean = false) {
             authGate.revokeAll(preservePlaintextExport = preservePendingPlaintextExport)
-            _uiState.update { it.clearSensitiveDialogs() }
+            _uiState.update { it.clearSensitiveDialogs(preservePendingPlaintextExport = preservePendingPlaintextExport) }
         }
 
         fun onRecoveryKeyAuthenticated() {
@@ -1139,6 +1188,7 @@ class BackupSettingsViewModel
         }
     }
 
+@Suppress("TooManyFunctions")
 private class BackupSensitiveActionAuthGate {
     @Volatile
     var isPassphraseChangeAuthorized: Boolean = false
@@ -1201,6 +1251,10 @@ private class BackupSensitiveActionAuthGate {
         if (!driveDeleteAuthorized) return false
         driveDeleteAuthorized = false
         return true
+    }
+
+    fun revokeDriveDelete() {
+        driveDeleteAuthorized = false
     }
 
     fun revokeAll(preservePlaintextExport: Boolean = false) {
@@ -1268,14 +1322,17 @@ private fun BackupSettingsUiState.applyPassphraseSaved(): BackupSettingsUiState 
         showPassphraseDialog = false,
         passphraseError = null,
         statusMessage = "Backup passphrase updated for future encrypted archives",
+        failedOperation = null,
     )
 
-private fun BackupSettingsUiState.clearSensitiveDialogs(): BackupSettingsUiState =
+private fun BackupSettingsUiState.clearSensitiveDialogs(preservePendingPlaintextExport: Boolean = false): BackupSettingsUiState =
     copy(
         showRecoveryKeyDialog = false,
         printableRecoveryKey = "",
         showPassphraseDialog = false,
         passphraseError = null,
+        showPlaintextExportDialog = if (preservePendingPlaintextExport) showPlaintextExportDialog else false,
+        showDeleteAllDriveDialog = false,
     )
 
 private fun BackupSettingsUiState.applySavedDeviceKeyAuthError(message: String): BackupSettingsUiState =

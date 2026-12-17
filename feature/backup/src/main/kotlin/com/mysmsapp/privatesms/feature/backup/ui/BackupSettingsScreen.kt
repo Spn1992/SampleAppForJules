@@ -74,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -117,6 +118,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -125,6 +127,7 @@ import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
@@ -137,7 +140,9 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.ceil
 
 private enum class PendingBackupAuthAction(
     val promptTitle: String,
@@ -218,6 +223,27 @@ fun BackupSettingsRoute(
         financeAuthSessionManager?.isFinanceUnlocked?.collectAsStateWithLifecycle()?.value ?: false
     val isFinancePinConfigured =
         financeAuthSessionManager?.isPinConfigured?.collectAsStateWithLifecycle()?.value ?: false
+    val financeThrottledUntilMillis =
+        financeAuthSessionManager?.throttledUntilMillis?.collectAsStateWithLifecycle()?.value ?: 0L
+    var financeRemainingThrottleSeconds by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(financeThrottledUntilMillis, financeAuthSessionManager, awaitingFinancePinForAction) {
+        val mgr = financeAuthSessionManager
+        if (mgr == null || !awaitingFinancePinForAction) {
+            financeRemainingThrottleSeconds = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val remainingMs = mgr.remainingThrottleMillis()
+            financeRemainingThrottleSeconds =
+                if (remainingMs > 0L) {
+                    ceil(remainingMs / 1000.0).toLong()
+                } else {
+                    0L
+                }
+            if (remainingMs <= 0L) break
+            delay(VaultAuthOrchestrator.THROTTLE_POLL_INTERVAL_MILLIS)
+        }
+    }
     val isBiometricAvailable = authOrchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
     val canBootstrapInitialPin =
         isAuthStateHydrated &&
@@ -282,11 +308,11 @@ fun BackupSettingsRoute(
                 val archive = pendingDeleteDriveArchive
                 pendingDeleteDriveArchive = null
                 if (archive != null) {
-                    viewModel.onDeleteDriveArchiveAuthenticated(archive)
+                    viewModel.onDeleteDriveArchiveAuthenticated(archive, financeVerified = financeVerified)
                 }
             }
             PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS -> {
-                viewModel.onConfirmDeleteAllDriveBackupsAuthenticated()
+                viewModel.onConfirmDeleteAllDriveBackupsAuthenticated(financeVerified = financeVerified)
             }
         }
     }
@@ -321,7 +347,11 @@ fun BackupSettingsRoute(
                 recoveryAuthError = vaultPinPromptMessage
                 showRecoveryPinSheet = true
             }
-            needsFinanceVerification(action) && isFinancePinConfigured -> {
+            needsFinanceVerification(action) &&
+                isFinancePinConfigured &&
+                !hasExistingProtectedVaultItems &&
+                !isAppLockEnabled &&
+                !hasPinStorageReadError -> {
                 isCreatingPinForRecovery = false
                 awaitingFinancePinForAction = true
                 offerPinSetupInBanner = false
@@ -628,12 +658,7 @@ fun BackupSettingsRoute(
                     BackupRetryOperation.LocalBackup,
                     null,
                     -> viewModel.onTriggerBackupNow()
-                    BackupRetryOperation.DriveSync ->
-                        if (state.driveBannerAlert != null) {
-                            viewModel.onReconnectDriveOAuth()
-                        } else {
-                            viewModel.onTriggerBackupNow()
-                        }
+                    BackupRetryOperation.DriveSync -> viewModel.onReconnectDriveOAuth()
                     BackupRetryOperation.DriveRestorePicker -> viewModel.onOpenDriveRestorePicker()
                     BackupRetryOperation.Restore ->
                         openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
@@ -670,12 +695,27 @@ fun BackupSettingsRoute(
                 dragHandle = null,
                 containerColor = MaterialTheme.colorScheme.surface,
             ) {
+                val defaultPinStrings = defaultSharedVaultPinSheetStrings()
+                val pinSheetStrings =
+                    if (awaitingFinancePinForAction) {
+                        defaultPinStrings.copy(
+                            titleEnter = stringResource(R.string.backup_finance_pin_title_enter),
+                        )
+                    } else {
+                        defaultPinStrings
+                    }
                 SharedVaultPinSheet(
                     isPinConfigured = !isCreatingPinForRecovery,
-                    remainingThrottleSeconds = if (isCreatingPinForRecovery) 0L else authOrchestrator.remainingThrottleSeconds,
+                    remainingThrottleSeconds =
+                        when {
+                            isCreatingPinForRecovery -> 0L
+                            awaitingFinancePinForAction -> financeRemainingThrottleSeconds
+                            else -> authOrchestrator.remainingThrottleSeconds
+                        },
                     errorMessage = recoveryAuthError,
                     isBusy = authOrchestrator.isBusy,
                     isBiometricAvailable = isBiometricAvailable,
+                    strings = pinSheetStrings,
                     onClose = dismissRecoveryPinSheet,
                     onRequestBiometricUnlock = {
                         pendingAuthAction?.let(::launchBackupAuth)
@@ -708,6 +748,13 @@ fun BackupSettingsRoute(
                                     }
                                 },
                                 onFailure = {
+                                    val remainingMs = financeAuthSessionManager?.remainingThrottleMillis() ?: 0L
+                                    financeRemainingThrottleSeconds =
+                                        if (remainingMs > 0L) {
+                                            ceil(remainingMs / 1000.0).toLong()
+                                        } else {
+                                            0L
+                                        }
                                     recoveryAuthError = "Incorrect Finance Passbook PIN. Try again."
                                 },
                             )
@@ -786,6 +833,7 @@ fun BackupSettingsScreen(
     onClickSchedule: () -> Unit = {},
     onDismissScheduleDialog: () -> Unit = {},
     onUpdateSchedule: (ScheduleFrequency, Boolean) -> Unit = { _, _ -> },
+    @Suppress("UnusedParameter")
     onToggleWifiOnlyForDriveMirror: (Boolean) -> Unit = {},
     onToggleChargingOnly: (Boolean) -> Unit = {},
     onUpdateContentSelection: (BackupContentSelection) -> Unit = {},
@@ -823,8 +871,8 @@ fun BackupSettingsScreen(
     onRetryFailedOperation: (() -> Unit)? = null,
 ) {
     val scrollState = rememberScrollState()
-    LaunchedEffect(state.statusMessage, recoveryAuthError) {
-        if (!state.statusMessage.isNullOrBlank() || !recoveryAuthError.isNullOrBlank()) {
+    LaunchedEffect(state.statusMessage, state.failedOperation, recoveryAuthError) {
+        if (shouldAutoScrollBackupStatusToTop(state.statusMessage, recoveryAuthError, state)) {
             scrollState.animateScrollTo(0)
         }
     }
@@ -1135,9 +1183,6 @@ fun BackupSettingsScreen(
             onSaveSchedule = { frequency, chargingOnly, wifiOnly ->
                 if (chargingOnly != state.scheduleConfig.chargingOnly) {
                     onToggleChargingOnly(chargingOnly)
-                }
-                if (wifiOnly != state.scheduleConfig.wifiOnlyForDriveMirror) {
-                    onToggleWifiOnlyForDriveMirror(wifiOnly)
                 }
                 onUpdateSchedule(frequency, wifiOnly)
             },
@@ -2738,11 +2783,11 @@ private val BACKUP_STATUS_ERROR_TOKENS =
         "error",
         "unable",
         "could not",
-        "not configured",
+        "not set up",
         "mismatch",
         "expired",
         "revoked",
-        "no .psmsbak",
+        "no encrypted backups",
         "no web browser",
         "cancelled",
         "rejected",
@@ -2751,7 +2796,8 @@ private val BACKUP_STATUS_ERROR_TOKENS =
         "corrupt",
         "missing",
         "unavailable",
-        "authenticate",
+        "verify your identity",
+        "permission is required",
         "wrong",
         "incorrect",
         "timeout",
@@ -2762,6 +2808,7 @@ internal fun isBackupStatusErrorMessage(
     state: BackupSettingsUiState,
 ): Boolean {
     if (message.isBlank()) return false
+    if (state.failedOperation != null) return true
     val matchesKnownErrorField =
         message == state.passphraseError ||
             message == state.driveArchivePickerError ||
@@ -2770,6 +2817,17 @@ internal fun isBackupStatusErrorMessage(
     if (matchesKnownErrorField) return true
     val lower = message.lowercase(Locale.ROOT)
     return BACKUP_STATUS_ERROR_TOKENS.any { token -> lower.contains(token) }
+}
+
+internal fun shouldAutoScrollBackupStatusToTop(
+    statusMessage: String?,
+    recoveryAuthError: String?,
+    state: BackupSettingsUiState,
+): Boolean {
+    if (!recoveryAuthError.isNullOrBlank()) return true
+    if (statusMessage.isNullOrBlank()) return false
+    if (isBackupStatusErrorMessage(statusMessage, state)) return true
+    return !statusMessage.startsWith("Backup content updated:")
 }
 
 @Composable
