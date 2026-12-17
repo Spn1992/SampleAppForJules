@@ -66,7 +66,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -383,7 +382,7 @@ private fun OffersSearchBar(
             OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
             ),
         modifier =
@@ -459,7 +458,7 @@ private fun OffersFilterRow(
                     FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = isSelected,
-                        borderColor = MaterialTheme.colorScheme.outlineVariant,
+                        borderColor = MaterialTheme.colorScheme.outline,
                         selectedBorderColor = extendedColors.primaryAction.container,
                     ),
                 modifier =
@@ -563,8 +562,8 @@ private fun ExpiringTonightBanner(
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFFFFF3EC),
-        border = BorderStroke(1.dp, Color(0xFFF3C6A5)),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -593,18 +592,18 @@ private fun ExpiringTonightBanner(
                     Text(
                         text = offer.merchantDisplayName,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color(0xFF1A1C1A),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFFFFDBCA),
+                        color = MaterialTheme.colorScheme.tertiary,
                     ) {
                         Text(
                             text = offer.expiryLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color(0xFF9B4500),
+                            color = MaterialTheme.colorScheme.onTertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -614,7 +613,7 @@ private fun ExpiringTonightBanner(
                 Text(
                     text = offer.discountSummary,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = Color(0xFF1A1C1A),
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -680,7 +679,7 @@ private fun CouponGridCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, extendedColors.cardBorder),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -813,7 +812,7 @@ internal fun DashedCouponCodePill(
     modifier: Modifier = Modifier,
 ) {
     val pillBg = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-    val borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+    val borderColor = MaterialTheme.colorScheme.primary
     val contentColor = MaterialTheme.colorScheme.primary
 
     Box(

@@ -114,6 +114,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
@@ -662,12 +663,14 @@ fun BackupSettingsScreen(
                     onChangeSafFolder = onChangeSafFolder,
                 )
 
-                OptionalDriveSyncCard(
-                    state = state,
-                    onToggleDriveSync = onToggleDriveSync,
-                    onSelectDriveScope = onSelectDriveScope,
-                    onReconnectDriveOAuth = onReconnectDriveOAuth,
-                )
+                if (state.isDriveSupportedInFlavor) {
+                    OptionalDriveSyncCard(
+                        state = state,
+                        onToggleDriveSync = onToggleDriveSync,
+                        onSelectDriveScope = onSelectDriveScope,
+                        onReconnectDriveOAuth = onReconnectDriveOAuth,
+                    )
+                }
 
                 ScheduleAndEncryptionSection(
                     state = state,
@@ -840,34 +843,36 @@ fun BackupSettingsScreen(
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    if (state.isDriveSupportedInFlavor) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Wi-Fi only for Drive mirror",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Defer cloud mirroring on metered mobile data",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Wi-Fi only for Drive mirror",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Defer cloud mirroring on metered mobile data",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            PrivateSmsSwitch(
+                                checked = state.scheduleConfig.wifiOnlyForDriveMirror,
+                                onCheckedChange = onToggleWifiOnlyForDriveMirror,
+                                modifier = Modifier.testTag("schedule_wifi_only_switch"),
                             )
                         }
-                        PrivateSmsSwitch(
-                            checked = state.scheduleConfig.wifiOnlyForDriveMirror,
-                            onCheckedChange = onToggleWifiOnlyForDriveMirror,
-                            modifier = Modifier.testTag("schedule_wifi_only_switch"),
-                        )
                     }
                 }
             },
@@ -1140,7 +1145,7 @@ private fun PrimarySafBackupCard(
                 OutlinedButton(
                     onClick = onChangeSafFolder,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.primary,
@@ -1353,7 +1358,11 @@ private fun ScheduleAndEncryptionSection(
             Column {
                 SettingsActionRow(
                     icon = Icons.Outlined.Schedule,
-                    label = state.scheduleConfig.formatSummary(),
+                    label =
+                        formatBackupScheduleSummary(
+                            config = state.scheduleConfig,
+                            isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
+                        ),
                     onClick = onClickSchedule,
                     testTag = "schedule_row",
                 )
@@ -1790,7 +1799,7 @@ private fun RestoreUnlockCredentialInput(
                 Text(
                     text = if (isPassphrase) "Enter backup passphrase" else "K7M9-P4Q2-W8X3-R5T6...",
                     fontFamily = if (isPassphrase) FontFamily.Default else FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             },
             trailingIcon =
@@ -1969,7 +1978,7 @@ private fun RestoreUnlockActionButtons(
             onClick = onDismiss,
             enabled = !isRestoring,
             shape = CircleShape,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             colors =
                 ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurface,
@@ -2319,6 +2328,16 @@ private fun RecoveryAuthErrorBanner(
         }
     }
 }
+
+internal fun formatBackupScheduleSummary(
+    config: BackupScheduleConfig,
+    isDriveSupportedInFlavor: Boolean,
+): String =
+    if (isDriveSupportedInFlavor) {
+        config.formatSummary()
+    } else {
+        config.copy(wifiOnlyForDriveMirror = false).formatSummary()
+    }
 
 private fun formatArchiveSize(sizeBytes: Long): String {
     val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)

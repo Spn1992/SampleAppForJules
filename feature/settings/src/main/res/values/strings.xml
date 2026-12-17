@@ -112,6 +112,32 @@
     <string name="settings_dynamic_color_switch_cd">Dynamic colour</string>
     <string name="settings_summary_network_access_offline">Network access: Disabled (offline-only build)</string>
     <string name="settings_summary_network_access_standard">Network access: Backup only (optional encrypted Google Drive sync)</string>
+    <string name="settings_summary_version_format">App version: %1$s</string>
+    <string name="settings_summary_version_unknown">Unavailable</string>
+    <string name="settings_summary_contacts_format">Contacts permission: %1$s</string>
+    <string name="settings_summary_copy_diagnostics_cta">Copy Diagnostics</string>
+
+    <string name="settings_contacts_title">Contacts Permission</string>
+    <string name="settings_contacts_subtitle">Allow offline Contacts access to show saved names instead of phone numbers across your inbox and conversations.</string>
+    <string name="settings_contacts_status_not_granted">Not granted · Conversation headers currently show phone numbers.</string>
+    <string name="settings_contacts_grant_cta">Allow Contacts Access</string>
+    <string name="settings_contacts_app_info_cta">Open App Info</string>
+    <string name="settings_contacts_denied_hint">Contacts permission was denied. Open App Info to enable Contacts, then return here.</string>
+
+    <string name="settings_help_title">Help &amp; Support</string>
+    <string name="settings_help_subtitle">Offline troubleshooting answers and privacy-safe diagnostics with no personal messages or phone numbers.</string>
+    <string name="settings_help_troubleshooting_cta">Troubleshooting &amp; FAQ</string>
+    <string name="settings_help_share_diagnostics_cta">Share Diagnostics / Feedback</string>
+    <string name="settings_help_dialog_title">Offline Troubleshooting &amp; FAQ</string>
+    <string name="settings_help_dialog_close">Close</string>
+    <string name="settings_help_faq_default_sms_title">Default SMS &amp; restricted settings</string>
+    <string name="settings_help_faq_default_sms_body">MySMSApp must be set as your default SMS app to read, receive, and organize messages offline. On sideloaded Android 13–15 installs, trigger the default SMS prompt first, then open App Info and enable Allow restricted settings.</string>
+    <string name="settings_help_faq_contacts_title">Showing saved contact names</string>
+    <string name="settings_help_faq_contacts_body">If conversations show phone numbers instead of names, grant Contacts permission from the Contacts Permission card above or in Android App Info. Contact names refresh immediately on device.</string>
+    <string name="settings_help_faq_notifications_title">Missing or silent notifications</string>
+    <string name="settings_help_faq_notifications_body">Check Notifications permission and per-category channels (Personal, Transactions, OTP, Promotions) under the Notifications card to ensure alerts are enabled.</string>
+    <string name="settings_help_faq_backup_title">Encrypted backups &amp; restore</string>
+    <string name="settings_help_faq_backup_body">Local encrypted .psmsbak archives work completely offline using your chosen backup folder. Keep your backup passphrase or 256-bit recovery key safe so you can restore on a new phone.</string>
 
     <string name="settings_default_tab_title">Default Inbox Tab</string>
     <string name="settings_default_tab_subtitle">Choose which tab opens first when you launch the app.</string>

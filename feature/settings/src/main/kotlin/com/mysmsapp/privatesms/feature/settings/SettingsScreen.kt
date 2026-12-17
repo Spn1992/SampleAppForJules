@@ -1,5 +1,11 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +45,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -48,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +101,16 @@ object SettingsTestTags {
     const val SETTINGS_NOTIFICATIONS_CARD = "settings_notifications_card"
     const val SETTINGS_NOTIFICATIONS_SYSTEM_BUTTON = "settings_notifications_system_button"
     const val SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON = "settings_notifications_all_channels_button"
+    const val SETTINGS_CONTACTS_CARD = "settings_contacts_card"
+    const val SETTINGS_CONTACTS_GRANT_BUTTON = "settings_contacts_grant_button"
+    const val SETTINGS_CONTACTS_APP_INFO_BUTTON = "settings_contacts_app_info_button"
+    const val SETTINGS_APP_VERSION_SUMMARY = "settings_app_version_summary"
+    const val SETTINGS_CONTACTS_PERMISSION_SUMMARY = "settings_contacts_permission_summary"
+    const val SETTINGS_COPY_DIAGNOSTICS_BUTTON = "settings_copy_diagnostics_button"
+    const val SETTINGS_HELP_CARD = "settings_help_card"
+    const val SETTINGS_HELP_TROUBLESHOOTING_BUTTON = "settings_help_troubleshooting_button"
+    const val SETTINGS_HELP_SHARE_DIAGNOSTICS_BUTTON = "settings_help_share_diagnostics_button"
+    const val SETTINGS_HELP_DIALOG = "settings_help_dialog"
     const val SETTINGS_AUTO_DELETE_CARD = "settings_auto_delete_card"
     const val SETTINGS_AUTO_DELETE_RUN_NOW_BUTTON = "settings_auto_delete_run_now_button"
     const val SETTINGS_SMART_SORTING_CARD = "settings_smart_sorting_card"
@@ -214,6 +232,18 @@ fun SettingsRoute(
             viewModel.onSmsRoleRequestResult()
         }
 
+    val contactsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            viewModel.onContactsPermissionResult(granted)
+        }
+
+    val resolvedVersionLabel = remember(context) { resolveAppVersionLabel(context) }
+    LaunchedEffect(viewModel, resolvedVersionLabel) {
+        viewModel.onAppVersionResolved(resolvedVersionLabel)
+    }
+
     LifecycleResumeEffect(viewModel) {
         viewModel.onForegroundResume()
         viewModel.onRefreshNotificationChannels(NotificationChannelStatusReader.readChannels(context))
@@ -257,6 +287,24 @@ fun SettingsRoute(
                         )
                     }
                 }
+
+                SettingsEffect.RequestContactsPermission -> {
+                    runCatching {
+                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    }.onFailure {
+                        viewModel.onContactsPermissionResult(granted = false)
+                    }
+                }
+
+                SettingsEffect.OpenContactsAppInfoSettings -> {
+                    runCatching {
+                        context.startActivity(viewModel.buildAppInfoSettingsIntent())
+                    }
+                }
+
+                is SettingsEffect.CopyDiagnosticsReport -> {
+                    copyDiagnosticsToClipboard(context = context, report = effect.report)
+                }
             }
         }
     }
@@ -279,6 +327,16 @@ fun SettingsRoute(
         onSelectDefaultInboxTab = viewModel::onSelectDefaultInboxTab,
         onOpenAppNotificationSettings = viewModel::onOpenAppNotificationSettingsClicked,
         onOpenChannelSettings = viewModel::onOpenChannelNotificationSettingsClicked,
+        onRequestContactsPermissionClick = viewModel::onRequestContactsPermissionClicked,
+        onOpenContactsAppInfoClick = viewModel::onOpenContactsAppInfoClicked,
+        onCopyDiagnosticsClick = viewModel::onCopyDiagnosticsClicked,
+        onShareDiagnosticsClick = {
+            val report = viewModel.buildDiagnosticsReport()
+            val shared = shareDiagnosticsReport(context = context, report = report)
+            if (!shared) {
+                viewModel.onCopyDiagnosticsClicked()
+            }
+        },
         onSelectOtpRetention = viewModel::onSelectOtpRetention,
         onSelectPromotionsRetention = viewModel::onSelectPromotionsRetention,
         onSelectBlockedRetention = viewModel::onSelectBlockedRetention,
@@ -313,6 +371,10 @@ fun SettingsScreen(
     onSelectDefaultInboxTab: (InboxFilterTab) -> Unit = {},
     onOpenAppNotificationSettings: () -> Unit = {},
     onOpenChannelSettings: (String) -> Unit = {},
+    onRequestContactsPermissionClick: () -> Unit = {},
+    onOpenContactsAppInfoClick: () -> Unit = {},
+    onCopyDiagnosticsClick: () -> Unit = {},
+    onShareDiagnosticsClick: () -> Unit = {},
     onSelectOtpRetention: (OtpRetentionWindow) -> Unit = {},
     onSelectPromotionsRetention: (FolderRetentionWindow) -> Unit = {},
     onSelectBlockedRetention: (FolderRetentionWindow) -> Unit = {},
@@ -507,6 +569,15 @@ fun SettingsScreen(
                 onOpenChannelSettings = onOpenChannelSettings,
             )
 
+            // Contacts Permission Recovery Card (shown when READ_CONTACTS was skipped or revoked)
+            if (!uiState.isContactsGranted) {
+                SettingsContactsCard(
+                    hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
+                    onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+                    onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+                )
+            }
+
             // Auto-Delete & Cleanup Card
             SettingsAutoDeleteCard(
                 preferences = uiState.retentionPreferences,
@@ -641,8 +712,19 @@ fun SettingsScreen(
                 ) {
                     Text(
                         text = "Install & Privacy Summary",
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    val versionDisplay =
+                        uiState.appVersionLabel.ifBlank {
+                            stringResource(R.string.settings_summary_version_unknown)
+                        }
+                    Text(
+                        text = stringResource(R.string.settings_summary_version_format, versionDisplay),
+                        modifier = Modifier.testTag(SettingsTestTags.SETTINGS_APP_VERSION_SUMMARY),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
                         text = "Package: ${uiState.packageName}",
@@ -659,6 +741,18 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val contactsStatusLabel =
+                        if (uiState.isContactsGranted) {
+                            stringResource(R.string.settings_notifications_permission_granted)
+                        } else {
+                            stringResource(R.string.settings_notifications_permission_not_granted)
+                        }
+                    Text(
+                        text = stringResource(R.string.settings_summary_contacts_format, contactsStatusLabel),
+                        modifier = Modifier.testTag(SettingsTestTags.SETTINGS_CONTACTS_PERMISSION_SUMMARY),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     val networkAccessSummary =
                         when (uiState.distributionFlavor) {
                             DistributionFlavor.OFFLINE ->
@@ -672,8 +766,28 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    OutlinedButton(
+                        onClick = onCopyDiagnosticsClick,
+                        modifier =
+                            Modifier
+                                .padding(top = 6.dp)
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(SettingsTestTags.SETTINGS_COPY_DIAGNOSTICS_BUTTON),
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_summary_copy_diagnostics_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
+
+            // Help & Support Card (offline-safe FAQ + privacy-safe diagnostics share)
+            SettingsHelpAndSupportCard(
+                onShareDiagnosticsClick = onShareDiagnosticsClick,
+            )
 
             if (onOpenBackupClick != null) {
                 Surface(
@@ -1055,3 +1169,60 @@ private fun SettingsDefaultSmsRoleCard(
         }
     }
 }
+
+internal fun resolveAppVersionLabel(context: Context): String =
+    runCatching {
+        val packageManager = context.packageManager
+        val packageInfo =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(context.packageName, 0)
+            }
+        val versionName = packageInfo.versionName?.trim().orEmpty()
+        val versionCode =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                packageInfo.versionCode.toLong()
+            }
+        when {
+            versionName.isNotEmpty() -> "$versionName ($versionCode)"
+            versionCode > 0L -> "($versionCode)"
+            else -> ""
+        }
+    }.getOrDefault("")
+
+private fun copyDiagnosticsToClipboard(
+    context: Context,
+    report: String,
+) {
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("MySMSApp diagnostics", report))
+    }
+}
+
+private fun shareDiagnosticsReport(
+    context: Context,
+    report: String,
+): Boolean =
+    runCatching {
+        val sendIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "MySMSApp Privacy-Safe Diagnostics")
+                putExtra(Intent.EXTRA_TEXT, report)
+            }
+        val chooser =
+            Intent.createChooser(sendIntent, "Share privacy-safe diagnostics").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        context.startActivity(chooser)
+        true
+    }.getOrDefault(false)
