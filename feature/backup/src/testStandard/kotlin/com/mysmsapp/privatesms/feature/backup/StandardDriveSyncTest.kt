@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreUnloc
 private typealias MockWebServer = okhttp3.mockwebserver.MockWebServer
 private typealias MockResponse = okhttp3.mockwebserver.MockResponse
 
+@Suppress("TooManyFunctions")
 class StandardDriveSyncTest {
     private lateinit var server: MockWebServer
 
@@ -236,9 +237,7 @@ class StandardDriveSyncTest {
             val uploadedBody = String(blobUploadReq.body.readByteArray(), Charsets.ISO_8859_1)
             assertTrue(!uploadedBody.contains("secret-mms-photo-bytes"))
 
-            // Download blob & decrypt
-            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
-            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_1", "name": "blobs"}]}"""))
+            // Download blob & decrypt (reuses cached root & blobs folder IDs)
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blob_file_1", "name": "$sha256.psmsblob"}]}"""),
             )
@@ -256,9 +255,7 @@ class StandardDriveSyncTest {
             }
             assertArrayEquals(rawAttachment, decryptedOut.toByteArray())
 
-            // Prune unreferenced blobs: keep sha256, delete staleSha
-            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
-            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_1", "name": "blobs"}]}"""))
+            // Prune unreferenced blobs: keep sha256, delete staleSha (reuses cached root & blobs folder IDs)
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(
                     """{"files": [{"id": "blob_file_1", "name": "$sha256.psmsblob"}, """ +
@@ -506,6 +503,108 @@ class StandardDriveSyncTest {
                 )
             assertEquals(com.mysmsapp.privatesms.core.model.DriveTokenHealthState.AUTH_ERROR, alert?.healthState)
             assertEquals("Reconnect", alert?.actionLabel)
+        }
+
+    @Test
+    fun pkceBrowserDriveOAuthClient_rejectsForgedErrorCallbackWithMissingOrWrongStateBeforeErrorInspection() {
+        val oauthClient = createTestPkceOAuthClient(server)
+        val request = oauthClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+
+        val missingState =
+            oauthClient.parseRedirectUri(
+                redirectUriString =
+                    "com.mysmsapp.privatesms:/oauth2redirect?error=invalid_grant&error_description=Forged+phishing+banner",
+                expectedState = request.state,
+            ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.Failed
+        assertTrue(missingState.isInvalidState)
+        assertTrue(!missingState.message.contains("Forged", ignoreCase = true))
+
+        val wrongState =
+            oauthClient.parseRedirectUri(
+                redirectUriString =
+                    "com.mysmsapp.privatesms:/oauth2redirect?error=invalid_grant&error_description=Forged+phishing+banner&state=wrong",
+                expectedState = request.state,
+            ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.Failed
+        assertTrue(wrongState.isInvalidState)
+        assertTrue(!wrongState.message.contains("Forged", ignoreCase = true))
+
+        val forgedAccessDenied =
+            oauthClient.parseRedirectUri(
+                redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?error=access_denied&state=wrong",
+                expectedState = request.state,
+            ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.Failed
+        assertTrue(forgedAccessDenied.isInvalidState)
+
+        val validStateError =
+            oauthClient.parseRedirectUri(
+                redirectUriString =
+                    "com.mysmsapp.privatesms:/oauth2redirect?error=invalid_grant&error_description=Legit+error&state=${request.state}",
+                expectedState = request.state,
+            ) as com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult.Failed
+        assertTrue(!validStateError.isInvalidState)
+        assertEquals("Legit error", validStateError.message)
+    }
+
+    @Test
+    fun processPendingDriveOAuthRedirect_ignoresForgedErrorWithoutClearingPendingOrRecordingError() =
+        runTest {
+            val oauthClient = createTestPkceOAuthClient(server)
+            val request = oauthClient.createAuthorizationRequest(DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            val fixedNow = 1_765_000_000_000L
+            val repo =
+                FakeBackupConfigRepository(
+                    driveSyncStatus =
+                        com.mysmsapp.privatesms.core.model.DriveSyncStatus(
+                            enabled = true,
+                            scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                            lastErrorType = DriveOAuthErrorType.NONE,
+                        ),
+                )
+            repo.setPendingDriveOAuthRequest(request.toPending(createdAtEpochMs = fixedNow))
+
+            val redirectContext =
+                com.mysmsapp.privatesms.feature.backup.ui.DriveOAuthRedirectContext(
+                    configRepository = repo,
+                    driveOAuthClient = oauthClient,
+                    clockEpochMs = { fixedNow + 1_000L },
+                    ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+                    onExchangingChanged = {},
+                )
+
+            val forgedMissingState =
+                com.mysmsapp.privatesms.feature.backup.ui.processPendingDriveOAuthRedirect(
+                    context = redirectContext,
+                    redirectUriString =
+                        "com.mysmsapp.privatesms:/oauth2redirect?error=invalid_grant&error_description=Attacker+controlled+message",
+                )
+            assertEquals(null, forgedMissingState)
+            assertEquals(request.state, repo.getPendingDriveOAuthRequest()?.state)
+            assertEquals(DriveOAuthErrorType.NONE, repo.getDriveSyncStatus().lastErrorType)
+
+            val forgedWrongState =
+                com.mysmsapp.privatesms.feature.backup.ui.processPendingDriveOAuthRedirect(
+                    context = redirectContext,
+                    redirectUriString =
+                        "com.mysmsapp.privatesms:/oauth2redirect?error=invalid_grant&error_description=Attacker+msg&state=wrong-state",
+                )
+            assertEquals(null, forgedWrongState)
+            assertEquals(request.state, repo.getPendingDriveOAuthRequest()?.state)
+            assertEquals(DriveOAuthErrorType.NONE, repo.getDriveSyncStatus().lastErrorType)
+
+            // Legitimate callback with matching state still succeeds afterwards.
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"access_token": "ya29.legit_token", "refresh_token": "1//legit_refresh", "expires_in": 3600}""",
+                ),
+            )
+            val legitResult =
+                com.mysmsapp.privatesms.feature.backup.ui.processPendingDriveOAuthRedirect(
+                    context = redirectContext,
+                    redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?code=legit_code&state=${request.state}",
+                )
+            assertEquals("Google Drive connected", legitResult)
+            assertEquals(null, repo.getPendingDriveOAuthRequest())
+            assertEquals("ya29.legit_token", repo.getDriveAccessToken())
         }
 }
 

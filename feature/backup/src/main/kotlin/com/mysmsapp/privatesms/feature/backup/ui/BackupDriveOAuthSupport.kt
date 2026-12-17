@@ -87,17 +87,27 @@ internal suspend fun processPendingDriveOAuthRedirect(
 ): String? {
     val pending =
         withContext(context.ioDispatcher) {
-            val loaded = preloadedPending ?: context.configRepository.getPendingDriveOAuthRequest()
-            context.configRepository.setPendingDriveOAuthRequest(null)
             context.configRepository.consumePendingDriveOAuthRedirectUri()
-            loaded
+            preloadedPending ?: context.configRepository.getPendingDriveOAuthRequest()
         } ?: return null
 
     if (pending.isExpired(context.clockEpochMs())) {
+        withContext(context.ioDispatcher) {
+            context.configRepository.setPendingDriveOAuthRequest(null)
+        }
         return "Google Drive sign-in expired. Please try connecting again."
     }
 
-    return when (val parsed = context.driveOAuthClient.parseRedirectUri(redirectUriString, expectedState = pending.state)) {
+    val parsed = context.driveOAuthClient.parseRedirectUri(redirectUriString, expectedState = pending.state)
+    if (parsed is DriveOAuthRedirectResult.Failed && parsed.isInvalidState) {
+        return null
+    }
+
+    withContext(context.ioDispatcher) {
+        context.configRepository.setPendingDriveOAuthRequest(null)
+    }
+
+    return when (parsed) {
         is DriveOAuthRedirectResult.AuthorizationCode -> {
             context.onExchangingChanged(true)
             try {

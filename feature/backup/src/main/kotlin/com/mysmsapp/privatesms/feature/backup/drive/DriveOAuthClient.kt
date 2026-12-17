@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 data class DriveOAuthToken(
     val accessToken: String,
@@ -71,6 +72,7 @@ sealed interface DriveOAuthRedirectResult {
     data class Failed(
         val errorType: DriveOAuthErrorType,
         val message: String,
+        val isInvalidState: Boolean = false,
     ) : DriveOAuthRedirectResult
 }
 
@@ -103,8 +105,17 @@ interface DriveOAuthClient {
                 ?: return DriveOAuthRedirectResult.Failed(
                     errorType = DriveOAuthErrorType.INVALID_GRANT,
                     message = "Invalid OAuth redirect URI",
+                    isInvalidState = true,
                 )
         val params = parseQueryParams(parsedUri.rawQuery)
+        val state = params["state"]
+        if (state.isNullOrBlank() || !constantTimeEquals(state, expectedState)) {
+            return DriveOAuthRedirectResult.Failed(
+                errorType = DriveOAuthErrorType.INVALID_GRANT,
+                message = "OAuth state mismatch. Please try connecting again.",
+                isInvalidState = true,
+            )
+        }
         val error = params["error"]
         if (!error.isNullOrBlank()) {
             if (error.equals("access_denied", ignoreCase = true)) {
@@ -121,13 +132,6 @@ interface DriveOAuthClient {
                 message =
                     description?.takeIf { it.isNotBlank() }
                         ?: "Google Drive sign-in failed ($error)",
-            )
-        }
-        val state = params["state"]
-        if (state.isNullOrBlank() || state != expectedState) {
-            return DriveOAuthRedirectResult.Failed(
-                errorType = DriveOAuthErrorType.INVALID_GRANT,
-                message = "OAuth state mismatch. Please try connecting again.",
             )
         }
         val code = params["code"]
@@ -150,6 +154,15 @@ interface DriveOAuthClient {
     ): DriveOAuthResult
 
     companion object {
+        internal fun constantTimeEquals(
+            actual: String,
+            expected: String,
+        ): Boolean =
+            MessageDigest.isEqual(
+                actual.toByteArray(StandardCharsets.UTF_8),
+                expected.toByteArray(StandardCharsets.UTF_8),
+            )
+
         internal fun parseQueryParams(rawQuery: String?): Map<String, String> {
             if (rawQuery.isNullOrBlank()) return emptyMap()
             val result = LinkedHashMap<String, String>()

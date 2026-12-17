@@ -23,7 +23,7 @@ class DriveOAuthRedirectActivity : Activity() {
 
     private fun handleIntent(intent: Intent?) {
         val uri = intent?.data ?: return
-        if (uri.path != "/oauth2redirect") return
+        if (uri.scheme != packageName || uri.path != "/oauth2redirect") return
         DriveOAuthRedirectBridge.deliverRedirect(uri.toString(), context = this)
         if (isTaskRoot) {
             packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->

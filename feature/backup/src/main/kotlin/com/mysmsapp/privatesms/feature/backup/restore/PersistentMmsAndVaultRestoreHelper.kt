@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.restore
 
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
@@ -202,63 +203,92 @@ internal class PersistentMmsAndVaultRestoreHelper(
     }
 
     private suspend fun getOrLoadExistingVaultTrashSmsKeys(): MutableMap<String, Long> {
-        existingVaultTrashSmsByKey?.let { return it }
-        val dao = databaseProvider.get().vaultTrashDao()
-        val keys = HashMap<String, Long>()
-        var lastId = 0L
-        while (true) {
-            val page = dao.getHiddenMessageMetasPage(afterMessageMetaId = lastId, limit = PAGE_SIZE)
-            if (page.isEmpty()) break
-            for (meta in page) {
-                if (meta.protocol == MessageProtocol.SMS) {
-                    val env = dao.getArchivedSms(meta.messageMetaId) ?: continue
-                    val key = buildVaultTrashSmsDedupKey(meta.storageState, env.address, env.dateMillis, env.smsType, env.body)
-                    keys[key] = meta.messageMetaId
-                }
-            }
-            lastId = page.last().messageMetaId
-            if (page.size < PAGE_SIZE) break
+        if (existingVaultTrashSmsByKey == null) {
+            val (smsKeys, mmsKeys) = loadExistingVaultTrashKeys(databaseProvider.get(), PAGE_SIZE)
+            existingVaultTrashSmsByKey = smsKeys
+            existingVaultTrashMmsByKey = mmsKeys
         }
-        existingVaultTrashSmsByKey = keys
-        return keys
+        return requireNotNull(existingVaultTrashSmsByKey)
     }
 
     private suspend fun getOrLoadExistingVaultTrashMmsKeys(): MutableMap<String, Long> {
-        existingVaultTrashMmsByKey?.let { return it }
-        val dao = databaseProvider.get().vaultTrashDao()
-        val keys = HashMap<String, Long>()
-        var lastId = 0L
-        while (true) {
-            val page = dao.getHiddenMessageMetasPage(afterMessageMetaId = lastId, limit = PAGE_SIZE)
-            if (page.isEmpty()) break
-            for (meta in page) {
-                if (meta.protocol == MessageProtocol.MMS) {
-                    val pdu = dao.getArchivedMmsPdu(meta.messageMetaId) ?: continue
-                    val parts = dao.getArchivedMmsParts(meta.messageMetaId)
-                    val digests = parts.map { it.plaintextSha256 ?: it.textContent.orEmpty() }
-                    val key =
-                        buildVaultTrashMmsDedupKey(
-                            VaultTrashMmsDedupInput(
-                                storageState = meta.storageState,
-                                address = meta.address,
-                                timestampMillis = meta.timestampMillis,
-                                msgBox = pdu.msgBox,
-                                messageIdHeader = pdu.messageIdHeader,
-                                partDigests = digests,
-                            ),
-                        )
-                    keys[key] = meta.messageMetaId
-                }
-            }
-            lastId = page.last().messageMetaId
-            if (page.size < PAGE_SIZE) break
+        if (existingVaultTrashMmsByKey == null) {
+            val (smsKeys, mmsKeys) = loadExistingVaultTrashKeys(databaseProvider.get(), PAGE_SIZE)
+            existingVaultTrashSmsByKey = smsKeys
+            existingVaultTrashMmsByKey = mmsKeys
         }
-        existingVaultTrashMmsByKey = keys
-        return keys
+        return requireNotNull(existingVaultTrashMmsByKey)
     }
 
     companion object {
         private const val PAGE_SIZE = 200
+    }
+}
+
+private suspend fun loadExistingVaultTrashKeys(
+    database: PrivateSmsDatabase,
+    pageSize: Int,
+): Pair<MutableMap<String, Long>, MutableMap<String, Long>> {
+    val dao = database.vaultTrashDao()
+    val smsKeys = HashMap<String, Long>()
+    val mmsKeys = HashMap<String, Long>()
+    var lastId = 0L
+    while (true) {
+        val page = dao.getHiddenMessageMetasPage(afterMessageMetaId = lastId, limit = pageSize)
+        if (page.isEmpty()) break
+        appendSmsDedupKeys(database, page, smsKeys)
+        appendMmsDedupKeys(database, page, mmsKeys)
+        lastId = page.last().messageMetaId
+        if (page.size < pageSize) break
+    }
+    return smsKeys to mmsKeys
+}
+
+private suspend fun appendSmsDedupKeys(
+    database: PrivateSmsDatabase,
+    page: List<MessageMetaEntity>,
+    smsKeys: MutableMap<String, Long>,
+) {
+    val smsMetas = page.filter { it.protocol == MessageProtocol.SMS }
+    if (smsMetas.isEmpty()) return
+    val smsById =
+        database
+            .vaultTrashDao()
+            .getArchivedSmsByIds(smsMetas.map { it.messageMetaId })
+            .associateBy { it.messageMetaId }
+    for (meta in smsMetas) {
+        val env = smsById[meta.messageMetaId] ?: continue
+        val key = buildVaultTrashSmsDedupKey(meta.storageState, env.address, env.dateMillis, env.smsType, env.body)
+        smsKeys[key] = meta.messageMetaId
+    }
+}
+
+private suspend fun appendMmsDedupKeys(
+    database: PrivateSmsDatabase,
+    page: List<MessageMetaEntity>,
+    mmsKeys: MutableMap<String, Long>,
+) {
+    val mmsMetas = page.filter { it.protocol == MessageProtocol.MMS }
+    if (mmsMetas.isEmpty()) return
+    val dao = database.vaultTrashDao()
+    val mmsIds = mmsMetas.map { it.messageMetaId }
+    val pdusById = dao.getArchivedMmsPdusByIds(mmsIds).associateBy { it.messageMetaId }
+    val partsById = dao.getArchivedMmsPartsByIds(mmsIds).groupBy { it.messageMetaId }
+    for (meta in mmsMetas) {
+        val pdu = pdusById[meta.messageMetaId] ?: continue
+        val digests = partsById[meta.messageMetaId].orEmpty().map { it.plaintextSha256 ?: it.textContent.orEmpty() }
+        val key =
+            buildVaultTrashMmsDedupKey(
+                VaultTrashMmsDedupInput(
+                    storageState = meta.storageState,
+                    address = meta.address,
+                    timestampMillis = meta.timestampMillis,
+                    msgBox = pdu.msgBox,
+                    messageIdHeader = pdu.messageIdHeader,
+                    partDigests = digests,
+                ),
+            )
+        mmsKeys[key] = meta.messageMetaId
     }
 }
 

@@ -24,12 +24,28 @@ import okio.BufferedSink
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 private data class DriveFileListResponse(
     val files: List<DriveFileItem> = emptyList(),
+    val nextPageToken: String? = null,
+)
+
+private data class FolderCacheKey(
+    val scopeMode: DriveSyncScopeMode,
+    val tokenFingerprint: String,
+)
+
+private data class SubfolderCacheKey(
+    val scopeMode: DriveSyncScopeMode,
+    val tokenFingerprint: String,
+    val parentFolderId: String,
+    val folderName: String,
 )
 
 @Serializable
@@ -53,6 +69,8 @@ class OkHttpGoogleDriveSyncClient(
     private val httpClient: OkHttpClient = StandardBackupTransportModule.provideDriveBackupHttpClient(),
 ) : DriveSyncClient {
     private val json = Json { ignoreUnknownKeys = true }
+    private val rootFolderCache = ConcurrentHashMap<FolderCacheKey, String>()
+    private val subfolderCache = ConcurrentHashMap<SubfolderCacheKey, String>()
 
     override val isSupportedInFlavor: Boolean = true
 
@@ -119,6 +137,9 @@ class OkHttpGoogleDriveSyncClient(
                     httpClient.newCall(uploadRequest).execute().use { resp ->
                         val respBody = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful) {
+                            if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
+                                evictFolderCache(accessToken, scopeMode)
+                            }
                             val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, respBody)
                             logger.warn(
                                 event = "drive_upload_failed",
@@ -396,6 +417,9 @@ class OkHttpGoogleDriveSyncClient(
                     httpClient.newCall(uploadRequest).execute().use { resp ->
                         val respBody = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful) {
+                            if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
+                                evictFolderCache(accessToken, scopeMode)
+                            }
                             val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, respBody)
                             logger.warn(
                                 event = "drive_blob_upload_failed",
@@ -583,8 +607,15 @@ class OkHttpGoogleDriveSyncClient(
         createIfMissing: Boolean = true,
     ): FolderResolution =
         when (scopeMode) {
-            DriveSyncScopeMode.DRIVE_FILE_VISIBLE ->
-                getOrCreateVisibleBackupFolder(accessToken, createIfMissing)
+            DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> {
+                val key = FolderCacheKey(scopeMode, tokenFingerprint(accessToken))
+                rootFolderCache[key]?.let { return FolderResolution.Ok(it) }
+                getOrCreateVisibleBackupFolder(accessToken, createIfMissing).also { res ->
+                    if (res is FolderResolution.Ok) {
+                        cacheEntry(rootFolderCache, key, res.folderId)
+                    }
+                }
+            }
             DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN ->
                 FolderResolution.Ok("appDataFolder")
         }
@@ -658,6 +689,9 @@ class OkHttpGoogleDriveSyncClient(
         folderName: String,
         createIfMissing: Boolean,
     ): FolderResolution {
+        val cacheKey = SubfolderCacheKey(scopeMode, tokenFingerprint(accessToken), parentFolderId, folderName)
+        subfolderCache[cacheKey]?.let { return FolderResolution.Ok(it) }
+
         val space = driveSpaceFor(scopeMode)
         val query =
             "name = '$folderName' and '$parentFolderId' in parents and " +
@@ -687,6 +721,7 @@ class OkHttpGoogleDriveSyncClient(
             }
             val parsed = json.decodeFromString<DriveFileListResponse>(body)
             parsed.files.firstOrNull()?.let { existing ->
+                cacheEntry(subfolderCache, cacheKey, existing.id)
                 return FolderResolution.Ok(existing.id)
             }
         }
@@ -714,6 +749,7 @@ class OkHttpGoogleDriveSyncClient(
                 return FolderResolution.Error(DriveUploadOutcome.Failure(errType, "subfolder_create_${resp.code}"))
             }
             val created = json.decodeFromString<DriveFileItem>(body)
+            cacheEntry(subfolderCache, cacheKey, created.id)
             return FolderResolution.Ok(created.id)
         }
     }
@@ -757,31 +793,84 @@ class OkHttpGoogleDriveSyncClient(
     ): List<DriveFileItem> {
         val space = driveSpaceFor(scopeMode)
         val query = "'$blobsFolderId' in parents and trashed = false"
-        val listUrl =
+        val allBlobs = ArrayList<DriveFileItem>()
+        val visitedTokens = HashSet<String>()
+        var pageToken: String? = null
+
+        while (true) {
+            val page = fetchBlobListPage(accessToken, scopeMode, space, query, pageToken) ?: return allBlobs
+            page.files
+                .filter { it.name.endsWith(SidecarBlobCipher.BLOB_EXTENSION) }
+                .forEach { allBlobs.add(it) }
+            val next = page.nextPageToken?.takeIf { it.isNotBlank() } ?: break
+            if (!visitedTokens.add(next)) break
+            pageToken = next
+        }
+        return allBlobs
+    }
+
+    private fun fetchBlobListPage(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        space: String,
+        query: String,
+        pageToken: String?,
+    ): DriveFileListResponse? {
+        val urlBuilder =
             "$baseApiUrl/drive/v3/files"
                 .toHttpUrl()
                 .newBuilder()
                 .addQueryParameter("spaces", space)
                 .addQueryParameter("q", query)
-                .addQueryParameter("fields", "files(id,name)")
-                .build()
-
+                .addQueryParameter("pageSize", BLOB_LIST_PAGE_SIZE.toString())
+                .addQueryParameter("fields", "nextPageToken,files(id,name)")
+        if (pageToken != null) {
+            urlBuilder.addQueryParameter("pageToken", pageToken)
+        }
         val listReq =
             Request
                 .Builder()
-                .url(listUrl)
+                .url(urlBuilder.build())
                 .header("Authorization", "Bearer $accessToken")
                 .get()
                 .build()
-
         return httpClient.newCall(listReq).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            val body = resp.body?.string().orEmpty()
-            json
-                .decodeFromString<DriveFileListResponse>(body)
-                .files
-                .filter { it.name.endsWith(SidecarBlobCipher.BLOB_EXTENSION) }
+            if (!resp.isSuccessful) {
+                if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
+                    evictFolderCache(accessToken, scopeMode)
+                }
+                return null
+            }
+            json.decodeFromString<DriveFileListResponse>(resp.body?.string().orEmpty())
         }
+    }
+
+    private fun evictFolderCache(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ) {
+        val fp = tokenFingerprint(accessToken)
+        rootFolderCache.remove(FolderCacheKey(scopeMode, fp))
+        subfolderCache.keys.removeIf { it.scopeMode == scopeMode && it.tokenFingerprint == fp }
+    }
+
+    private fun <K> cacheEntry(
+        cache: ConcurrentHashMap<K, String>,
+        key: K,
+        value: String,
+    ) {
+        if (cache.size >= MAX_FOLDER_CACHE_ENTRIES) {
+            cache.clear()
+        }
+        cache[key] = value
+    }
+
+    private fun tokenFingerprint(accessToken: String): String {
+        val digest =
+            MessageDigest
+                .getInstance("SHA-256")
+                .digest(accessToken.toByteArray(StandardCharsets.UTF_8))
+        return digest.take(TOKEN_FINGERPRINT_BYTES).joinToString("") { "%02x".format(it) }
     }
 
     private fun rotateRemoteArchives(
@@ -869,6 +958,12 @@ class OkHttpGoogleDriveSyncClient(
         private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
         private const val OCTET_STREAM_MIME = "application/octet-stream"
         private const val STREAM_COPY_BUFFER_BYTES = 64 * 1024
+        private const val BLOB_LIST_PAGE_SIZE = 1000
+        private const val MAX_FOLDER_CACHE_ENTRIES = 16
+        private const val TOKEN_FINGERPRINT_BYTES = 8
+        private const val HTTP_UNAUTHORIZED = 401
+        private const val HTTP_FORBIDDEN = 403
+        private const val HTTP_NOT_FOUND = 404
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val OCTET_STREAM_MEDIA_TYPE = OCTET_STREAM_MIME.toMediaType()
     }
