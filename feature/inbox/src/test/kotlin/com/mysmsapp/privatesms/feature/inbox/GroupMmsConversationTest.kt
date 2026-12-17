@@ -8,6 +8,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -301,6 +304,136 @@ class GroupMmsConversationTest {
         composeRule.onNodeWithTag("incoming_sender_label_sms:10").assertDoesNotExist()
         composeRule.onNodeWithTag("conversation_group_avatar_badge").assertDoesNotExist()
         composeRule.onNodeWithTag("conversation_send_mms_badge").assertDoesNotExist()
+    }
+
+    @Test
+    fun `Group MMS hides single-sender overflow actions and scopes message sheet block and report to valid sender`() {
+        val sampleState = buildSampleGroupUiState()
+        val blockedAddresses = mutableListOf<String>()
+        val reportedAddresses = mutableListOf<String>()
+
+        // 1. Overflow menu hides Block sender & Report spam (1909) on Group MMS
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state =
+                            sampleState.copy(
+                                selectedMessageId = "mms:2",
+                                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+                            ),
+                        onBlockSenderAddress = { blockedAddresses += it },
+                        onReportSpam1909Address = { reportedAddresses += it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Message actions sheet for incoming group message targets that message's sender (+14155550102)
+        composeRule.onNodeWithTag("message_action_block_sender").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+14155550102"), blockedAddresses)
+
+        composeRule.onNodeWithTag("message_action_report_1909").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+14155550102"), reportedAddresses)
+
+        // Open overflow menu -> Block sender and Report spam must not exist on Group MMS
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_lock_to_vault").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_menu_move_to_trash").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_menu_block_sender").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_menu_report_1909").assertDoesNotExist()
+    }
+
+    @Test
+    fun `Group MMS message actions sheet hides block and report for outbound or blank-sender messages`() {
+        val sampleState = buildSampleGroupUiState()
+        val outboundMsgId =
+            sampleState.messages
+                .first()
+                .sms.messageId
+        val outboundState =
+            sampleState.copy(
+                selectedMessageId = outboundMsgId,
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+                outboundMetaByMessageId =
+                    mapOf(
+                        outboundMsgId to
+                            OutboundMessageMeta(
+                                providerUri = "content://mms/1",
+                                status = OutboundMessageStatus.SENT,
+                                simLabel = "SIM 1",
+                                subscriptionId = 1,
+                            ),
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(state = outboundState)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("message_actions_bottom_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_block_sender").assertDoesNotExist()
+        composeRule.onNodeWithTag("message_action_report_1909").assertDoesNotExist()
+    }
+
+    @Test
+    fun `onMessageParticipant without callback shows clear feedback and delete confirmation supports Undo snackbar`() {
+        val sampleState = buildSampleGroupUiState()
+        var currentState by mutableStateOf(
+            sampleState.copy(
+                selectedMessageId = "mms:1",
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR,
+            ),
+        )
+        val deleted = mutableListOf<String>()
+        val undone = mutableListOf<String>()
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = currentState,
+                        onDeleteMessage = {
+                            deleted += it.sms.messageId
+                            currentState = currentState.copy(activeSheetMode = ActiveSheetMode.NONE, selectedMessageId = null)
+                        },
+                        onUndoDeleteMessage = { undone += it.sms.messageId },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tapping delete opens confirmation dialog without deleting immediately
+        composeRule.onNodeWithTag("message_action_delete").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("delete_message_confirmation_dialog").assertIsDisplayed()
+        assertTrue(deleted.isEmpty())
+
+        // Confirm delete -> calls onDeleteMessage and shows Undo snackbar
+        composeRule.onNodeWithTag("delete_message_confirm_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("mms:1"), deleted)
+        composeRule.onNodeWithText("Message moved to Trash").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("mms:1"), undone)
+
+        // Open group participants and tap first participant with null onMessageParticipant -> shows feedback banner
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_message_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_action_feedback_banner").assertIsDisplayed()
     }
 
     private fun buildSampleGroupMessages() =
