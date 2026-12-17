@@ -1,0 +1,34 @@
+<resources>
+    <string name="compose_nav_back_cd">Back</string>
+    <string name="compose_title_new_message">New message</string>
+    <string name="compose_title_edit_scheduled">Edit scheduled SMS</string>
+    <string name="compose_role_warning_message">Default SMS access is required before sending. Review your draft below; nothing is sent automatically.</string>
+    <string name="compose_set_default_sms_cta">Set as default SMS app</string>
+    <string name="compose_recipients_label">To</string>
+    <string name="compose_recipients_placeholder">Name or phone number</string>
+    <string name="compose_pick_contact_cd">Open Android contact picker</string>
+    <string name="compose_body_label">Message</string>
+    <string name="compose_body_placeholder">Write an SMS or MMS message</string>
+    <string name="compose_status_retry_cta">Retry</string>
+    <string name="compose_schedule_send_cta">Schedule send</string>
+    <string name="compose_sending_progress_cd">Sending message</string>
+    <string name="compose_sending_label">Sending…</string>
+    <string name="compose_send_mms_cta">Send MMS</string>
+    <string name="compose_send_sms_cta">Send SMS</string>
+    <string name="compose_confirm_tap_note">Confirm tap required to send or schedule</string>
+    <string name="compose_schedule_part_single">1 SMS part</string>
+    <string name="compose_schedule_part_plural_format">%1$d SMS parts</string>
+    <string name="compose_schedule_sim_part_format">%1$s · %2$s</string>
+    <string name="compose_schedule_tonight_label">Tonight, 8:00 PM</string>
+    <string name="compose_schedule_tomorrow_label">Tomorrow, 8:30 AM</string>
+    <string name="compose_schedule_update_cta">Update schedule</string>
+    <string name="compose_schedule_confirm_cta">Schedule SMS</string>
+    <string name="compose_contacts_card_title">Search contacts by name</string>
+    <string name="compose_contacts_card_body">Allow local Contacts access to autocomplete names while typing. Contacts stay strictly on-device, or keep typing a phone number.</string>
+    <string name="compose_contacts_allow_cta">Allow contacts</string>
+    <string name="compose_contacts_open_settings_cta">Open Settings</string>
+    <string name="compose_open_system_contacts">Open system Contacts</string>
+    <string name="compose_attach_media_cd">Attach media</string>
+    <string name="compose_attach_cta">Attach</string>
+    <string name="compose_group_mms_label">Group MMS</string>
+</resources>

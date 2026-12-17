@@ -1674,7 +1674,7 @@ class LiveConversationViewModel(
     }
 
     fun onDismissMmsStatus() {
-        _uiState.update { it.copy(mmsStatusMessage = null) }
+        _uiState.update { it.copy(mmsStatusMessage = null, canRetryReplySend = false) }
     }
 
     fun onReportMmsStatus(message: String) {
@@ -1891,6 +1891,18 @@ class LiveConversationViewModel(
         val draft = currentActiveDraft(snapshot)
         val isGroupThread = snapshot.isGroupMmsThread
         val groupRecipients = if (isGroupThread) resolveGroupReplyRecipients(snapshot) else emptyList()
+        val hasRecipient = if (isGroupThread) groupRecipients.isNotEmpty() else recipient.isNotEmpty()
+        val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty()
+        val readyToSend = hasRecipient && hasPayload && !snapshot.isSendingReply
+        if (readyToSend && !snapshot.isSmsRoleHeld) {
+            _uiState.update {
+                it.copy(
+                    mmsStatusMessage = MmsErrorMapper.defaultSmsRoleRequired().userMessage,
+                    canRetryReplySend = false,
+                )
+            }
+            return
+        }
         if (!canDispatchReply(snapshot, draft, recipient, groupRecipients)) return
 
         val attachments = snapshot.pendingAttachments
@@ -1918,7 +1930,7 @@ class LiveConversationViewModel(
         draft: String,
         subId: Int,
     ) {
-        _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null) }
+        _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
             val sendResult =
                 runCatching {
@@ -1958,9 +1970,14 @@ class LiveConversationViewModel(
                 }
                 _uiState.update { current ->
                     if (current.replyDraft == draft || current.replyDraft.isEmpty()) {
-                        current.copy(replyDraft = "", isDraftSaved = false, mmsStatusMessage = null)
+                        current.copy(
+                            replyDraft = "",
+                            isDraftSaved = false,
+                            mmsStatusMessage = null,
+                            canRetryReplySend = false,
+                        )
                     } else {
-                        current.copy(mmsStatusMessage = null)
+                        current.copy(mmsStatusMessage = null, canRetryReplySend = false)
                     }
                 }
             }
@@ -1972,7 +1989,12 @@ class LiveConversationViewModel(
                     } else {
                         "Failed to send message. Your draft was preserved so you can retry."
                     }
-                _uiState.update { it.copy(mmsStatusMessage = feedbackMessage) }
+                _uiState.update {
+                    it.copy(
+                        mmsStatusMessage = feedbackMessage,
+                        canRetryReplySend = true,
+                    )
+                }
             }
         }
     }
@@ -2009,7 +2031,7 @@ class LiveConversationViewModel(
         val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
         val coordinator = validateMmsSendPreconditions(recipients, attachments, effectiveSubId, isGroupMms) ?: return
         val primaryRecipient = boundSenderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: recipients.first()
-        _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null) }
+        _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
@@ -2038,13 +2060,19 @@ class LiveConversationViewModel(
                 it.copy(
                     isSmsRoleHeld = false,
                     mmsStatusMessage = MmsErrorMapper.defaultSmsRoleRequired().userMessage,
+                    canRetryReplySend = false,
                 )
             }
             return null
         }
         val coordinator = mmsTransportCoordinator
         if (coordinator == null || (attachments.isNotEmpty() && mmsAttachmentUriLoader == null)) {
-            _uiState.update { it.copy(mmsStatusMessage = "MMS sending is not available on this screen.") }
+            _uiState.update {
+                it.copy(
+                    mmsStatusMessage = "MMS sending is not available on this screen.",
+                    canRetryReplySend = false,
+                )
+            }
             return null
         }
         if ((isGroupMms || recipients.size > 1) && !resolveCarrierGroupMmsEnabled(effectiveSubId)) {
@@ -2052,6 +2080,7 @@ class LiveConversationViewModel(
                 it.copy(
                     isGroupMmsSupportedByCarrier = false,
                     mmsStatusMessage = MmsErrorMapper.groupMmsUnsupported().userMessage,
+                    canRetryReplySend = false,
                 )
             }
             return null
@@ -2085,6 +2114,7 @@ class LiveConversationViewModel(
                     it.copy(
                         isSendingReply = false,
                         mmsStatusMessage = "Could not read selected attachment. Please pick the file again.",
+                        canRetryReplySend = true,
                     )
                 }
             }
@@ -2099,6 +2129,7 @@ class LiveConversationViewModel(
                         mmsBudget = null,
                         isSendingReply = false,
                         mmsStatusMessage = null,
+                        canRetryReplySend = false,
                     )
                 }
                 val resolvedTid = resolveBoundOrLookupThreadId(primaryRecipient)
@@ -2111,6 +2142,7 @@ class LiveConversationViewModel(
                     it.copy(
                         isSendingReply = false,
                         mmsStatusMessage = result.error.userMessage,
+                        canRetryReplySend = true,
                     )
                 }
             }
@@ -2802,14 +2834,9 @@ class LiveConversationViewModel(
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
 
-        private val BUBBLE_TIME_FORMATTER: DateTimeFormatter =
-            DateTimeFormatter.ofPattern("h:mm a", Locale.US)
-
-        private val DAY_SAME_YEAR_FORMATTER: DateTimeFormatter =
-            DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-
-        private val DAY_OTHER_YEAR_FORMATTER: DateTimeFormatter =
-            DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+        private const val BUBBLE_TIME_PATTERN = "h:mm a"
+        private const val DAY_SAME_YEAR_PATTERN = "d MMM"
+        private const val DAY_OTHER_YEAR_PATTERN = "d MMM yyyy"
 
         internal fun replyDraftMetadataKey(
             threadId: Long,
@@ -2867,19 +2894,24 @@ class LiveConversationViewModel(
                 ?.let { "SIM ${it.slotNumber}" }
                 ?: SubscriptionIdExtractor.formatSimBadgeLabel(subscriptionId)
 
-        private fun formatBubbleTime(timestampEpochMs: Long): String {
+        internal fun formatBubbleTime(
+            timestampEpochMs: Long,
+            zoneId: ZoneId = ZoneId.systemDefault(),
+            locale: Locale = Locale.getDefault(),
+        ): String {
             if (timestampEpochMs <= 0L) return ""
             return runCatching {
                 Instant
                     .ofEpochMilli(timestampEpochMs)
-                    .atZone(ZoneId.systemDefault())
-                    .format(BUBBLE_TIME_FORMATTER)
+                    .atZone(zoneId)
+                    .format(DateTimeFormatter.ofPattern(BUBBLE_TIME_PATTERN, locale))
             }.getOrDefault("")
         }
 
         internal fun formatDaySeparatorLabel(
             timestampEpochMs: Long,
             today: LocalDate = LocalDate.now(ZoneId.systemDefault()),
+            locale: Locale = Locale.getDefault(),
         ): String {
             if (timestampEpochMs <= 0L) return "Today"
             val date =
@@ -2892,8 +2924,8 @@ class LiveConversationViewModel(
             return when {
                 date == today -> "Today"
                 date == today.minusDays(1) -> "Yesterday"
-                date.year == today.year -> date.format(DAY_SAME_YEAR_FORMATTER)
-                else -> date.format(DAY_OTHER_YEAR_FORMATTER)
+                date.year == today.year -> date.format(DateTimeFormatter.ofPattern(DAY_SAME_YEAR_PATTERN, locale))
+                else -> date.format(DateTimeFormatter.ofPattern(DAY_OTHER_YEAR_PATTERN, locale))
             }
         }
     }

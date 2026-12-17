@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -147,6 +149,7 @@ object ComposeTestTags {
     const val BACK_BUTTON = "compose_back_button"
     const val STATUS_BANNER = "compose_status_banner"
     const val STATUS_RETRY_BUTTON = "compose_status_retry_button"
+    const val STATUS_REQUEST_ROLE_BUTTON = "compose_status_request_role_button"
     const val ROLE_WARNING_BANNER = "compose_role_warning_banner"
     const val REQUEST_ROLE_BUTTON = "compose_request_role_button"
     const val SEND_LOADING_INDICATOR = "compose_send_loading_indicator"
@@ -176,8 +179,7 @@ enum class SchedulePresetOption {
 }
 
 object SchedulePresetCalculator {
-    private val displayFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.US)
+    private const val DISPLAY_PATTERN = "EEE, MMM d · h:mm a"
 
     fun computePresetEpochMillis(
         preset: SchedulePresetOption,
@@ -224,7 +226,12 @@ object SchedulePresetCalculator {
     fun formatScheduleTime(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(displayFormatter)
+        locale: Locale = Locale.getDefault(),
+    ): String =
+        Instant
+            .ofEpochMilli(epochMillis)
+            .atZone(zoneId)
+            .format(DateTimeFormatter.ofPattern(DISPLAY_PATTERN, locale))
 }
 
 enum class ComposeRetryAction {
@@ -1475,39 +1482,25 @@ private object ComposeScreenHeader {
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.compose_nav_back_cd),
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 Text(
-                    text = if (isEditingScheduledSms) "Edit scheduled SMS" else "New message",
+                    text =
+                        stringResource(
+                            if (isEditingScheduledSms) {
+                                R.string.compose_title_edit_scheduled
+                            } else {
+                                R.string.compose_title_new_message
+                            },
+                        ),
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             OfflinePrivateBadge()
-        }
-    }
-
-    @Composable
-    fun RoleWarningBanner(isSmsRoleHeld: Boolean) {
-        if (!isSmsRoleHeld) {
-            Surface(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(ComposeTestTags.ROLE_WARNING_BANNER),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-            ) {
-                Text(
-                    text = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
-                    modifier = Modifier.padding(14.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
         }
     }
 }
@@ -1580,7 +1573,7 @@ fun ComposeScreen(
             ) {
                 if (!uiState.isSmsRoleHeld) {
                     AccessibleStatusBanner(
-                        message = "Default SMS access is required before sending. Review your draft below; nothing is sent automatically.",
+                        message = stringResource(R.string.compose_role_warning_message),
                         severity = AccessibleStatusBannerSeverity.Warning,
                         modifier = Modifier.testTag(ComposeTestTags.ROLE_WARNING_BANNER),
                         actionsContent = {
@@ -1592,7 +1585,7 @@ fun ComposeScreen(
                                         .heightIn(min = 48.dp)
                                         .testTag(ComposeTestTags.REQUEST_ROLE_BUTTON),
                             ) {
-                                Text("Set as default SMS app")
+                                Text(stringResource(R.string.compose_set_default_sms_cta))
                             }
                         },
                     )
@@ -1606,8 +1599,8 @@ fun ComposeScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .testTag(ComposeTestTags.RECIPIENTS_INPUT),
-                        label = { Text("To") },
-                        placeholder = { Text("Name or phone number") },
+                        label = { Text(stringResource(R.string.compose_recipients_label)) },
+                        placeholder = { Text(stringResource(R.string.compose_recipients_placeholder)) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         trailingIcon = {
@@ -1620,7 +1613,7 @@ fun ComposeScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.PersonAdd,
-                                    contentDescription = "Open Android contact picker",
+                                    contentDescription = stringResource(R.string.compose_pick_contact_cd),
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
@@ -1650,8 +1643,8 @@ fun ComposeScreen(
                             .fillMaxWidth()
                             .heightIn(min = 112.dp)
                             .testTag(ComposeTestTags.BODY_INPUT),
-                    label = { Text("Message") },
-                    placeholder = { Text("Write an SMS or MMS message") },
+                    label = { Text(stringResource(R.string.compose_body_label)) },
+                    placeholder = { Text(stringResource(R.string.compose_body_placeholder)) },
                     shape = RoundedCornerShape(12.dp),
                 )
 
@@ -1684,26 +1677,42 @@ fun ComposeScreen(
                             },
                         modifier = Modifier.testTag(ComposeTestTags.STATUS_BANNER),
                         actionsContent =
-                            if (uiState.isStatusError && uiState.lastFailedAction != null) {
-                                {
-                                    OutlinedButton(
-                                        onClick = onRetryStatusActionClick,
-                                        shape = CircleShape,
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag(ComposeTestTags.STATUS_RETRY_BUTTON),
-                                    ) {
-                                        Text("Retry")
+                            when {
+                                uiState.isStatusError && uiState.lastFailedAction != null -> {
+                                    {
+                                        OutlinedButton(
+                                            onClick = onRetryStatusActionClick,
+                                            shape = CircleShape,
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag(ComposeTestTags.STATUS_RETRY_BUTTON),
+                                        ) {
+                                            Text(stringResource(R.string.compose_status_retry_cta))
+                                        }
                                     }
                                 }
-                            } else {
-                                null
+                                uiState.isStatusError && !uiState.isSmsRoleHeld -> {
+                                    {
+                                        OutlinedButton(
+                                            onClick = onRequestDefaultSmsRoleClick,
+                                            shape = CircleShape,
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag(ComposeTestTags.STATUS_REQUEST_ROLE_BUTTON),
+                                        ) {
+                                            Text(stringResource(R.string.compose_set_default_sms_cta))
+                                        }
+                                    }
+                                }
+                                else -> null
                             },
                     )
                 }
 
                 // Split action bar matching approved Stitch design (34e7f6de822e40c5b9563b23fd39ab4a)
+                val scheduleSendLabel = stringResource(R.string.compose_schedule_send_cta)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1717,7 +1726,7 @@ fun ComposeScreen(
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag(ComposeTestTags.SCHEDULE_BUTTON)
-                                .semantics { contentDescription = "Schedule send" },
+                                .semantics { contentDescription = scheduleSendLabel },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
@@ -1729,7 +1738,7 @@ fun ComposeScreen(
                                     .padding(end = 6.dp)
                                     .size(18.dp),
                         )
-                        Text("Schedule send")
+                        Text(scheduleSendLabel)
                     }
 
                     PrivateSmsPrimaryButton(
@@ -1742,7 +1751,7 @@ fun ComposeScreen(
                     ) {
                         if (uiState.isSending) {
                             AccessibleProgressIndicator(
-                                contentDescription = "Sending message",
+                                contentDescription = stringResource(R.string.compose_sending_progress_cd),
                                 variant = AccessibleProgressIndicatorVariant.Circular,
                                 strokeWidth = 2.dp,
                                 modifier =
@@ -1751,15 +1760,19 @@ fun ComposeScreen(
                                         .size(18.dp)
                                         .testTag(ComposeTestTags.SEND_LOADING_INDICATOR),
                             )
-                            Text("Sending…")
+                            Text(stringResource(R.string.compose_sending_label))
                         } else {
-                            Text(if (uiState.isMmsMode) "Send MMS" else "Send SMS")
+                            Text(
+                                stringResource(
+                                    if (uiState.isMmsMode) R.string.compose_send_mms_cta else R.string.compose_send_sms_cta,
+                                ),
+                            )
                         }
                     }
                 }
 
                 Text(
-                    text = "Confirm tap required to send or schedule",
+                    text = stringResource(R.string.compose_confirm_tap_note),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1768,17 +1781,34 @@ fun ComposeScreen(
 
         if (uiState.showScheduleSheet) {
             val segmentMetrics = remember(uiState.body) { SmsSegmentCounter.calculate(uiState.body) }
-            val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
+            val partLabel =
+                if (segmentMetrics.segmentCount == 1) {
+                    stringResource(R.string.compose_schedule_part_single)
+                } else {
+                    stringResource(R.string.compose_schedule_part_plural_format, segmentMetrics.segmentCount)
+                }
             ScheduleSendModalBottomSheet(
                 selectedPreset = uiState.selectedPreset.toSharedPreset(),
                 customScheduledEpochMillis = uiState.customScheduledEpochMillis,
-                simAndPartSummary = "${uiState.selectedSimChipLabel} · $partLabel",
+                simAndPartSummary =
+                    stringResource(
+                        R.string.compose_schedule_sim_part_format,
+                        uiState.selectedSimChipLabel,
+                        partLabel,
+                    ),
                 canScheduleExactAlarms = uiState.canScheduleExactAlarms,
-                laterTodayLabel = "Tonight, 8:00 PM",
+                laterTodayLabel = stringResource(R.string.compose_schedule_tonight_label),
                 laterTodayTimeText = "",
-                tomorrowMorningLabel = "Tomorrow, 8:30 AM",
+                tomorrowMorningLabel = stringResource(R.string.compose_schedule_tomorrow_label),
                 tomorrowMorningTimeText = "",
-                confirmButtonText = if (uiState.isEditingScheduledSms) "Update schedule" else "Schedule SMS",
+                confirmButtonText =
+                    stringResource(
+                        if (uiState.isEditingScheduledSms) {
+                            R.string.compose_schedule_update_cta
+                        } else {
+                            R.string.compose_schedule_confirm_cta
+                        },
+                    ),
                 validationError = uiState.scheduleValidationError,
                 onSelectPreset = { sharedPreset -> onSelectSchedulePreset(sharedPreset.toComposePreset()) },
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
@@ -1834,14 +1864,12 @@ private fun InlineContactsPermissionCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Search contacts by name",
+                text = stringResource(R.string.compose_contacts_card_title),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurface,
             )
             Text(
-                text =
-                    "Allow local Contacts access to autocomplete names while typing. " +
-                        "Contacts stay strictly on-device, or keep typing a phone number.",
+                text = stringResource(R.string.compose_contacts_card_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
@@ -1856,7 +1884,7 @@ private fun InlineContactsPermissionCard(
                             .heightIn(min = 48.dp)
                             .testTag(ComposeTestTags.CONTACTS_ALLOW_BUTTON),
                 ) {
-                    Text("Allow contacts")
+                    Text(stringResource(R.string.compose_contacts_allow_cta))
                 }
                 if (showOpenSettings) {
                     TextButton(
@@ -1866,7 +1894,7 @@ private fun InlineContactsPermissionCard(
                                 .heightIn(min = 48.dp)
                                 .testTag(ComposeTestTags.CONTACTS_OPEN_SETTINGS_BUTTON),
                     ) {
-                        Text("Open Settings")
+                        Text(stringResource(R.string.compose_contacts_open_settings_cta))
                     }
                 }
             }
@@ -1898,7 +1926,7 @@ private fun ContactSuggestionsCard(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
-                            .clickable { onSelectContact(contact) }
+                            .clickable(role = Role.Button) { onSelectContact(contact) }
                             .padding(horizontal = 16.dp, vertical = 10.dp)
                             .testTag(ComposeTestTags.contactSuggestionRow(index)),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1938,14 +1966,14 @@ private fun ContactSuggestionsCard(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .background(colors.surfaceContainerLow.copy(alpha = 0.5f))
-                        .clickable(onClick = onOpenSystemContacts)
+                        .clickable(role = Role.Button, onClick = onOpenSystemContacts)
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag(ComposeTestTags.OPEN_SYSTEM_CONTACTS_BUTTON),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Open system Contacts",
+                    text = stringResource(R.string.compose_open_system_contacts),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.primary,
                 )

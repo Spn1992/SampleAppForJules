@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -104,17 +105,18 @@ internal fun ConversationThreadSearchTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Close search",
+                        contentDescription = stringResource(R.string.inbox_thread_search_close_cd),
                         tint = colors.onSurface,
                     )
                 }
 
+                val searchLabel = stringResource(R.string.inbox_thread_search_placeholder)
                 PrivateSmsSearchField(
                     value = query,
                     onValueChange = onQueryChange,
-                    label = "Search in thread",
-                    placeholder = "Search in thread",
-                    clearButtonContentDescription = "Clear search",
+                    label = searchLabel,
+                    placeholder = searchLabel,
+                    clearButtonContentDescription = stringResource(R.string.inbox_thread_search_clear_cd),
                     clearButtonTestTag = "conversation_thread_search_clear",
                     onClear = { onQueryChange("") },
                     shape = RoundedCornerShape(24.dp),
@@ -157,7 +159,7 @@ internal fun ConversationThreadSearchTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowUp,
-                        contentDescription = "Previous match",
+                        contentDescription = stringResource(R.string.inbox_thread_search_prev_cd),
                         tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
                     )
                 }
@@ -172,7 +174,7 @@ internal fun ConversationThreadSearchTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "Next match",
+                        contentDescription = stringResource(R.string.inbox_thread_search_next_cd),
                         tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
                     )
                 }
@@ -188,7 +190,7 @@ internal fun ConversationThreadSearchTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Searching loaded messages",
+                        text = stringResource(R.string.inbox_thread_search_loaded_hint),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -201,7 +203,14 @@ internal fun ConversationThreadSearchTopBar(
                                 .testTag("conversation_thread_search_load_older"),
                     ) {
                         Text(
-                            text = if (isLoadingOlderMessages) "Loading older..." else "Load older",
+                            text =
+                                stringResource(
+                                    if (isLoadingOlderMessages) {
+                                        R.string.inbox_thread_search_loading_older
+                                    } else {
+                                        R.string.inbox_thread_search_load_older
+                                    },
+                                ),
                             color = colors.primary,
                         )
                     }

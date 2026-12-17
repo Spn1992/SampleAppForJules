@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
@@ -83,11 +84,14 @@ internal fun ComposeControlsAndCounterRow(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = "Attach media",
+                        contentDescription = stringResource(R.string.compose_attach_media_cd),
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.size(4.dp))
-                    Text("Attach", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = stringResource(R.string.compose_attach_cta),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
 
                 if (hasSplitPickers) {
@@ -124,7 +128,7 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
     val statusCounterText =
         when {
             effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
-            uiState.isMmsMode -> "Group MMS"
+            uiState.isMmsMode -> stringResource(R.string.compose_group_mms_label)
             else -> {
                 val segmentMetrics =
                     remember(uiState.body) {

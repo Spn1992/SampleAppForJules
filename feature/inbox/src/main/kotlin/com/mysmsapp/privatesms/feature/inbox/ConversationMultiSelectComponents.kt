@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
@@ -27,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -102,13 +105,13 @@ internal fun ConversationMultiSelectTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Clear selection",
+                        contentDescription = stringResource(R.string.inbox_multiselect_clear_cd),
                         tint = colors.onSurface,
                     )
                 }
 
                 Text(
-                    text = "$selectedCount selected",
+                    text = stringResource(R.string.inbox_multiselect_count_format, selectedCount),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.onSurface,
                     modifier =
@@ -128,7 +131,14 @@ internal fun ConversationMultiSelectTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.SelectAll,
-                        contentDescription = if (allSelected) "Deselect all messages" else "Select all messages",
+                        contentDescription =
+                            stringResource(
+                                if (allSelected) {
+                                    R.string.inbox_multiselect_deselect_all_cd
+                                } else {
+                                    R.string.inbox_multiselect_select_all_cd
+                                },
+                            ),
                         tint = if (allSelected) colors.primary else colors.onSurface,
                     )
                 }
@@ -143,7 +153,13 @@ internal fun ConversationMultiSelectTopBar(
                     Icon(
                         imageVector = if (allSelectedStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
                         contentDescription =
-                            if (allSelectedStarred) "Unstar selected messages" else "Star selected messages",
+                            stringResource(
+                                if (allSelectedStarred) {
+                                    R.string.inbox_multiselect_unstar_cd
+                                } else {
+                                    R.string.inbox_multiselect_star_cd
+                                },
+                            ),
                         tint = if (allSelectedStarred) extended.starAccent else colors.onSurface,
                     )
                 }
@@ -157,7 +173,7 @@ internal fun ConversationMultiSelectTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Delete selected messages",
+                        contentDescription = stringResource(R.string.inbox_multiselect_delete_cd),
                         tint = colors.error,
                     )
                 }
@@ -180,9 +196,9 @@ internal fun ConversationBatchDeleteDialog(
     val colors = MaterialTheme.colorScheme
     val titleText =
         if (selectedCount == 1) {
-            "Delete 1 message?"
+            stringResource(R.string.inbox_batch_delete_title_single)
         } else {
-            "Delete $selectedCount messages?"
+            stringResource(R.string.inbox_batch_delete_title_plural_format, selectedCount)
         }
 
     MySmsModalDialog(
@@ -193,6 +209,7 @@ internal fun ConversationBatchDeleteDialog(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -202,7 +219,7 @@ internal fun ConversationBatchDeleteDialog(
                 color = colors.onSurface,
             )
             Text(
-                text = "Selected messages will be removed from this thread. You can undo this action immediately.",
+                text = stringResource(R.string.inbox_batch_delete_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
@@ -218,7 +235,7 @@ internal fun ConversationBatchDeleteDialog(
                             .heightIn(min = 48.dp)
                             .testTag("batch_delete_cancel_btn"),
                 ) {
-                    Text(text = "Cancel")
+                    Text(text = stringResource(R.string.inbox_batch_delete_cancel))
                 }
                 Button(
                     onClick = onConfirmDelete,
@@ -232,7 +249,7 @@ internal fun ConversationBatchDeleteDialog(
                             .heightIn(min = 48.dp)
                             .testTag("batch_delete_confirm_btn"),
                 ) {
-                    Text(text = "Delete")
+                    Text(text = stringResource(R.string.inbox_batch_delete_confirm))
                 }
             }
         }
@@ -264,7 +281,7 @@ internal fun ConversationUndoBanner(
                             .testTag("conversation_undo_btn"),
                 ) {
                     Text(
-                        text = "Undo",
+                        text = stringResource(R.string.inbox_undo_action),
                         color = colors.primary,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -277,7 +294,7 @@ internal fun ConversationUndoBanner(
                             .testTag("conversation_undo_dismiss_btn"),
                 ) {
                     Text(
-                        text = "Dismiss",
+                        text = stringResource(R.string.inbox_undo_dismiss),
                         color = colors.onSurfaceVariant,
                     )
                 }

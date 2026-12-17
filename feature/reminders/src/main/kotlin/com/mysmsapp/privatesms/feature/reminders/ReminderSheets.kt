@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -42,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -58,28 +60,39 @@ import java.util.Locale
 
 internal enum class ReminderTimePreset(
     val label: String,
+    @StringRes val labelRes: Int,
 ) {
-    KEEP_CURRENT("Current time"),
-    IN_ONE_HOUR("In 1 hour"),
-    TONIGHT_8_PM("Tonight, 8:00 PM"),
-    TOMORROW_9_AM("Tomorrow, 9:00 AM"),
-    CUSTOM("Custom"),
+    KEEP_CURRENT("Current time", R.string.reminder_preset_keep_current),
+    IN_ONE_HOUR("In 1 hour", R.string.reminder_preset_in_one_hour),
+    TONIGHT_8_PM("Tonight, 8:00 PM", R.string.reminder_preset_tonight_8_pm),
+    TOMORROW_9_AM("Tomorrow, 9:00 AM", R.string.reminder_preset_tomorrow_9_am),
+    CUSTOM("Custom", R.string.reminder_preset_custom),
 }
 
 internal enum class SnoozeDurationOption(
     val label: String,
+    @StringRes val labelRes: Int,
     val testTagSuffix: String,
     val durationMillis: Long?,
 ) {
-    FIFTEEN_MINUTES("15 minutes", "15m", 15L * 60_000L),
-    ONE_HOUR("1 hour", "1h", 60L * 60_000L),
-    THREE_HOURS("3 hours", "3h", 3L * 60L * 60_000L),
-    TOMORROW_9_AM("Tomorrow, 9:00 AM", "tomorrow_9am", null),
-    CUSTOM("Custom time", "custom", null),
+    FIFTEEN_MINUTES("15 minutes", R.string.reminder_snooze_15m, "15m", 15L * 60_000L),
+    ONE_HOUR("1 hour", R.string.reminder_snooze_1h, "1h", 60L * 60_000L),
+    THREE_HOURS("3 hours", R.string.reminder_snooze_3h, "3h", 3L * 60L * 60_000L),
+    TOMORROW_9_AM("Tomorrow, 9:00 AM", R.string.reminder_snooze_tomorrow_9am, "tomorrow_9am", null),
+    CUSTOM("Custom time", R.string.reminder_snooze_custom, "custom", null),
 }
 
-private val TRIGGER_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.US)
+private const val TRIGGER_TIME_PATTERN = "EEE, MMM d · h:mm a"
+
+internal fun formatReminderTriggerTimestamp(
+    epochMillis: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(zone)
+        .format(DateTimeFormatter.ofPattern(TRIGGER_TIME_PATTERN, locale))
 
 private const val ONE_HOUR_MILLIS = 3_600_000L
 private const val ONE_MINUTE_MILLIS = 60_000L
@@ -153,8 +166,8 @@ internal fun ReminderEditorBottomSheet(
     val isFutureTimestamp = triggerMillis > baseNowMillis
     val isTimestampValid = isPreservingExistingTimestamp || isFutureTimestamp
     val formattedTrigger =
-        remember(triggerMillis) {
-            Instant.ofEpochMilli(triggerMillis).atZone(zone).format(TRIGGER_FORMATTER)
+        remember(triggerMillis, zone) {
+            formatReminderTriggerTimestamp(triggerMillis, zone)
         }
 
     MySmsModalBottomSheet(
@@ -177,8 +190,8 @@ internal fun ReminderEditorBottomSheet(
             OutlinedTextField(
                 value = titleInput,
                 onValueChange = { titleInput = it },
-                label = { Text("Reminder title") },
-                placeholder = { Text("e.g. Pay electricity bill") },
+                label = { Text(stringResource(R.string.reminder_sheet_title_label)) },
+                placeholder = { Text(stringResource(R.string.reminder_sheet_title_placeholder)) },
                 singleLine = true,
                 modifier =
                     Modifier
@@ -213,7 +226,7 @@ internal fun ReminderEditorBottomSheet(
             }
 
             Text(
-                text = "Rings at $formattedTrigger · Direct Boot ready",
+                text = stringResource(R.string.reminder_sheet_rings_at_format, formattedTrigger),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("new_reminder_trigger_preview"),
@@ -221,7 +234,7 @@ internal fun ReminderEditorBottomSheet(
 
             if (!isTimestampValid) {
                 Text(
-                    text = "Choose a future date and time to arm this reminder.",
+                    text = stringResource(R.string.reminder_sheet_past_time_error),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("new_reminder_past_time_error"),
@@ -238,7 +251,7 @@ internal fun ReminderEditorBottomSheet(
                         .heightIn(min = 48.dp)
                         .testTag("new_reminder_save_button"),
             ) {
-                Text("Save Reminder")
+                Text(stringResource(R.string.reminder_sheet_save_cta))
             }
         }
     }
@@ -299,8 +312,8 @@ internal fun SnoozeDurationBottomSheet(
             .toEpochMilli()
     val isCustomValid = customTargetMillis > baseNowMillis
     val formattedCustom =
-        remember(customTargetMillis) {
-            Instant.ofEpochMilli(customTargetMillis).atZone(zone).format(TRIGGER_FORMATTER)
+        remember(customTargetMillis, zone) {
+            formatReminderTriggerTimestamp(customTargetMillis, zone)
         }
 
     MySmsModalBottomSheet(
@@ -313,11 +326,16 @@ internal fun SnoozeDurationBottomSheet(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SheetHeaderRow(title = "Snooze reminder", closeTestTag = "snooze_sheet_close_button", onDismiss = onDismiss)
+            SheetHeaderRow(
+                title = stringResource(R.string.reminder_snooze_title),
+                closeTestTag = "snooze_sheet_close_button",
+                onDismiss = onDismiss,
+            )
             Text(
                 text = reminderTitle,
                 style = MaterialTheme.typography.bodyMedium,
@@ -325,6 +343,7 @@ internal fun SnoozeDurationBottomSheet(
             )
 
             SnoozeDurationOption.entries.forEach { option ->
+                val optionLabel = stringResource(option.labelRes)
                 OutlinedButton(
                     onClick = {
                         when (option) {
@@ -333,9 +352,9 @@ internal fun SnoozeDurationBottomSheet(
                                 val nowMillis = nowProvider()
                                 val target = ReminderScheduleMath.computeTomorrowNineAmMillis(nowMillis, zone)
                                 val duration = (target - nowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
-                                onSelectSnooze(duration, option.label)
+                                onSelectSnooze(duration, optionLabel)
                             }
-                            else -> onSelectSnooze(option.durationMillis ?: ONE_HOUR_MILLIS, option.label)
+                            else -> onSelectSnooze(option.durationMillis ?: ONE_HOUR_MILLIS, optionLabel)
                         }
                     },
                     shape = CircleShape,
@@ -345,7 +364,7 @@ internal fun SnoozeDurationBottomSheet(
                             .heightIn(min = 48.dp)
                             .testTag("snooze_option_${option.testTagSuffix}"),
                 ) {
-                    Text(option.label, style = MaterialTheme.typography.labelLarge)
+                    Text(optionLabel, style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -363,14 +382,14 @@ internal fun SnoozeDurationBottomSheet(
                     onOpenTimePicker = { showTimePicker = true },
                 )
                 Text(
-                    text = "Snooze until $formattedCustom",
+                    text = stringResource(R.string.reminder_snooze_until_format, formattedCustom),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("snooze_custom_preview"),
                 )
                 if (!isCustomValid) {
                     Text(
-                        text = "Choose a future snooze time.",
+                        text = stringResource(R.string.reminder_snooze_past_error),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("snooze_custom_past_error"),
@@ -390,7 +409,7 @@ internal fun SnoozeDurationBottomSheet(
                             .heightIn(min = 48.dp)
                             .testTag("snooze_custom_confirm_button"),
                 ) {
-                    Text("Snooze to custom time")
+                    Text(stringResource(R.string.reminder_snooze_custom_confirm))
                 }
             }
         }
@@ -447,7 +466,7 @@ private fun SheetHeaderRow(
         ) {
             Icon(
                 imageVector = Icons.Filled.Close,
-                contentDescription = "Close $title",
+                contentDescription = stringResource(R.string.reminder_sheet_close_cd_format, title),
             )
         }
     }
@@ -465,15 +484,15 @@ private fun ReminderTypeChipRow(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         listOf(
-            ReminderType.CUSTOM to "Custom",
-            ReminderType.BILL to "Bill",
-            ReminderType.TRAVEL to "Travel",
-            ReminderType.APPOINTMENT to "Appointment",
-        ).forEach { (type, label) ->
+            ReminderType.CUSTOM to R.string.reminder_type_custom,
+            ReminderType.BILL to R.string.reminder_type_bill,
+            ReminderType.TRAVEL to R.string.reminder_type_travel,
+            ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
+        ).forEach { (type, labelRes) ->
             FilterChip(
                 selected = selectedType == type,
                 onClick = { onSelectType(type) },
-                label = { Text(label) },
+                label = { Text(stringResource(labelRes)) },
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -499,7 +518,7 @@ private fun ReminderPresetChipRow(
             FilterChip(
                 selected = selectedPreset == preset,
                 onClick = { onSelectPreset(preset) },
-                label = { Text(preset.label) },
+                label = { Text(stringResource(preset.labelRes)) },
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -532,7 +551,7 @@ private fun CustomDateTimeControls(
                         .heightIn(min = 48.dp)
                         .testTag("reminder_pick_date_button"),
             ) {
-                Text("Pick date")
+                Text(stringResource(R.string.reminder_pick_date))
             }
             OutlinedButton(
                 onClick = onOpenTimePicker,
@@ -542,7 +561,7 @@ private fun CustomDateTimeControls(
                         .heightIn(min = 48.dp)
                         .testTag("reminder_pick_time_button"),
             ) {
-                Text("Pick time")
+                Text(stringResource(R.string.reminder_pick_time))
             }
         }
         FlowRow(
@@ -622,7 +641,7 @@ private fun ReminderDatePickerModal(
                 },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_date_picker_confirm"),
             ) {
-                Text("OK")
+                Text(stringResource(R.string.reminder_dialog_ok))
             }
         },
         dismissButton = {
@@ -630,7 +649,7 @@ private fun ReminderDatePickerModal(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.reminder_dialog_cancel))
             }
         },
     ) {
@@ -653,12 +672,15 @@ private fun ReminderTimePickerModal(
         testTag = "reminder_time_picker_modal",
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier =
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Select time",
+                text = stringResource(R.string.reminder_select_time),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -671,13 +693,13 @@ private fun ReminderTimePickerModal(
                     onClick = onDismiss,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.reminder_dialog_cancel))
                 }
                 TextButton(
                     onClick = { onConfirmTime(timePickerState.hour, timePickerState.minute) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_time_picker_confirm"),
                 ) {
-                    Text("OK")
+                    Text(stringResource(R.string.reminder_dialog_ok))
                 }
             }
         }

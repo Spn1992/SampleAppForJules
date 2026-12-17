@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -475,12 +476,12 @@ fun AppLockScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Go back",
+                            contentDescription = stringResource(R.string.applock_back_cd),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Text(
-                        text = "App Lock",
+                        text = stringResource(R.string.applock_title),
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -518,18 +519,19 @@ fun AppLockScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Require unlock to open app",
+                                text = stringResource(R.string.applock_require_unlock_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text =
                                     if (isAppLockEnabled) {
-                                        "Active · Locks after ${formatInactivityTimeoutLabel(
-                                            inactivityTimeoutMillis,
-                                        )} idle or on background"
+                                        stringResource(
+                                            R.string.applock_status_active_format,
+                                            formatInactivityTimeoutLabel(inactivityTimeoutMillis),
+                                        )
                                     } else {
-                                        "Off · Anyone with your phone can open messages"
+                                        stringResource(R.string.applock_status_off)
                                     },
                                 style = MaterialTheme.typography.bodySmall,
                                 color =
@@ -550,9 +552,7 @@ fun AppLockScreen(
                     }
 
                     Text(
-                        text =
-                            "Uses your device biometrics or shared Vault PIN with progressive lockout throttling. " +
-                                "Screen previews are hidden in Android Recents with FLAG_SECURE.",
+                        text = stringResource(R.string.applock_description),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -603,7 +603,7 @@ fun AppLockScreen(
                             modifier = Modifier.size(22.dp),
                         )
                         Text(
-                            text = "Shared Vault PIN Fallback",
+                            text = stringResource(R.string.applock_pin_fallback_title),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -611,11 +611,9 @@ fun AppLockScreen(
                     Text(
                         text =
                             if (isPinConfigured) {
-                                "Vault PIN is configured and stored as a salted PBKDF2-HMAC-SHA256 hash " +
-                                    "(600,000 iterations) in Keystore-wrapped storage."
+                                stringResource(R.string.applock_pin_configured_description)
                             } else {
-                                "Set up a 4 to 8 digit Vault PIN so you can unlock App Lock " +
-                                    "and Private Vault when biometrics are unavailable."
+                                stringResource(R.string.applock_pin_unconfigured_description)
                             },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -642,7 +640,7 @@ fun AppLockScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Set up Vault PIN",
+                                text = stringResource(R.string.applock_setup_pin_cta),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -681,7 +679,7 @@ private fun InactivityTimeoutSelectorCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "Auto-lock after inactivity",
+                    text = stringResource(R.string.applock_timeout_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
@@ -697,6 +695,12 @@ private fun InactivityTimeoutSelectorCard(
                 VaultAuthSessionManager.SUPPORTED_INACTIVITY_TIMEOUTS_MILLIS.forEach { presetMillis ->
                     val isSelected = selectedTimeoutMillis == presetMillis
                     val label = formatInactivityTimeoutLabel(presetMillis)
+                    val optionContentDescription =
+                        if (isSelected) {
+                            stringResource(R.string.applock_timeout_selected_cd_format, label)
+                        } else {
+                            stringResource(R.string.applock_timeout_set_cd_format, label)
+                        }
                     Surface(
                         shape = CircleShape,
                         color =
@@ -715,12 +719,7 @@ private fun InactivityTimeoutSelectorCard(
                                     role = Role.RadioButton,
                                     onClick = { onSelectTimeout(presetMillis) },
                                 ).semantics {
-                                    contentDescription =
-                                        if (isSelected) {
-                                            "$label inactivity timeout selected"
-                                        } else {
-                                            "Set inactivity timeout to $label"
-                                        }
+                                    contentDescription = optionContentDescription
                                 }.testTag(AppLockTestTags.timeoutOption(presetMillis)),
                     ) {
                         Row(
@@ -752,7 +751,7 @@ private fun InactivityTimeoutSelectorCard(
                 }
             }
             Text(
-                text = "Applies to whole-app lock and Private Vault while the app stays open.",
+                text = stringResource(R.string.applock_timeout_helper),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -888,7 +887,7 @@ fun AppLockGateOverlay(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = "$appName Locked",
+                        text = stringResource(R.string.applock_gate_locked_title_format, appName),
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
@@ -896,7 +895,7 @@ fun AppLockGateOverlay(
                     )
 
                     Text(
-                        text = "Authenticate with biometrics or your Vault PIN to access messages, reminders, and financial records.",
+                        text = stringResource(R.string.applock_gate_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -939,7 +938,7 @@ fun AppLockGateOverlay(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Unlock with Biometrics",
+                            text = stringResource(R.string.applock_gate_biometric_cta),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -964,14 +963,14 @@ fun AppLockGateOverlay(
                                     .testTag(AppLockTestTags.GATE_PIN_BTN),
                         ) {
                             Text(
-                                text = "Use Vault PIN",
+                                text = stringResource(R.string.applock_gate_pin_cta),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
                     }
 
                     Text(
-                        text = "Auto-locks when you leave the app · Screenshots blocked",
+                        text = stringResource(R.string.applock_gate_footer),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                         textAlign = TextAlign.Center,

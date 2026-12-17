@@ -43,6 +43,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -126,6 +128,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -284,6 +287,7 @@ data class ConversationMoveUiState(
     val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
     val mmsBudget: MmsDraftBudgetState? = null,
     val mmsStatusMessage: String? = null,
+    val canRetryReplySend: Boolean = false,
     val availableSims: List<ActiveSimSlot> = emptyList(),
     val selectedSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val hasReadPhoneStatePermission: Boolean = false,
@@ -1109,14 +1113,33 @@ fun ConversationMoveRuleScreen(
                     severity = AccessibleStatusBannerSeverity.Error,
                     modifier = Modifier.testTag("conversation_mms_status_banner"),
                     trailingContent = {
-                        TextButton(
-                            onClick = {
-                                localMediaError = null
-                                onDismissMmsStatus()
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text("Dismiss", color = colors.error)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (state.canRetryReplySend && localMediaError == null) {
+                                TextButton(
+                                    onClick = onSendReply,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("conversation_mms_status_retry_button"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.inbox_mms_status_retry),
+                                        color = colors.primary,
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    localMediaError = null
+                                    onDismissMmsStatus()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.inbox_mms_status_dismiss),
+                                    color = colors.error,
+                                )
+                            }
                         }
                     },
                 )
@@ -1384,6 +1407,8 @@ private fun GroupParticipantsBottomSheetContent(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
     ) {
@@ -2903,7 +2928,7 @@ private fun formatMediaDuration(durationMs: Long): String {
     val totalSeconds = (durationMs / 1000L).coerceAtLeast(1L)
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
-    return String.format(Locale.US, "%d:%02d", minutes, seconds)
+    return String.format(Locale.getDefault(), "%d:%02d", minutes, seconds)
 }
 
 private fun attachmentFileIconAndLabel(part: ThreadMmsPart): Pair<ImageVector, String> =
@@ -3223,7 +3248,7 @@ private fun MessageActionButton(
             modifier
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onClick)
+                .clickable(role = Role.Button, onClick = onClick)
                 .padding(vertical = 6.dp, horizontal = 2.dp)
                 .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -3231,7 +3256,7 @@ private fun MessageActionButton(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = tint,
             modifier = Modifier.size(20.dp),
         )
@@ -3857,6 +3882,7 @@ private fun CustomFolderPickerOverlay(
                     .fillMaxSize()
                     .background(colors.onSurface.copy(alpha = 0.45f))
                     .imePadding()
+                    .navigationBarsPadding()
                     .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
@@ -3891,7 +3917,10 @@ private fun CustomFolderPickerOverlay(
                     )
 
                     if (existingFolders.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            modifier = Modifier.selectableGroup(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             for (folder in existingFolders) {
                                 val isSelected = folder.equals(selectedFolderName, ignoreCase = true)
                                 Surface(
@@ -3906,8 +3935,11 @@ private fun CustomFolderPickerOverlay(
                                         Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
-                                            .clickable(role = Role.Button) { onSelectFolder(folder) }
-                                            .testTag("custom_folder_option_$folder"),
+                                            .selectable(
+                                                selected = isSelected,
+                                                role = Role.RadioButton,
+                                                onClick = { onSelectFolder(folder) },
+                                            ).testTag("custom_folder_option_$folder"),
                                 ) {
                                     Row(
                                         modifier =
@@ -3932,7 +3964,7 @@ private fun CustomFolderPickerOverlay(
                                         if (isSelected) {
                                             Icon(
                                                 imageVector = Icons.Default.Check,
-                                                contentDescription = "Selected",
+                                                contentDescription = null,
                                                 tint = colors.onSecondaryContainer,
                                                 modifier = Modifier.size(18.dp),
                                             )
@@ -4035,7 +4067,7 @@ fun MoveMessageBottomSheetContent(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onWhyCardClick)
+                    .clickable(role = Role.Button, onClick = onWhyCardClick)
                     .testTag("why_is_this_here_card"),
         ) {
             Row(
@@ -4077,6 +4109,7 @@ fun MoveMessageBottomSheetContent(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .selectableGroup()
                     .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -4110,7 +4143,10 @@ fun MoveMessageBottomSheetContent(
 
         // Stacked Selectable Radio Cards (Scoped rules only — no whole-sender override)
         val similarSubtitle = buildSimilarSubtitle(decision.labels)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             ScopedRuleRadioCard(
                 title = "Only similar messages from $senderDisplay",
                 subtitle = similarSubtitle,
@@ -4263,9 +4299,11 @@ private fun ScopedRuleRadioCard(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(role = Role.RadioButton, onClick = onClick)
-                .semantics { selected = isSelected }
-                .testTag(testTag),
+                .selectable(
+                    selected = isSelected,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).testTag(testTag),
     ) {
         Row(
             modifier = Modifier.padding(14.dp),

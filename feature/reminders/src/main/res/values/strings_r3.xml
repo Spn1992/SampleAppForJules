@@ -1,0 +1,31 @@
+<resources>
+    <string name="reminder_sheet_title_label">Reminder title</string>
+    <string name="reminder_sheet_title_placeholder">e.g. Pay electricity bill</string>
+    <string name="reminder_sheet_rings_at_format">Rings at %1$s · Works after restart</string>
+    <string name="reminder_sheet_past_time_error">Choose a future date and time to arm this reminder.</string>
+    <string name="reminder_sheet_save_cta">Save Reminder</string>
+    <string name="reminder_sheet_close_cd_format">Close %1$s</string>
+    <string name="reminder_type_custom">Custom</string>
+    <string name="reminder_type_bill">Bill</string>
+    <string name="reminder_type_travel">Travel</string>
+    <string name="reminder_type_appointment">Appointment</string>
+    <string name="reminder_preset_keep_current">Current time</string>
+    <string name="reminder_preset_in_one_hour">In 1 hour</string>
+    <string name="reminder_preset_tonight_8_pm">Tonight, 8:00 PM</string>
+    <string name="reminder_preset_tomorrow_9_am">Tomorrow, 9:00 AM</string>
+    <string name="reminder_preset_custom">Custom</string>
+    <string name="reminder_snooze_title">Snooze reminder</string>
+    <string name="reminder_snooze_15m">15 minutes</string>
+    <string name="reminder_snooze_1h">1 hour</string>
+    <string name="reminder_snooze_3h">3 hours</string>
+    <string name="reminder_snooze_tomorrow_9am">Tomorrow, 9:00 AM</string>
+    <string name="reminder_snooze_custom">Custom time</string>
+    <string name="reminder_snooze_until_format">Snooze until %1$s</string>
+    <string name="reminder_snooze_past_error">Choose a future snooze time.</string>
+    <string name="reminder_snooze_custom_confirm">Snooze to custom time</string>
+    <string name="reminder_pick_date">Pick date</string>
+    <string name="reminder_pick_time">Pick time</string>
+    <string name="reminder_select_time">Select time</string>
+    <string name="reminder_dialog_ok">OK</string>
+    <string name="reminder_dialog_cancel">Cancel</string>
+</resources>
