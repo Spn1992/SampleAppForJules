@@ -768,8 +768,30 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
-     * Updates a reminder's title, type, event/trigger timestamp, and optional recurrence rule,
-     * then reconciles its Direct Boot alarm.
+     * Updates a reminder's title, type, and event/trigger timestamp while preserving its existing
+     * recurrence rule, then reconciles its Direct Boot alarm.
+     */
+    suspend fun updateReminder(
+        reminderId: String,
+        title: String,
+        reminderType: ReminderType,
+        eventEpochMillis: Long,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        updateReminderInternal(
+            reminderId = reminderId,
+            title = title,
+            reminderType = reminderType,
+            eventEpochMillis = eventEpochMillis,
+            updateRecurrenceRule = false,
+            recurrenceRule = null,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
+    /**
+     * Updates a reminder's title, type, event/trigger timestamp, and recurrence rule (clearing it
+     * when [recurrenceRule] is `null`), then reconciles its Direct Boot alarm.
      */
     @Suppress("LongParameterList")
     suspend fun updateReminder(
@@ -777,8 +799,29 @@ class DirectBootScheduleCoordinator(
         title: String,
         reminderType: ReminderType,
         eventEpochMillis: Long,
+        recurrenceRule: String?,
         nowEpochMillis: Long = System.currentTimeMillis(),
-        recurrenceRule: String? = null,
+    ) {
+        updateReminderInternal(
+            reminderId = reminderId,
+            title = title,
+            reminderType = reminderType,
+            eventEpochMillis = eventEpochMillis,
+            updateRecurrenceRule = true,
+            recurrenceRule = recurrenceRule,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun updateReminderInternal(
+        reminderId: String,
+        title: String,
+        reminderType: ReminderType,
+        eventEpochMillis: Long,
+        updateRecurrenceRule: Boolean,
+        recurrenceRule: String?,
+        nowEpochMillis: Long,
     ) {
         val trimmedTitle = title.trim()
         if (trimmedTitle.isEmpty()) return
@@ -788,16 +831,21 @@ class DirectBootScheduleCoordinator(
             }
             val reminderDao = reminderDaoProvider.get()
             val exactAllowed = refreshExactAlarmCapabilityState()
-            val normalizedRecurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
             val existingBundle = reminderDao.getReminderWithSchedules(reminderId)
             if (existingBundle != null) {
+                val effectiveRecurrenceRule =
+                    if (updateRecurrenceRule) {
+                        ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+                    } else {
+                        existingBundle.reminder.recurrenceRule
+                    }
                 cancelReminderScheduleAlarms(existingBundle.reminder.reminderType, existingBundle.schedules)
                 reminderDao.upsertReminder(
                     existingBundle.reminder.copy(
                         title = trimmedTitle,
                         reminderType = reminderType.name,
                         eventEpochMillis = eventEpochMillis,
-                        recurrenceRule = normalizedRecurrenceRule,
+                        recurrenceRule = effectiveRecurrenceRule,
                         updatedAtEpochMillis = nowEpochMillis,
                     ),
                 )

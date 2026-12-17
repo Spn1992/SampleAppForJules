@@ -405,6 +405,67 @@ class RecurringReminderSchedulingTest {
             )
         }
 
+    @Test
+    fun `legacy updateReminder preserves recurrenceRule while explicit overload updates or clears it`() =
+        runTest {
+            val utc = ZoneId.of("UTC")
+            val coordinator = createCoordinator(UnconfinedTestDispatcher(testScheduler), zoneId = utc)
+            val now = System.currentTimeMillis()
+            val baseTime = now + 86_400_000L
+            val reminderId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+
+            coordinator.scheduleReminder(
+                reminderId = reminderId,
+                reminderType = ReminderType.BILL,
+                title = "Monthly Rent",
+                eventEpochMillis = baseTime,
+                triggerEpochMillis = baseTime,
+                nowEpochMillis = now,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_MONTHLY,
+            )
+
+            // Legacy 4-arg and 5-arg calls preserve the existing recurrenceRule
+            coordinator.updateReminder(reminderId, "Monthly Rent (4-arg)", ReminderType.BILL, baseTime + 600_000L)
+            val after4Arg = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!.reminder
+            assertEquals("Monthly Rent (4-arg)", after4Arg.title)
+            assertEquals(ReminderRecurrenceCalculator.RULE_MONTHLY, after4Arg.recurrenceRule)
+
+            coordinator.updateReminder(
+                reminderId = reminderId,
+                title = "Monthly Rent (5-arg)",
+                reminderType = ReminderType.CUSTOM,
+                eventEpochMillis = baseTime + 1_200_000L,
+                nowEpochMillis = now + 1_000L,
+            )
+            val after5Arg = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!.reminder
+            assertEquals("Monthly Rent (5-arg)", after5Arg.title)
+            assertEquals(ReminderRecurrenceCalculator.RULE_MONTHLY, after5Arg.recurrenceRule)
+
+            // Explicit overload updates recurrenceRule and clears it when passed null
+            coordinator.updateReminder(
+                reminderId = reminderId,
+                title = "Weekly Rent",
+                reminderType = ReminderType.BILL,
+                eventEpochMillis = baseTime + 1_800_000L,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_WEEKLY,
+                nowEpochMillis = now + 2_000L,
+            )
+            val afterUpdate = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!.reminder
+            assertEquals(ReminderRecurrenceCalculator.RULE_WEEKLY, afterUpdate.recurrenceRule)
+
+            coordinator.updateReminder(
+                reminderId = reminderId,
+                title = "One-Time Rent",
+                reminderType = ReminderType.BILL,
+                eventEpochMillis = baseTime + 2_400_000L,
+                recurrenceRule = null,
+                nowEpochMillis = now + 3_000L,
+            )
+            val afterClear = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!.reminder
+            assertEquals("One-Time Rent", afterClear.title)
+            assertNull(afterClear.recurrenceRule)
+        }
+
     private fun createCoordinator(
         ioDispatcher: CoroutineDispatcher,
         zoneId: ZoneId,
