@@ -1,17 +1,11 @@
 package com.mysmsapp.privatesms.core.notifications
 
-import android.Manifest
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
 import com.mysmsapp.privatesms.core.model.PendingIntentRequestCodes
@@ -62,33 +56,7 @@ class ScheduleNotificationHelper private constructor(
         }
 
     fun ensureChannelsRegistered() {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        NotificationChannelsContract.allChannels.forEach { spec ->
-            val importance =
-                if (spec.silentByDefault) {
-                    NotificationManager.IMPORTANCE_LOW
-                } else {
-                    NotificationManager.IMPORTANCE_HIGH
-                }
-            val channel =
-                NotificationChannel(
-                    spec.channelId,
-                    channelDisplayName(spec.channelId),
-                    importance,
-                ).apply {
-                    lockscreenVisibility =
-                        if (spec.redactSensitiveLockScreenPreview) {
-                            Notification.VISIBILITY_PRIVATE
-                        } else {
-                            Notification.VISIBILITY_PUBLIC
-                        }
-                    if (spec.silentByDefault) {
-                        setSound(null, null)
-                        enableVibration(false)
-                    }
-                }
-            manager.createNotificationChannel(channel)
-        }
+        NotificationChannelSupport.ensureChannelsRegistered(context)
     }
 
     /**
@@ -97,7 +65,7 @@ class ScheduleNotificationHelper private constructor(
      */
     fun postPreUnlockRedactedAlert(entry: DirectBootTriggerEntry): Boolean {
         ensureChannelsRegistered()
-        if (!canPostNotifications()) return false
+        if (!NotificationChannelSupport.canPostNotifications(context)) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
 
         val channelId = channelIdForDirectBootType(entry.itemType)
@@ -164,7 +132,7 @@ class ScheduleNotificationHelper private constructor(
         reminderId: String? = null,
     ): Boolean {
         ensureChannelsRegistered()
-        if (!canPostNotifications()) return false
+        if (!NotificationChannelSupport.canPostNotifications(context)) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
 
         val directBootType = reminderType.toDirectBootItemType()
@@ -241,7 +209,7 @@ class ScheduleNotificationHelper private constructor(
         summaryText: String,
     ): Boolean {
         ensureChannelsRegistered()
-        if (!canPostNotifications()) return false
+        if (!NotificationChannelSupport.canPostNotifications(context)) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
 
         val isLocked = isWholeAppLocked
@@ -303,30 +271,6 @@ class ScheduleNotificationHelper private constructor(
             DirectBootItemType.SCHEDULED_SMS -> CHANNEL_SCHEDULED_MESSAGES
         }
 
-    private fun canPostNotifications(): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-
-    private fun channelDisplayName(channelId: String): String =
-        when (channelId) {
-            "messages_personal" -> "Personal Messages"
-            "messages_transactions" -> "Transactions"
-            "messages_otp" -> "OTP Alerts"
-            "messages_promotions" -> "Promotions"
-            CHANNEL_REMINDERS -> "Reminders"
-            CHANNEL_BILLS -> "Bill Reminders"
-            CHANNEL_SCHEDULED_MESSAGES -> "Scheduled Messages"
-            CHANNEL_FAILED_MESSAGES -> "Failed & Needs Attention Messages"
-            "backup_status" -> "Backup Status"
-            else -> channelId
-        }
-
     private fun buildDestinationLaunchPendingIntent(
         requestCode: Int,
         destination: String?,
@@ -376,7 +320,7 @@ class ScheduleNotificationHelper private constructor(
         val pendingIntent =
             PendingIntent.getBroadcast(
                 context,
-                requestCodeForAction(notificationId, salt),
+                NotificationChannelSupport.requestCodeForAction(notificationId, salt),
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -385,11 +329,6 @@ class ScheduleNotificationHelper private constructor(
             .setShowsUserInterface(false)
             .build()
     }
-
-    private fun requestCodeForAction(
-        notificationId: Int,
-        salt: Int,
-    ): Int = ((notificationId * 31) + salt) and 0x7FFFFFFF
 
     companion object {
         const val CHANNEL_REMINDERS = "reminders"

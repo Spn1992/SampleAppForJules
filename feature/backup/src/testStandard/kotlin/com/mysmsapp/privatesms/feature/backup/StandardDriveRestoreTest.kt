@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
@@ -29,15 +30,23 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreUnlockCredential
 
 class StandardDriveRestoreTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     private lateinit var server: MockWebServer
 
     private val testArgon2Config =
@@ -108,8 +117,15 @@ class StandardDriveRestoreTest {
             val rawAttachment = "drive-mms-jpeg-payload-bytes".toByteArray()
             val blobSha256 = PartPayloadHasher.sha256Hex(rawAttachment)
             val (archiveBytes, encryptedBlobBytes) = createSmsAndMmsArchive(passphrase, rawAttachment, blobSha256)
+            val archiveDownloadCount = AtomicInteger(0)
+            val stagingDir = tempFolder.newFolder("drive_restore_immediate")
 
-            installRestoreDispatcher(archiveBytes, encryptedBlobBytes, SidecarBlobCipher.blobFileName(blobSha256))
+            installRestoreDispatcher(
+                archiveBytes = archiveBytes,
+                encryptedBlobBytes = encryptedBlobBytes,
+                blobFileName = SidecarBlobCipher.blobFileName(blobSha256),
+                archiveDownloadCount = archiveDownloadCount,
+            )
 
             val logger = PrivacySafeLogger()
             val client = createDriveClient(logger)
@@ -130,14 +146,113 @@ class StandardDriveRestoreTest {
                     },
                     credential = CoreUnlockCredential.Passphrase(passphrase),
                     blobSource = blobSource,
+                    stagingDirectory = stagingDir,
+                    storageKind = BackupStorageKind.GOOGLE_DRIVE_APPDATA,
                 ) as RestoreOutcome.Completed
 
+            assertEquals(1, archiveDownloadCount.get())
+            assertTrue(listCiphertextCacheFiles(stagingDir).isEmpty())
             assertEquals(1, outcome.summary.messagesInserted)
             assertEquals(1, outcome.summary.mmsMessagesInserted)
             assertEquals(1, outcome.summary.attachmentsRestored)
             assertEquals(0, outcome.summary.missingAttachments)
             assertEquals("Restored from Google Drive", restoreStore.currentMessages().single().body)
             assertArrayEquals(rawAttachment, restoreStore.restoredAttachmentBytes(blobSha256))
+        }
+
+    @Test
+    fun driveRestore_conflictResume_downloadsArchiveOnceAndCleansCiphertextCache() =
+        runTest {
+            val passphrase = "drive-conflict-passphrase".toCharArray()
+            val rawAttachment = "drive-mms-conflict-bytes".toByteArray()
+            val blobSha256 = PartPayloadHasher.sha256Hex(rawAttachment)
+            val (archiveBytes, encryptedBlobBytes) = createSmsAndMmsArchive(passphrase, rawAttachment, blobSha256)
+            val archiveDownloadCount = AtomicInteger(0)
+            installRestoreDispatcher(archiveBytes, encryptedBlobBytes, SidecarBlobCipher.blobFileName(blobSha256), archiveDownloadCount)
+
+            val logger = PrivacySafeLogger()
+            val client = createDriveClient(logger)
+            val restoreStore =
+                InMemorySmsRestoreStore(
+                    initialMessages = listOf(SmsMessageRecord("+15550001111", 1_764_920_000_000L, "Existing device message")),
+                )
+            val restoreManager = BackupRestoreManager(restoreStore, logger)
+            val blobSource = DriveSidecarBlobSource(client, "ya29.restore-token", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            val stagingDir = tempFolder.newFolder("drive_restore_resume")
+
+            val pending =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = {
+                        runBlocking {
+                            client.openRemoteArchiveInputStream(
+                                "ya29.restore-token",
+                                DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                                "remote_archive_1",
+                            )
+                        }
+                    },
+                    credential = CoreUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                    blobSource = blobSource,
+                    stagingDirectory = stagingDir,
+                    storageKind = BackupStorageKind.GOOGLE_DRIVE_APPDATA,
+                ) as RestoreOutcome.ConfirmationRequired
+            val session = pending.pendingSession
+            assertNotNull(session)
+            assertEquals(1, archiveDownloadCount.get())
+            assertEquals(1, listCiphertextCacheFiles(stagingDir).size)
+
+            val resumed =
+                restoreManager.resumePendingRestore(
+                    session = session!!,
+                    conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                ) as RestoreOutcome.Completed
+            assertEquals(1, archiveDownloadCount.get())
+            assertTrue(listCiphertextCacheFiles(stagingDir).isEmpty())
+            assertEquals(1, resumed.summary.mmsMessagesInserted)
+        }
+
+    @Test
+    fun driveRestore_conflictCancellation_downloadsArchiveOnceAndCleansCiphertextCache() =
+        runTest {
+            val passphrase = "drive-cancel-passphrase".toCharArray()
+            val rawAttachment = "drive-mms-cancel-bytes".toByteArray()
+            val blobSha256 = PartPayloadHasher.sha256Hex(rawAttachment)
+            val (archiveBytes, encryptedBlobBytes) = createSmsAndMmsArchive(passphrase, rawAttachment, blobSha256)
+            val archiveDownloadCount = AtomicInteger(0)
+            installRestoreDispatcher(archiveBytes, encryptedBlobBytes, SidecarBlobCipher.blobFileName(blobSha256), archiveDownloadCount)
+
+            val logger = PrivacySafeLogger()
+            val client = createDriveClient(logger)
+            val restoreStore =
+                InMemorySmsRestoreStore(
+                    initialMessages = listOf(SmsMessageRecord("+15550001111", 1_764_920_000_000L, "Existing device message")),
+                )
+            val restoreManager = BackupRestoreManager(restoreStore, logger)
+            val blobSource = DriveSidecarBlobSource(client, "ya29.restore-token", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            val stagingDir = tempFolder.newFolder("drive_restore_cancel")
+
+            val pending =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = {
+                        runBlocking {
+                            client.openRemoteArchiveInputStream(
+                                "ya29.restore-token",
+                                DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                                "remote_archive_1",
+                            )
+                        }
+                    },
+                    credential = CoreUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                    blobSource = blobSource,
+                    stagingDirectory = stagingDir,
+                    storageKind = BackupStorageKind.GOOGLE_DRIVE_APPDATA,
+                ) as RestoreOutcome.ConfirmationRequired
+            assertEquals(1, archiveDownloadCount.get())
+            assertEquals(1, listCiphertextCacheFiles(stagingDir).size)
+            pending.pendingSession!!.close()
+            assertTrue(listCiphertextCacheFiles(stagingDir).isEmpty())
         }
 
     private fun createDriveClient(logger: PrivacySafeLogger = PrivacySafeLogger()): OkHttpGoogleDriveSyncClient =
@@ -235,14 +350,17 @@ class StandardDriveRestoreTest {
         archiveBytes: ByteArray,
         encryptedBlobBytes: ByteArray,
         blobFileName: String,
+        archiveDownloadCount: AtomicInteger = AtomicInteger(0),
     ) {
         server.dispatcher =
             object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val path = request.path.orEmpty()
                     return when {
-                        path.contains("/drive/v3/files/remote_archive_1") && path.contains("alt=media") ->
+                        path.contains("/drive/v3/files/remote_archive_1") && path.contains("alt=media") -> {
+                            archiveDownloadCount.incrementAndGet()
                             MockResponse().setResponseCode(200).setBody(Buffer().write(archiveBytes))
+                        }
                         path.contains("/drive/v3/files/blob_file_1") && path.contains("alt=media") ->
                             MockResponse().setResponseCode(200).setBody(Buffer().write(encryptedBlobBytes))
                         path.contains(blobFileName) || path.contains("blobs_folder_1") ->
@@ -261,3 +379,11 @@ class StandardDriveRestoreTest {
             }
     }
 }
+
+private fun listCiphertextCacheFiles(stagingDir: File): List<File> =
+    stagingDir
+        .listFiles { _, name ->
+            name.startsWith(StreamingBackupEngine.CIPHERTEXT_CACHE_PREFIX) &&
+                name.endsWith(StreamingBackupEngine.TMP_SUFFIX)
+        }?.toList()
+        .orEmpty()

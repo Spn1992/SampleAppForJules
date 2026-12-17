@@ -643,6 +643,7 @@ class BackupRestoreManager(
         blobSource: SidecarBlobSource? = null,
         stagingDirectory: File? = null,
         expectedPlaintextSha256Hex: String? = null,
+        storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF,
     ): RestoreOutcome =
         runBlocking {
             restoreFromArchiveStream(
@@ -652,6 +653,7 @@ class BackupRestoreManager(
                 blobSource = blobSource,
                 stagingDirectory = stagingDirectory,
                 expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+                storageKind = storageKind,
             )
         }
 
@@ -669,6 +671,7 @@ class BackupRestoreManager(
         blobSource: SidecarBlobSource? = null,
         stagingDirectory: File? = null,
         expectedPlaintextSha256Hex: String? = null,
+        storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF,
     ): RestoreOutcome =
         withContext(dispatcherProvider.io) {
             if (!store.canWriteSmsToDevice()) {
@@ -704,6 +707,7 @@ class BackupRestoreManager(
                                 blobSource = blobSource,
                                 stagingDirectory = stagingDirectory,
                                 expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
+                                storageKind = storageKind,
                             ),
                         )
                     PsmsbakArchiveCodec.hasLegacyMagic(magic) -> {
@@ -733,6 +737,7 @@ class BackupRestoreManager(
         val blobSource: SidecarBlobSource?,
         val stagingDirectory: File?,
         val expectedPlaintextSha256Hex: String?,
+        val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF,
     )
 
     /**
@@ -768,7 +773,7 @@ class BackupRestoreManager(
         val createdTempDir = request.stagingDirectory == null
         val sourceStore =
             object : BackupArtifactStore {
-                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+                override val storageKind: BackupStorageKind = request.storageKind
 
                 override fun openOutputStream(): OutputStream = throw UnsupportedOperationException("Restore store is read-only")
 

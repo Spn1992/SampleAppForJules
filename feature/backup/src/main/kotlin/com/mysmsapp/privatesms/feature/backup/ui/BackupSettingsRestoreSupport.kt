@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSidecarBlobSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -212,6 +213,13 @@ internal suspend fun executeStreamingRestore(
                     SafSidecarBlobSource(safStorage = safStorage, treeUri = resolvedBlobTreeUri)
                 else -> null
             }
+        val storageKind =
+            when (resolvedSource) {
+                is RestoreArchiveSource.DriveFile -> BackupStorageKind.GOOGLE_DRIVE_APPDATA
+                is RestoreArchiveSource.DocumentUri,
+                is RestoreArchiveSource.InMemoryBytes,
+                -> BackupStorageKind.LOCAL_SAF
+            }
         val outcome =
             withContext(ioDispatcher) {
                 restoreManager.restoreFromArchiveStream(
@@ -221,6 +229,7 @@ internal suspend fun executeStreamingRestore(
                     blobSource = blobSource,
                     stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
                     expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
+                    storageKind = storageKind,
                 )
             }
         keepCredentialForConflict = onApplyOutcome(resolvedSource, outcome)
