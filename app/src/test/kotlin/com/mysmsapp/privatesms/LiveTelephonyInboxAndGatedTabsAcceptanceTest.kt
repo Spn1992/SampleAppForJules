@@ -167,11 +167,11 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             }
             composeRule.waitForIdle()
 
-            // Messages tab shows live threads and honest gated capability notice
+            // Messages tab shows live threads without the unbuilt capability notice card
             composeRule.onNodeWithText("AX-HDFCBK-S").assertIsDisplayed()
             composeRule.onNodeWithText("AD-SBIINB-T").assertIsDisplayed()
             composeRule.onNodeWithText("AutoPay").assertIsDisplayed()
-            composeRule.onNodeWithTag(InboxTestTags.CAPABILITY_INFO_CARD).assertIsDisplayed()
+            composeRule.onNodeWithTag(InboxTestTags.CAPABILITY_INFO_CARD).assertDoesNotExist()
             saveScreenshot(scenario, "/tmp/live_inbox_with_gated_notice.png")
 
             // Tapping -P phishing thread opens live SQLCipher conversation with phishing warning
