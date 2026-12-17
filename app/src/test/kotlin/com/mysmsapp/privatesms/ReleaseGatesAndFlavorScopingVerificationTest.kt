@@ -535,14 +535,20 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val createDraftIdx = publishRelease.indexOf("gh release create")
         val clobberUploadIdx = publishRelease.indexOf("gh release upload")
         val attestIdx =
-            Regex("""uses:\s*actions/attest-build-provenance@[0-9a-f]{40}\s+#\s*v2(?:\.[0-9]+)*\b""")
-                .find(publishRelease)
+            Regex(
+                """uses:\s*actions/attest-build-provenance@""" +
+                    """(?:e8998f949152b193b063cb0ec769d69d929409be\s+#\s*v2(?:\.[0-9]+)*""" +
+                    """|4d101475d8b20a2381f78447822ac1eab6504dd8\s+#\s*v4(?:\.[0-9]+)*)\b""",
+            ).find(publishRelease)
                 ?.range
                 ?.first ?: -1
         val promoteIdx = publishRelease.indexOf("gh release edit \"\$RELEASE_TAG\" --draft=false")
 
         assertTrue(viewIdx >= 0, "publish-release must inspect existing release via gh release view --json isDraft")
-        assertTrue(attestIdx >= 0, "publish-release must run actions/attest-build-provenance pinned to a v2 commit SHA")
+        assertTrue(
+            attestIdx >= 0,
+            "publish-release must run actions/attest-build-provenance pinned to the v2.4.0 or v4.2.2 commit SHA",
+        )
         assertTrue(viewIdx < attestIdx, "gh release view check must run before actions/attest-build-provenance")
         assertTrue(
             publishRelease.substring(viewIdx, attestIdx).contains("--draft"),
