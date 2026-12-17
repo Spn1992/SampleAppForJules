@@ -1,0 +1,222 @@
+package com.mysmsapp.privatesms
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class WaveU1AppSecurityHardeningTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun sharedPreferencesAppSecurityPreferencesStore_defaultsFalse_andPersistsUpdates() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context
+            .getSharedPreferences(
+                SharedPreferencesAppSecurityPreferencesStore.PREFS_NAME,
+                Context.MODE_PRIVATE,
+            ).edit()
+            .clear()
+            .commit()
+
+        val firstStore = SharedPreferencesAppSecurityPreferencesStore(context)
+        assertFalse(firstStore.isWholeAppFlagSecureEnabled())
+        assertFalse(firstStore.wholeAppFlagSecureEnabled.value)
+
+        firstStore.setWholeAppFlagSecureEnabled(true)
+        assertTrue(firstStore.isWholeAppFlagSecureEnabled())
+        assertTrue(firstStore.wholeAppFlagSecureEnabled.value)
+
+        val reloadedStore = SharedPreferencesAppSecurityPreferencesStore(context)
+        assertTrue(reloadedStore.isWholeAppFlagSecureEnabled())
+
+        reloadedStore.setWholeAppFlagSecureEnabled(false)
+        assertFalse(SharedPreferencesAppSecurityPreferencesStore(context).isWholeAppFlagSecureEnabled())
+    }
+
+    @Test
+    fun wholeAppFlagSecurePreference_usesReferenceCountedTokens_neverClearsProtectedScreens() {
+        val prefsStore = InMemoryAppSecurityPreferencesStore(initialWholeAppFlagSecureEnabled = false)
+        var screenRequiresFlagSecure by mutableStateOf(false)
+
+        composeRule.setContent {
+            val wholeAppEnabled by prefsStore.wholeAppFlagSecureEnabled.collectAsState()
+            FlagSecureScreenEffect(enabled = wholeAppEnabled)
+            FlagSecureScreenEffect(enabled = screenRequiresFlagSecure)
+        }
+        composeRule.waitForIdle()
+
+        val window = composeRule.activity.window
+        assertFalse(FlagSecureWindowController.isFlagSecureActive(window))
+
+        prefsStore.setWholeAppFlagSecureEnabled(true)
+        composeRule.waitForIdle()
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(window))
+
+        screenRequiresFlagSecure = true
+        composeRule.waitForIdle()
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(window))
+
+        // Toggling whole-app FLAG_SECURE off must NOT clear FLAG_SECURE while a protected screen holds a token.
+        prefsStore.setWholeAppFlagSecureEnabled(false)
+        composeRule.waitForIdle()
+        assertTrue(FlagSecureWindowController.isFlagSecureActive(window))
+
+        // Releasing the protected screen's token clears FLAG_SECURE when no holders remain.
+        screenRequiresFlagSecure = false
+        composeRule.waitForIdle()
+        assertFalse(FlagSecureWindowController.isFlagSecureActive(window))
+    }
+
+    @Test
+    fun mainActivityNavHost_vaultHubRouteAppliesFlagSecure_andWholeAppPreferenceWired() {
+        val repoRoot =
+            generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+                .firstOrNull { File(it, "settings.gradle.kts").exists() }
+                ?: error("Could not locate repository root")
+        val mainActivitySource =
+            File(
+                repoRoot,
+                "app/src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt",
+            ).readText()
+
+        val vaultRouteBlock =
+            mainActivitySource
+                .substringAfter("composable(AppRoutes.VAULT_AND_RECYCLE_BIN)")
+                .substringBefore("composable(AppRoutes.BACKUP)")
+        assertTrue(
+            "Vault & Recycle Bin route wrapper in MainActivity must acquire FlagSecureScreenEffect(enabled = true)",
+            vaultRouteBlock.contains("FlagSecureScreenEffect(enabled = true)"),
+        )
+        assertTrue(
+            "MainActivity must wire wholeAppFlagSecureEnabled into FlagSecureScreenEffect",
+            mainActivitySource.contains("FlagSecureScreenEffect(enabled = wholeAppFlagSecureEnabled)"),
+        )
+    }
+
+    @Test
+    fun localDeviceIntegrityDetector_detectsAllOfflineIndicators_andStaysCleanOnNormalDevice() {
+        assertFalse(buildDetector().assess().isRootOrTamperDetected)
+        assertEquals(
+            setOf(DeviceIntegrityIndicator.SU_BINARY_PRESENT),
+            buildDetector(fileExists = { it == "/system/xbin/su" }).assess().indicators,
+        )
+        assertEquals(
+            setOf(DeviceIntegrityIndicator.TEST_KEYS_BUILD_TAGS),
+            buildDetector(buildTags = "test-keys").assess().indicators,
+        )
+        assertEquals(
+            setOf(DeviceIntegrityIndicator.ROOT_MANAGEMENT_INDICATOR),
+            buildDetector(isPackageInstalled = { it == "com.topjohnwu.magisk" }).assess().indicators,
+        )
+        assertEquals(
+            setOf(DeviceIntegrityIndicator.UNEXPECTED_DEBUGGABLE_FLAG),
+            buildDetector(isDebugBuild = false, isAppDebuggable = true).assess().indicators,
+        )
+        assertFalse(buildDetector(isDebugBuild = true, isAppDebuggable = true).assess().isRootOrTamperDetected)
+    }
+
+    private fun buildDetector(
+        fileExists: (String) -> Boolean = { false },
+        isPackageInstalled: (String) -> Boolean = { false },
+        buildTags: String? = "release-keys",
+        isDebugBuild: Boolean = false,
+        isAppDebuggable: Boolean = false,
+    ): AndroidLocalDeviceIntegrityDetector =
+        AndroidLocalDeviceIntegrityDetector(
+            fileExists = fileExists,
+            isPackageInstalled = isPackageInstalled,
+            buildTagsProvider = { buildTags },
+            isDebugBuildProvider = { isDebugBuild },
+            isApplicationDebuggableProvider = { isAppDebuggable },
+        )
+
+    @Test
+    fun deviceIntegrityWarningBanner_isNonBlockingDismissible_has48dpTargetAndLiveRegion() {
+        var showWarning by mutableStateOf(true)
+        var settingsClicked = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                MainWorkspaceShell(
+                    appName = "MySMSApp",
+                    isSmsRoleHeld = true,
+                    sortingState = InboxSortingState.UpToDate(categorizedMessages = 0),
+                    activeSection = PrimarySectionTab.MESSAGES,
+                    onSelectSection = {},
+                    onOpenSettingsClick = { settingsClicked = true },
+                    showDeviceIntegrityWarning = showWarning,
+                    onDismissDeviceIntegrityWarning = { showWarning = false },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(InboxTestTags.DEVICE_INTEGRITY_WARNING_BANNER)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        // App features remain fully interactive (non-blocking) while warning is visible.
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_SETTINGS_BUTTON).performClick()
+        assertTrue(settingsClicked)
+
+        // Dismiss action has >= 48.dp touch target and hides the banner on tap.
+        composeRule
+            .onNodeWithTag(InboxTestTags.DEVICE_INTEGRITY_DISMISS_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(showWarning)
+        assertEquals(0, composeRule.onAllNodesWithTag(InboxTestTags.DEVICE_INTEGRITY_WARNING_BANNER).fetchSemanticsNodes().size)
+    }
+}
