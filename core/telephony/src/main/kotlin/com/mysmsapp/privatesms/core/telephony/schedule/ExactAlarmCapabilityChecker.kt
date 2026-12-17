@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.UserManager
 import android.provider.Settings
+import androidx.core.app.AlarmManagerCompat
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -28,11 +29,8 @@ class AndroidExactAlarmCapability
         @ApplicationContext private val context: Context,
     ) : ExactAlarmCapability {
         override fun canScheduleExactAlarms(): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                return true
-            }
             val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
-            return alarmManager.canScheduleExactAlarms()
+            return AlarmManagerCompat.canScheduleExactAlarms(alarmManager)
         }
 
         override fun createRequestExactAlarmIntent(): Intent {

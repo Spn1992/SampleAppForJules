@@ -5,9 +5,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
+import androidx.core.app.PendingIntentCompat
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
@@ -1054,17 +1054,14 @@ private fun buildTransferCallbackPendingIntent(
             putExtra(MmsTransferResultReceiver.EXTRA_SUBSCRIPTION_ID, metadata.subscriptionId)
             putExtra(MmsTransferResultReceiver.EXTRA_SEND_ACK_ON_DOWNLOAD, metadata.sendAckOnDownload)
         }
-    val mutabilityFlag =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            PendingIntent.FLAG_MUTABLE
-        } else {
-            0
-        }
-    return PendingIntent.getBroadcast(
-        context,
-        requestCode,
-        explicitIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
+    return requireNotNull(
+        PendingIntentCompat.getBroadcast(
+            context,
+            requestCode,
+            explicitIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT,
+            true,
+        ),
     )
 }
 

@@ -24,12 +24,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -633,54 +631,6 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
             assertNull("Auto-vaulted MMS must be removed from TelephonyProvider", provider.readMmsRecord(incomingVaultMmsId))
             assertEquals(3, dao.getMessagesByState(MessageStorageState.VAULT_OWNED).size)
             assertEquals(1, dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size)
-        }
-
-    @Test
-    fun `TelephonyContentObserver debounces bursts, keeps single specific URI, and escalates multiple URIs to collection diff`() =
-        runTest {
-            val provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("observer_parts"))
-            val stateMachine =
-                VaultTrashStateMachine(
-                    dao = dao,
-                    providerGateway = provider,
-                    attachmentCrypto = crypto,
-                )
-            val reconciler =
-                TelephonySyncReconciler(
-                    dao = dao,
-                    providerGateway = provider,
-                    stateMachine = stateMachine,
-                )
-            val observer =
-                TelephonyContentObserver(
-                    reconciler = reconciler,
-                    scope = this,
-                    ioDispatcher = StandardTestDispatcher(testScheduler),
-                    debounceMillis = 200L,
-                )
-
-            // 1. Burst of identical single URI -> stays on single-URI fast path (1 interaction)
-            val sms1 = provider.seedSms("+919822220001", "Burst 1")
-            val beforeSingle = provider.totalInteractionsCount
-            observer.onChange(false, Uri.parse("content://sms/$sms1"))
-            advanceTimeBy(50L)
-            observer.onChange(false, Uri.parse("content://sms/$sms1"))
-            assertEquals(beforeSingle, provider.totalInteractionsCount)
-            advanceTimeBy(250L)
-            advanceUntilIdle()
-            assertEquals(1, provider.totalInteractionsCount - beforeSingle)
-            assertNotNull(dao.findByProviderMessage(MessageProtocol.SMS, sms1))
-
-            // 2. Burst of multiple distinct URIs -> escalates to a single collection diff importing both!
-            val sms2 = provider.seedSms("+919822220002", "Burst 2")
-            val sms3 = provider.seedSms("+919822220003", "Burst 3")
-            observer.onChange(false, Uri.parse("content://sms/$sms2"))
-            advanceTimeBy(50L)
-            observer.onChange(false, Uri.parse("content://sms/$sms3"))
-            advanceTimeBy(250L)
-            advanceUntilIdle()
-            assertNotNull(dao.findByProviderMessage(MessageProtocol.SMS, sms2))
-            assertNotNull(dao.findByProviderMessage(MessageProtocol.SMS, sms3))
         }
 }
 

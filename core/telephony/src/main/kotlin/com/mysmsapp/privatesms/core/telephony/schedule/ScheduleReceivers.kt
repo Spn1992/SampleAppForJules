@@ -18,9 +18,9 @@ import kotlinx.coroutines.launch
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface ScheduleReceiverEntryPoint {
-    fun coordinator(): DirectBootScheduleCoordinator
+    fun coordinatorLazy(): dagger.Lazy<DirectBootScheduleCoordinator>
 
-    fun radioDispatcher(): ScheduledSmsRadioDispatcher
+    fun radioDispatcherLazy(): dagger.Lazy<ScheduledSmsRadioDispatcher>
 }
 
 /**
@@ -50,17 +50,20 @@ class ScheduleLifecycleReceiver() : BroadcastReceiver() {
         intent: Intent?,
     ) {
         val reason = mapActionToReconcileReason(intent?.action) ?: return
-        val coordinator =
-            coordinatorOverride ?: EntryPointAccessors
-                .fromApplication(
-                    context.applicationContext ?: context,
-                    ScheduleReceiverEntryPoint::class.java,
-                ).coordinator()
-
+        val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
             try {
-                runCatching { coordinator.reconcileAll(reason) }
+                runCatching {
+                    val coordinator =
+                        coordinatorOverride ?: EntryPointAccessors
+                            .fromApplication(
+                                appContext,
+                                ScheduleReceiverEntryPoint::class.java,
+                            ).coordinatorLazy()
+                            .get()
+                    coordinator.reconcileAll(reason)
+                }
             } finally {
                 pendingResult?.finish()
             }
@@ -111,17 +114,18 @@ class ScheduleTriggerReceiver() : BroadcastReceiver() {
         val scheduleUuid = intent.getStringExtra(AlarmTriggerIntentFactory.EXTRA_SCHEDULE_UUID) ?: return
         val itemType = runCatching { DirectBootItemType.valueOf(rawType) }.getOrNull() ?: return
 
-        val coordinator =
-            coordinatorOverride ?: EntryPointAccessors
-                .fromApplication(
-                    context.applicationContext ?: context,
-                    ScheduleReceiverEntryPoint::class.java,
-                ).coordinator()
-
+        val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
             try {
                 runCatching {
+                    val coordinator =
+                        coordinatorOverride ?: EntryPointAccessors
+                            .fromApplication(
+                                appContext,
+                                ScheduleReceiverEntryPoint::class.java,
+                            ).coordinatorLazy()
+                            .get()
                     coordinator.onAlarmTriggered(
                         itemType = itemType,
                         scheduleUuid = scheduleUuid,
@@ -173,17 +177,18 @@ class SmsSegmentSentReceiver() : BroadcastReceiver() {
         if (partIndex < 0) return
 
         val radioResultCode = resultCode
-        val radioDispatcher =
-            radioDispatcherOverride ?: EntryPointAccessors
-                .fromApplication(
-                    context.applicationContext ?: context,
-                    ScheduleReceiverEntryPoint::class.java,
-                ).radioDispatcher()
-
+        val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
             try {
                 runCatching {
+                    val radioDispatcher =
+                        radioDispatcherOverride ?: EntryPointAccessors
+                            .fromApplication(
+                                appContext,
+                                ScheduleReceiverEntryPoint::class.java,
+                            ).radioDispatcherLazy()
+                            .get()
                     radioDispatcher.onSegmentRadioResult(
                         scheduleUuid = scheduleUuid,
                         partIndex = partIndex,

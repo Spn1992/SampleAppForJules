@@ -2,9 +2,9 @@ package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Telephony
 import android.telephony.SubscriptionManager
+import androidx.core.content.IntentCompat
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import java.util.Locale
 
@@ -199,22 +199,12 @@ object ComposeSmsUriParser {
 
     private fun extractSingleStreamUri(intent: Intent): Uri? =
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-            }
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
         }.getOrNull()
 
     private fun extractStreamUriList(intent: Intent): List<Uri> =
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-            }
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
         }.getOrNull()
             ?.filterNotNull()
             .orEmpty()

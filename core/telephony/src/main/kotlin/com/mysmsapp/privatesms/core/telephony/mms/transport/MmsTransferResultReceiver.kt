@@ -41,18 +41,18 @@ class MmsTransferResultReceiver(
             intent.getStringExtra(EXTRA_TRANSFER_ID)
                 ?: intent.data?.lastPathSegment
                 ?: return
-        val resolvedCoordinator = resolveCoordinator(context) ?: return
-
         val responseData = intent.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA)
         val httpStatus = intent.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0)
         val transferMetadata = extractTransferMetadata(intent, transferId)
         val capturedResultCode = resultCode
         val dispatcher = asyncDispatcher ?: testDispatcherOverride ?: Dispatchers.IO
+        val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
         val job =
             CoroutineScope(SupervisorJob() + dispatcher + receiverExceptionHandler).launch {
                 try {
+                    val resolvedCoordinator = resolveCoordinator(appContext) ?: return@launch
                     if (transferMetadata != null) {
                         resolvedCoordinator.onPendingIntentResult(
                             transferId = transferId,

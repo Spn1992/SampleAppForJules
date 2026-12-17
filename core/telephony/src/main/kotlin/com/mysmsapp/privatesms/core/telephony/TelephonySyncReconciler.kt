@@ -1,11 +1,6 @@
 package com.mysmsapp.privatesms.core.telephony
 
-import android.content.ContentResolver
-import android.database.ContentObserver
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -14,14 +9,9 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
 
 data class SyncReconciliationReport(
     val importedProviderMessages: Int,
@@ -59,12 +49,21 @@ class TelephonySyncReconciler(
     private val syncMutex = Mutex()
     private var lastRefreshedContactsPermission: Boolean? = null
     private var lastRefreshedContactsGeneration: Long = -1L
+    private var hasHydratedBaseline: Boolean = false
+    private var lastSyncedSmsProviderId: Long = 0L
+    private var lastSyncedMmsProviderId: Long = 0L
+    private val trackedSmsMetaByProviderId = LinkedHashMap<Long, Long>()
+    private val trackedMmsMetaByProviderId = LinkedHashMap<Long, Long>()
+    private var smsDeletionVerifyOffset: Int = 0
+    private var mmsDeletionVerifyOffset: Int = 0
+    private var lastDeletionVerificationAtMillis: Long = Long.MIN_VALUE
     private val simMetadataHelper =
         SimMetadataBackfillHelper(
             dao = dao,
             providerGateway = providerGateway,
             activeSimProvider = activeSimProvider,
             clockMillis = clockMillis,
+            runInTransaction = runInTransaction,
         )
 
     suspend fun refreshContactDisplayTitlesIfNeeded(force: Boolean = false): Int {
@@ -254,14 +253,17 @@ class TelephonySyncReconciler(
     )
 
     private data class CollectionDiffState(
-        val existingSmsProviderIds: MutableSet<Long> = mutableSetOf(),
-        val existingMmsProviderIds: MutableSet<Long> = mutableSetOf(),
         val pendingUpdates: MutableList<MessageMetaEntity> = mutableListOf(),
         val prunedMetaIds: MutableList<Long> = mutableListOf(),
         var prunedCount: Int = 0,
-        var preservedVault: Int = 0,
-        var preservedTrash: Int = 0,
         var suppressedMatches: Int = 0,
+    )
+
+    private data class PulledProtocolDelta(
+        val newProviderIds: List<Long>,
+        val rawNewRowCount: Int,
+        val totalProviderRowCount: Int?,
+        val suppressedCount: Int,
     )
 
     private suspend fun countHiddenMessagesBounded(): HiddenStateCounts {
@@ -363,6 +365,14 @@ class TelephonySyncReconciler(
         }
         if (existingMeta == null) {
             val autoVaulted = importSmsEnvelope(sms, now, vaultedThreadsById, vaultedAddresses)
+            if (sms.originalProviderId > lastSyncedSmsProviderId) {
+                lastSyncedSmsProviderId = sms.originalProviderId
+            }
+            if (!autoVaulted) {
+                dao.findByProviderMessage(MessageProtocol.SMS, sms.originalProviderId)?.let {
+                    trackedSmsMetaByProviderId[sms.originalProviderId] = it.messageMetaId
+                }
+            }
             return SingleRowOutcome(imported = 1, autoVaulted = if (autoVaulted) 1 else 0)
         }
         val updatedMeta =
@@ -411,6 +421,14 @@ class TelephonySyncReconciler(
         }
         if (existingMeta == null) {
             val autoVaulted = importMmsRecord(mms, now, vaultedThreadsById, vaultedAddresses)
+            if (mms.pdu.originalPduId > lastSyncedMmsProviderId) {
+                lastSyncedMmsProviderId = mms.pdu.originalPduId
+            }
+            if (!autoVaulted) {
+                dao.findByProviderMessage(MessageProtocol.MMS, mms.pdu.originalPduId)?.let {
+                    trackedMmsMetaByProviderId[mms.pdu.originalPduId] = it.messageMetaId
+                }
+            }
             return SingleRowOutcome(imported = 1, autoVaulted = if (autoVaulted) 1 else 0)
         }
         val parsed = buildMmsMetaFields(mms)
@@ -455,17 +473,46 @@ class TelephonySyncReconciler(
             dao.deleteMessageMetaById(existingMeta.messageMetaId)
             dao.deleteFtsEntry(existingMeta.messageMetaId)
         }
+        existingMeta.providerMessageId?.let { pid ->
+            when (existingMeta.protocol) {
+                MessageProtocol.SMS -> trackedSmsMetaByProviderId.remove(pid)
+                MessageProtocol.MMS -> trackedMmsMetaByProviderId.remove(pid)
+            }
+        }
         return SingleRowOutcome(pruned = 1)
     }
 
+    private suspend fun ensureBaselineHydrated() {
+        if (hasHydratedBaseline) return
+        val existingProviderBacked = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+        for (meta in existingProviderBacked) {
+            val pid = meta.providerMessageId ?: continue
+            when (meta.protocol) {
+                MessageProtocol.SMS -> {
+                    trackedSmsMetaByProviderId[pid] = meta.messageMetaId
+                    if (pid > lastSyncedSmsProviderId) {
+                        lastSyncedSmsProviderId = pid
+                    }
+                }
+                MessageProtocol.MMS -> {
+                    trackedMmsMetaByProviderId[pid] = meta.messageMetaId
+                    if (pid > lastSyncedMmsProviderId) {
+                        lastSyncedMmsProviderId = pid
+                    }
+                }
+            }
+        }
+        hasHydratedBaseline = true
+    }
+
     private suspend fun reconcileCollectionLocked(triggeredUri: String?): SyncReconciliationReport {
+        ensureBaselineHydrated()
         val diffState = CollectionDiffState()
         if (triggeredUri != null && dao.findTombstoneByUri(triggeredUri) != null) {
             diffState.suppressedMatches += 1
         }
 
-        val providerSmsMeta = providerGateway.listSmsMetadata()
-        val providerMmsMeta = providerGateway.listMmsMetadata()
+        val hiddenCounts = countHiddenMessagesBounded()
         val tombstones = dao.getAllSuppressionTombstones()
         val suppressedSmsIds =
             tombstones
@@ -484,35 +531,55 @@ class TelephonySyncReconciler(
         val now = clockMillis()
         val slotBySubId = simMetadataHelper.activeSimSlotMap()
 
-        reconcileExistingMetas(
-            existingMetas = dao.getAllMessageMetas(),
-            providerSmsById = providerSmsMeta.associateBy { it.providerId },
-            providerMmsById = providerMmsMeta.associateBy { it.providerId },
-            suppressedSmsIds = suppressedSmsIds,
-            suppressedMmsIds = suppressedMmsIds,
-            now = now,
-            diffState = diffState,
-            slotBySubId = slotBySubId,
-        )
-
-        val (newSmsIds, smsSuppressed) =
-            collectNewProviderIds(
-                providerMeta = providerSmsMeta,
-                existingIds = diffState.existingSmsProviderIds,
+        val smsDelta =
+            pullProtocolDelta(
+                protocol = MessageProtocol.SMS,
+                trackedMap = trackedSmsMetaByProviderId,
                 suppressedIds = suppressedSmsIds,
             )
-        val (newMmsIds, mmsSuppressed) =
-            collectNewProviderIds(
-                providerMeta = providerMmsMeta,
-                existingIds = diffState.existingMmsProviderIds,
+        val mmsDelta =
+            pullProtocolDelta(
+                protocol = MessageProtocol.MMS,
+                trackedMap = trackedMmsMetaByProviderId,
                 suppressedIds = suppressedMmsIds,
             )
-        diffState.suppressedMatches += smsSuppressed + mmsSuppressed
+        diffState.suppressedMatches += smsDelta.suppressedCount + mmsDelta.suppressedCount
+
+        val ranDeletionCheckWindow =
+            lastDeletionVerificationAtMillis == Long.MIN_VALUE ||
+                now - lastDeletionVerificationAtMillis >= DELETION_VERIFY_MIN_INTERVAL_MS
+        verifyTrackedProtocolForDeletions(
+            protocol = MessageProtocol.SMS,
+            trackedMap = trackedSmsMetaByProviderId,
+            delta = smsDelta,
+            suppressedIds = suppressedSmsIds,
+            now = now,
+            slotBySubId = slotBySubId,
+            diffState = diffState,
+            allowRotatingSlice = ranDeletionCheckWindow,
+        )
+        verifyTrackedProtocolForDeletions(
+            protocol = MessageProtocol.MMS,
+            trackedMap = trackedMmsMetaByProviderId,
+            delta = mmsDelta,
+            suppressedIds = suppressedMmsIds,
+            now = now,
+            slotBySubId = slotBySubId,
+            diffState = diffState,
+            allowRotatingSlice = ranDeletionCheckWindow,
+        )
+        if (
+            ranDeletionCheckWindow &&
+            (smsDelta.totalProviderRowCount == null || mmsDelta.totalProviderRowCount == null)
+        ) {
+            lastDeletionVerificationAtMillis = now
+        }
+        flushPendingReconciliationWrites(diffState)
 
         val (importedCount, autoVaultedCount) =
             importNewProviderMessages(
-                newSmsIds = newSmsIds,
-                newMmsIds = newMmsIds,
+                newSmsIds = smsDelta.newProviderIds,
+                newMmsIds = mmsDelta.newProviderIds,
                 now = now,
                 vaultedThreadsById = vaultedThreadsById,
                 vaultedAddresses = vaultedAddresses,
@@ -523,41 +590,207 @@ class TelephonySyncReconciler(
             importedProviderMessages = importedCount,
             autoVaultedIncomingMessages = autoVaultedCount,
             prunedExternallyDeletedProviderMessages = diffState.prunedCount,
-            preservedVaultMessages = diffState.preservedVault + autoVaultedCount,
-            preservedTrashMessages = diffState.preservedTrash,
+            preservedVaultMessages = hiddenCounts.vaultOwned + autoVaultedCount,
+            preservedTrashMessages = hiddenCounts.trashOwned,
             suppressedTombstoneMatches = diffState.suppressedMatches,
         )
     }
 
-    @Suppress("LongParameterList")
-    private suspend fun reconcileExistingMetas(
-        existingMetas: List<MessageMetaEntity>,
-        providerSmsById: Map<Long, ProviderMessageMetadata>,
-        providerMmsById: Map<Long, ProviderMessageMetadata>,
-        suppressedSmsIds: Set<Long>,
-        suppressedMmsIds: Set<Long>,
-        now: Long,
-        diffState: CollectionDiffState,
-        slotBySubId: Map<Int, Int>,
+    private fun pullProtocolDelta(
+        protocol: MessageProtocol,
+        trackedMap: Map<Long, Long>,
+        suppressedIds: Set<Long>,
+    ): PulledProtocolDelta {
+        val newIds = ArrayList<Long>()
+        var rawNewRowCount = 0
+        var suppressedCount = 0
+        var totalProviderRowCount: Int? = null
+        var watermark = getWatermark(protocol)
+
+        while (true) {
+            val delta = queryDeltaPage(protocol, watermark)
+            if (delta.totalProviderRowCount != null) {
+                totalProviderRowCount = delta.totalProviderRowCount
+            }
+            if (delta.newRows.isEmpty()) break
+
+            val (maxSeenInPage, pageSuppressed) =
+                collectDeltaPage(delta.newRows, watermark, trackedMap, suppressedIds, newIds)
+            rawNewRowCount += delta.newRows.size
+            suppressedCount += pageSuppressed
+            if (maxSeenInPage <= watermark) break
+            watermark = maxSeenInPage
+            if (!delta.hasMore) break
+        }
+
+        setWatermark(protocol, watermark)
+        return PulledProtocolDelta(
+            newProviderIds = newIds,
+            rawNewRowCount = rawNewRowCount,
+            totalProviderRowCount = totalProviderRowCount,
+            suppressedCount = suppressedCount,
+        )
+    }
+
+    private fun getWatermark(protocol: MessageProtocol): Long =
+        when (protocol) {
+            MessageProtocol.SMS -> lastSyncedSmsProviderId
+            MessageProtocol.MMS -> lastSyncedMmsProviderId
+        }
+
+    private fun setWatermark(
+        protocol: MessageProtocol,
+        watermark: Long,
     ) {
-        for (meta in existingMetas) {
-            when (meta.storageState) {
-                MessageStorageState.VAULT_OWNED -> diffState.preservedVault += 1
-                MessageStorageState.TRASH_OWNED -> diffState.preservedTrash += 1
-                MessageStorageState.PROVIDER_BACKED ->
-                    reconcileProviderBackedMeta(
-                        meta = meta,
-                        providerSmsById = providerSmsById,
-                        providerMmsById = providerMmsById,
-                        suppressedSmsIds = suppressedSmsIds,
-                        suppressedMmsIds = suppressedMmsIds,
-                        now = now,
-                        diffState = diffState,
-                        slotBySubId = slotBySubId,
-                    )
+        when (protocol) {
+            MessageProtocol.SMS -> lastSyncedSmsProviderId = watermark
+            MessageProtocol.MMS -> lastSyncedMmsProviderId = watermark
+        }
+    }
+
+    private fun queryDeltaPage(
+        protocol: MessageProtocol,
+        watermark: Long,
+    ): ProviderSyncDelta =
+        when (protocol) {
+            MessageProtocol.SMS -> providerGateway.querySmsSyncDelta(watermark, IMPORT_BATCH_SIZE)
+            MessageProtocol.MMS -> providerGateway.queryMmsSyncDelta(watermark, IMPORT_BATCH_SIZE)
+        }
+
+    private fun collectDeltaPage(
+        rows: List<ProviderMessageMetadata>,
+        currentWatermark: Long,
+        trackedMap: Map<Long, Long>,
+        suppressedIds: Set<Long>,
+        newIds: MutableList<Long>,
+    ): Pair<Long, Int> {
+        var maxSeen = currentWatermark
+        var suppressed = 0
+        for (row in rows) {
+            if (row.providerId > maxSeen) maxSeen = row.providerId
+            when {
+                row.providerId in trackedMap -> Unit
+                row.providerId in suppressedIds -> suppressed += 1
+                else -> newIds += row.providerId
             }
         }
-        flushPendingReconciliationWrites(diffState)
+        return maxSeen to suppressed
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun verifyTrackedProtocolForDeletions(
+        protocol: MessageProtocol,
+        trackedMap: MutableMap<Long, Long>,
+        delta: PulledProtocolDelta,
+        suppressedIds: Set<Long>,
+        now: Long,
+        slotBySubId: Map<Int, Int>,
+        diffState: CollectionDiffState,
+        allowRotatingSlice: Boolean,
+    ) {
+        val idsToVerify = selectIdsToVerify(protocol, trackedMap, delta, allowRotatingSlice)
+        if (idsToVerify.isEmpty()) return
+
+        for (chunk in idsToVerify.chunked(DELETION_VERIFY_SLICE_SIZE)) {
+            val presentById =
+                when (protocol) {
+                    MessageProtocol.SMS -> providerGateway.listSmsMetadataByIds(chunk)
+                    MessageProtocol.MMS -> providerGateway.listMmsMetadataByIds(chunk)
+                }.associateBy { it.providerId }
+
+            for (pid in chunk) {
+                val metaId = trackedMap[pid] ?: continue
+                reconcileVerifiedTrackedRow(
+                    pid = pid,
+                    metaId = metaId,
+                    providerMeta = presentById[pid],
+                    trackedMap = trackedMap,
+                    suppressedIds = suppressedIds,
+                    now = now,
+                    slotBySubId = slotBySubId,
+                    diffState = diffState,
+                )
+            }
+        }
+    }
+
+    private fun selectIdsToVerify(
+        protocol: MessageProtocol,
+        trackedMap: Map<Long, Long>,
+        delta: PulledProtocolDelta,
+        allowRotatingSlice: Boolean,
+    ): List<Long> {
+        if (trackedMap.isEmpty()) return emptyList()
+        val totalCount = delta.totalProviderRowCount
+        if (totalCount != null) {
+            return if (totalCount >= trackedMap.size + delta.rawNewRowCount) {
+                emptyList()
+            } else {
+                trackedMap.keys.toList()
+            }
+        }
+        if (!allowRotatingSlice) return emptyList()
+        return selectRotatingVerificationSlice(protocol, trackedMap.keys.toList())
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun reconcileVerifiedTrackedRow(
+        pid: Long,
+        metaId: Long,
+        providerMeta: ProviderMessageMetadata?,
+        trackedMap: MutableMap<Long, Long>,
+        suppressedIds: Set<Long>,
+        now: Long,
+        slotBySubId: Map<Int, Int>,
+        diffState: CollectionDiffState,
+    ) {
+        val existingMeta = dao.getMessageMetaById(metaId)
+        if (existingMeta == null || existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
+            trackedMap.remove(pid)
+            return
+        }
+        if (providerMeta == null) {
+            if (pid in suppressedIds) {
+                diffState.suppressedMatches += 1
+            } else {
+                diffState.prunedMetaIds += metaId
+                diffState.prunedCount += 1
+                trackedMap.remove(pid)
+            }
+            return
+        }
+        val (nextSubId, nextSimSlot) =
+            simMetadataHelper.mergeSimMetadata(existingMeta, providerMeta.subId, slotBySubId)
+        val updated =
+            existingMeta.copy(
+                isRead = providerMeta.isRead,
+                timestampMillis = providerMeta.dateEpochMillis,
+                subscriptionId = nextSubId,
+                simSlot = nextSimSlot,
+            )
+        if (updated != existingMeta) {
+            diffState.pendingUpdates += updated.copy(updatedAtMillis = now)
+        }
+    }
+
+    private fun selectRotatingVerificationSlice(
+        protocol: MessageProtocol,
+        allTrackedIds: List<Long>,
+    ): List<Long> {
+        if (allTrackedIds.size <= DELETION_VERIFY_SLICE_SIZE) return allTrackedIds
+        val offset =
+            when (protocol) {
+                MessageProtocol.SMS -> smsDeletionVerifyOffset
+                MessageProtocol.MMS -> mmsDeletionVerifyOffset
+            } % allTrackedIds.size
+        val end = (offset + DELETION_VERIFY_SLICE_SIZE).coerceAtMost(allTrackedIds.size)
+        val slice = allTrackedIds.subList(offset, end)
+        val nextOffset = if (end >= allTrackedIds.size) 0 else end
+        when (protocol) {
+            MessageProtocol.SMS -> smsDeletionVerifyOffset = nextOffset
+            MessageProtocol.MMS -> mmsDeletionVerifyOffset = nextOffset
+        }
+        return slice
     }
 
     private suspend fun flushPendingReconciliationWrites(diffState: CollectionDiffState) {
@@ -582,78 +815,6 @@ class TelephonySyncReconciler(
             }
             diffState.prunedMetaIds.clear()
         }
-    }
-
-    @Suppress("LongParameterList")
-    private fun reconcileProviderBackedMeta(
-        meta: MessageMetaEntity,
-        providerSmsById: Map<Long, ProviderMessageMetadata>,
-        providerMmsById: Map<Long, ProviderMessageMetadata>,
-        suppressedSmsIds: Set<Long>,
-        suppressedMmsIds: Set<Long>,
-        now: Long,
-        diffState: CollectionDiffState,
-        slotBySubId: Map<Int, Int>,
-    ) {
-        val pid = meta.providerMessageId ?: return
-        val providerMeta =
-            when (meta.protocol) {
-                MessageProtocol.SMS -> providerSmsById[pid]?.also { diffState.existingSmsProviderIds += pid }
-                MessageProtocol.MMS -> providerMmsById[pid]?.also { diffState.existingMmsProviderIds += pid }
-            }
-        if (providerMeta == null) {
-            pruneMissingProviderMeta(meta, pid, suppressedSmsIds, suppressedMmsIds, diffState)
-            return
-        }
-        val (nextSubId, nextSimSlot) = simMetadataHelper.mergeSimMetadata(meta, providerMeta.subId, slotBySubId)
-        val updated =
-            meta.copy(
-                isRead = providerMeta.isRead,
-                timestampMillis = providerMeta.dateEpochMillis,
-                subscriptionId = nextSubId,
-                simSlot = nextSimSlot,
-            )
-        if (updated != meta) {
-            diffState.pendingUpdates += updated.copy(updatedAtMillis = now)
-        }
-    }
-
-    private fun pruneMissingProviderMeta(
-        meta: MessageMetaEntity,
-        pid: Long,
-        suppressedSmsIds: Set<Long>,
-        suppressedMmsIds: Set<Long>,
-        diffState: CollectionDiffState,
-    ) {
-        val hasTombstone =
-            when (meta.protocol) {
-                MessageProtocol.SMS -> pid in suppressedSmsIds
-                MessageProtocol.MMS -> pid in suppressedMmsIds
-            }
-        if (hasTombstone) {
-            diffState.suppressedMatches += 1
-        } else {
-            diffState.prunedMetaIds += meta.messageMetaId
-            diffState.prunedCount += 1
-        }
-    }
-
-    private fun collectNewProviderIds(
-        providerMeta: List<ProviderMessageMetadata>,
-        existingIds: Set<Long>,
-        suppressedIds: Set<Long>,
-    ): Pair<List<Long>, Int> {
-        val newIds = ArrayList<Long>()
-        var suppressed = 0
-        for (item in providerMeta) {
-            if (item.providerId in existingIds) continue
-            if (item.providerId in suppressedIds) {
-                suppressed += 1
-                continue
-            }
-            newIds += item.providerId
-        }
-        return newIds to suppressed
     }
 
     @Suppress("LongParameterList")
@@ -721,6 +882,8 @@ class TelephonySyncReconciler(
                         importedCount += 1
                         if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
                             autoVaultIds += insertedId
+                        } else {
+                            trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
                         }
                     }
                 }
@@ -762,6 +925,8 @@ class TelephonySyncReconciler(
                         importedCount += 1
                         if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
                             autoVaultIds += insertedId
+                        } else {
+                            trackedMmsMetaByProviderId[mms.pdu.originalPduId] = insertedId
                         }
                     }
                 }
@@ -1056,6 +1221,8 @@ class TelephonySyncReconciler(
         internal const val IMPORT_BATCH_SIZE = AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE
         internal const val WRITE_BATCH_CHUNK_SIZE = 100
         internal const val BATCH_DELETE_CHUNK_SIZE = 500
+        internal const val DELETION_VERIFY_SLICE_SIZE = 200
+        internal const val DELETION_VERIFY_MIN_INTERVAL_MS = 60_000L
 
         private val SINGLE_ROW_BOX_SEGMENTS =
             setOf(
@@ -1067,88 +1234,5 @@ class TelephonySyncReconciler(
                 "failed",
                 "queued",
             )
-    }
-}
-
-/**
- * `ContentObserver` watching `content://mms-sms/` and forwarding coalesced change notifications
- * to [TelephonySyncReconciler] after a short debounce window.
- */
-class TelephonyContentObserver(
-    private val reconciler: TelephonySyncReconciler,
-    private val scope: CoroutineScope,
-    handler: Handler = Handler(Looper.getMainLooper()),
-    private val ioDispatcher: CoroutineDispatcher? = null,
-    private val debounceMillis: Long = DEFAULT_DEBOUNCE_MS,
-) : ContentObserver(handler) {
-    val observedEventsCount = AtomicInteger(0)
-
-    private val coalesceLock = Any()
-    private var pendingJob: Job? = null
-    private var hasPendingEvent: Boolean = false
-    private var pendingUri: String? = null
-    private var escalateToCollectionDiff: Boolean = false
-
-    override fun onChange(
-        selfChange: Boolean,
-        uri: Uri?,
-    ) {
-        observedEventsCount.incrementAndGet()
-        val uriString = uri?.toString()
-        synchronized(coalesceLock) {
-            if (!hasPendingEvent) {
-                hasPendingEvent = true
-                pendingUri = uriString
-                escalateToCollectionDiff = uriString == null
-            } else if (uriString == null || pendingUri == null || uriString != pendingUri) {
-                escalateToCollectionDiff = true
-                pendingUri = null
-            }
-
-            pendingJob?.cancel()
-            val launchBlock: suspend CoroutineScope.() -> Unit = {
-                if (debounceMillis > 0L) {
-                    delay(debounceMillis)
-                }
-                val triggeredUriToRun =
-                    synchronized(coalesceLock) {
-                        val effective = if (escalateToCollectionDiff) null else pendingUri
-                        hasPendingEvent = false
-                        pendingUri = null
-                        escalateToCollectionDiff = false
-                        effective
-                    }
-                reconciler.reconcileWithProvider(triggeredUri = triggeredUriToRun)
-            }
-            pendingJob =
-                if (ioDispatcher != null) {
-                    scope.launch(ioDispatcher, block = launchBlock)
-                } else {
-                    scope.launch(block = launchBlock)
-                }
-        }
-    }
-
-    fun registerOn(contentResolver: ContentResolver) {
-        contentResolver.registerContentObserver(
-            Telephony.MmsSms.CONTENT_URI,
-            true,
-            this,
-        )
-    }
-
-    fun unregisterFrom(contentResolver: ContentResolver) {
-        synchronized(coalesceLock) {
-            pendingJob?.cancel()
-            pendingJob = null
-            hasPendingEvent = false
-            pendingUri = null
-            escalateToCollectionDiff = false
-        }
-        contentResolver.unregisterContentObserver(this)
-    }
-
-    companion object {
-        const val DEFAULT_DEBOUNCE_MS = 200L
     }
 }

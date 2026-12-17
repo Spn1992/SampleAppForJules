@@ -6,7 +6,7 @@ import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import java.util.Locale
 
-internal const val MMS_MAX_IN_CLAUSE_CHUNK_SIZE = 200
+internal const val MMS_MAX_IN_CLAUSE_CHUNK_SIZE = MmsBatchQueryHelper.MMS_IN_CLAUSE_CHUNK_SIZE
 internal const val MMS_INSERT_ADDRESS_TOKEN = "insert-address-token"
 internal const val MMS_MIME_SMIL = "application/smil"
 internal const val MMS_MIME_TEXT_PLAIN = "text/plain"
