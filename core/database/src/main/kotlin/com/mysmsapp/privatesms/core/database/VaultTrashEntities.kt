@@ -49,6 +49,8 @@ class DatabaseTypeConverters {
         Index(value = ["purge_eligible_at_millis"]),
         Index(value = ["storage_state", "sim_slot"]),
         Index(value = ["storage_state", "address"]),
+        Index(value = ["storage_state", "origin_before_trash"]),
+        Index(value = ["storage_state", "purge_eligible_at_millis"]),
     ],
 )
 data class MessageMetaEntity(
@@ -581,7 +583,10 @@ data class SuppressionTombstoneEntity(
  * Tracks threads marked as Private Conversations so incoming messages on locked threads
  * are routed directly to `VAULT_OWNED` and suppressed from notifications.
  */
-@Entity(tableName = "vaulted_thread_rule")
+@Entity(
+    tableName = "vaulted_thread_rule",
+    indices = [Index(value = ["normalized_address_key"])],
+)
 data class VaultedThreadEntity(
     @PrimaryKey
     @ColumnInfo(name = "thread_id")

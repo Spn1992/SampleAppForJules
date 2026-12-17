@@ -40,6 +40,9 @@ interface StarredMessageDao {
     @Upsert
     suspend fun star(entity: StarredMessageEntity)
 
+    @Upsert
+    suspend fun starAll(entities: List<StarredMessageEntity>)
+
     @Query("DELETE FROM starred_messages WHERE message_id = :messageId")
     suspend fun unstar(messageId: String)
 }

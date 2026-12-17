@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 enum class BlockRuleType(
@@ -93,6 +94,32 @@ interface BlockRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRule(entity: BlockRuleEntity)
 
+    @Transaction
+    suspend fun upsertRules(entities: List<BlockRuleEntity>) {
+        entities.forEach { upsertRule(it) }
+    }
+
+    @Transaction
+    suspend fun insertAllIgnore(entities: List<BlockRuleEntity>) {
+        if (entities.isEmpty()) return
+        val existing = getAllRules()
+        val existingIds = existing.mapTo(HashSet(existing.size)) { it.ruleId }
+        val existingKeys = existing.mapTo(HashSet(existing.size)) { it.ruleType to it.normalizedPattern }
+        entities.forEach { entity ->
+            val key = entity.ruleType to entity.normalizedPattern
+            if (existingIds.add(entity.ruleId) && existingKeys.add(key)) {
+                upsertRule(entity)
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun upsertRulesInTransaction(entities: List<BlockRuleEntity>) {
+        if (entities.isNotEmpty()) {
+            upsertRules(entities)
+        }
+    }
+
     @Query("DELETE FROM block_rules WHERE rule_id = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
 
@@ -117,6 +144,18 @@ interface CustomFolderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFolder(entity: CustomFolderEntity)
 
+    @Transaction
+    suspend fun upsertFolders(entities: List<CustomFolderEntity>) {
+        entities.forEach { upsertFolder(it) }
+    }
+
+    @Transaction
+    suspend fun upsertFoldersInTransaction(entities: List<CustomFolderEntity>) {
+        if (entities.isNotEmpty()) {
+            upsertFolders(entities)
+        }
+    }
+
     @Query("DELETE FROM custom_folders WHERE folder_id = :folderId")
     suspend fun deleteFolderById(folderId: String)
 }
@@ -131,6 +170,11 @@ interface RecentSearchQueryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQuery(entity: RecentSearchQueryEntity)
+
+    @Transaction
+    suspend fun upsertQueries(entities: List<RecentSearchQueryEntity>) {
+        entities.forEach { upsertQuery(it) }
+    }
 
     @Query("DELETE FROM recent_search_queries WHERE normalized_query = :normalizedQuery")
     suspend fun deleteByNormalizedQuery(normalizedQuery: String)
