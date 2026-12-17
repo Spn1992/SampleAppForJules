@@ -16,4 +16,22 @@
     <string name="all_messages_empty_body">Text messages saved on this device will appear here automatically.</string>
     <string name="all_messages_open_conversation_action">Open %1$s conversation</string>
     <string name="all_messages_linked_message_badge">Linked message</string>
+    <string name="inbox_menu_select_messages">Select messages</string>
+    <string name="inbox_menu_lock_to_vault">Lock conversation to Vault</string>
+    <string name="inbox_menu_block_sender">Block sender</string>
+    <string name="inbox_menu_report_spam">Report spam (1909)</string>
+    <string name="inbox_a11y_select_message">Select message</string>
+    <string name="inbox_a11y_deselect_message">Deselect message</string>
+    <string name="inbox_vault_lock_confirm_title">Lock conversation to Vault?</string>
+    <string name="inbox_vault_lock_confirm_body">This conversation will be hidden from your inbox and moved to your encrypted Private Vault. You can unlock it later with your Vault PIN.</string>
+    <string name="inbox_vault_lock_confirm_cta">Lock to Vault</string>
+    <string name="inbox_vault_lock_cancel_cta">Cancel</string>
+    <string name="inbox_vault_lock_error_fallback">Could not lock conversation to Vault. Please try again.</string>
+    <string name="inbox_url_safety_title">Check link before opening</string>
+    <string name="inbox_url_safety_body">Verify this destination before opening it in your browser:</string>
+    <string name="inbox_url_safety_copy">Copy link</string>
+    <string name="inbox_url_safety_open">Open in browser</string>
+    <string name="inbox_url_safety_cancel">Cancel</string>
+    <string name="inbox_date_today">Today</string>
+    <string name="inbox_date_yesterday">Yesterday</string>
 </resources>
