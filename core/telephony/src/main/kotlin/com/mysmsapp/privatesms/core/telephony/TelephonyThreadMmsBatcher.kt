@@ -120,34 +120,12 @@ internal class TelephonyThreadMmsBatcher(
     }
 
     fun queryMmsAddressesBatch(preferRecipientByMmsId: Map<Long, Boolean>): Map<Long, QueriedMmsAddresses> =
-        MmsBatchQuerySpec(
-            uri = MmsUris.allAddrUri(),
-            msgIdColumn = Telephony.Mms.Addr.MSG_ID,
-            projection = arrayOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS),
-            requiredColumns = listOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.ADDRESS),
-        ).queryWithFallback(
-            contentResolver = context.contentResolver,
-            mmsIds = preferRecipientByMmsId.keys,
-            readChunk = { cursor, chunk, idSet, resolved ->
-                val accumulators = BatchAddrAccumulators(chunk.size)
-                val batchReturnedRows = readBatchAddrRowsInto(cursor = cursor, idSet = idSet, accumulators = accumulators)
-                if (!batchReturnedRows) {
-                    false
-                } else {
-                    for (mmsId in chunk) {
-                        resolved[mmsId] =
-                            buildQueriedMmsAddresses(
-                                fromAddress = accumulators.fromById[mmsId],
-                                recipientAddresses = accumulators.recipientsById[mmsId].orEmpty(),
-                                fallbackAddress = accumulators.fallbackById[mmsId],
-                                preferRecipient = preferRecipientByMmsId[mmsId] ?: false,
-                                normalizeAddress = normalizeAddress,
-                            )
-                    }
-                    true
-                }
+        MmsBatchQueryHelper.queryChunkedWithFallback(
+            mmsIds = preferRecipientByMmsId.keys.toList(),
+            tryQueryChunk = { chunk, resolved ->
+                tryQueryMmsAddressesBatchChunk(chunk, preferRecipientByMmsId, resolved)
             },
-            fallbackForMessage = { mmsId ->
+            fallbackSingle = { mmsId ->
                 queryMmsAddressesForMessage(
                     mmsId = mmsId,
                     preferRecipient = preferRecipientByMmsId[mmsId] ?: false,
@@ -156,27 +134,10 @@ internal class TelephonyThreadMmsBatcher(
         )
 
     fun queryMmsPartsBatch(mmsIds: List<Long>): Map<Long, QueriedMmsParts> =
-        MmsBatchQuerySpec(
-            uri = MmsUris.allPartUri(),
-            msgIdColumn = Telephony.Mms.Part.MSG_ID,
-            projection = MMS_BATCH_PART_PROJECTION,
-            requiredColumns = listOf(Telephony.Mms.Part.MSG_ID, Telephony.Mms.Part.CONTENT_TYPE),
-            sortOrder = "${Telephony.Mms.Part.SEQ} ASC",
-        ).queryWithFallback(
-            contentResolver = context.contentResolver,
+        MmsBatchQueryHelper.queryChunkedWithFallback(
             mmsIds = mmsIds,
-            readChunk = { cursor, chunk, idSet, resolved ->
-                val textById = HashMap<Long, MutableList<String>>(chunk.size)
-                val attachmentsById = HashMap<Long, MutableList<ThreadMmsPart>>(chunk.size)
-                readBatchPartRowsInto(cursor, idSet, textById, attachmentsById)
-                for (mmsId in chunk) {
-                    val caption = textById[mmsId]?.takeIf { it.isNotEmpty() }?.joinToString("\n")
-                    val attachments = attachmentsById[mmsId]?.toList().orEmpty()
-                    resolved[mmsId] = QueriedMmsParts(captionText = caption, attachments = attachments)
-                }
-                true
-            },
-            fallbackForMessage = ::queryMmsParts,
+            tryQueryChunk = ::tryQueryMmsPartsBatchChunk,
+            fallbackSingle = ::queryMmsParts,
         )
 
     fun resolveThreadIdFromMms(address: String): Long? =
@@ -188,6 +149,60 @@ internal class TelephonyThreadMmsBatcher(
         messageType: Int,
         status: Int,
     ): MmsDownloadState = resolveMmsDownloadStateModel(messageType, status)
+
+    private fun tryQueryMmsAddressesBatchChunk(
+        chunk: List<Long>,
+        preferRecipientByMmsId: Map<Long, Boolean>,
+        resolved: MutableMap<Long, QueriedMmsAddresses>,
+    ): Boolean {
+        val accumulators = BatchAddrAccumulators(chunk.size)
+        val batchReturnedRows =
+            MmsBatchQueryHelper.queryAddrBatchChunk(
+                contentResolver = context.contentResolver,
+                chunk = chunk,
+            ) { cursor, idSet ->
+                readBatchAddrRowsInto(
+                    cursor = cursor,
+                    idSet = idSet,
+                    accumulators = accumulators,
+                )
+            }
+        if (!batchReturnedRows) return false
+        for (mmsId in chunk) {
+            resolved[mmsId] =
+                buildQueriedMmsAddresses(
+                    fromAddress = accumulators.fromById[mmsId],
+                    recipientAddresses = accumulators.recipientsById[mmsId].orEmpty(),
+                    fallbackAddress = accumulators.fallbackById[mmsId],
+                    preferRecipient = preferRecipientByMmsId[mmsId] ?: false,
+                    normalizeAddress = normalizeAddress,
+                )
+        }
+        return true
+    }
+
+    private fun tryQueryMmsPartsBatchChunk(
+        chunk: List<Long>,
+        resolved: MutableMap<Long, QueriedMmsParts>,
+    ): Boolean {
+        val textById = HashMap<Long, MutableList<String>>(chunk.size)
+        val attachmentsById = HashMap<Long, MutableList<ThreadMmsPart>>(chunk.size)
+        val chunkSucceeded =
+            MmsBatchQueryHelper.queryPartBatchChunk(
+                contentResolver = context.contentResolver,
+                chunk = chunk,
+                projection = MMS_BATCH_PART_PROJECTION,
+            ) { cursor, idSet ->
+                readBatchPartRowsInto(cursor, idSet, textById, attachmentsById)
+            }
+        if (!chunkSucceeded) return false
+        for (mmsId in chunk) {
+            val caption = textById[mmsId]?.takeIf { it.isNotEmpty() }?.joinToString("\n")
+            val attachments = attachmentsById[mmsId]?.toList().orEmpty()
+            resolved[mmsId] = QueriedMmsParts(captionText = caption, attachments = attachments)
+        }
+        return true
+    }
 
     private fun queryMmsAddressesForMessage(
         mmsId: Long,

@@ -164,7 +164,6 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -448,16 +447,16 @@ class MainActivity : FragmentActivity() {
     lateinit var contactsResolver: ContactsResolver
 
     @Inject
-    lateinit var appSecurityPreferencesStore: AppSecurityPreferencesStore
+    lateinit var appSecurityPreferencesStore: Lazy<AppSecurityPreferencesStore>
 
     @Inject
-    lateinit var localDeviceIntegrityDetector: LocalDeviceIntegrityDetector
+    lateinit var localDeviceIntegrityDetector: Lazy<LocalDeviceIntegrityDetector>
 
     @Inject
     lateinit var otpExpiryPreferencesStore: OtpExpiryPreferencesStore
 
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
-    private val lastProviderReconcileEpochMs = AtomicLong(0L)
+    private val resumeSyncCoordinator = ResumeSyncCoordinator(RESUME_RECONCILE_MIN_INTERVAL_MS)
 
     private data class ConversationDeepLinkPayload(
         val senderAddress: String,
@@ -559,11 +558,15 @@ class MainActivity : FragmentActivity() {
                 val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
                 val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
-                val wholeAppFlagSecureEnabled by appSecurityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
+                val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
+                val wholeAppFlagSecureEnabled by securityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
                 val otpExpiryMinutes by otpExpiryPreferencesStore.expiryMinutes.collectAsStateWithLifecycle()
-                val deviceIntegrityAssessment =
-                    remember(localDeviceIntegrityDetector) {
-                        localDeviceIntegrityDetector.assess()
+                val deviceIntegrityAssessment by
+                    produceState(initialValue = DeviceIntegrityAssessment()) {
+                        value =
+                            withContext(Dispatchers.IO) {
+                                localDeviceIntegrityDetector.get().assess()
+                            }
                     }
                 var isDeviceIntegrityWarningDismissed by rememberSaveable { mutableStateOf(false) }
                 val activityLifecycleOwner = LocalLifecycleOwner.current
@@ -1063,18 +1066,23 @@ class MainActivity : FragmentActivity() {
                                         backgroundInboxSorter.syncAuthorizationState()
                                         if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
                                             val nowMs = System.currentTimeMillis()
-                                            val previousMs = lastProviderReconcileEpochMs.get()
                                             val roleRestored = !previouslyHeld
-                                            val cooldownElapsed =
-                                                previousMs == 0L || nowMs - previousMs >= RESUME_RECONCILE_MIN_INTERVAL_MS
                                             if (
-                                                (roleRestored || cooldownElapsed) &&
-                                                lastProviderReconcileEpochMs.compareAndSet(previousMs, nowMs)
+                                                resumeSyncCoordinator.tryClaimResumeSyncWindow(
+                                                    nowMs = nowMs,
+                                                    roleRestored = roleRestored,
+                                                )
                                             ) {
                                                 resumeScope.launch(Dispatchers.IO) {
-                                                    runCatching {
-                                                        telephonySyncReconciler.get().reconcileWithProvider()
-                                                    }
+                                                    resumeSyncCoordinator.reconcileOnResumeIfNeeded(
+                                                        roleRestored = roleRestored,
+                                                        readFingerprint = {
+                                                            readTelephonyProviderFingerprint(context.contentResolver)
+                                                        },
+                                                        reconcileFull = {
+                                                            telephonySyncReconciler.get().reconcileWithProvider()
+                                                        },
+                                                    )
                                                 }
                                             }
                                         }
@@ -1083,11 +1091,9 @@ class MainActivity : FragmentActivity() {
 
                                     DisposableEffect(onboardingState, isRoleHeld) {
                                         val observerHandler = Handler(Looper.getMainLooper())
-                                        val coalesceLock = Any()
+                                        val observerLock = Any()
+                                        val uriBatcher = TelephonyObserverUriBatcher()
                                         var pendingObserverJob: Job? = null
-                                        var hasPendingUri = false
-                                        var pendingUri: String? = null
-                                        var escalateToFullReconcile = false
                                         val unifiedObserver =
                                             if (
                                                 onboardingState == OnboardingCompletionState.Completed &&
@@ -1098,38 +1104,45 @@ class MainActivity : FragmentActivity() {
                                                         selfChange: Boolean,
                                                         uri: Uri?,
                                                     ) {
-                                                        val uriString = uri?.toString()
-                                                        synchronized(coalesceLock) {
-                                                            if (!hasPendingUri) {
-                                                                hasPendingUri = true
-                                                                pendingUri = uriString
-                                                                escalateToFullReconcile = uriString == null
-                                                            } else if (
-                                                                uriString == null ||
-                                                                pendingUri == null ||
-                                                                uriString != pendingUri
-                                                            ) {
-                                                                escalateToFullReconcile = true
-                                                                pendingUri = null
-                                                            }
+                                                        uriBatcher.record(uri?.toString())
+                                                        synchronized(observerLock) {
                                                             pendingObserverJob?.cancel()
                                                             pendingObserverJob =
                                                                 resumeScope.launch(Dispatchers.IO) {
                                                                     delay(CONTENT_OBSERVER_DEBOUNCE_MS)
-                                                                    val triggeredUri =
-                                                                        synchronized(coalesceLock) {
-                                                                            val effective =
-                                                                                if (escalateToFullReconcile) null else pendingUri
-                                                                            hasPendingUri = false
-                                                                            pendingUri = null
-                                                                            escalateToFullReconcile = false
-                                                                            effective
-                                                                        }
+                                                                    val batch = uriBatcher.drain()
                                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
-                                                                    runCatching {
-                                                                        telephonySyncReconciler
-                                                                            .get()
-                                                                            .reconcileWithProvider(triggeredUri = triggeredUri)
+                                                                    val reconciler = telephonySyncReconciler.get()
+                                                                    when (batch) {
+                                                                        ObserverReconcileBatch.Empty -> Unit
+                                                                        ObserverReconcileBatch.FullCollection -> {
+                                                                            runCatching {
+                                                                                reconciler.reconcileWithProvider(triggeredUri = null)
+                                                                            }
+                                                                            resumeSyncCoordinator.recordExternalSync(
+                                                                                nowMs = System.currentTimeMillis(),
+                                                                                fingerprint =
+                                                                                    readTelephonyProviderFingerprint(
+                                                                                        context.contentResolver,
+                                                                                    ),
+                                                                            )
+                                                                        }
+                                                                        is ObserverReconcileBatch.TargetedUris -> {
+                                                                            for (targetUri in batch.uris) {
+                                                                                runCatching {
+                                                                                    reconciler.reconcileWithProvider(
+                                                                                        triggeredUri = targetUri,
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                            resumeSyncCoordinator.recordExternalSync(
+                                                                                nowMs = System.currentTimeMillis(),
+                                                                                fingerprint =
+                                                                                    readTelephonyProviderFingerprint(
+                                                                                        context.contentResolver,
+                                                                                    ),
+                                                                            )
+                                                                        }
                                                                     }
                                                                 }
                                                         }
@@ -1152,13 +1165,11 @@ class MainActivity : FragmentActivity() {
                                                 null
                                             }
                                         onDispose {
-                                            synchronized(coalesceLock) {
+                                            synchronized(observerLock) {
                                                 pendingObserverJob?.cancel()
                                                 pendingObserverJob = null
-                                                hasPendingUri = false
-                                                pendingUri = null
-                                                escalateToFullReconcile = false
                                             }
+                                            uriBatcher.clear()
                                             if (unifiedObserver != null) {
                                                 runCatching {
                                                     context.contentResolver.unregisterContentObserver(unifiedObserver)
@@ -2381,17 +2392,12 @@ class MainActivity : FragmentActivity() {
         moveToTrash: Boolean,
     ): List<Long> {
         if (threads.isEmpty()) return emptyList()
-        runCatching { telephonySyncReconciler.get().reconcileWithProvider() }
-        val dao = privateSmsDatabase.get().vaultTrashDao()
-        val targetThreadIds = threads.mapNotNull { it.threadId.takeIf { id -> id > 0L } }.toSet()
-        val targetAddresses = threads.map { it.senderAddress.trim() }.filter { it.isNotEmpty() }.toSet()
         val matchingIds =
-            dao
-                .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
-                .filter { meta ->
-                    meta.threadId in targetThreadIds ||
-                        targetAddresses.any { addr -> meta.address.equals(addr, ignoreCase = true) }
-                }.map { it.messageMetaId }
+            resolveThreadsMetaIdsBounded(
+                boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
+                threads = threads,
+                reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
+            )
         val transitioned =
             if (matchingIds.isNotEmpty()) {
                 runCatching {
@@ -2416,13 +2422,12 @@ class MainActivity : FragmentActivity() {
     ): List<Long> {
         val normalized = senderAddress.trim()
         if (threadId <= 0L && normalized.isEmpty()) return emptyList()
-        runCatching { telephonySyncReconciler.get().reconcileWithProvider() }
-        val dao = privateSmsDatabase.get().vaultTrashDao()
         val matchingIds =
-            selectConversationMetaIdsForVaultTrash(
-                providerBackedMessages = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED),
+            resolveConversationMetaIdsBounded(
+                boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
                 senderAddress = normalized,
                 threadId = threadId,
+                reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
             )
         val transitioned =
             if (matchingIds.isNotEmpty()) {
@@ -2442,20 +2447,21 @@ class MainActivity : FragmentActivity() {
     }
 
     private suspend fun moveSingleMessageToTrash(messageId: String): List<Long> {
-        val (protocol, providerId) = parseCanonicalProviderMessageId(messageId) ?: return emptyList()
-        runCatching { telephonySyncReconciler.get().reconcileWithProvider() }
-        val dao = privateSmsDatabase.get().vaultTrashDao()
-        val meta = dao.findByProviderMessage(protocol, providerId)
-        if (meta != null && meta.storageState == MessageStorageState.PROVIDER_BACKED) {
-            val moved =
-                runCatching {
-                    vaultTrashStateMachine.get().moveToTrash(listOf(meta.messageMetaId))
-                    listOf(meta.messageMetaId)
-                }.getOrDefault(emptyList())
-            backgroundInboxSorter.refreshInboxIfAuthorized()
-            return moved
-        }
-        return emptyList()
+        val metaId =
+            resolveSingleMessageMetaIdForTrash(
+                messageId = messageId,
+                vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
+                reconcileSingleUri = { uri ->
+                    telephonySyncReconciler.get().reconcileWithProvider(triggeredUri = uri)
+                },
+            ) ?: return emptyList()
+        val moved =
+            runCatching {
+                vaultTrashStateMachine.get().moveToTrash(listOf(metaId))
+                listOf(metaId)
+            }.getOrDefault(emptyList())
+        backgroundInboxSorter.refreshInboxIfAuthorized()
+        return moved
     }
 
     private suspend fun updateThreadTriageFlags(

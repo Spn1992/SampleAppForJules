@@ -3,7 +3,9 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -137,6 +139,90 @@ class PassbookHighlightSourceSmsLockTest {
             assertNull(lockedState.loadedSelectedSourceSms)
             assertTrue(lockedState.messages.isEmpty())
         }
+
+    @Test
+    fun `highlightSourceSms queries only single message by id without scanning all sms_message_meta`() =
+        runBlocking {
+            val refTime = seedFinanceSms()
+            seedUnrelatedSmsRows(refTime)
+
+            val delegate = database.passbookDao()
+            var getAllMessagesSnapshotCalls = 0
+            val requestedSmsIds = mutableListOf<String>()
+            val spyDao =
+                object : PassbookDao by delegate {
+                    override suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity> {
+                        getAllMessagesSnapshotCalls += 1
+                        return delegate.getAllMessagesSnapshot()
+                    }
+
+                    override suspend fun getSmsById(smsId: String): SmsMessageMetaEntity? {
+                        requestedSmsIds += smsId
+                        return delegate.getSmsById(smsId)
+                    }
+                }
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = refTime,
+                    repository = OfflinePassbookRepository(spyDao),
+                    financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                )
+
+            withTimeout(5_000L) { viewModel.uiState.first { it.summary.allTransactions.isNotEmpty() } }
+            getAllMessagesSnapshotCalls = 0
+            requestedSmsIds.clear()
+
+            viewModel.highlightSourceSms("sms-fin-1")
+            val loadedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.highlightedSmsId == "sms-fin-1" && it.messages.isNotEmpty() }
+                }
+
+            assertEquals("highlightSourceSms must NOT scan all rows in sms_message_meta", 0, getAllMessagesSnapshotCalls)
+            assertTrue("Expected getSmsById('sms-fin-1') to be invoked", requestedSmsIds.contains("sms-fin-1"))
+            assertEquals(1, loadedState.messages.size)
+            assertEquals("sms-fin-1", loadedState.messages.single().smsId)
+            assertEquals("AD-HDFCBK-T", loadedState.messages.single().senderAddress)
+        }
+
+    private suspend fun seedUnrelatedSmsRows(refTime: Long) {
+        database.passbookDao().upsertSmsMessages(
+            listOf(
+                SmsMessageMetaEntity(
+                    smsId = "sms-other-1",
+                    senderAddress = "AD-ICICIB-T",
+                    previewBody = "INR 500 debited",
+                    timestampEpochMillis = refTime - 10_000L,
+                    simSlot = 0,
+                    category = "Transactions",
+                    createdAt = refTime - 10_000L,
+                    updatedAt = refTime - 10_000L,
+                ),
+                SmsMessageMetaEntity(
+                    smsId = "sms-other-2",
+                    senderAddress = "VM-SBIBNK-T",
+                    previewBody = "INR 750 debited",
+                    timestampEpochMillis = refTime - 20_000L,
+                    simSlot = 0,
+                    category = "Transactions",
+                    createdAt = refTime - 20_000L,
+                    updatedAt = refTime - 20_000L,
+                ),
+                SmsMessageMetaEntity(
+                    smsId = "sms-other-3",
+                    senderAddress = "JD-AXISBK-T",
+                    previewBody = "INR 999 debited",
+                    timestampEpochMillis = refTime - 30_000L,
+                    simSlot = 0,
+                    category = "Transactions",
+                    createdAt = refTime - 30_000L,
+                    updatedAt = refTime - 30_000L,
+                ),
+            ),
+        )
+    }
 
     private suspend fun seedFinanceSms(): Long {
         val refTime = SamplePassbookCorpus.istEpochMillis(2026, 12, 15, 18, 0)

@@ -482,24 +482,35 @@ class PassbookViewModel(
             }
             return
         }
+        val cachedRecord =
+            smsId?.let { targetId ->
+                _uiState.value.loadedSelectedSourceSms?.takeIf { it.smsId == targetId }
+                    ?: _uiState.value.messages.firstOrNull { it.smsId == targetId }
+            }
         _uiState.update { current ->
             current.copy(
                 highlightedSmsId = smsId,
                 selectedTransactionId = null,
-                messages = if (smsId == null && repository != null) emptyList() else current.messages,
+                messages =
+                    when {
+                        repository == null -> current.messages
+                        smsId == null -> emptyList()
+                        cachedRecord != null -> listOf(cachedRecord)
+                        else -> emptyList()
+                    },
             )
         }
         val repo = repository
-        if (smsId != null && repo != null) {
+        if (smsId != null && repo != null && cachedRecord == null) {
             allMessagesLoadJob =
                 viewModelScope.launch {
-                    val snapshot =
+                    val record =
                         withContext(ioDispatcher) {
-                            repo.getAllMessagesSnapshot()
+                            repo.getSmsById(smsId)
                         }
                     _uiState.update { current ->
                         if (!current.isFinanceLocked && current.highlightedSmsId == smsId) {
-                            current.copy(messages = snapshot)
+                            current.copy(messages = listOfNotNull(record))
                         } else {
                             current
                         }

@@ -34,6 +34,11 @@ object ExtractedOfferStatus {
         Index(value = ["status", "expiry_epoch_millis"]),
         Index(value = ["expiry_epoch_millis"]),
         Index(value = ["merchant_normalized"]),
+        Index(
+            value = ["expiry_epoch_millis", "received_at_epoch_millis"],
+            orders = [Index.Order.ASC, Index.Order.DESC],
+        ),
+        Index(value = ["received_at_epoch_millis"]),
     ],
 )
 data class ExtractedOfferEntity(

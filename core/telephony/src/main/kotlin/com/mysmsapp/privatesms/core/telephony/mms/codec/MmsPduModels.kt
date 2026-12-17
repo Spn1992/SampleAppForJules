@@ -395,6 +395,8 @@ data class NotificationIndPdu(
     val contentLocation: String,
     val deliveryReport: Boolean? = null,
     val carrierExtensionHeaders: Map<String, String> = emptyMap(),
+    val messageId: String? = null,
+    val dateEpochSeconds: Long? = null,
 ) : MmsPdu {
     override val messageType: MmsMessageType = MmsMessageType.NOTIFICATION_IND
 }

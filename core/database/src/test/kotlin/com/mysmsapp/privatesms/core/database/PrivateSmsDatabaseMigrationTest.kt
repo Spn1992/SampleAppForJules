@@ -1442,6 +1442,149 @@ class PrivateSmsDatabaseMigrationTest {
             }
         }
 
+    @Test
+    fun `migrates v13 to v14 adding Wave AB1 indexes and verifies EXPLAIN QUERY PLAN avoids full scans`() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val sqliteDb = db.openHelper.writableDatabase
+                val indexNames = queryAllIndexNames(sqliteDb)
+                val expectedWaveAb1Indexes =
+                    listOf(
+                        "index_message_meta_storage_state_origin_before_trash",
+                        "index_message_meta_storage_state_purge_eligible_at_millis",
+                        "index_vaulted_thread_rule_normalized_address_key",
+                        "index_extracted_offers_expiry_epoch_millis_received_at_epoch_millis",
+                        "index_extracted_offers_received_at_epoch_millis",
+                    )
+                expectedWaveAb1Indexes.forEach { expectedIndex ->
+                    assertTrue(
+                        "Expected Wave AB1 index $expectedIndex in $indexNames",
+                        indexNames.contains(expectedIndex),
+                    )
+                }
+
+                DatabaseMigrations.MIGRATION_13_14.migrate(sqliteDb)
+                sqliteDb.query("PRAGMA foreign_key_check").use { cursor ->
+                    assertFalse("Foreign key check must return zero violations", cursor.moveToFirst())
+                }
+
+                assertWaveAb1VaultQueryPlans(sqliteDb)
+                assertWaveAb1OfferQueryPlans(sqliteDb)
+            } finally {
+                db.close()
+            }
+        }
+
+    private fun assertWaveAb1VaultQueryPlans(sqliteDb: SupportSQLiteDatabase) {
+        val hasVaultPlan =
+            explainQueryPlan(
+                sqliteDb,
+                """
+                SELECT EXISTS(
+                    SELECT 1 FROM message_meta WHERE storage_state = 'VAULT_OWNED' LIMIT 1
+                ) OR EXISTS(
+                    SELECT 1 FROM message_meta
+                    WHERE storage_state = 'TRASH_OWNED' AND origin_before_trash = 'VAULT_OWNED'
+                    LIMIT 1
+                )
+                """.trimIndent(),
+            )
+        assertTrue(
+            "Expected index_message_meta_storage_state_origin_before_trash, got: $hasVaultPlan",
+            hasVaultPlan.contains("index_message_meta_storage_state_origin_before_trash"),
+        )
+        assertFalse("Must not SCAN message_meta, got: $hasVaultPlan", hasVaultPlan.contains("SCAN message_meta"))
+
+        val threadStatePlan =
+            explainQueryPlan(
+                sqliteDb,
+                """
+                SELECT EXISTS(
+                    SELECT 1 FROM message_meta
+                    WHERE thread_id = 42 AND storage_state = 'VAULT_OWNED'
+                    LIMIT 1
+                )
+                """.trimIndent(),
+            )
+        assertTrue(
+            "Expected index_message_meta_thread_id_storage_state, got: $threadStatePlan",
+            threadStatePlan.contains("index_message_meta_thread_id_storage_state"),
+        )
+        assertFalse("Must not SCAN message_meta, got: $threadStatePlan", threadStatePlan.contains("SCAN message_meta"))
+
+        val expiredTrashPlan =
+            explainQueryPlan(
+                sqliteDb,
+                """
+                SELECT * FROM message_meta
+                WHERE storage_state = 'TRASH_OWNED'
+                  AND purge_eligible_at_millis IS NOT NULL
+                  AND purge_eligible_at_millis <= 1765000000000
+                ORDER BY purge_eligible_at_millis ASC
+                """.trimIndent(),
+            )
+        assertTrue(
+            "Expected index_message_meta_storage_state_purge_eligible_at_millis, got: $expiredTrashPlan",
+            expiredTrashPlan.contains("index_message_meta_storage_state_purge_eligible_at_millis"),
+        )
+        assertFalse("Must not SCAN message_meta, got: $expiredTrashPlan", expiredTrashPlan.contains("SCAN message_meta"))
+    }
+
+    private fun assertWaveAb1OfferQueryPlans(sqliteDb: SupportSQLiteDatabase) {
+        val vaultedAddrPlan =
+            explainQueryPlan(
+                sqliteDb,
+                "SELECT * FROM vaulted_thread_rule WHERE normalized_address_key = '+919820144120' LIMIT 1",
+            )
+        assertTrue(
+            "Expected index_vaulted_thread_rule_normalized_address_key, got: $vaultedAddrPlan",
+            vaultedAddrPlan.contains("index_vaulted_thread_rule_normalized_address_key"),
+        )
+        assertFalse("Must not SCAN vaulted_thread_rule, got: $vaultedAddrPlan", vaultedAddrPlan.contains("SCAN vaulted_thread_rule"))
+        val offersUnionPlan =
+            explainQueryPlan(
+                sqliteDb,
+                """
+                SELECT * FROM (
+                    SELECT * FROM extracted_offers
+                    WHERE expiry_epoch_millis IS NOT NULL
+                    ORDER BY expiry_epoch_millis ASC, received_at_epoch_millis DESC
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT * FROM extracted_offers
+                    WHERE expiry_epoch_millis IS NULL
+                    ORDER BY received_at_epoch_millis DESC
+                )
+                LIMIT 500
+                """.trimIndent(),
+            )
+        assertTrue(
+            "Expected index_extracted_offers_expiry_epoch_millis_received_at_epoch_millis, got: $offersUnionPlan",
+            offersUnionPlan.contains("index_extracted_offers_expiry_epoch_millis_received_at_epoch_millis"),
+        )
+        assertFalse(
+            "Must not USE TEMP B-TREE FOR ORDER BY on extracted_offers, got: $offersUnionPlan",
+            offersUnionPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+        )
+
+        val recentOffersPlan =
+            explainQueryPlan(
+                sqliteDb,
+                "SELECT * FROM extracted_offers ORDER BY received_at_epoch_millis DESC LIMIT 50",
+            )
+        assertTrue(
+            "Expected index_extracted_offers_received_at_epoch_millis, got: $recentOffersPlan",
+            recentOffersPlan.contains("index_extracted_offers_received_at_epoch_millis"),
+        )
+        assertFalse(
+            "Must not USE TEMP B-TREE FOR ORDER BY on recent offers, got: $recentOffersPlan",
+            recentOffersPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+        )
+    }
+
     private fun seedPreV10Rows(db: SupportSQLiteDatabase) {
         seedPreV10MessagesAndPassbook(db)
         seedPreV10RemindersAndAudit(db)

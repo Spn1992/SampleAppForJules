@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+@Suppress("TooManyFunctions")
 interface VaultTrashDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessageMeta(entity: MessageMetaEntity): Long
@@ -45,6 +46,49 @@ interface VaultTrashDao {
 
     @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
     fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'VAULT_OWNED'
+            LIMIT 1
+        ) OR EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND origin_before_trash = 'VAULT_OWNED'
+            LIMIT 1
+        )
+        """,
+    )
+    suspend fun hasProtectedVaultItems(): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE thread_id = :threadId
+              AND storage_state = :state
+            LIMIT 1
+        )
+        """,
+    )
+    suspend fun existsMessageInThreadWithState(
+        threadId: Long,
+        state: MessageStorageState,
+    ): Boolean
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM message_meta
+        WHERE thread_id = :threadId
+          AND storage_state = :state
+        """,
+    )
+    suspend fun countMessagesInThreadWithState(
+        threadId: Long,
+        state: MessageStorageState,
+    ): Int
 
     @Query(
         """
@@ -178,6 +222,9 @@ interface VaultTrashDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSuppressionTombstone(entity: SuppressionTombstoneEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSuppressionTombstones(entities: List<SuppressionTombstoneEntity>)
+
     @Query("SELECT * FROM suppression_tombstone WHERE message_meta_id = :messageMetaId LIMIT 1")
     suspend fun getTombstoneForMessage(messageMetaId: Long): SuppressionTombstoneEntity?
 
@@ -212,8 +259,19 @@ interface VaultTrashDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertVaultedThread(entity: VaultedThreadEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVaultedThreads(entities: List<VaultedThreadEntity>)
+
     @Query("SELECT * FROM vaulted_thread_rule WHERE thread_id = :threadId LIMIT 1")
     suspend fun getVaultedThread(threadId: Long): VaultedThreadEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId LIMIT 1)")
+    suspend fun isThreadVaulted(threadId: Long): Boolean
+
+    @Query("SELECT thread_id FROM vaulted_thread_rule WHERE thread_id IN (:threadIds)")
+    suspend fun getVaultedThreadIdsChunk(threadIds: List<Long>): List<Long>
+
+    suspend fun getVaultedThreadIds(threadIds: List<Long>): List<Long> = chunkedIdQuery(threadIds) { getVaultedThreadIdsChunk(it) }
 
     @Query("SELECT * FROM vaulted_thread_rule")
     suspend fun getAllVaultedThreads(): List<VaultedThreadEntity>
@@ -225,8 +283,14 @@ interface VaultTrashDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFtsEntry(entry: MessageSearchFtsEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFtsEntries(entries: List<MessageSearchFtsEntity>)
+
     @Query("DELETE FROM message_search_fts WHERE rowid = :messageMetaId")
     suspend fun deleteFtsEntry(messageMetaId: Long)
+
+    @Query("DELETE FROM message_search_fts WHERE rowid IN (:messageMetaIds)")
+    suspend fun deleteFtsEntriesByIds(messageMetaIds: List<Long>)
 
     @Query(
         """
@@ -337,10 +401,7 @@ interface VaultTrashDao {
         updateMessageMeta(restoredMeta)
         upsertFtsEntry(ftsEntry)
         if (clearVaultThreadIfEmpty) {
-            val remainingVaultInThread =
-                getMessagesByState(MessageStorageState.VAULT_OWNED)
-                    .count { it.threadId == restoredMeta.threadId }
-            if (remainingVaultInThread == 0) {
+            if (!existsMessageInThreadWithState(restoredMeta.threadId, MessageStorageState.VAULT_OWNED)) {
                 deleteVaultedThread(restoredMeta.threadId)
             }
         }
@@ -397,7 +458,68 @@ interface VaultTrashDao {
         deleteFtsEntry(insertedMetaId)
         return insertedMetaId
     }
+
+    @Transaction
+    suspend fun insertRestoredVaultTrashSmsBatch(items: List<RestoredVaultTrashSmsBatchItem>): List<Long> {
+        if (items.isEmpty()) return emptyList()
+        val insertedIds = ArrayList<Long>(items.size)
+        for (item in items) {
+            val insertedMetaId = insertMessageMeta(item.meta.copy(messageMetaId = 0L, providerMessageId = null))
+            upsertArchivedSms(item.smsEnvelope.copy(messageMetaId = insertedMetaId))
+            insertedIds += insertedMetaId
+        }
+        for (chunk in insertedIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            deleteFtsEntriesByIds(chunk)
+        }
+        return insertedIds
+    }
+
+    @Transaction
+    suspend fun insertRestoredVaultTrashMmsBatch(items: List<RestoredVaultTrashMmsBatchItem>): List<Long> {
+        if (items.isEmpty()) return emptyList()
+        val insertedIds = ArrayList<Long>(items.size)
+        for (item in items) {
+            val insertedMetaId = insertMessageMeta(item.meta.copy(messageMetaId = 0L, providerMessageId = null))
+            upsertArchivedMmsPdu(item.pdu.copy(messageMetaId = insertedMetaId))
+            if (item.addrs.isNotEmpty()) {
+                insertArchivedMmsAddrs(item.addrs.map { it.copy(archivedAddrId = 0L, messageMetaId = insertedMetaId) })
+            }
+            if (item.parts.isNotEmpty()) {
+                insertArchivedMmsParts(item.parts.map { it.copy(archivedPartId = 0L, messageMetaId = insertedMetaId) })
+            }
+            insertedIds += insertedMetaId
+        }
+        for (chunk in insertedIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            deleteFtsEntriesByIds(chunk)
+        }
+        return insertedIds
+    }
+
+    @Transaction
+    suspend fun upsertVaultedThreadsAndTombstonesBatch(
+        vaultedThreads: List<VaultedThreadEntity>,
+        tombstones: List<SuppressionTombstoneEntity>,
+    ) {
+        if (vaultedThreads.isNotEmpty()) {
+            upsertVaultedThreads(vaultedThreads)
+        }
+        if (tombstones.isNotEmpty()) {
+            upsertSuppressionTombstones(tombstones)
+        }
+    }
 }
+
+data class RestoredVaultTrashSmsBatchItem(
+    val meta: MessageMetaEntity,
+    val smsEnvelope: ArchivedSmsEnvelopeEntity,
+)
+
+data class RestoredVaultTrashMmsBatchItem(
+    val meta: MessageMetaEntity,
+    val pdu: ArchivedMmsPduEntity,
+    val addrs: List<ArchivedMmsAddrEntity>,
+    val parts: List<ArchivedMmsPartEntity>,
+)
 
 private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500
 
@@ -419,6 +541,4 @@ fun MessageMetaEntity.isProtectedVaultItem(): Boolean =
 
 fun List<MessageMetaEntity>?.hasExistingProtectedVaultItems(): Boolean = this == null || any { it.isProtectedVaultItem() }
 
-suspend fun VaultTrashDao.hasExistingProtectedVaultItems(): Boolean =
-    getMessagesByState(MessageStorageState.VAULT_OWNED).isNotEmpty() ||
-        getMessagesByState(MessageStorageState.TRASH_OWNED).any { it.isProtectedVaultItem() }
+suspend fun VaultTrashDao.hasExistingProtectedVaultItems(): Boolean = hasProtectedVaultItems()

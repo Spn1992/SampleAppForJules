@@ -837,13 +837,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             val item = uncachedIngested[index]
             val decision =
                 persistedDecisions[item.smsId] ?: scorer.classify(
-                    IncomingSms(
-                        messageId = item.smsId,
-                        sender = item.senderAddress,
-                        body = item.body,
-                        timestampEpochMs = item.timestampEpochMs,
-                        formattedTime = item.formattedTime,
-                    ),
+                    sms =
+                        IncomingSms(
+                            messageId = item.smsId,
+                            sender = item.senderAddress,
+                            body = item.body,
+                            timestampEpochMs = item.timestampEpochMs,
+                            formattedTime = item.formattedTime,
+                        ),
+                    includeTemplateHash = false,
                 )
             pageDecisions[item.smsId] = decision
             newCacheEntries += msg.cacheKey to decision
@@ -1490,34 +1492,31 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     }
 
     private fun queryMmsSendersBatch(mmsIds: List<Long>): Map<Long, String> =
-        MmsBatchQuerySpec(
-            uri = MmsUris.allAddrUri(),
-            msgIdColumn = Telephony.Mms.Addr.MSG_ID,
-            projection =
-                arrayOf(
-                    Telephony.Mms.Addr.MSG_ID,
-                    Telephony.Mms.Addr.TYPE,
-                    Telephony.Mms.Addr.ADDRESS,
-                ),
-            requiredColumns = listOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.ADDRESS),
-        ).queryWithFallback(
-            contentResolver = context.contentResolver,
+        MmsBatchQueryHelper.queryChunkedWithFallback(
             mmsIds = mmsIds,
-            readChunk = { cursor, chunk, idSet, resolved ->
-                val fromById = HashMap<Long, String>(chunk.size)
-                val fallbackById = HashMap<Long, String>(chunk.size)
-                val batchReturnedRows = readBatchAddrRows(cursor, idSet, fromById, fallbackById)
-                if (!batchReturnedRows) {
-                    false
-                } else {
-                    for (mmsId in chunk) {
-                        resolved[mmsId] = fromById[mmsId] ?: fallbackById[mmsId].orEmpty()
-                    }
-                    true
-                }
-            },
-            fallbackForMessage = ::queryMmsSenderAddress,
+            tryQueryChunk = ::tryQueryMmsSendersBatchChunk,
+            fallbackSingle = ::queryMmsSenderAddress,
         )
+
+    private fun tryQueryMmsSendersBatchChunk(
+        chunk: List<Long>,
+        resolved: MutableMap<Long, String>,
+    ): Boolean {
+        val fromById = HashMap<Long, String>(chunk.size)
+        val fallbackById = HashMap<Long, String>(chunk.size)
+        val batchReturnedRows =
+            MmsBatchQueryHelper.queryAddrBatchChunk(
+                contentResolver = context.contentResolver,
+                chunk = chunk,
+            ) { cursor, idSet ->
+                readBatchAddrRows(cursor, idSet, fromById, fallbackById)
+            }
+        if (!batchReturnedRows) return false
+        for (mmsId in chunk) {
+            resolved[mmsId] = fromById[mmsId] ?: fallbackById[mmsId].orEmpty()
+        }
+        return true
+    }
 
     private fun readBatchAddrRows(
         cursor: Cursor,
@@ -1545,63 +1544,53 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     }
 
     private fun queryMmsPartsBatch(mmsIds: List<Long>): Map<Long, MmsPartsPreview> =
-        MmsBatchQuerySpec(
-            uri = MmsUris.allPartUri(),
-            msgIdColumn = Telephony.Mms.Part.MSG_ID,
-            projection =
-                arrayOf(
-                    BaseColumns._ID,
-                    Telephony.Mms.Part.MSG_ID,
-                    Telephony.Mms.Part.SEQ,
-                    Telephony.Mms.Part.CONTENT_TYPE,
-                    Telephony.Mms.Part.TEXT,
-                ),
-            requiredColumns = listOf(Telephony.Mms.Part.MSG_ID, Telephony.Mms.Part.CONTENT_TYPE),
-            sortOrder = "${Telephony.Mms.Part.SEQ} ASC",
-        ).queryWithFallback(
-            contentResolver = context.contentResolver,
+        MmsBatchQueryHelper.queryChunkedWithFallback(
             mmsIds = mmsIds,
-            readChunk = { cursor, chunk, idSet, resolved ->
-                val mediaById = HashMap<Long, String>(chunk.size)
-                val captionById = HashMap<Long, String>(chunk.size)
-                readBatchPartPreviewRows(cursor, idSet, mediaById, captionById)
-                for (mmsId in chunk) {
-                    resolved[mmsId] =
-                        MmsPartsPreview(
-                            mediaLabel = mediaById[mmsId],
-                            captionText = captionById[mmsId],
-                        )
-                }
-                true
-            },
-            fallbackForMessage = ::queryMmsPartsPreview,
+            tryQueryChunk = ::tryQueryMmsPartsBatchChunk,
+            fallbackSingle = ::queryMmsPartsPreview,
         )
 
-    private fun readBatchPartPreviewRows(
-        cursor: Cursor,
-        idSet: Set<Long>,
-        mediaById: MutableMap<Long, String>,
-        captionById: MutableMap<Long, String>,
-    ) {
-        while (cursor.moveToNext()) {
-            val mmsId = cursor.getLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
-            if (mmsId !in idSet) continue
-            val contentType =
-                cursor
-                    .getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE)
-                    .lowercase(Locale.ROOT)
-            if (contentType == "application/smil") continue
-            if (contentType == "text/plain") {
-                val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
-                if (txt.isNotEmpty() && !captionById.containsKey(mmsId)) {
-                    captionById[mmsId] = txt
-                }
-            } else if (!mediaById.containsKey(mmsId)) {
-                resolveMediaLabel(contentType)?.let { label ->
-                    mediaById[mmsId] = label
+    private fun tryQueryMmsPartsBatchChunk(
+        chunk: List<Long>,
+        resolved: MutableMap<Long, MmsPartsPreview>,
+    ): Boolean {
+        val mediaById = HashMap<Long, String>(chunk.size)
+        val captionById = HashMap<Long, String>(chunk.size)
+        val chunkSucceeded =
+            MmsBatchQueryHelper.queryPartBatchChunk(
+                contentResolver = context.contentResolver,
+                chunk = chunk,
+                projection = MMS_BATCH_PART_PREVIEW_PROJECTION,
+            ) { cursor, idSet ->
+                while (cursor.moveToNext()) {
+                    val mmsId = cursor.getLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
+                    if (mmsId !in idSet) continue
+                    val contentType =
+                        cursor
+                            .getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE)
+                            .lowercase(Locale.ROOT)
+                    if (contentType == "application/smil") continue
+                    if (contentType == "text/plain") {
+                        val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
+                        if (txt.isNotEmpty() && !captionById.containsKey(mmsId)) {
+                            captionById[mmsId] = txt
+                        }
+                    } else if (!mediaById.containsKey(mmsId)) {
+                        resolveMediaLabel(contentType)?.let { label ->
+                            mediaById[mmsId] = label
+                        }
+                    }
                 }
             }
+        if (!chunkSucceeded) return false
+        for (mmsId in chunk) {
+            resolved[mmsId] =
+                MmsPartsPreview(
+                    mediaLabel = mediaById[mmsId],
+                    captionText = captionById[mmsId],
+                )
         }
+        return true
     }
 
     private fun queryPresentTelephonyIds(chunk: List<String>): Set<String>? {
@@ -2111,6 +2100,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 Telephony.Mms.MESSAGE_SIZE,
                 Telephony.Mms.STATUS,
                 Telephony.Mms.SUBSCRIPTION_ID,
+            )
+
+        private val MMS_BATCH_PART_PREVIEW_PROJECTION =
+            arrayOf(
+                BaseColumns._ID,
+                Telephony.Mms.Part.MSG_ID,
+                Telephony.Mms.Part.SEQ,
+                Telephony.Mms.Part.CONTENT_TYPE,
+                Telephony.Mms.Part.TEXT,
             )
 
         internal fun normalizeSenderForGrouping(sender: String): String {

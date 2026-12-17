@@ -41,7 +41,7 @@ class MmsBatchQueryHelperTest {
     }
 
     @Test
-    fun `queryMmsBatchWithFallback deduplicates IDs and splits into 200-ID chunks`() {
+    fun `queryChunkedWithFallback deduplicates IDs and splits into 200-ID chunks`() {
         val ids = (1L..450L).toList() + listOf(1L, 50L, 200L, 450L)
         for (id in 1L..450L) {
             mmsProvider.addrById[id] = "+91980000${id.toString().padStart(4, '0')}"
@@ -49,30 +49,26 @@ class MmsBatchQueryHelperTest {
         val fallbackIds = mutableListOf<Long>()
 
         val result =
-            MmsBatchQuerySpec(
-                uri = MmsUris.allAddrUri(),
-                msgIdColumn = Telephony.Mms.Addr.MSG_ID,
-                projection =
-                    arrayOf(
-                        Telephony.Mms.Addr.MSG_ID,
-                        Telephony.Mms.Addr.TYPE,
-                        Telephony.Mms.Addr.ADDRESS,
-                    ),
-                requiredColumns = listOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.ADDRESS),
-            ).queryWithFallback(
-                contentResolver = context.contentResolver,
+            MmsBatchQueryHelper.queryChunkedWithFallback(
                 mmsIds = ids,
-                readChunk = { cursor, chunk, idSet, resolved ->
-                    var sawRow = false
-                    while (cursor.moveToNext()) {
-                        val mmsId = cursor.getMmsLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
-                        if (mmsId !in idSet) continue
-                        sawRow = true
-                        resolved[mmsId] = cursor.getMmsStringOrEmpty(Telephony.Mms.Addr.ADDRESS)
-                    }
-                    sawRow && chunk.all { it in resolved }
+                tryQueryChunk = { chunk, resolved ->
+                    val succeeded =
+                        MmsBatchQueryHelper.queryAddrBatchChunk(
+                            contentResolver = context.contentResolver,
+                            chunk = chunk,
+                        ) { cursor, idSet ->
+                            var sawRow = false
+                            while (cursor.moveToNext()) {
+                                val mmsId = cursor.getMmsLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
+                                if (mmsId !in idSet) continue
+                                sawRow = true
+                                resolved[mmsId] = cursor.getMmsStringOrEmpty(Telephony.Mms.Addr.ADDRESS)
+                            }
+                            sawRow && chunk.all { it in resolved }
+                        }
+                    succeeded
                 },
-                fallbackForMessage = { mmsId ->
+                fallbackSingle = { mmsId ->
                     fallbackIds += mmsId
                     "fallback:$mmsId"
                 },
@@ -86,22 +82,21 @@ class MmsBatchQueryHelperTest {
     }
 
     @Test
-    fun `queryMmsBatchWithFallback latches fallback when required column is missing`() {
+    fun `queryChunkedWithFallback latches fallback when required column is missing`() {
         mmsProvider.omitAddrAddressColumn = true
         val ids = (1L..205L).toList()
         val fallbackIds = mutableListOf<Long>()
 
         val result =
-            MmsBatchQuerySpec(
-                uri = MmsUris.allAddrUri(),
-                msgIdColumn = Telephony.Mms.Addr.MSG_ID,
-                projection = arrayOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.ADDRESS),
-                requiredColumns = listOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.ADDRESS),
-            ).queryWithFallback(
-                contentResolver = context.contentResolver,
+            MmsBatchQueryHelper.queryChunkedWithFallback(
                 mmsIds = ids,
-                readChunk = { _, _, _, _ -> true },
-                fallbackForMessage = { mmsId ->
+                tryQueryChunk = { chunk, _ ->
+                    MmsBatchQueryHelper.queryAddrBatchChunk(
+                        contentResolver = context.contentResolver,
+                        chunk = chunk,
+                    ) { _, _ -> true }
+                },
+                fallbackSingle = { mmsId ->
                     fallbackIds += mmsId
                     "fallback:$mmsId"
                 },
@@ -114,22 +109,22 @@ class MmsBatchQueryHelperTest {
     }
 
     @Test
-    fun `queryMmsBatchWithFallback latches per-message fallback when provider throws exception`() {
+    fun `queryChunkedWithFallback latches per-message fallback when provider throws exception`() {
         mmsProvider.throwOnBatchPart = true
         val ids = (1L..210L).toList()
         val fallbackIds = mutableListOf<Long>()
 
         val result =
-            MmsBatchQuerySpec(
-                uri = MmsUris.allPartUri(),
-                msgIdColumn = Telephony.Mms.Part.MSG_ID,
-                projection = arrayOf(Telephony.Mms.Part.MSG_ID, Telephony.Mms.Part.CONTENT_TYPE),
-                requiredColumns = listOf(Telephony.Mms.Part.MSG_ID, Telephony.Mms.Part.CONTENT_TYPE),
-            ).queryWithFallback(
-                contentResolver = context.contentResolver,
+            MmsBatchQueryHelper.queryChunkedWithFallback(
                 mmsIds = ids,
-                readChunk = { _, _, _, _ -> true },
-                fallbackForMessage = { mmsId ->
+                tryQueryChunk = { chunk, _ ->
+                    MmsBatchQueryHelper.queryPartBatchChunk(
+                        contentResolver = context.contentResolver,
+                        chunk = chunk,
+                        projection = arrayOf(Telephony.Mms.Part.MSG_ID, Telephony.Mms.Part.CONTENT_TYPE),
+                    ) { _, _ -> }
+                },
+                fallbackSingle = { mmsId ->
                     fallbackIds += mmsId
                     "fallback-part:$mmsId"
                 },

@@ -13,6 +13,7 @@ internal class SimMetadataBackfillHelper(
     private val providerGateway: TelephonyProviderGateway,
     private val activeSimProvider: ActiveSimProvider,
     private val clockMillis: () -> Long,
+    private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
 ) {
     suspend fun backfillMissingMetadata(): Int {
         val candidates =
@@ -22,13 +23,25 @@ internal class SimMetadataBackfillHelper(
         if (candidates.isEmpty()) return 0
 
         val slotBySubId = activeSimSlotMap()
-        val smsSubById = loadMissingSubIds(candidates, MessageProtocol.SMS)
-        val mmsSubById = loadMissingSubIds(candidates, MessageProtocol.MMS)
         val now = clockMillis()
         var updatedCount = 0
-        for (meta in candidates) {
-            if (backfillSingleMeta(meta, smsSubById, mmsSubById, slotBySubId, now)) {
-                updatedCount += 1
+
+        for (chunk in candidates.chunked(BACKFILL_CHUNK_SIZE)) {
+            val smsSubById = loadMissingSubIdsForChunk(chunk, MessageProtocol.SMS)
+            val mmsSubById = loadMissingSubIdsForChunk(chunk, MessageProtocol.MMS)
+            val pendingUpdates = ArrayList<MessageMetaEntity>(chunk.size)
+            for (meta in chunk) {
+                buildUpdatedMeta(meta, smsSubById, mmsSubById, slotBySubId, now)?.let {
+                    pendingUpdates += it
+                }
+            }
+            if (pendingUpdates.isNotEmpty()) {
+                runInTransaction {
+                    for (updatedMeta in pendingUpdates) {
+                        dao.updateMessageMeta(updatedMeta)
+                    }
+                }
+                updatedCount += pendingUpdates.size
             }
         }
         return updatedCount
@@ -59,42 +72,50 @@ internal class SimMetadataBackfillHelper(
         return nextSubId to nextSlot
     }
 
-    private suspend fun loadMissingSubIds(
-        candidates: List<MessageMetaEntity>,
+    private fun loadMissingSubIdsForChunk(
+        chunk: List<MessageMetaEntity>,
         protocol: MessageProtocol,
     ): Map<Long, Int> {
-        val needed = candidates.any { it.protocol == protocol && it.subscriptionId == null }
-        if (!needed) return emptyMap()
+        val missingIds =
+            chunk.mapNotNull { meta ->
+                if (meta.protocol == protocol && meta.subscriptionId == null) {
+                    meta.providerMessageId
+                } else {
+                    null
+                }
+            }
+        if (missingIds.isEmpty()) return emptyMap()
         val metadata =
             when (protocol) {
-                MessageProtocol.SMS -> providerGateway.listSmsMetadata()
-                MessageProtocol.MMS -> providerGateway.listMmsMetadata()
+                MessageProtocol.SMS -> providerGateway.listSmsMetadataByIds(missingIds)
+                MessageProtocol.MMS -> providerGateway.listMmsMetadataByIds(missingIds)
             }
         return metadata.associate { it.providerId to it.subId }
     }
 
-    private suspend fun backfillSingleMeta(
+    private fun buildUpdatedMeta(
         meta: MessageMetaEntity,
         smsSubById: Map<Long, Int>,
         mmsSubById: Map<Long, Int>,
         slotBySubId: Map<Int, Int>,
         now: Long,
-    ): Boolean {
-        val pid = meta.providerMessageId ?: return false
+    ): MessageMetaEntity? {
+        val pid = meta.providerMessageId ?: return null
         val rawSubId =
             when (meta.protocol) {
                 MessageProtocol.SMS -> smsSubById[pid] ?: -1
                 MessageProtocol.MMS -> mmsSubById[pid] ?: -1
             }
         val (nextSubId, nextSlot) = mergeSimMetadata(meta, rawSubId, slotBySubId)
-        if (nextSubId == meta.subscriptionId && nextSlot == meta.simSlot) return false
-        dao.updateMessageMeta(
-            meta.copy(
-                subscriptionId = nextSubId,
-                simSlot = nextSlot,
-                updatedAtMillis = now,
-            ),
+        if (nextSubId == meta.subscriptionId && nextSlot == meta.simSlot) return null
+        return meta.copy(
+            subscriptionId = nextSubId,
+            simSlot = nextSlot,
+            updatedAtMillis = now,
         )
-        return true
+    }
+
+    companion object {
+        internal const val BACKFILL_CHUNK_SIZE = 200
     }
 }

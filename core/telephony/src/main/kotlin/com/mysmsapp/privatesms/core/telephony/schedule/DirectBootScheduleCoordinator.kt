@@ -5,8 +5,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.telephony.SmsManager
+import androidx.core.app.AlarmManagerCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -996,8 +996,7 @@ class DirectBootScheduleCoordinator(
             )
 
         val canUseExact =
-            exactAllowed &&
-                (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms())
+            exactAllowed && AlarmManagerCompat.canScheduleExactAlarms(alarmManager)
 
         if (canUseExact) {
             try {

@@ -75,14 +75,6 @@ fun ContentValues.putMmsDateSent(dateSent: EpochMillis) {
 }
 
 /**
- * Writes both [Telephony.Mms.DATE] and [Telephony.Mms.DATE_SENT] in epoch seconds for `content://mms`.
- */
-fun ContentValues.putMmsTimestamps(timestamps: NormalizedMessageTimestamps) {
-    putMmsDate(timestamps.date)
-    putMmsDateSent(timestamps.dateSent)
-}
-
-/**
  * Writes both [Telephony.Sms.DATE] and [Telephony.Sms.DATE_SENT] in milliseconds for `content://sms`.
  */
 fun ContentValues.putSmsTimestamps(timestamps: NormalizedMessageTimestamps) {
