@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -28,6 +27,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
@@ -236,7 +236,7 @@ class OffersViewModelAndScreenTest {
 
         composeRule.setContent {
             MySmsTheme {
-                val state by viewModel.uiState.collectAsState()
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
                 capturedView = LocalView.current
                 Box(
                     modifier =
@@ -361,7 +361,7 @@ class OffersViewModelAndScreenTest {
 
         composeRule.setContent {
             MySmsTheme {
-                val state by viewModel.uiState.collectAsState()
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
                 capturedView = LocalView.current
                 OffersScreen(
                     state = state,
@@ -518,7 +518,7 @@ class OffersViewModelAndScreenTest {
     private fun setOffersContent(viewModel: OffersViewModel) {
         composeRule.setContent {
             MySmsTheme {
-                val state by viewModel.uiState.collectAsState()
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
                 OffersScreen(
                     state = state,
                     onBackClick = {},

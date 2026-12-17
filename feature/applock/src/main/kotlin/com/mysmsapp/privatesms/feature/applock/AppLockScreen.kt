@@ -41,7 +41,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -368,10 +368,10 @@ fun AppLockRoute(
             )
         }
 
-    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
-    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsState()
-    val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
-    val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsState()
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+    val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+    val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
 
     Box(modifier = modifier.fillMaxSize()) {
         AppLockScreen(
@@ -778,7 +778,7 @@ fun AppLockGateOverlay(
             biometricAuthenticator = biometricAuthenticator,
             mainDispatcher = kotlin.coroutines.EmptyCoroutineContext,
         )
-    val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
+    val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
 
     var showPinSheet by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }

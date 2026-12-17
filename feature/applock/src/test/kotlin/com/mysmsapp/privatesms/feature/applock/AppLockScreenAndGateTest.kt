@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
@@ -177,8 +177,8 @@ class AppLockScreenAndGateTest {
 
         composeRule.setContent {
             MySmsTheme {
-                val isAppLockEnabled by authSession.isAppLockEnabled.collectAsState()
-                val isAppUnlocked by authSession.isAppUnlocked.collectAsState()
+                val isAppLockEnabled by authSession.isAppLockEnabled.collectAsStateWithLifecycle()
+                val isAppUnlocked by authSession.isAppUnlocked.collectAsStateWithLifecycle()
                 Box(modifier = Modifier.fillMaxSize()) {
                     Text(
                         text = "Sensitive Inbox Content",

@@ -205,10 +205,5 @@ class OffersViewModel(
         const val EXPIRING_TONIGHT_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_TONIGHT_WINDOW_MILLIS
         const val EXPIRING_SOON_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_SOON_WINDOW_MILLIS
         private const val STOP_TIMEOUT_MILLIS = 5_000L
-
-        internal fun formatExpiryLabel(
-            expiryEpochMillis: Long?,
-            nowMillis: Long,
-        ): String = OffersUiStateMapper.formatExpiryLabel(expiryEpochMillis, nowMillis)
     }
 }
