@@ -537,10 +537,12 @@ class InboundMmsPersistenceHandler private constructor(
         preferenceReader = preferenceReader,
     )
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     fun persistAndDownloadInboundMms(
         wapPushPduBytes: ByteArray,
         subId: Int,
         receivedAtEpochMs: Long = System.currentTimeMillis(),
+        autoDownload: Boolean = true,
     ): PersistedInboundMmsResult? {
         val parsed =
             MmsNotificationIndParser.parse(
@@ -549,8 +551,9 @@ class InboundMmsPersistenceHandler private constructor(
             ) ?: return null
 
         val dataAvailable = mobileDataChecker.isMobileDataAvailable()
+        val shouldDownload = autoDownload && dataAvailable
         val initialStatus =
-            if (dataAvailable) {
+            if (shouldDownload) {
                 TelephonyCustodyContract.MMS_STATUS_DOWNLOADING
             } else {
                 TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE
@@ -611,9 +614,9 @@ class InboundMmsPersistenceHandler private constructor(
         }
 
         var downloadTriggered = false
-        var retryablePending = !dataAvailable
+        var retryablePending = !shouldDownload
 
-        if (dataAvailable && mmsId > 0L) {
+        if (shouldDownload && mmsId > 0L) {
             val stagingUri = MmsStagingProvider.createStagingUri(context, mmsId)
             val downloadedPendingIntent =
                 buildMmsDownloadResultPendingIntent(
@@ -636,6 +639,11 @@ class InboundMmsPersistenceHandler private constructor(
                     LogEvent.INBOUND_MMS_DOWNLOAD_DEFERRED,
                 )
             }
+        } else if (!autoDownload) {
+            logger.info(
+                "InboundMmsCustody",
+                LogEvent.INBOUND_MMS_DOWNLOAD_DEFERRED,
+            )
         }
 
         logger.info(
