@@ -23,6 +23,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -172,9 +174,9 @@ class InboxReplyExtrasFollowupTest {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val db = PrivateSmsDatabase.buildInMemoryForTest(context)
             try {
-                db.appMetadataDao().upsert(AppMetadataEntity(InboxSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L, 1_000L))
-                db.appMetadataDao().upsert(AppMetadataEntity(InboxSignatureResolver.simSignatureKey(1), "-- SIM 1", 1_000L, 1_000L))
-                db.appMetadataDao().upsert(AppMetadataEntity(InboxSignatureResolver.simSignatureKey(2), "-- SIM 2", 1_000L, 1_000L))
+                db.appMetadataDao().upsert(AppMetadataEntity(SmsSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L, 1_000L))
+                db.appMetadataDao().upsert(AppMetadataEntity(SmsSignatureResolver.simSignatureKey(1), "-- SIM 1", 1_000L, 1_000L))
+                db.appMetadataDao().upsert(AppMetadataEntity(SmsSignatureResolver.simSignatureKey(2), "-- SIM 2", 1_000L, 1_000L))
 
                 var sims = emptyList<ActiveSimSlot>()
                 val simProvider =
@@ -221,7 +223,7 @@ class InboxReplyExtrasFollowupTest {
 
         var launchAttempted = false
         var unavailableCount = 0
-        InboxVoiceTypingSupport.launchVoiceTyping(
+        VoiceTypingSupport.launchVoiceTyping(
             context = context,
             prompt = "Speak your reply",
             launchIntent = {

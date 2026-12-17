@@ -16,6 +16,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
@@ -84,14 +87,14 @@ class WaveT2InboxReplyExtrasTest {
     @Test
     fun inboxSignatureResolver_prefersPerSimSignatureOverGlobal() {
         val resolvedSim2 =
-            InboxSignatureResolver.resolveActiveSignature(
+            SmsSignatureResolver.resolveActiveSignature(
                 isSignatureEnabled = true,
                 globalSignature = "-- Global",
                 perSimSignatures = mapOf(2 to "-- Work SIM"),
                 selectedSubscriptionId = 2,
             )
         val resolvedSim1 =
-            InboxSignatureResolver.resolveActiveSignature(
+            SmsSignatureResolver.resolveActiveSignature(
                 isSignatureEnabled = true,
                 globalSignature = "-- Global",
                 perSimSignatures = mapOf(2 to "-- Work SIM"),
@@ -99,7 +102,7 @@ class WaveT2InboxReplyExtrasTest {
             )
         assertEquals("-- Work SIM", resolvedSim2)
         assertEquals("-- Global", resolvedSim1)
-        assertEquals("Hello\n-- Work SIM", InboxSignatureResolver.applySignatureToBody("Hello", resolvedSim2))
+        assertEquals("Hello\n-- Work SIM", SmsSignatureResolver.applySignatureToBody("Hello", resolvedSim2))
     }
 
     @Test
@@ -120,7 +123,7 @@ class WaveT2InboxReplyExtrasTest {
                         ),
                     onReplyDraftChanged = { draft = it },
                     onInsertQuickReplyTemplate = { template ->
-                        draft = InboxQuickReplyDefaults.insertTemplate(draft, template)
+                        draft = QuickReplyDefaults.insertTemplate(draft, template)
                     },
                 )
             }
@@ -130,12 +133,12 @@ class WaveT2InboxReplyExtrasTest {
         composeRule.onNodeWithTag("conversation_quick_reply_strip").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_quick_reply_chip_0").assertIsDisplayed().performClick()
 
-        assertEquals(InboxQuickReplyDefaults.DEFAULT_TEMPLATES.first(), draft)
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES.first(), draft)
     }
 
     @Test
     fun replyBar_voiceTypingShowsGracefulFallbackWhenNoRecognizerInstalled() {
-        val intent = InboxVoiceTypingSupport.buildRecognizeSpeechIntent("Speak your reply")
+        val intent = VoiceTypingSupport.buildRecognizeSpeechIntent("Speak your reply")
         assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, intent.action)
         assertEquals(
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
@@ -145,8 +148,8 @@ class WaveT2InboxReplyExtrasTest {
             Intent().apply {
                 putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS, arrayListOf("On my way home"))
             }
-        assertEquals("On my way home", InboxVoiceTypingSupport.extractSpokenText(Activity.RESULT_OK, okData))
-        assertNull(InboxVoiceTypingSupport.extractSpokenText(Activity.RESULT_CANCELED, okData))
+        assertEquals("On my way home", VoiceTypingSupport.extractSpokenText(Activity.RESULT_OK, okData))
+        assertNull(VoiceTypingSupport.extractSpokenText(Activity.RESULT_CANCELED, okData))
 
         composeRule.setContent {
             MySmsTheme {

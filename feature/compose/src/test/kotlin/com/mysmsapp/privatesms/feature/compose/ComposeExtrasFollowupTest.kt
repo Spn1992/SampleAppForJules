@@ -10,6 +10,8 @@ import android.net.Uri
 import android.speech.RecognizerIntent
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
@@ -76,18 +78,18 @@ class ComposeExtrasFollowupTest {
     @Test
     fun applySignatureToBody_guardsAgainstDuplicateTrailingSignature() {
         val sig = "-- Sent via PrivateSMS"
-        assertEquals("Hello\n$sig", ComposeSignatureResolver.applySignatureToBody("Hello", sig))
-        assertEquals("Hello\n$sig", ComposeSignatureResolver.applySignatureToBody("Hello\n$sig", sig))
-        assertEquals("Hello\n$sig\n", ComposeSignatureResolver.applySignatureToBody("Hello\n$sig\n", sig))
-        assertEquals(sig, ComposeSignatureResolver.applySignatureToBody(sig, sig))
+        assertEquals("Hello\n$sig", SmsSignatureResolver.applySignatureToBody("Hello", sig))
+        assertEquals("Hello\n$sig", SmsSignatureResolver.applySignatureToBody("Hello\n$sig", sig))
+        assertEquals("Hello\n$sig\n", SmsSignatureResolver.applySignatureToBody("Hello\n$sig\n", sig))
+        assertEquals(sig, SmsSignatureResolver.applySignatureToBody(sig, sig))
     }
 
     @Test
     fun loadScheduledMessageForEdit_disablesSignatureAndAvoidsDoubleAppendOnSend() =
         runBlocking {
             val sig = "-- Sent via PrivateSMS"
-            db.appMetadataDao().upsert(AppMetadataEntity(ComposeSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L, 1_000L))
-            db.appMetadataDao().upsert(AppMetadataEntity(ComposeSignatureResolver.KEY_GLOBAL_SIGNATURE, sig, 1_000L, 1_000L))
+            db.appMetadataDao().upsert(AppMetadataEntity(SmsSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L, 1_000L))
+            db.appMetadataDao().upsert(AppMetadataEntity(SmsSignatureResolver.KEY_GLOBAL_SIGNATURE, sig, 1_000L, 1_000L))
             val scheduledUuid = "sched-edit-1"
             db.scheduledMessageLedgerDao().upsertMessage(
                 ScheduledMessageEntity(
@@ -124,9 +126,9 @@ class ComposeExtrasFollowupTest {
     @Test
     fun refreshRoleState_reloadsPersistedPerSimSignaturesWithoutClobberingOverrides() =
         runBlocking {
-            db.appMetadataDao().upsert(AppMetadataEntity(ComposeSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L, 1_000L))
-            db.appMetadataDao().upsert(AppMetadataEntity(ComposeSignatureResolver.simSignatureKey(1), "-- Personal SIM", 1_000L, 1_000L))
-            db.appMetadataDao().upsert(AppMetadataEntity(ComposeSignatureResolver.simSignatureKey(2), "-- Work SIM", 1_000L, 1_000L))
+            db.appMetadataDao().upsert(AppMetadataEntity(SmsSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L, 1_000L))
+            db.appMetadataDao().upsert(AppMetadataEntity(SmsSignatureResolver.simSignatureKey(1), "-- Personal SIM", 1_000L, 1_000L))
+            db.appMetadataDao().upsert(AppMetadataEntity(SmsSignatureResolver.simSignatureKey(2), "-- Work SIM", 1_000L, 1_000L))
 
             var sims = emptyList<ActiveSimSlot>()
             val viewModel =
@@ -168,7 +170,7 @@ class ComposeExtrasFollowupTest {
 
         var launchAttempted = false
         var unavailableCount = 0
-        ComposeVoiceTypingSupport.launchVoiceTyping(
+        VoiceTypingSupport.launchVoiceTyping(
             context = context,
             prompt = "Speak your message",
             launchIntent = {

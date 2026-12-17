@@ -4,6 +4,9 @@ import android.net.Uri
 import android.telephony.SubscriptionManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
@@ -217,31 +220,17 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val loaded =
                 withContext(ioDispatcher) {
-                    val enabled =
-                        runCatching {
-                            dao.getByKey(InboxSignatureResolver.KEY_SIGNATURE_ENABLED)?.metadataValue
-                        }.getOrNull()?.let { !it.equals("false", ignoreCase = true) } ?: true
-                    val globalSig =
-                        runCatching {
-                            dao.getByKey(InboxSignatureResolver.KEY_GLOBAL_SIGNATURE)?.metadataValue
-                        }.getOrNull().orEmpty()
-                    val simSigs =
-                        _uiState.value.availableSims
-                            .mapNotNull { sim ->
-                                val sig =
-                                    runCatching {
-                                        dao.getByKey(InboxSignatureResolver.simSignatureKey(sim.subscriptionId))?.metadataValue
-                                    }.getOrNull()?.takeIf { it.isNotBlank() }
-                                sig?.let { sim.subscriptionId to it }
-                            }.toMap()
-                    Triple(enabled, globalSig, simSigs)
+                    SmsSignatureResolver.loadSignatureSettings(
+                        subscriptionIds = _uiState.value.availableSims.map { it.subscriptionId },
+                        readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+                    )
                 }
             _uiState.update { current ->
                 current.copy(
                     isSignatureEnabled =
-                        if (hasUserToggledSignature) current.isSignatureEnabled else loaded.first,
-                    globalSignature = if (current.globalSignature.isEmpty()) loaded.second else current.globalSignature,
-                    perSimSignatures = mergePersistedPerSimSignatures(current.perSimSignatures, loaded.third),
+                        if (hasUserToggledSignature) current.isSignatureEnabled else loaded.isEnabled,
+                    globalSignature = if (current.globalSignature.isEmpty()) loaded.globalSignature else current.globalSignature,
+                    perSimSignatures = mergePersistedPerSimSignatures(current.perSimSignatures, loaded.perSimSignatures),
                 )
             }
         }
@@ -250,17 +239,15 @@ class LiveConversationViewModel(
     private suspend fun loadPersistedPerSimSignatures(sims: List<ActiveSimSlot>): Map<Int, String> {
         val dao = appMetadataDao ?: return emptyMap()
         if (sims.isEmpty()) return emptyMap()
-        return sims
-            .map { it.subscriptionId }
-            .distinct()
-            .filter { it !in overriddenPerSimSignatureIds }
-            .mapNotNull { subId ->
-                val sig =
-                    runCatching {
-                        dao.getByKey(InboxSignatureResolver.simSignatureKey(subId))?.metadataValue
-                    }.getOrNull()?.takeIf { it.isNotBlank() }
-                sig?.let { subId to it }
-            }.toMap()
+        val subIdsToLoad =
+            sims
+                .map { it.subscriptionId }
+                .distinct()
+                .filter { it !in overriddenPerSimSignatureIds }
+        return SmsSignatureResolver.loadPerSimSignatures(
+            subscriptionIds = subIdsToLoad,
+            readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+        )
     }
 
     private fun mergePersistedPerSimSignatures(
@@ -305,12 +292,12 @@ class LiveConversationViewModel(
 
     fun onInsertQuickReplyTemplate(template: String) {
         val currentDraft = currentActiveDraft(_uiState.value)
-        onReplyDraftChanged(InboxQuickReplyDefaults.insertTemplate(currentDraft, template))
+        onReplyDraftChanged(QuickReplyDefaults.insertTemplate(currentDraft, template))
     }
 
     fun onVoiceTypingTextRecognized(spokenText: String) {
         val currentDraft = currentActiveDraft(_uiState.value)
-        onReplyDraftChanged(InboxVoiceTypingSupport.appendSpokenText(currentDraft, spokenText))
+        onReplyDraftChanged(VoiceTypingSupport.appendSpokenText(currentDraft, spokenText))
     }
 
     private fun buildInitialUiState(): ConversationMoveUiState =
@@ -1720,7 +1707,7 @@ class LiveConversationViewModel(
             )
         }
         val effectiveScheduledBody =
-            InboxSignatureResolver.applySignatureToBody(
+            SmsSignatureResolver.applySignatureToBody(
                 body = draft,
                 activeSignature = snapshot.activeSignature,
             )
@@ -2041,7 +2028,7 @@ class LiveConversationViewModel(
         if (!canDispatchReply(snapshot, draft, recipient, groupRecipients)) return
 
         val bodyToSend =
-            InboxSignatureResolver.applySignatureToBody(
+            SmsSignatureResolver.applySignatureToBody(
                 body = draft,
                 activeSignature = snapshot.activeSignature,
             )
