@@ -10,14 +10,20 @@ import android.net.Uri
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
@@ -45,6 +51,14 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
+import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
+import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
+import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
+import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
@@ -166,9 +180,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
 
     private data class PendingInsert(
         val incoming: SmsMessageRecord,
+        val customFolderName: String?,
         val fingerprint: String,
         val slotKey: String,
         val values: ContentValues,
+    )
+
+    private data class ClassificationMetadataLink(
+        val localProviderId: Long,
+        val record: SmsMessageRecord,
+        val customFolderName: String?,
     )
 
     private inner class PersistentSmsRestoreSession : SmsRestoreSession {
@@ -197,8 +218,19 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         ): SmsBatchMergeStats =
             withContext(dispatcherProvider.io) {
                 val activeIndex = index ?: buildStreamingSessionIndex().also { index = it }
+                mergeSmsBatchWithIndex(activeIndex, batch.map { it to null }, conflictPolicy)
+            }
+
+        override suspend fun mergeSmsBatchWithCustomFolders(
+            batch: List<Pair<SmsMessageRecord, String?>>,
+            conflictPolicy: ConflictResolutionPolicy,
+        ): SmsBatchMergeStats =
+            withContext(dispatcherProvider.io) {
+                val activeIndex = index ?: buildStreamingSessionIndex().also { index = it }
                 mergeSmsBatchWithIndex(activeIndex, batch, conflictPolicy)
             }
+
+        override fun resolveSmsProviderIdByFingerprint(fingerprint: String): Long? = index?.providerIdByFingerprint?.get(fingerprint)
 
         override fun close() {
             index?.clear()
@@ -301,6 +333,199 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             mmsAndVaultHelper.restoreSuppressionTombstone(record)
         }
 
+    override suspend fun restoreVaultTrashSmsBatch(records: List<VaultTrashSmsRecord>): VaultTrashBatchRestoreResult =
+        withContext(dispatcherProvider.io) {
+            mmsAndVaultHelper.restoreVaultTrashSmsBatch(records)
+        }
+
+    override suspend fun restoreVaultTrashMmsBatch(
+        records: List<VaultTrashMmsRecord>,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): VaultTrashBatchRestoreResult =
+        withContext(dispatcherProvider.io) {
+            mmsAndVaultHelper.restoreVaultTrashMmsBatch(records, blobTable, blobSource)
+        }
+
+    override suspend fun restoreVaultedThreadsAndTombstonesBatch(
+        vaultedThreads: List<VaultedThreadRecord>,
+        tombstones: List<SuppressionTombstoneRecord>,
+    ): Pair<Int, Int> =
+        withContext(dispatcherProvider.io) {
+            mmsAndVaultHelper.restoreVaultedThreadsAndTombstonesBatch(vaultedThreads, tombstones)
+        }
+
+    override suspend fun restoreAppSettings(settings: Map<String, String>): Int {
+        val allowed = BackupSettingsAllowlist.filterAllowed(settings)
+        if (allowed.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val now = System.currentTimeMillis()
+            val dao = databaseProvider.get().appMetadataDao()
+            val entities =
+                allowed.map { (key, value) ->
+                    val existing = dao.getByKey(key)
+                    AppMetadataEntity(
+                        metadataKey = key,
+                        metadataValue = value,
+                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    )
+                }
+            dao.upsertAll(entities)
+            entities.size
+        }
+    }
+
+    override suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int {
+        if (rules.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().blockRuleDao()
+            val entities =
+                rules.map { record ->
+                    BlockRuleEntity(
+                        ruleId = record.ruleId,
+                        ruleType = record.ruleType,
+                        pattern = record.pattern,
+                        normalizedPattern = record.normalizedPattern,
+                        createdAtEpochMillis = record.createdAtEpochMillis,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    )
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertRulesInTransaction(chunk)
+            }
+            entities.size
+        }
+    }
+
+    override suspend fun restoreCustomFoldersBatch(folders: List<CustomFolderBackupRecord>): Int {
+        if (folders.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().customFolderDao()
+            val entities =
+                folders.map { record ->
+                    CustomFolderEntity(
+                        folderId = record.folderId,
+                        displayName = record.displayName,
+                        normalizedName = record.normalizedName,
+                        createdAtEpochMillis = record.createdAtEpochMillis,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    )
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertFoldersInTransaction(chunk)
+            }
+            entities.size
+        }
+    }
+
+    override suspend fun restoreStarredMessagesBatch(
+        items: List<StarredMessageBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        if (items.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val entities =
+                items.mapNotNull { record ->
+                    val resolvedMessageId =
+                        resolveRelinkedMessageId(
+                            originalMessageId = record.messageId,
+                            fingerprint = record.messageFingerprint,
+                            protocol = record.protocol,
+                            resolveSmsProviderId = resolveSmsProviderId,
+                        ) ?: return@mapNotNull null
+                    StarredMessageEntity(
+                        messageId = resolvedMessageId,
+                        starredAtEpochMillis = record.starredAtEpochMillis,
+                    )
+                }
+            if (entities.isEmpty()) return@withContext 0
+            val dao = databaseProvider.get().starredMessageDao()
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.starAll(chunk)
+            }
+            entities.size
+        }
+    }
+
+    override suspend fun restoreSingleMessageOverridesBatch(
+        items: List<SingleMessageOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        if (items.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val entities =
+                items.mapNotNull { record ->
+                    val resolvedMessageId =
+                        resolveRelinkedMessageId(
+                            originalMessageId = record.messageId,
+                            fingerprint = record.messageFingerprint,
+                            protocol = record.protocol,
+                            resolveSmsProviderId = resolveSmsProviderId,
+                        ) ?: return@mapNotNull null
+                    SingleMessageOverrideEntity(
+                        messageId = resolvedMessageId,
+                        targetCategory = record.targetCategory,
+                        customFolderName = record.customFolderName,
+                        updatedAtEpochMs = record.updatedAtEpochMs,
+                    )
+                }
+            if (entities.isEmpty()) return@withContext 0
+            val dao = databaseProvider.get().singleMessageOverrideDao()
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertOverridesInTransaction(chunk)
+            }
+            entities.size
+        }
+    }
+
+    override suspend fun restoreThreadTriageStatesBatch(states: List<ThreadTriageStateBackupRecord>): Int {
+        if (states.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().threadTriageStateDao()
+            val entities =
+                states.map { record ->
+                    ThreadTriageStateEntity(
+                        threadKey = record.threadKey,
+                        isPinned = record.isPinned,
+                        pinnedAtMillis = record.pinnedAtMillis ?: 0L,
+                        isStarred = record.isStarred,
+                        isArchived = record.isArchived,
+                        isMuted = record.isMuted,
+                        updatedAtMillis = record.updatedAtMillis,
+                    )
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
+            }
+            entities.size
+        }
+    }
+
+    private fun resolveRelinkedMessageId(
+        originalMessageId: String,
+        fingerprint: String?,
+        protocol: String?,
+        resolveSmsProviderId: (String) -> Long?,
+    ): String? {
+        val fp = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
+        if (fp == null) {
+            return originalMessageId.trim().takeIf { it.isNotEmpty() }
+        }
+        val resolvedProviderId =
+            if (protocol.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true)) {
+                mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
+            } else {
+                resolveSmsProviderId(fp) ?: mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
+            }
+        if (resolvedProviderId == null) return null
+        return CanonicalMessageIdCodec.formatForProtocol(
+            originalMessageId = originalMessageId,
+            protocol = protocol,
+            newProviderId = resolvedProviderId,
+        )
+    }
+
     override suspend fun hasSmsConflict(record: SmsMessageRecord): Boolean =
         withContext(dispatcherProvider.io) {
             hasSmsConflictInIndex(getOrCreateSessionIndex(), record)
@@ -336,7 +561,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         conflictPolicy: ConflictResolutionPolicy,
     ): SmsBatchMergeStats =
         withContext(dispatcherProvider.io) {
-            mergeSmsBatchWithIndex(getOrCreateSessionIndex(), batch, conflictPolicy)
+            mergeSmsBatchWithIndex(getOrCreateSessionIndex(), batch.map { it to null }, conflictPolicy)
         }
 
     private class BatchMergeState {
@@ -344,7 +569,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         var duplicatesSkipped = 0
         var conflictsPreserved = 0
         var conflictsOverwritten = 0
-        val metadataLinksToPersist = mutableListOf<Pair<Long, SmsMessageRecord>>()
+        val metadataLinksToPersist = mutableListOf<ClassificationMetadataLink>()
         val pendingInserts = ArrayList<PendingInsert>(INSERT_BATCH_CHUNK_SIZE)
         val pendingFingerprints = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
         val pendingSlots = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
@@ -352,7 +577,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
 
     private suspend fun mergeSmsBatchWithIndex(
         index: SmsRestoreSessionIndex,
-        batch: List<SmsMessageRecord>,
+        batch: List<Pair<SmsMessageRecord, String?>>,
         conflictPolicy: ConflictResolutionPolicy,
     ): SmsBatchMergeStats =
         withContext(dispatcherProvider.io) {
@@ -362,8 +587,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
 
             val state = BatchMergeState()
-            for (incoming in batch) {
-                processIncomingSmsInBatch(incoming, index, conflictPolicy, state)
+            for ((incoming, customFolderName) in batch) {
+                processIncomingSmsInBatch(incoming, customFolderName, index, conflictPolicy, state)
             }
             flushPendingInsertBatch(index, state)
 
@@ -391,6 +616,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
 
     private fun processIncomingSmsInBatch(
         incoming: SmsMessageRecord,
+        customFolderName: String?,
         index: SmsRestoreSessionIndex,
         conflictPolicy: ConflictResolutionPolicy,
         state: BatchMergeState,
@@ -404,20 +630,21 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (index.providerIdByFingerprint.containsKey(fp)) {
             state.duplicatesSkipped++
             val existingLocalId = index.providerIdByFingerprint[fp]
-            if (existingLocalId != null && hasRestorableClassificationMetadata(incoming)) {
-                state.metadataLinksToPersist += existingLocalId to incoming
+            if (existingLocalId != null && hasRestorableClassificationMetadata(incoming, customFolderName)) {
+                state.metadataLinksToPersist += ClassificationMetadataLink(existingLocalId, incoming, customFolderName)
             }
             return
         }
 
         if (index.providerIdBySlot.containsKey(slotKey)) {
-            handleSlotConflictInBatch(incoming, fp, slotKey, index, conflictPolicy, state)
+            handleSlotConflictInBatch(incoming, customFolderName, fp, slotKey, index, conflictPolicy, state)
             return
         }
 
         state.pendingInserts.add(
             PendingInsert(
                 incoming = incoming,
+                customFolderName = customFolderName,
                 fingerprint = fp,
                 slotKey = slotKey,
                 values = toSmsContentValues(incoming),
@@ -433,6 +660,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     @Suppress("LongParameterList")
     private fun handleSlotConflictInBatch(
         incoming: SmsMessageRecord,
+        customFolderName: String?,
         fp: String,
         slotKey: String,
         index: SmsRestoreSessionIndex,
@@ -456,8 +684,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         index.providerIdBySlot[slotKey] = overwrittenLocalId.providerMessageId
         index.fingerprintBySlot[slotKey] = fp
         val linkedId = overwrittenLocalId.providerMessageId
-        if (linkedId != null && hasRestorableClassificationMetadata(incoming)) {
-            state.metadataLinksToPersist += linkedId to incoming
+        if (linkedId != null && hasRestorableClassificationMetadata(incoming, customFolderName)) {
+            state.metadataLinksToPersist += ClassificationMetadataLink(linkedId, incoming, customFolderName)
         }
     }
 
@@ -473,8 +701,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         index.providerIdByFingerprint[item.fingerprint] = newLocalId
         index.providerIdBySlot[item.slotKey] = newLocalId
         index.fingerprintBySlot[item.slotKey] = item.fingerprint
-        if (newLocalId != null && hasRestorableClassificationMetadata(item.incoming)) {
-            state.metadataLinksToPersist += newLocalId to item.incoming
+        if (newLocalId != null && hasRestorableClassificationMetadata(item.incoming, item.customFolderName)) {
+            state.metadataLinksToPersist += ClassificationMetadataLink(newLocalId, item.incoming, item.customFolderName)
         }
     }
 
@@ -661,15 +889,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             db.scopedMoveRuleDao().getAllRules().map { it.toSenderRuleRecord() }
         }
 
-    override suspend fun replaceSenderRules(rules: List<SenderRuleRecord>) =
+    override suspend fun replaceSenderRules(rules: List<SenderRuleRecord>) {
+        if (rules.isEmpty()) return
         withContext(dispatcherProvider.io) {
             val db = databaseProvider.get()
             val dao = db.scopedMoveRuleDao()
             val existingBySender = dao.getAllRules().associateBy { it.normalizedSender }
-            for (rule in rules) {
-                val existing = existingBySender[rule.senderPattern]
-                val resolvedCategory = parseCategory(rule.targetCategory)
-                val entity =
+            val entities =
+                rules.map { rule ->
+                    val existing = existingBySender[rule.senderPattern]
+                    val resolvedCategory = parseCategory(rule.targetCategory)
                     if (existing != null) {
                         existing.copy(
                             targetCategory = resolvedCategory.name,
@@ -690,9 +919,51 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             updatedAtEpochMs = rule.updatedAtEpochMs,
                         )
                     }
-                dao.upsertRule(entity)
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertRulesInTransaction(chunk)
             }
         }
+    }
+
+    override suspend fun replaceScopedSenderRules(rules: List<ScopedSenderRuleBackupRecord>) {
+        if (rules.isEmpty()) return
+        withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().scopedMoveRuleDao()
+            val existingRules = dao.getAllRules()
+            val existingByCompositeKey = existingRules.associateBy { it.scopedCompositeKey }
+            val existingById = existingRules.associateBy { it.ruleId }
+            val entities =
+                rules.map { rule ->
+                    val existing = existingByCompositeKey[rule.scopedCompositeKey] ?: existingById[rule.ruleId]
+                    val resolvedCategory = parseCategory(rule.targetCategory)
+                    val resolvedScope =
+                        RuleScope.entries
+                            .firstOrNull { it.name.equals(rule.scope.trim(), ignoreCase = true) }
+                            ?.name ?: RuleScope.ALL_NON_OTP.name
+                    if (existing != null && existing.updatedAtEpochMs > rule.updatedAtEpochMs) {
+                        existing
+                    } else {
+                        ScopedMoveRuleEntity(
+                            ruleId = rule.ruleId,
+                            normalizedSender = rule.normalizedSender,
+                            displaySender = rule.displaySender,
+                            scope = resolvedScope,
+                            targetCategory = resolvedCategory.name,
+                            customFolderName = rule.customFolderName,
+                            normalizedTemplateHash = rule.normalizedTemplateHash.orEmpty(),
+                            scopedCompositeKey = rule.scopedCompositeKey,
+                            intentLabelsCsv = rule.intentLabelsCsv,
+                            createdAtEpochMs = rule.createdAtEpochMs,
+                            updatedAtEpochMs = rule.updatedAtEpochMs,
+                        )
+                    }
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertRulesInTransaction(chunk)
+            }
+        }
+    }
 
     override suspend fun currentReminders(): List<ReminderRecord> =
         withContext(dispatcherProvider.io) {
@@ -714,14 +985,24 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     .first()
                     .associateBy { it.reminder.reminderId }
 
-            for (record in reminders) {
-                val existingBundle = existingById[record.id]
-                val resolvedType = parseReminderType(record.reminderType)
-                val resolvedStatus = parseReminderStatus(record.status)
-                dao.upsertReminder(buildRestoredReminderEntity(record, existingBundle?.reminder, resolvedType, resolvedStatus))
-                upsertReminderSchedules(dao, record, existingBundle?.schedules.orEmpty(), resolvedStatus)
+            for (chunk in reminders.chunked(DB_BATCH_CHUNK_SIZE)) {
+                val reminderEntities = ArrayList<ReminderEntity>(chunk.size)
+                val scheduleEntities = ArrayList<ReminderScheduleEntity>(chunk.size)
+                for (record in chunk) {
+                    val existingBundle = existingById[record.id]
+                    val resolvedType = parseReminderType(record.reminderType)
+                    val resolvedStatus = parseReminderStatus(record.status)
+                    reminderEntities.add(
+                        buildRestoredReminderEntity(record, existingBundle?.reminder, resolvedType, resolvedStatus),
+                    )
+                    scheduleEntities.addAll(
+                        buildRestoredReminderScheduleEntities(record, existingBundle?.schedules.orEmpty(), resolvedStatus),
+                    )
+                }
+                dao.upsertRemindersWithSchedulesBatch(reminderEntities, scheduleEntities)
             }
 
+            // Keep reminder alarm reconciliation outside any open SQLite write transaction.
             scheduleCoordinatorProvider?.get()?.let { coordinator ->
                 runCatching {
                     coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED)
@@ -767,39 +1048,36 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             )
         }
 
-    private suspend fun upsertReminderSchedules(
-        dao: com.mysmsapp.privatesms.core.database.ReminderScheduleDao,
+    private fun buildRestoredReminderScheduleEntities(
         record: ReminderRecord,
         existingSchedules: List<ReminderScheduleEntity>,
         resolvedStatus: ReminderStatus,
-    ) {
+    ): List<ReminderScheduleEntity> {
         val existingSchedulesById = existingSchedules.associateBy { it.scheduleId }
-        if (record.schedules.isNotEmpty()) {
-            for (sched in record.schedules) {
+        return if (record.schedules.isNotEmpty()) {
+            record.schedules.map { sched ->
                 val normalizedScheduleId = normalizeScheduleUuid(record.id, sched.scheduleId)
                 val existingSched =
                     existingSchedulesById[normalizedScheduleId]
                         ?: existingSchedulesById[sched.scheduleId]
-                dao.upsertSchedule(
-                    ReminderScheduleEntity(
-                        scheduleId = normalizedScheduleId,
-                        reminderId = record.id,
-                        triggerEpochMillis = sched.triggerEpochMillis,
-                        exactAlarmGranted = existingSched?.exactAlarmGranted ?: false,
-                        firedAtEpochMillis = sched.firedAtEpochMillis,
-                        firedInDirectBoot = existingSched?.firedInDirectBoot ?: false,
-                        snoozedUntilMillis = sched.snoozedUntilMillis,
-                        createdAtEpochMillis = existingSched?.createdAtEpochMillis ?: record.dueEpochMs,
-                        updatedAtEpochMillis =
-                            maxOf(
-                                existingSched?.updatedAtEpochMillis ?: 0L,
-                                record.dueEpochMs,
-                            ),
-                    ),
+                ReminderScheduleEntity(
+                    scheduleId = normalizedScheduleId,
+                    reminderId = record.id,
+                    triggerEpochMillis = sched.triggerEpochMillis,
+                    exactAlarmGranted = existingSched?.exactAlarmGranted ?: false,
+                    firedAtEpochMillis = sched.firedAtEpochMillis,
+                    firedInDirectBoot = existingSched?.firedInDirectBoot ?: false,
+                    snoozedUntilMillis = sched.snoozedUntilMillis,
+                    createdAtEpochMillis = existingSched?.createdAtEpochMillis ?: record.dueEpochMs,
+                    updatedAtEpochMillis =
+                        maxOf(
+                            existingSched?.updatedAtEpochMillis ?: 0L,
+                            record.dueEpochMs,
+                        ),
                 )
             }
         } else if (resolvedStatus == ReminderStatus.ACTIVE && existingSchedulesById.isEmpty()) {
-            dao.upsertSchedule(
+            listOf(
                 ReminderScheduleEntity(
                     scheduleId = synthesizeLegacyScheduleUuid(record.id, record.dueEpochMs),
                     reminderId = record.id,
@@ -812,6 +1090,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     updatedAtEpochMillis = record.dueEpochMs,
                 ),
             )
+        } else {
+            emptyList()
         }
     }
 
@@ -975,18 +1255,22 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             )
         }
 
-    private fun hasRestorableClassificationMetadata(record: SmsMessageRecord): Boolean {
+    private fun hasRestorableClassificationMetadata(
+        record: SmsMessageRecord,
+        customFolderName: String? = null,
+    ): Boolean {
         val trimmedCategory = record.category.trim()
         val hasNonDefaultCategory =
             trimmedCategory.isNotEmpty() &&
                 !trimmedCategory.equals("Personal", ignoreCase = true)
-        return hasNonDefaultCategory || record.labels.any { it.isNotBlank() }
+        val hasCustomFolder = !customFolderName.isNullOrBlank()
+        return hasNonDefaultCategory || hasCustomFolder || record.labels.any { it.isNotBlank() }
     }
 
-    private suspend fun persistClassificationMetadata(links: List<Pair<Long, SmsMessageRecord>>) {
+    private suspend fun persistClassificationMetadata(links: List<ClassificationMetadataLink>) {
         withContext(dispatcherProvider.io) {
             val dao = databaseProvider.get().classificationAuditDao()
-            val uniqueMessageIds = links.map { (localId, _) -> localId.toString() }.distinct()
+            val uniqueMessageIds = links.map { it.localProviderId.toString() }.distinct()
             val existingById = HashMap<String, ClassificationAuditEntity>(uniqueMessageIds.size * 2)
             for (chunk in uniqueMessageIds.chunked(AUDIT_LOOKUP_CHUNK_SIZE)) {
                 for (entity in dao.getByMessageIds(chunk)) {
@@ -995,10 +1279,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
 
             val auditsById = LinkedHashMap<String, ClassificationAuditEntity>(uniqueMessageIds.size * 2)
-            for ((localId, record) in links) {
-                val messageIdKey = localId.toString()
+            for (link in links) {
+                val messageIdKey = link.localProviderId.toString()
                 val existing = auditsById[messageIdKey] ?: existingById[messageIdKey]
-                auditsById[messageIdKey] = mergeClassificationAudit(messageIdKey, existing, record)
+                auditsById[messageIdKey] = mergeClassificationAudit(messageIdKey, existing, link.record, link.customFolderName)
             }
             if (auditsById.isNotEmpty()) {
                 dao.upsertAll(auditsById.values.toList())
@@ -1010,6 +1294,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         messageIdKey: String,
         existing: ClassificationAuditEntity?,
         record: SmsMessageRecord,
+        incomingCustomFolderName: String?,
     ): ClassificationAuditEntity {
         val existingLabels =
             existing
@@ -1030,9 +1315,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             } else {
                 incomingCategory
             }
+        val normalizedIncomingFolder = incomingCustomFolderName?.trim()?.takeIf { it.isNotEmpty() }
+        val mergedCustomFolder = existing?.customFolderName?.takeIf { it.isNotBlank() } ?: normalizedIncomingFolder
         return if (existing != null) {
             existing.copy(
                 category = mergedCategory,
+                customFolderName = mergedCustomFolder,
                 labelsCsv = mergedLabelsCsv,
                 visibleInAllMessages = true,
             )
@@ -1040,7 +1328,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             ClassificationAuditEntity(
                 messageId = messageIdKey,
                 category = mergedCategory,
-                customFolderName = null,
+                customFolderName = normalizedIncomingFolder,
                 labelsCsv = mergedLabelsCsv,
                 transactionScore = 0.0,
                 promotionScore = 0.0,
@@ -1144,6 +1432,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     companion object {
         private const val RESTORE_RULE_ID = "backup_restore_v1"
         private const val INSERT_BATCH_CHUNK_SIZE = 100
+        private const val DB_BATCH_CHUNK_SIZE = 250
         private const val AUDIT_LOOKUP_CHUNK_SIZE = 500
 
         private val EMPTY_CHECK_PROJECTION = arrayOf(Telephony.Sms._ID)

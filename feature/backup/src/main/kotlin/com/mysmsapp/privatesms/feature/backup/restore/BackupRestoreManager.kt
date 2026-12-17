@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.backup.restore
 
 import android.provider.Telephony
@@ -23,7 +25,10 @@ import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
+import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
+import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
 import com.mysmsapp.privatesms.feature.backup.MmsFingerprintInput
@@ -32,8 +37,13 @@ import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
+import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
+import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SenderAddressNormalizer
+import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
+import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.export.SmsBackupRestoreXmlImporter
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportProgress
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
@@ -99,6 +109,14 @@ data class VaultTrashRestoreItemResult(
     val warnings: List<String> = emptyList(),
 )
 
+data class VaultTrashBatchRestoreResult(
+    val vaultItemsRestored: Int = 0,
+    val trashItemsRestored: Int = 0,
+    val attachmentsRestored: Int = 0,
+    val missingAttachments: Int = 0,
+    val warnings: List<String> = emptyList(),
+)
+
 /**
  * Scoped restore session opened once per restore run to reuse local SMS indices across
  * emptiness checks, Pass 1 conflict scanning, and Pass 2 batched merges.
@@ -112,6 +130,13 @@ interface SmsRestoreSession : AutoCloseable {
         batch: List<SmsMessageRecord>,
         conflictPolicy: ConflictResolutionPolicy,
     ): SmsBatchMergeStats
+
+    suspend fun mergeSmsBatchWithCustomFolders(
+        batch: List<Pair<SmsMessageRecord, String?>>,
+        conflictPolicy: ConflictResolutionPolicy,
+    ): SmsBatchMergeStats = mergeSmsBatch(batch.map { it.first }, conflictPolicy)
+
+    fun resolveSmsProviderIdByFingerprint(fingerprint: String): Long? = null
 
     override fun close() = Unit
 }
@@ -316,6 +341,97 @@ interface SmsRestoreStore {
     suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean = false
 
     suspend fun restoreSuppressionTombstone(record: SuppressionTombstoneRecord): Boolean = false
+
+    suspend fun restoreVaultTrashSmsBatch(records: List<VaultTrashSmsRecord>): VaultTrashBatchRestoreResult {
+        var vaultCount = 0
+        var trashCount = 0
+        var attachments = 0
+        var missing = 0
+        val warnings = LinkedHashSet<String>()
+        for (record in records) {
+            val res = restoreVaultTrashSms(record)
+            if (res.inserted) {
+                if (res.isVault) vaultCount++
+                if (res.isTrash) trashCount++
+            }
+            attachments += res.attachmentsRestored
+            missing += res.missingAttachments
+            warnings.addAll(res.warnings)
+        }
+        return VaultTrashBatchRestoreResult(
+            vaultItemsRestored = vaultCount,
+            trashItemsRestored = trashCount,
+            attachmentsRestored = attachments,
+            missingAttachments = missing,
+            warnings = warnings.toList(),
+        )
+    }
+
+    suspend fun restoreVaultTrashMmsBatch(
+        records: List<VaultTrashMmsRecord>,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): VaultTrashBatchRestoreResult {
+        var vaultCount = 0
+        var trashCount = 0
+        var attachments = 0
+        var missing = 0
+        val warnings = LinkedHashSet<String>()
+        for (record in records) {
+            val res = restoreVaultTrashMms(record, blobTable, blobSource)
+            if (res.inserted) {
+                if (res.isVault) vaultCount++
+                if (res.isTrash) trashCount++
+            }
+            attachments += res.attachmentsRestored
+            missing += res.missingAttachments
+            warnings.addAll(res.warnings)
+        }
+        return VaultTrashBatchRestoreResult(
+            vaultItemsRestored = vaultCount,
+            trashItemsRestored = trashCount,
+            attachmentsRestored = attachments,
+            missingAttachments = missing,
+            warnings = warnings.toList(),
+        )
+    }
+
+    suspend fun restoreVaultedThreadsAndTombstonesBatch(
+        vaultedThreads: List<VaultedThreadRecord>,
+        tombstones: List<SuppressionTombstoneRecord>,
+    ): Pair<Int, Int> {
+        var threadsRestored = 0
+        for (thread in vaultedThreads) {
+            if (restoreVaultedThread(thread)) threadsRestored++
+        }
+        var tombstonesRestored = 0
+        for (tombstone in tombstones) {
+            if (restoreSuppressionTombstone(tombstone)) tombstonesRestored++
+        }
+        return threadsRestored to tombstonesRestored
+    }
+
+    suspend fun restoreAppSettings(settings: Map<String, String>): Int = 0
+
+    suspend fun replaceScopedSenderRules(rules: List<ScopedSenderRuleBackupRecord>) {
+        replaceSenderRules(rules.map { it.toLegacySenderRuleRecord() })
+    }
+
+    suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int = 0
+
+    suspend fun restoreCustomFoldersBatch(folders: List<CustomFolderBackupRecord>): Int = 0
+
+    suspend fun restoreStarredMessagesBatch(
+        items: List<StarredMessageBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
+
+    suspend fun restoreSingleMessageOverridesBatch(
+        items: List<SingleMessageOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
+
+    suspend fun restoreThreadTriageStatesBatch(states: List<ThreadTriageStateBackupRecord>): Int = 0
 }
 
 private object NullOutputStream : OutputStream() {
@@ -345,6 +461,13 @@ class InMemorySmsRestoreStore(
     private val vaultTrashMms = mutableListOf<VaultTrashMmsRecord>()
     private val vaultedThreads = mutableListOf<VaultedThreadRecord>()
     private val suppressionTombstones = mutableListOf<SuppressionTombstoneRecord>()
+    private val settings = LinkedHashMap<String, String>()
+    private val scopedRules = mutableListOf<ScopedSenderRuleBackupRecord>()
+    private val blockRules = mutableListOf<BlockRuleBackupRecord>()
+    private val customFolders = mutableListOf<CustomFolderBackupRecord>()
+    private val starredMessages = mutableListOf<StarredMessageBackupRecord>()
+    private val singleMessageOverrides = mutableListOf<SingleMessageOverrideBackupRecord>()
+    private val threadTriageStates = mutableListOf<ThreadTriageStateBackupRecord>()
 
     override suspend fun currentMessages(): List<SmsMessageRecord> = messages.toList()
 
@@ -462,6 +585,63 @@ class InMemorySmsRestoreStore(
     fun restoredVaultedThreads(): List<VaultedThreadRecord> = vaultedThreads.toList()
 
     fun restoredSuppressionTombstones(): List<SuppressionTombstoneRecord> = suppressionTombstones.toList()
+
+    override suspend fun restoreAppSettings(settings: Map<String, String>): Int {
+        val allowed = BackupSettingsAllowlist.filterAllowed(settings)
+        this.settings.putAll(allowed)
+        return allowed.size
+    }
+
+    override suspend fun replaceScopedSenderRules(rules: List<ScopedSenderRuleBackupRecord>) {
+        scopedRules.clear()
+        scopedRules.addAll(rules)
+        replaceSenderRules(rules.map { it.toLegacySenderRuleRecord() })
+    }
+
+    override suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int {
+        blockRules.addAll(rules)
+        return rules.size
+    }
+
+    override suspend fun restoreCustomFoldersBatch(folders: List<CustomFolderBackupRecord>): Int {
+        customFolders.addAll(folders)
+        return folders.size
+    }
+
+    override suspend fun restoreStarredMessagesBatch(
+        items: List<StarredMessageBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        starredMessages.addAll(items)
+        return items.size
+    }
+
+    override suspend fun restoreSingleMessageOverridesBatch(
+        items: List<SingleMessageOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        singleMessageOverrides.addAll(items)
+        return items.size
+    }
+
+    override suspend fun restoreThreadTriageStatesBatch(states: List<ThreadTriageStateBackupRecord>): Int {
+        threadTriageStates.addAll(states)
+        return states.size
+    }
+
+    fun restoredSettings(): Map<String, String> = settings.toMap()
+
+    fun restoredScopedSenderRules(): List<ScopedSenderRuleBackupRecord> = scopedRules.toList()
+
+    fun restoredBlockRules(): List<BlockRuleBackupRecord> = blockRules.toList()
+
+    fun restoredCustomFolders(): List<CustomFolderBackupRecord> = customFolders.toList()
+
+    fun restoredStarredMessages(): List<StarredMessageBackupRecord> = starredMessages.toList()
+
+    fun restoredSingleMessageOverrides(): List<SingleMessageOverrideBackupRecord> = singleMessageOverrides.toList()
+
+    fun restoredThreadTriageStates(): List<ThreadTriageStateBackupRecord> = threadTriageStates.toList()
 }
 
 /**
@@ -494,6 +674,7 @@ class PendingStreamingRestoreSession internal constructor(
 sealed interface RestoreOutcome {
     data class Completed(
         val summary: RestoreSummary,
+        val organizationCounts: RestoredOrganizationCounts = RestoredOrganizationCounts(),
     ) : RestoreOutcome
 
     data class ConfirmationRequired(
@@ -915,33 +1096,81 @@ class BackupRestoreManager(
                 store.replaceAllMmsMessages(acc.mergedMms)
             }
 
-            val auxCounts = mergeAuxiliaryRecords(store, acc.incomingRules, acc.incomingReminders, acc.incomingFinance)
-            logger.info(
-                event = "restore_completed",
-                attributes =
-                    mapOf(
-                        "insertedCount" to acc.insertedCount.toString(),
-                        "duplicatesSkipped" to acc.duplicatesSkipped.toString(),
-                        "mmsInserted" to acc.mmsInserted.toString(),
-                        "vaultItemsRestored" to acc.vaultItemsRestored.toString(),
-                        "trashItemsRestored" to acc.trashItemsRestored.toString(),
-                        "attachmentsRestored" to acc.attachmentsRestored.toString(),
-                        "missingAttachments" to acc.missingAttachments.toString(),
-                        "schemaVersion" to scan.schemaVersion.toString(),
-                    ),
-            )
+            // Flush Vault/Trash SMS and MMS BEFORE vaulted threads and suppression tombstones
+            // so originalToRestoredMetaId resolves every tombstone reference accurately.
+            flushVaultTrashBuffers(store, acc, scan.blobTable, blobSource, includeTombstones = true)
 
-            RestoreOutcome.Completed(
+            val auxCounts =
+                mergeAuxiliaryRecords(
+                    store = store,
+                    incomingRules = acc.incomingRules,
+                    incomingScopedRules = acc.incomingScopedRules,
+                    incomingReminders = acc.incomingReminders,
+                    incomingFinance = acc.incomingFinance,
+                )
+            val orgCounts = flushOrganizationRecords(store, acc, session)
+            logStreamingRestoreCompleted(acc, orgCounts, scan.schemaVersion)
+            buildStreamingRestoreOutcome(
+                acc = acc,
+                rulesAdded = auxCounts.rulesAdded,
+                remindersAdded = auxCounts.remindersAdded,
+                financeAdded = auxCounts.financeAdded,
+                orgCounts = orgCounts,
+                scan = scan,
+                verifiedPayloadSha256 = metadata.plaintextSha256Hex,
+            )
+        }
+    }
+
+    private fun logStreamingRestoreCompleted(
+        acc: StreamingApplyAccumulator,
+        orgCounts: RestoredOrganizationCounts,
+        schemaVersion: Int,
+    ) {
+        logger.info(
+            event = "restore_completed",
+            attributes =
+                mapOf(
+                    "insertedCount" to acc.insertedCount.toString(),
+                    "duplicatesSkipped" to acc.duplicatesSkipped.toString(),
+                    "mmsInserted" to acc.mmsInserted.toString(),
+                    "vaultItemsRestored" to acc.vaultItemsRestored.toString(),
+                    "trashItemsRestored" to acc.trashItemsRestored.toString(),
+                    "attachmentsRestored" to acc.attachmentsRestored.toString(),
+                    "missingAttachments" to acc.missingAttachments.toString(),
+                    "blockRulesRestored" to orgCounts.blockRulesRestored.toString(),
+                    "customFoldersRestored" to orgCounts.customFoldersRestored.toString(),
+                    "starredMessagesRestored" to orgCounts.starredMessagesRestored.toString(),
+                    "singleMessageOverridesRestored" to orgCounts.singleMessageOverridesRestored.toString(),
+                    "threadTriageStatesRestored" to orgCounts.threadTriageStatesRestored.toString(),
+                    "settingsRestored" to orgCounts.settingsRestored.toString(),
+                    "schemaVersion" to schemaVersion.toString(),
+                ),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun buildStreamingRestoreOutcome(
+        acc: StreamingApplyAccumulator,
+        rulesAdded: Int,
+        remindersAdded: Int,
+        financeAdded: Int,
+        orgCounts: RestoredOrganizationCounts,
+        scan: StreamingScanResult,
+        verifiedPayloadSha256: String,
+    ): RestoreOutcome.Completed =
+        RestoreOutcome.Completed(
+            summary =
                 RestoreSummary(
                     totalInArchive = scan.totalSmsInArchive,
                     messagesInserted = acc.insertedCount,
                     duplicatesSkipped = acc.duplicatesSkipped,
                     conflictsPreserved = acc.conflictsPreserved,
                     conflictsOverwritten = acc.conflictsOverwritten,
-                    rulesMerged = auxCounts.rulesAdded,
-                    remindersMerged = auxCounts.remindersAdded,
-                    financeRecordsMerged = auxCounts.financeAdded,
-                    verifiedPayloadSha256 = metadata.plaintextSha256Hex,
+                    rulesMerged = rulesAdded,
+                    remindersMerged = remindersAdded,
+                    financeRecordsMerged = financeAdded,
+                    verifiedPayloadSha256 = verifiedPayloadSha256,
                     mmsMessagesInArchive = acc.mmsInArchive,
                     mmsMessagesInserted = acc.mmsInserted,
                     mmsDuplicatesSkipped = acc.mmsDuplicatesSkipped,
@@ -953,9 +1182,8 @@ class BackupRestoreManager(
                     tombstonesRestored = acc.tombstonesRestored,
                     warnings = acc.warnings.toList(),
                 ),
-            )
-        }
-    }
+            organizationCounts = orgCounts,
+        )
 
     @Suppress("LongParameterList")
     private suspend fun processStreamingRecord(
@@ -968,8 +1196,13 @@ class BackupRestoreManager(
         streamingMms: Boolean,
     ) {
         when (record) {
+            is NdjsonArchiveRecord.Header -> {
+                if (record.settings.isNotEmpty()) {
+                    acc.incomingSettings.putAll(BackupSettingsAllowlist.filterAllowed(record.settings))
+                }
+            }
             is NdjsonArchiveRecord.Sms -> {
-                acc.smsBatch.add(record.record)
+                acc.smsBatch.add(record.record to record.customFolderName)
                 if (acc.smsBatch.size >= SMS_MERGE_BATCH_SIZE) {
                     flushStreamingSmsBatch(acc, session, conflictPolicy)
                 }
@@ -990,12 +1223,48 @@ class BackupRestoreManager(
             is NdjsonArchiveRecord.VaultedThread,
             is NdjsonArchiveRecord.SuppressionTombstone,
             -> processVaultTrashStreamingRecord(store, record, acc, blobTable, blobSource)
-            is NdjsonArchiveRecord.Rule -> acc.incomingRules.add(record.record)
+            is NdjsonArchiveRecord.Rule -> accumulateRuleRecord(record, acc)
             is NdjsonArchiveRecord.Reminder -> acc.incomingReminders.add(record.record)
             is NdjsonArchiveRecord.Finance -> acc.incomingFinance.add(record.record)
-            is NdjsonArchiveRecord.Header,
-            is NdjsonArchiveRecord.BlobRef,
-            -> Unit
+            is NdjsonArchiveRecord.BlockRule,
+            is NdjsonArchiveRecord.CustomFolder,
+            is NdjsonArchiveRecord.StarredMessage,
+            is NdjsonArchiveRecord.SingleMessageOverride,
+            is NdjsonArchiveRecord.ThreadTriageState,
+            -> processOrganizationStreamingRecord(record, acc)
+            is NdjsonArchiveRecord.BlobRef -> Unit
+        }
+    }
+
+    private suspend fun processOrganizationStreamingRecord(
+        record: NdjsonArchiveRecord,
+        acc: StreamingApplyAccumulator,
+    ) {
+        when (record) {
+            is NdjsonArchiveRecord.BlockRule -> {
+                acc.blockRuleBuffer.add(record.record)
+                if (acc.blockRuleBuffer.size >= ORG_RECORD_BATCH_SIZE) {
+                    acc.blockRulesRestored += store.restoreBlockRulesBatch(acc.blockRuleBuffer)
+                    acc.blockRuleBuffer.clear()
+                }
+            }
+            is NdjsonArchiveRecord.CustomFolder -> {
+                acc.customFolderBuffer.add(record.record)
+                if (acc.customFolderBuffer.size >= ORG_RECORD_BATCH_SIZE) {
+                    acc.customFoldersRestored += store.restoreCustomFoldersBatch(acc.customFolderBuffer)
+                    acc.customFolderBuffer.clear()
+                }
+            }
+            is NdjsonArchiveRecord.StarredMessage -> acc.starredMessageBuffer.add(record.record)
+            is NdjsonArchiveRecord.SingleMessageOverride -> acc.singleMessageOverrideBuffer.add(record.record)
+            is NdjsonArchiveRecord.ThreadTriageState -> {
+                acc.threadTriageBuffer.add(record.record)
+                if (acc.threadTriageBuffer.size >= ORG_RECORD_BATCH_SIZE) {
+                    acc.threadTriageStatesRestored += store.restoreThreadTriageStatesBatch(acc.threadTriageBuffer)
+                    acc.threadTriageBuffer.clear()
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -1084,6 +1353,7 @@ class BackupRestoreManager(
 
     companion object {
         private const val SMS_MERGE_BATCH_SIZE = 250
+        private const val ORG_RECORD_BATCH_SIZE = 200
     }
 }
 
@@ -1104,7 +1374,7 @@ private class StreamingApplyAccumulator(
     existingMms: List<MmsMessageRecord>,
     batchSize: Int,
 ) {
-    val smsBatch = ArrayList<SmsMessageRecord>(batchSize)
+    val smsBatch = ArrayList<Pair<SmsMessageRecord, String?>>(batchSize)
     var insertedCount = 0
     var duplicatesSkipped = 0
     var conflictsPreserved = 0
@@ -1128,20 +1398,42 @@ private class StreamingApplyAccumulator(
     var tombstonesRestored = 0
     val warnings = LinkedHashSet<String>()
 
+    val vaultTrashSmsBuffer = ArrayList<VaultTrashSmsRecord>(VAULT_SMS_BATCH_SIZE)
+    val vaultTrashMmsBuffer = ArrayList<VaultTrashMmsRecord>(VAULT_MMS_BATCH_SIZE)
+    val vaultedThreadBuffer = ArrayList<VaultedThreadRecord>(VAULT_META_BATCH_SIZE)
+    val suppressionTombstoneBuffer = ArrayList<SuppressionTombstoneRecord>(VAULT_META_BATCH_SIZE)
+
+    val incomingSettings = LinkedHashMap<String, String>()
     val incomingRules = ArrayList<SenderRuleRecord>()
+    val incomingScopedRules = ArrayList<ScopedSenderRuleBackupRecord>()
     val incomingReminders = ArrayList<ReminderRecord>()
     val incomingFinance = ArrayList<FinanceTransactionRecord>()
 
-    fun applyVaultTrashResult(result: VaultTrashRestoreItemResult) {
-        if (result.inserted) {
-            if (result.isVault) vaultItemsRestored++
-            if (result.isTrash) trashItemsRestored++
-        }
+    val blockRuleBuffer = ArrayList<BlockRuleBackupRecord>()
+    val customFolderBuffer = ArrayList<CustomFolderBackupRecord>()
+    val starredMessageBuffer = ArrayList<StarredMessageBackupRecord>()
+    val singleMessageOverrideBuffer = ArrayList<SingleMessageOverrideBackupRecord>()
+    val threadTriageBuffer = ArrayList<ThreadTriageStateBackupRecord>()
+
+    var blockRulesRestored = 0
+    var customFoldersRestored = 0
+    var starredMessagesRestored = 0
+    var singleMessageOverridesRestored = 0
+    var threadTriageStatesRestored = 0
+
+    fun applyVaultTrashBatchResult(result: VaultTrashBatchRestoreResult) {
+        vaultItemsRestored += result.vaultItemsRestored
+        trashItemsRestored += result.trashItemsRestored
         attachmentsRestored += result.attachmentsRestored
         missingAttachments += result.missingAttachments
         warnings.addAll(result.warnings)
     }
 }
+
+private const val VAULT_SMS_BATCH_SIZE = 200
+private const val VAULT_MMS_BATCH_SIZE = 50
+private const val VAULT_META_BATCH_SIZE = 200
+private const val ORG_FLUSH_CHUNK_SIZE = 200
 
 private fun createStreamingCredential(credential: CoreBackupUnlockCredential): StreamingUnlockCredential =
     when (credential) {
@@ -1157,7 +1449,7 @@ private suspend fun flushStreamingSmsBatch(
     conflictPolicy: ConflictResolutionPolicy,
 ) {
     if (acc.smsBatch.isEmpty()) return
-    val stats = session.mergeSmsBatch(acc.smsBatch, conflictPolicy)
+    val stats = session.mergeSmsBatchWithCustomFolders(acc.smsBatch, conflictPolicy)
     acc.insertedCount += stats.inserted
     acc.duplicatesSkipped += stats.duplicatesSkipped
     acc.conflictsPreserved += stats.conflictsPreserved
@@ -1165,19 +1457,112 @@ private suspend fun flushStreamingSmsBatch(
     acc.smsBatch.clear()
 }
 
+private fun accumulateRuleRecord(
+    record: NdjsonArchiveRecord.Rule,
+    acc: StreamingApplyAccumulator,
+) {
+    val hasScopedMetadata =
+        record.ruleId != null ||
+            record.scope != null ||
+            record.scopedCompositeKey != null ||
+            record.customFolderName != null ||
+            record.displaySender != null ||
+            record.normalizedTemplateHash != null ||
+            record.intentLabelsCsv != null ||
+            record.createdAtEpochMs != null
+    if (hasScopedMetadata) {
+        val sender = record.record.senderPattern
+        val resolvedScope = record.scope?.takeIf { it.isNotBlank() } ?: "ALL_NON_OTP"
+        acc.incomingScopedRules.add(
+            ScopedSenderRuleBackupRecord(
+                ruleId = record.ruleId?.takeIf { it.isNotBlank() } ?: "restored_$sender",
+                normalizedSender = sender,
+                displaySender = record.displaySender?.takeIf { it.isNotBlank() } ?: sender,
+                targetCategory = record.record.targetCategory,
+                scope = resolvedScope,
+                customFolderName = record.customFolderName,
+                normalizedTemplateHash = record.normalizedTemplateHash,
+                scopedCompositeKey = record.scopedCompositeKey?.takeIf { it.isNotBlank() } ?: "$resolvedScope:$sender",
+                intentLabelsCsv = record.intentLabelsCsv.orEmpty(),
+                createdAtEpochMs = record.createdAtEpochMs ?: record.record.updatedAtEpochMs,
+                updatedAtEpochMs = record.record.updatedAtEpochMs,
+            ),
+        )
+    } else {
+        acc.incomingRules.add(record.record)
+    }
+}
+
+private suspend fun flushOrganizationRecords(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    session: SmsRestoreSession,
+): RestoredOrganizationCounts {
+    if (acc.blockRuleBuffer.isNotEmpty()) {
+        acc.blockRulesRestored += store.restoreBlockRulesBatch(acc.blockRuleBuffer)
+        acc.blockRuleBuffer.clear()
+    }
+    if (acc.customFolderBuffer.isNotEmpty()) {
+        acc.customFoldersRestored += store.restoreCustomFoldersBatch(acc.customFolderBuffer)
+        acc.customFolderBuffer.clear()
+    }
+    if (acc.threadTriageBuffer.isNotEmpty()) {
+        acc.threadTriageStatesRestored += store.restoreThreadTriageStatesBatch(acc.threadTriageBuffer)
+        acc.threadTriageBuffer.clear()
+    }
+    if (acc.starredMessageBuffer.isNotEmpty()) {
+        for (chunk in acc.starredMessageBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            acc.starredMessagesRestored +=
+                store.restoreStarredMessagesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
+        }
+        acc.starredMessageBuffer.clear()
+    }
+    if (acc.singleMessageOverrideBuffer.isNotEmpty()) {
+        for (chunk in acc.singleMessageOverrideBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            acc.singleMessageOverridesRestored +=
+                store.restoreSingleMessageOverridesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
+        }
+        acc.singleMessageOverrideBuffer.clear()
+    }
+    val settingsRestored =
+        if (acc.incomingSettings.isNotEmpty()) {
+            store.restoreAppSettings(BackupSettingsAllowlist.filterAllowed(acc.incomingSettings))
+        } else {
+            0
+        }
+    return RestoredOrganizationCounts(
+        blockRulesRestored = acc.blockRulesRestored,
+        customFoldersRestored = acc.customFoldersRestored,
+        starredMessagesRestored = acc.starredMessagesRestored,
+        singleMessageOverridesRestored = acc.singleMessageOverridesRestored,
+        threadTriageStatesRestored = acc.threadTriageStatesRestored,
+        settingsRestored = settingsRestored,
+    )
+}
+
 private suspend fun mergeAuxiliaryRecords(
     store: SmsRestoreStore,
     incomingRules: List<SenderRuleRecord>,
     incomingReminders: List<ReminderRecord>,
     incomingFinance: List<FinanceTransactionRecord>,
+    incomingScopedRules: List<ScopedSenderRuleBackupRecord> = emptyList(),
 ): AuxMergeCounts {
     val existingRules = store.currentSenderRules()
-    val mergedRules =
-        (existingRules + incomingRules)
-            .groupBy { it.senderPattern }
-            .map { (_, candidates) -> candidates.maxBy { it.updatedAtEpochMs } }
-    val rulesAdded = (mergedRules.size - existingRules.size).coerceAtLeast(0)
-    store.replaceSenderRules(mergedRules)
+    var rulesAdded = 0
+    if (incomingScopedRules.isNotEmpty()) {
+        store.replaceScopedSenderRules(incomingScopedRules)
+        val afterRulesCount = store.currentSenderRules().size
+        rulesAdded += (afterRulesCount - existingRules.size).coerceAtLeast(0)
+    }
+    if (incomingRules.isNotEmpty()) {
+        val currentBeforeLegacy = if (incomingScopedRules.isNotEmpty()) store.currentSenderRules() else existingRules
+        val mergedRules =
+            (currentBeforeLegacy + incomingRules)
+                .groupBy { it.senderPattern }
+                .map { (_, candidates) -> candidates.maxBy { it.updatedAtEpochMs } }
+        rulesAdded += (mergedRules.size - currentBeforeLegacy.size).coerceAtLeast(0)
+        store.replaceSenderRules(mergedRules)
+    }
 
     val existingReminders = store.currentReminders()
     val existingReminderIds = existingReminders.map { it.id }.toSet()
@@ -1336,13 +1721,62 @@ private suspend fun processVaultTrashStreamingRecord(
     blobSource: SidecarBlobSource?,
 ) {
     when (record) {
-        is NdjsonArchiveRecord.VaultTrashSms -> acc.applyVaultTrashResult(store.restoreVaultTrashSms(record.record))
-        is NdjsonArchiveRecord.VaultTrashMms ->
-            acc.applyVaultTrashResult(store.restoreVaultTrashMms(record.record, blobTable, blobSource))
-        is NdjsonArchiveRecord.VaultedThread ->
-            if (store.restoreVaultedThread(record.record)) acc.vaultedThreadsRestored++
-        is NdjsonArchiveRecord.SuppressionTombstone ->
-            if (store.restoreSuppressionTombstone(record.record)) acc.tombstonesRestored++
+        is NdjsonArchiveRecord.VaultTrashSms -> {
+            acc.vaultTrashSmsBuffer.add(record.record)
+            if (acc.vaultTrashSmsBuffer.size >= VAULT_SMS_BATCH_SIZE) {
+                acc.applyVaultTrashBatchResult(store.restoreVaultTrashSmsBatch(acc.vaultTrashSmsBuffer))
+                acc.vaultTrashSmsBuffer.clear()
+            }
+        }
+        is NdjsonArchiveRecord.VaultTrashMms -> {
+            acc.vaultTrashMmsBuffer.add(record.record)
+            if (acc.vaultTrashMmsBuffer.size >= VAULT_MMS_BATCH_SIZE) {
+                acc.applyVaultTrashBatchResult(store.restoreVaultTrashMmsBatch(acc.vaultTrashMmsBuffer, blobTable, blobSource))
+                acc.vaultTrashMmsBuffer.clear()
+            }
+        }
+        is NdjsonArchiveRecord.VaultedThread -> {
+            acc.vaultedThreadBuffer.add(record.record)
+            if (acc.vaultedThreadBuffer.size >= VAULT_META_BATCH_SIZE) {
+                val (threadsRestored, _) = store.restoreVaultedThreadsAndTombstonesBatch(acc.vaultedThreadBuffer, emptyList())
+                acc.vaultedThreadsRestored += threadsRestored
+                acc.vaultedThreadBuffer.clear()
+            }
+        }
+        is NdjsonArchiveRecord.SuppressionTombstone -> {
+            acc.suppressionTombstoneBuffer.add(record.record)
+            if (acc.suppressionTombstoneBuffer.size >= VAULT_META_BATCH_SIZE) {
+                flushVaultTrashBuffers(store, acc, blobTable, blobSource, includeTombstones = true)
+            }
+        }
         else -> Unit
+    }
+}
+
+private suspend fun flushVaultTrashBuffers(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource?,
+    includeTombstones: Boolean,
+) {
+    if (acc.vaultTrashSmsBuffer.isNotEmpty()) {
+        acc.applyVaultTrashBatchResult(store.restoreVaultTrashSmsBatch(acc.vaultTrashSmsBuffer))
+        acc.vaultTrashSmsBuffer.clear()
+    }
+    if (acc.vaultTrashMmsBuffer.isNotEmpty()) {
+        acc.applyVaultTrashBatchResult(store.restoreVaultTrashMmsBatch(acc.vaultTrashMmsBuffer, blobTable, blobSource))
+        acc.vaultTrashMmsBuffer.clear()
+    }
+    if (includeTombstones && (acc.vaultedThreadBuffer.isNotEmpty() || acc.suppressionTombstoneBuffer.isNotEmpty())) {
+        val (threadsRestored, tombstonesRestored) =
+            store.restoreVaultedThreadsAndTombstonesBatch(
+                vaultedThreads = acc.vaultedThreadBuffer,
+                tombstones = acc.suppressionTombstoneBuffer,
+            )
+        acc.vaultedThreadsRestored += threadsRestored
+        acc.tombstonesRestored += tombstonesRestored
+        acc.vaultedThreadBuffer.clear()
+        acc.suppressionTombstoneBuffer.clear()
     }
 }

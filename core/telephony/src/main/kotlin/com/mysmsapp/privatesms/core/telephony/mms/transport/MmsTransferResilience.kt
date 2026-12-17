@@ -12,6 +12,8 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
+import com.mysmsapp.privatesms.core.telephony.custody.shouldQuarantineUnknownSender
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
@@ -217,6 +219,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
     private val contactsResolver: ContactsResolver,
     private val smsScorer: JointSmsScorer,
+    private val preferenceReader: TelephonyMetadataPreferenceReader,
 ) : MmsTransferLifecycleHooks {
     @Inject
     constructor(
@@ -225,6 +228,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         notificationPrivacyFilter: Lazy<MessageNotificationPrivacyFilter>,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
         contactsResolver: ContactsResolver,
+        preferenceReader: TelephonyMetadataPreferenceReader,
     ) : this(
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
@@ -233,6 +237,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
         contactsResolver = contactsResolver,
         smsScorer = JointSmsScorer(),
+        preferenceReader = preferenceReader,
     )
 
     constructor(
@@ -243,6 +248,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         contactsResolver: ContactsResolver = EmptyContactsResolver,
         smsScorer: JointSmsScorer = JointSmsScorer(),
         notificationAllowPredicate: (suspend (threadId: Long?, senderAddress: String?, providerMessageUri: String?) -> Boolean)? = null,
+        preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
     ) : this(
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
@@ -251,6 +257,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
         contactsResolver = contactsResolver,
         smsScorer = smsScorer,
+        preferenceReader = preferenceReader,
     )
 
     override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {
@@ -329,39 +336,47 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         senderAddress: String?,
         mmsUri: Uri,
     ): Boolean {
-        notificationAllowPredicate?.let { predicate ->
-            return runCatching {
-                runBlocking(Dispatchers.IO) {
-                    predicate(threadId, senderAddress, mmsUri.toString())
-                }
-            }.getOrDefault(false)
-        }
-        return notificationPrivacyFilterProvider?.let { provider ->
-            runCatching {
-                provider.invoke()?.let { filter ->
+        val allowedByFilter =
+            notificationAllowPredicate?.let { predicate ->
+                runCatching {
                     runBlocking(Dispatchers.IO) {
-                        filter.shouldPostIncomingNotification(
-                            threadId = threadId,
-                            senderAddress = senderAddress,
-                            providerMessageUri = mmsUri.toString(),
-                        )
+                        predicate(threadId, senderAddress, mmsUri.toString())
                     }
-                }
-            }.getOrNull()
-        } ?: false
+                }.getOrDefault(false)
+            } ?: notificationPrivacyFilterProvider?.let { provider ->
+                runCatching {
+                    provider.invoke()?.let { filter ->
+                        runBlocking(Dispatchers.IO) {
+                            filter.shouldPostIncomingNotification(
+                                threadId = threadId,
+                                senderAddress = senderAddress,
+                                providerMessageUri = mmsUri.toString(),
+                            )
+                        }
+                    }
+                }.getOrNull()
+            } ?: false
+        if (!allowedByFilter) return false
+        return !shouldQuarantineUnknownSender(
+            context = null,
+            preferenceReader = preferenceReader,
+            contactsResolver = contactsResolver,
+            senderAddress = senderAddress,
+        )
     }
 
     private fun dispatchInboundMmsNotification(payload: InboundNotificationPayload) {
-        val senderDisplayName =
+        val resolvedContact =
             payload.sender?.takeIf { it.isNotBlank() }?.let { address ->
                 runCatching {
                     if (contactsResolver.hasReadContactsPermission()) {
-                        contactsResolver.lookupByPhoneNumber(address)?.displayName?.takeIf { it.isNotBlank() }
+                        contactsResolver.lookupByPhoneNumber(address)
                     } else {
                         null
                     }
                 }.getOrNull()
             }
+        val senderDisplayName = resolvedContact?.displayName?.trim()?.takeIf { it.isNotEmpty() }
         val classifiedCategory =
             runCatching {
                 smsScorer
@@ -371,7 +386,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                             sender = payload.sender.orEmpty(),
                             body = payload.previewText,
                             timestampEpochMs = payload.timestampEpochMs,
-                            isSavedContact = senderDisplayName != null,
+                            isSavedContact = resolvedContact != null,
                         ),
                     ).category
             }.getOrNull()

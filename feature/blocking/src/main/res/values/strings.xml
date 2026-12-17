@@ -47,4 +47,11 @@
     <string name="blocking_report_1909_send_cta">Send SMS to 1909</string>
     <string name="blocking_quarantine_unknown_title">Quarantine unknown senders</string>
     <string name="blocking_quarantine_unknown_subtitle">Hold messages from numbers not saved in your contacts for review in the Quarantined tab.</string>
+    <string name="blocking_confirm_delete_rule_title">Remove block rule?</string>
+    <string name="blocking_confirm_delete_rule_body">Messages matching %1$s (%2$s) will no longer be quarantined automatically.</string>
+    <string name="blocking_confirm_delete_rule_cta">Remove rule</string>
+    <string name="blocking_confirm_delete_message_title">Delete quarantined message?</string>
+    <string name="blocking_confirm_delete_message_body">This permanently removes the quarantined message from %1$s on this device. This cannot be undone.</string>
+    <string name="blocking_confirm_delete_message_cta">Delete permanently</string>
+    <string name="blocking_report_1909_validation_hint">Enter both the spam sender and complaint description to enable sending.</string>
 </resources>

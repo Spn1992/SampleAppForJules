@@ -229,6 +229,7 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     onOpenSpamAndBlockedClick: () -> Unit = {},
     onWholeAppFlagSecureChanged: ((Boolean) -> Unit)? = null,
+    onOtpClipboardAutoClearSecondsChanged: ((Int) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -398,6 +399,16 @@ fun SettingsRoute(
         onClearSelectiveData = viewModel::onClearSelectiveDataConfirmed,
         onEraseAllAppData = viewModel::onEraseAllAppManagedDataConfirmed,
         onExportDiagnosticsFileClick = viewModel::onExportDiagnosticsFileClicked,
+        onRefreshDatabaseEncryptionStatus = viewModel::onRefreshDatabaseEncryptionStatus,
+        onRotateWrappingKeyClick = viewModel::onRotateWrappingKeyClicked,
+        onRekeySqlCipherDatabaseClick = viewModel::onRekeySqlCipherDatabaseClicked,
+        onSelectOtpClipboardAutoClearSeconds = { seconds ->
+            viewModel.onSelectOtpClipboardAutoClearSeconds(seconds)
+            onOtpClipboardAutoClearSecondsChanged?.invoke(seconds)
+        },
+        onToggleSmsSignatureEnabled = viewModel::onToggleSmsSignatureEnabled,
+        onSaveGlobalSmsSignature = viewModel::onSaveGlobalSmsSignature,
+        onSavePerSimSmsSignature = viewModel::onSavePerSimSmsSignature,
     )
 }
 
@@ -447,6 +458,13 @@ fun SettingsScreen(
     onClearSelectiveData: (Set<SelectiveClearTarget>) -> Unit = {},
     onEraseAllAppData: () -> Unit = {},
     onExportDiagnosticsFileClick: () -> Unit = {},
+    onRefreshDatabaseEncryptionStatus: () -> Unit = {},
+    onRotateWrappingKeyClick: () -> Unit = {},
+    onRekeySqlCipherDatabaseClick: () -> Unit = {},
+    onSelectOtpClipboardAutoClearSeconds: (Int) -> Unit = {},
+    onToggleSmsSignatureEnabled: (Boolean) -> Unit = {},
+    onSaveGlobalSmsSignature: (String) -> Unit = {},
+    onSavePerSimSmsSignature: (subscriptionId: Int, signature: String) -> Unit = { _, _ -> },
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -685,6 +703,20 @@ fun SettingsScreen(
                 onToggle = onToggleWholeAppFlagSecure,
             )
 
+            // Opt-in OTP Clipboard Auto-Clear Delay Card
+            SettingsOtpClipboardAutoClearCard(
+                selectedDelaySeconds = uiState.otpClipboardAutoClearSeconds,
+                onSelectDelaySeconds = onSelectOtpClipboardAutoClearSeconds,
+            )
+
+            // Database Encryption & Key Rotation Card
+            SettingsDatabaseEncryptionCard(
+                encryptionState = uiState.databaseEncryptionState,
+                onRefreshStatus = onRefreshDatabaseEncryptionStatus,
+                onRotateWrappingKeyClick = onRotateWrappingKeyClick,
+                onRekeyDatabaseClick = onRekeySqlCipherDatabaseClick,
+            )
+
             if (onOpenAppLockClick != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -777,6 +809,17 @@ fun SettingsScreen(
             SettingsSmsDeliveryReportsCard(
                 enabled = uiState.smsDeliveryReportsEnabled,
                 onToggleEnabled = onToggleSmsDeliveryReports,
+            )
+
+            // Global & Per-SIM SMS Signatures Card
+            SettingsSmsSignatureCard(
+                isSignatureEnabled = uiState.isSmsSignatureEnabled,
+                globalSignature = uiState.globalSmsSignature,
+                activeSims = uiState.activeSims,
+                perSimSignatures = uiState.perSimSignatures,
+                onToggleSignatureEnabled = onToggleSmsSignatureEnabled,
+                onSaveGlobalSignature = onSaveGlobalSmsSignature,
+                onSavePerSimSignature = onSavePerSimSmsSignature,
             )
 
             // Spam & Blocked Entry Card

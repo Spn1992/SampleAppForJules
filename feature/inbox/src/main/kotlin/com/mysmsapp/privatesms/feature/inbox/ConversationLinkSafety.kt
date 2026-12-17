@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -24,6 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -482,14 +487,21 @@ internal fun UrlSafetyConfirmationDialog(
         modifier = Modifier.testTag("conversation_url_safety_dialog"),
         title = {
             Text(
-                text = "Check link before opening",
+                text = stringResource(R.string.inbox_url_safety_title),
                 style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
-                    text = "Verify this destination before opening it in your browser:",
+                    text = stringResource(R.string.inbox_url_safety_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
@@ -540,7 +552,7 @@ internal fun UrlSafetyConfirmationDialog(
                             .heightIn(min = 48.dp)
                             .testTag("conversation_url_safety_copy"),
                 ) {
-                    Text("Copy link")
+                    Text(stringResource(R.string.inbox_url_safety_copy))
                 }
                 TextButton(
                     onClick = onOpenInBrowser,
@@ -549,7 +561,7 @@ internal fun UrlSafetyConfirmationDialog(
                             .heightIn(min = 48.dp)
                             .testTag("conversation_url_safety_open"),
                 ) {
-                    Text("Open in browser")
+                    Text(stringResource(R.string.inbox_url_safety_open))
                 }
             }
         },
@@ -561,7 +573,7 @@ internal fun UrlSafetyConfirmationDialog(
                         .heightIn(min = 48.dp)
                         .testTag("conversation_url_safety_cancel"),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.inbox_url_safety_cancel))
             }
         },
     )

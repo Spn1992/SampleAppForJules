@@ -302,3 +302,59 @@ internal fun ConversationUndoBanner(
         },
     )
 }
+
+@Composable
+internal fun ConversationVaultLockConfirmDialog(
+    onConfirmLock: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    MySmsModalDialog(
+        onDismissRequest = onDismiss,
+        testTag = "conversation_vault_lock_dialog",
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.inbox_vault_lock_confirm_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.inbox_vault_lock_confirm_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("vault_lock_cancel_btn"),
+                ) {
+                    Text(text = stringResource(R.string.inbox_vault_lock_cancel_cta))
+                }
+                Button(
+                    onClick = onConfirmLock,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("vault_lock_confirm_btn"),
+                ) {
+                    Text(text = stringResource(R.string.inbox_vault_lock_confirm_cta))
+                }
+            }
+        }
+    }
+}

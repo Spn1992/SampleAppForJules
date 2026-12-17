@@ -187,16 +187,23 @@ private fun BankAccountCarouselCard(
 ) {
     val dateDisclosure = SmsDateFormatter.formatAsPerLastSms(account.lastSmsTimestampMillis)
     val balanceText =
-        InrCurrencyFormatter.formatMaskedOrValue(
-            account.reportedBalancePaise ?: 0L,
-            hideBalances,
-        )
+        account.reportedBalancePaise?.let { paise ->
+            InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
+        } ?: stringResource(R.string.passbook_account_balance_unavailable)
     val filterActionHint =
         if (isSelected) {
             stringResource(R.string.passbook_account_selected_hint)
         } else {
             stringResource(R.string.passbook_account_unselected_hint)
         }
+    val cardDescription =
+        stringResource(
+            R.string.passbook_account_bank_cd,
+            account.displayName,
+            balanceText,
+            dateDisclosure,
+            filterActionHint,
+        )
 
     Box(
         modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
@@ -213,7 +220,7 @@ private fun BankAccountCarouselCard(
                 if (isSelected) {
                     BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                 } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 },
             modifier =
                 Modifier
@@ -223,7 +230,7 @@ private fun BankAccountCarouselCard(
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                         selected = isSelected
-                        contentDescription = "${account.displayName}, Available balance $balanceText, $dateDisclosure. $filterActionHint"
+                        contentDescription = cardDescription
                     }.testTag("account_card_${account.accountId}"),
         ) {
             Column(
@@ -278,16 +285,24 @@ private fun RuPayCardCarouselCard(
             hideBalances,
         )
     val limitText =
-        InrCurrencyFormatter.formatMaskedOrValue(
-            account.availableCreditLimitPaise ?: 0L,
-            hideBalances,
-        )
+        account.availableCreditLimitPaise?.let { paise ->
+            InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
+        } ?: stringResource(R.string.passbook_account_limit_unavailable)
     val filterActionHint =
         if (isSelected) {
             stringResource(R.string.passbook_account_selected_hint)
         } else {
             stringResource(R.string.passbook_account_unselected_hint)
         }
+    val cardDescription =
+        stringResource(
+            R.string.passbook_account_rupay_cd,
+            account.displayName,
+            upiSpendText,
+            limitText,
+            dateDisclosure,
+            filterActionHint,
+        )
 
     Box(
         modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
@@ -304,7 +319,7 @@ private fun RuPayCardCarouselCard(
                 if (isSelected) {
                     BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                 } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 },
             modifier =
                 Modifier
@@ -314,8 +329,7 @@ private fun RuPayCardCarouselCard(
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                         selected = isSelected
-                        contentDescription =
-                            "${account.displayName}, Card Liability, UPI Spend $upiSpendText, Available Limit $limitText, $dateDisclosure. $filterActionHint"
+                        contentDescription = cardDescription
                     }.testTag("account_card_${account.accountId}"),
         ) {
             Column(
@@ -333,7 +347,7 @@ private fun RuPayCardCarouselCard(
                     StateBadgePill(
                         text = stringResource(R.string.passbook_account_card_liability),
                         backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-                        textColor = MaterialTheme.colorScheme.primary,
+                        textColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -380,16 +394,23 @@ private fun WalletAccountStrip(
 ) {
     val dateDisclosure = SmsDateFormatter.formatAsPerLastSms(wallet.lastSmsTimestampMillis)
     val balanceText =
-        InrCurrencyFormatter.formatMaskedOrValue(
-            wallet.reportedBalancePaise ?: 0L,
-            hideBalances,
-        )
+        wallet.reportedBalancePaise?.let { paise ->
+            InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
+        } ?: stringResource(R.string.passbook_account_balance_unavailable)
     val filterActionHint =
         if (isSelected) {
             stringResource(R.string.passbook_account_selected_hint)
         } else {
             stringResource(R.string.passbook_account_unselected_hint)
         }
+    val cardDescription =
+        stringResource(
+            R.string.passbook_account_wallet_cd,
+            wallet.displayName,
+            balanceText,
+            dateDisclosure,
+            filterActionHint,
+        )
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -403,7 +424,7 @@ private fun WalletAccountStrip(
             if (isSelected) {
                 BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             },
         modifier =
             Modifier
@@ -413,7 +434,7 @@ private fun WalletAccountStrip(
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
                     selected = isSelected
-                    contentDescription = "${wallet.displayName}, Balance $balanceText, $dateDisclosure. $filterActionHint"
+                    contentDescription = cardDescription
                 }.testTag("account_card_${wallet.accountId}"),
     ) {
         Row(

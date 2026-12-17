@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.designsystem.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -122,6 +123,62 @@ class ThemeContrastTest {
             scheme.secondaryContainer,
             WCAG_AA_NORMAL_TEXT,
         )
+    }
+
+    @Test
+    fun `wave ak1 control borders, error tokens, primary actions, and expired otp surface meet WCAG 2_2 AA`() {
+        val matrices =
+            listOf(
+                Triple("Light", LightColors, LightExtendedColors),
+                Triple("Dark", DarkColors, DarkExtendedColors),
+                Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+            )
+        matrices.forEach { (name, scheme, extended) ->
+            assertContrastAtLeast(
+                "$name: controlBorder on surfaceContainerLow",
+                extended.controlBorder,
+                scheme.surfaceContainerLow,
+                WCAG_AA_NON_TEXT,
+            )
+            assertContrastAtLeast(
+                "$name: controlBorder on surfaceContainer",
+                extended.controlBorder,
+                scheme.surfaceContainer,
+                WCAG_AA_NON_TEXT,
+            )
+            assertEquals(1f, scheme.error.alpha, "$name scheme.error must be opaque")
+            assertContrastAtLeast(
+                "$name: scheme.error on errorContainer",
+                scheme.error,
+                scheme.errorContainer,
+                WCAG_AA_NON_TEXT,
+            )
+            assertContrastAtLeast(
+                "$name: scheme.error on surfaceContainerLow",
+                scheme.error,
+                scheme.surfaceContainerLow,
+                WCAG_AA_NON_TEXT,
+            )
+            assertContrastAtLeast(
+                "$name: primaryAction.container on surfaceContainer",
+                extended.primaryAction.container,
+                scheme.surfaceContainer,
+                WCAG_AA_NON_TEXT,
+            )
+            assertContrastAtLeast(
+                "$name: primaryAction.container on surfaceContainerLow",
+                extended.primaryAction.container,
+                scheme.surfaceContainerLow,
+                WCAG_AA_NON_TEXT,
+            )
+            val expiredOtpSurface = scheme.surfaceVariant.copy(alpha = 0.45f).compositeOver(scheme.surface)
+            assertContrastAtLeast(
+                "$name: subtleText on expired OTP surface",
+                extended.subtleText,
+                expiredOtpSurface,
+                WCAG_AA_NORMAL_TEXT,
+            )
+        }
     }
 
     @Test

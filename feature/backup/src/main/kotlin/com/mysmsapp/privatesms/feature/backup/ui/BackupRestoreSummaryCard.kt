@@ -26,11 +26,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.feature.backup.R
+import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 
 @Composable
 internal fun RestoreSummaryCard(
     summary: RestoreSummary,
     modifier: Modifier = Modifier,
+    organizationCounts: RestoredOrganizationCounts? = null,
 ) {
     val mediaLabel =
         pluralStringResource(
@@ -98,6 +100,15 @@ internal fun RestoreSummaryCard(
                                 ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                    val orgDetail = formatOrganizationCountsDetail(organizationCounts)
+                    if (orgDetail != null) {
+                        Text(
+                            text = orgDetail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                            modifier = Modifier.testTag("restore_summary_org_counts_text"),
                         )
                     }
                 }

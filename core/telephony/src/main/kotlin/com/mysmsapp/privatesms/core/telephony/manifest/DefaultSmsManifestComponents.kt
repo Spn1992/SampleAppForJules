@@ -14,10 +14,13 @@ import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
+import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SystemCellularRoamingChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -46,14 +49,23 @@ interface TelephonyManifestEntryPoint {
     fun outboundSmsCustodyHandlerLazy(): dagger.Lazy<OutboundSmsCustodyHandler>
 
     fun mmsTransportCoordinatorLazy(): dagger.Lazy<MmsTransportCoordinator>
+
+    fun preferenceReaderLazy(): dagger.Lazy<TelephonyMetadataPreferenceReader>
+
+    fun cellularRoamingCheckerLazy(): dagger.Lazy<CellularRoamingChecker>
 }
 
+@Suppress("LongParameterList")
 internal class ResolvedTelephonyCustodyDependencies(
     accessGuardProvider: () -> TelephonyAccessGuard,
     inboundSmsHandlerProvider: () -> InboundSmsPersistenceHandler,
     inboundMmsHandlerProvider: () -> InboundMmsPersistenceHandler,
     outboundSmsHandlerProvider: () -> OutboundSmsCustodyHandler,
     mmsTransportCoordinatorProvider: () -> MmsTransportCoordinator? = { null },
+    preferenceReaderProvider: () -> TelephonyMetadataPreferenceReader = {
+        TelephonyMetadataPreferenceReader.defaultDisabled()
+    },
+    cellularRoamingCheckerProvider: () -> CellularRoamingChecker = { CellularRoamingChecker { false } },
 ) {
     val accessGuard: TelephonyAccessGuard by lazy(LazyThreadSafetyMode.SYNCHRONIZED, accessGuardProvider)
     val inboundSmsHandler: InboundSmsPersistenceHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED, inboundSmsHandlerProvider)
@@ -62,6 +74,14 @@ internal class ResolvedTelephonyCustodyDependencies(
     val mmsTransportCoordinator: MmsTransportCoordinator? by lazy(
         LazyThreadSafetyMode.SYNCHRONIZED,
         mmsTransportCoordinatorProvider,
+    )
+    val preferenceReader: TelephonyMetadataPreferenceReader by lazy(
+        LazyThreadSafetyMode.SYNCHRONIZED,
+        preferenceReaderProvider,
+    )
+    val cellularRoamingChecker: CellularRoamingChecker by lazy(
+        LazyThreadSafetyMode.SYNCHRONIZED,
+        cellularRoamingCheckerProvider,
     )
 }
 
@@ -80,10 +100,13 @@ internal object TelephonyCustodyDependencyResolver {
                 inboundMmsHandlerProvider = { ep.inboundMmsPersistenceHandlerLazy().get() },
                 outboundSmsHandlerProvider = { ep.outboundSmsCustodyHandlerLazy().get() },
                 mmsTransportCoordinatorProvider = { ep.mmsTransportCoordinatorLazy().get() },
+                preferenceReaderProvider = { ep.preferenceReaderLazy().get() },
+                cellularRoamingCheckerProvider = { ep.cellularRoamingCheckerLazy().get() },
             )
         }
         val fallback = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TelephonyReceiverFallbackFactory.create(appContext) }
         val mobileDataChecker = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { SystemMobileDataAvailabilityChecker(appContext) }
+        val roamingChecker = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { SystemCellularRoamingChecker(appContext) }
         return ResolvedTelephonyCustodyDependencies(
             accessGuardProvider = { fallback.value.accessGuard },
             inboundSmsHandlerProvider = {
@@ -115,6 +138,8 @@ internal object TelephonyCustodyDependencyResolver {
                     smsRoleController = fallback.value.smsRoleController,
                 )
             },
+            preferenceReaderProvider = { TelephonyMetadataPreferenceReader.defaultDisabled() },
+            cellularRoamingCheckerProvider = { roamingChecker.value },
         )
     }
 }
@@ -209,6 +234,8 @@ class WapPushDeliverReceiver(
     private val accessGuardOverride: TelephonyAccessGuard? = null,
     private val persistenceHandlerOverride: InboundMmsPersistenceHandler? = null,
     private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val preferenceReaderOverride: TelephonyMetadataPreferenceReader? = null,
+    private val roamingCheckerOverride: CellularRoamingChecker? = null,
 ) : BroadcastReceiver() {
     constructor() : this(
         accessGuardOverride = null,
@@ -218,6 +245,8 @@ class WapPushDeliverReceiver(
 
     var accessGuard: TelephonyAccessGuard? = null
     var mmsTransportCoordinator: MmsTransportCoordinator? = null
+    var preferenceReader: TelephonyMetadataPreferenceReader? = null
+    var roamingChecker: CellularRoamingChecker? = null
 
     private val receiverScope =
         CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
@@ -243,13 +272,21 @@ class WapPushDeliverReceiver(
 
         val injectedCoordinator = mmsTransportCoordinator
         if (persistenceHandlerOverride == null && injectedCoordinator != null) {
-            val guard = accessGuard ?: accessGuardOverride ?: TelephonyCustodyDependencyResolver.resolve(context).accessGuard
+            val resolvedForSync =
+                if (hasSyncOverrides()) {
+                    null
+                } else {
+                    TelephonyCustodyDependencyResolver.resolve(context)
+                }
+            val guard = accessGuard ?: accessGuardOverride ?: resolvedForSync!!.accessGuard
             if (!guard.canAcceptInboundCustody()) {
                 return
             }
+            val autoDownload = resolveAutoDownload(subId, resolvedForSync)
             injectedCoordinator.handleInboundWapPush(
                 rawPduBytes = pduBytes,
                 subscriptionId = subId,
+                autoDownload = autoDownload,
             )
             return
         }
@@ -261,7 +298,7 @@ class WapPushDeliverReceiver(
             receiverScope.launch {
                 try {
                     val resolved =
-                        if ((accessGuard != null || accessGuardOverride != null) && persistenceHandlerOverride != null) {
+                        if (hasAsyncOverrides()) {
                             null
                         } else {
                             TelephonyCustodyDependencyResolver.resolve(appContext)
@@ -271,6 +308,7 @@ class WapPushDeliverReceiver(
                         return@launch
                     }
 
+                    val autoDownload = resolveAutoDownload(subId, resolved)
                     val resolvedCoordinator =
                         if (persistenceHandlerOverride == null) {
                             resolved?.mmsTransportCoordinator
@@ -281,18 +319,46 @@ class WapPushDeliverReceiver(
                         resolvedCoordinator.handleInboundWapPush(
                             rawPduBytes = pduBytes,
                             subscriptionId = subId,
+                            autoDownload = autoDownload,
                         )
                     } else {
                         val handler = persistenceHandlerOverride ?: resolved!!.inboundMmsHandler
                         handler.persistAndDownloadInboundMms(
                             wapPushPduBytes = pduBytes,
                             subId = subId,
+                            autoDownload = autoDownload,
                         )
                     }
                 } finally {
                     pendingResult?.finish()
                 }
             }
+    }
+
+    private fun hasSyncOverrides(): Boolean {
+        val hasGuard = accessGuard != null || accessGuardOverride != null
+        val hasPrefs = preferenceReader != null || preferenceReaderOverride != null
+        val hasRoaming = roamingChecker != null || roamingCheckerOverride != null
+        return hasGuard && hasPrefs && hasRoaming
+    }
+
+    private fun hasAsyncOverrides(): Boolean = hasSyncOverrides() && persistenceHandlerOverride != null
+
+    private fun resolveAutoDownload(
+        subId: Int,
+        resolved: ResolvedTelephonyCustodyDependencies?,
+    ): Boolean {
+        val reader =
+            preferenceReader
+                ?: preferenceReaderOverride
+                ?: resolved?.preferenceReader
+                ?: TelephonyMetadataPreferenceReader.defaultDisabled()
+        val checker =
+            roamingChecker
+                ?: roamingCheckerOverride
+                ?: resolved?.cellularRoamingChecker
+        val isRoaming = checker?.isNetworkRoaming(subId) ?: false
+        return reader.shouldAutoDownloadMms(isRoaming)
     }
 
     companion object {

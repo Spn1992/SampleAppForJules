@@ -1,0 +1,187 @@
+package com.mysmsapp.privatesms.core.telephony.custody
+
+import android.content.Context
+import android.os.UserManager
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import dagger.Lazy
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Safely reads telephony-related boolean preferences from encrypted [AppMetadataDao].
+ *
+ * Fails closed to `false` when credential-encrypted storage is locked (e.g. during Direct Boot)
+ * or when database access is unavailable.
+ */
+@Singleton
+@Suppress("LongParameterList", "TooManyFunctions")
+class TelephonyMetadataPreferenceReader private constructor(
+    private val context: Context?,
+    private val appMetadataDaoProvider: (() -> AppMetadataDao?)?,
+    private val deliveryReportsOverride: (() -> Boolean)?,
+    private val quarantineUnknownSendersOverride: (() -> Boolean)?,
+    private val mmsAutoDownloadOverride: (() -> Boolean)? = null,
+    private val mmsAutoDownloadRoamingOverride: (() -> Boolean)? = null,
+) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        appMetadataDao: Lazy<AppMetadataDao>,
+    ) : this(
+        context = context,
+        appMetadataDaoProvider = { appMetadataDao.get() },
+        deliveryReportsOverride = null,
+        quarantineUnknownSendersOverride = null,
+        mmsAutoDownloadOverride = null,
+        mmsAutoDownloadRoamingOverride = null,
+    )
+
+    constructor(
+        context: Context? = null,
+        appMetadataDao: AppMetadataDao?,
+    ) : this(
+        context = context,
+        appMetadataDaoProvider = appMetadataDao?.let { dao -> { dao } },
+        deliveryReportsOverride = null,
+        quarantineUnknownSendersOverride = null,
+        mmsAutoDownloadOverride = null,
+        mmsAutoDownloadRoamingOverride = null,
+    )
+
+    fun isSmsDeliveryReportsEnabled(): Boolean =
+        deliveryReportsOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
+        } ?: readBooleanBlocking(KEY_SMS_DELIVERY_REPORTS_ENABLED, DEFAULT_ENABLED)
+
+    suspend fun isSmsDeliveryReportsEnabledSuspend(): Boolean =
+        deliveryReportsOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
+        } ?: readBooleanSuspend(KEY_SMS_DELIVERY_REPORTS_ENABLED, DEFAULT_ENABLED)
+
+    fun isQuarantineUnknownSendersEnabled(): Boolean =
+        quarantineUnknownSendersOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
+        } ?: readBooleanBlocking(KEY_QUARANTINE_UNKNOWN_SENDERS, DEFAULT_ENABLED)
+
+    suspend fun isQuarantineUnknownSendersEnabledSuspend(): Boolean =
+        quarantineUnknownSendersOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
+        } ?: readBooleanSuspend(KEY_QUARANTINE_UNKNOWN_SENDERS, DEFAULT_ENABLED)
+
+    fun isMmsAutoDownloadEnabled(): Boolean =
+        mmsAutoDownloadOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED)
+        } ?: readBooleanBlocking(KEY_MMS_AUTO_DOWNLOAD_ENABLED, DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED)
+
+    suspend fun isMmsAutoDownloadEnabledSuspend(): Boolean =
+        mmsAutoDownloadOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED)
+        } ?: readBooleanSuspend(KEY_MMS_AUTO_DOWNLOAD_ENABLED, DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED)
+
+    fun isMmsAutoDownloadRoamingEnabled(): Boolean =
+        mmsAutoDownloadRoamingOverride?.let { override ->
+            if (!isUserUnlockedSafely()) {
+                DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED
+            } else {
+                runCatching { override() }.getOrDefault(DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED)
+            }
+        } ?: readBooleanBlocking(
+            key = KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
+            defaultValue = DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
+        )
+
+    suspend fun isMmsAutoDownloadRoamingEnabledSuspend(): Boolean =
+        mmsAutoDownloadRoamingOverride?.let { override ->
+            if (!isUserUnlockedSafely()) {
+                DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED
+            } else {
+                runCatching { override() }.getOrDefault(DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED)
+            }
+        } ?: readBooleanSuspend(
+            key = KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
+            defaultValue = DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
+        )
+
+    fun shouldAutoDownloadMms(isRoaming: Boolean): Boolean =
+        if (isRoaming) {
+            isMmsAutoDownloadEnabled() && isMmsAutoDownloadRoamingEnabled()
+        } else {
+            isMmsAutoDownloadEnabled()
+        }
+
+    private fun readBooleanBlocking(
+        key: String,
+        defaultValue: Boolean = DEFAULT_ENABLED,
+    ): Boolean {
+        if (!isUserUnlockedSafely()) return defaultValue
+        val provider = appMetadataDaoProvider ?: return defaultValue
+        return runCatching {
+            val dao = provider() ?: return defaultValue
+            runBlocking(Dispatchers.IO) {
+                parseBooleanMetadata(dao.getByKey(key)?.metadataValue, defaultValue)
+            }
+        }.getOrDefault(defaultValue)
+    }
+
+    private suspend fun readBooleanSuspend(
+        key: String,
+        defaultValue: Boolean = DEFAULT_ENABLED,
+    ): Boolean {
+        if (!isUserUnlockedSafely()) return defaultValue
+        val provider = appMetadataDaoProvider ?: return defaultValue
+        return runCatching {
+            val dao = provider() ?: return defaultValue
+            parseBooleanMetadata(dao.getByKey(key)?.metadataValue, defaultValue)
+        }.getOrDefault(defaultValue)
+    }
+
+    private fun isUserUnlockedSafely(): Boolean {
+        val ctx = context ?: return true
+        return runCatching {
+            val userManager = ctx.getSystemService(UserManager::class.java)
+            userManager == null || userManager.isUserUnlocked
+        }.getOrDefault(false)
+    }
+
+    private fun parseBooleanMetadata(
+        rawValue: String?,
+        defaultValue: Boolean = DEFAULT_ENABLED,
+    ): Boolean = rawValue?.trim()?.lowercase(Locale.ROOT)?.toBooleanStrictOrNull() ?: defaultValue
+
+    companion object {
+        const val KEY_SMS_DELIVERY_REPORTS_ENABLED = "sms_delivery_reports_enabled"
+        const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
+        const val KEY_MMS_AUTO_DOWNLOAD_ENABLED = "mms_auto_download_enabled"
+        const val KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED = "mms_auto_download_roaming_enabled"
+        const val DEFAULT_ENABLED = false
+        const val DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED = true
+        const val DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED = false
+
+        fun defaultDisabled(): TelephonyMetadataPreferenceReader =
+            TelephonyMetadataPreferenceReader(
+                context = null,
+                appMetadataDaoProvider = null,
+                deliveryReportsOverride = null,
+                quarantineUnknownSendersOverride = null,
+            )
+
+        fun fixed(
+            smsDeliveryReportsEnabled: Boolean = DEFAULT_ENABLED,
+            quarantineUnknownSendersEnabled: Boolean = DEFAULT_ENABLED,
+            mmsAutoDownloadEnabled: Boolean = DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED,
+            mmsAutoDownloadRoamingEnabled: Boolean = DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
+        ): TelephonyMetadataPreferenceReader =
+            TelephonyMetadataPreferenceReader(
+                context = null,
+                appMetadataDaoProvider = null,
+                deliveryReportsOverride = { smsDeliveryReportsEnabled },
+                quarantineUnknownSendersOverride = { quarantineUnknownSendersEnabled },
+                mmsAutoDownloadOverride = { mmsAutoDownloadEnabled },
+                mmsAutoDownloadRoamingOverride = { mmsAutoDownloadRoamingEnabled },
+            )
+    }
+}

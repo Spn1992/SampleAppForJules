@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms.feature.offers
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,6 +47,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,15 +154,18 @@ internal fun OfferDetailSheet(
                 Text(text = stringResource(R.string.offers_detail_view_source_sms))
             }
 
-            Row(
+            val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     onClick = onToggleUsed,
+                    border = BorderStroke(1.dp, controlBorder),
                     modifier =
                         Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("offer_sheet_mark_used"),
                 ) {
@@ -170,9 +180,9 @@ internal fun OfferDetailSheet(
                 }
                 OutlinedButton(
                     onClick = onDismissOffer,
+                    border = BorderStroke(1.dp, controlBorder),
                     modifier =
                         Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("offer_sheet_dismiss"),
                 ) {
@@ -212,6 +222,7 @@ internal fun OffersEmptyState(
         modifier =
             modifier
                 .verticalScroll(rememberScrollState())
+                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag(OffersTestTags.EMPTY_STATE),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -247,6 +258,7 @@ internal fun OffersEmptyState(
             Spacer(modifier = Modifier.height(14.dp))
             OutlinedButton(
                 onClick = onClearSearch,
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(text = stringResource(R.string.offers_empty_clear_search))

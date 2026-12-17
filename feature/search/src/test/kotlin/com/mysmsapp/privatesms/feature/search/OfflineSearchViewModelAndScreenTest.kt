@@ -134,7 +134,7 @@ class OfflineSearchViewModelAndScreenTest {
         composeRule.onNodeWithTag("search_filter_transactions").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_date").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_sim").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("search_filter_attachments").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_media").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_amounts").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("offline_search_result_10").performClick()
@@ -173,6 +173,7 @@ class OfflineSearchViewModelAndScreenTest {
     fun offlineSearchTab_exposesPoliteLiveRegionForErrorBannerAndEmptyResults_andRetriesOnClick() {
         var retryClicks = 0
         val errorText = "Unable to search offline index right now."
+        val activeError = androidx.compose.runtime.mutableStateOf<String?>(errorText)
 
         composeRule.setContent {
             MySmsTheme {
@@ -181,7 +182,7 @@ class OfflineSearchViewModelAndScreenTest {
                     query = "missing",
                     onQueryChange = {},
                     onOpenConversation = {},
-                    errorMessage = errorText,
+                    errorMessage = activeError.value,
                     onRetrySearch = { retryClicks++ },
                 )
             }
@@ -195,12 +196,16 @@ class OfflineSearchViewModelAndScreenTest {
                 .fetchSemanticsNode()
         val mergedErrorTexts = errorNode.config[SemanticsProperties.Text].map { it.text }
         assertTrue("Expected error message merged in banner semantics", mergedErrorTexts.contains(errorText))
+        composeRule.onNodeWithTag("offline_search_empty_results").assertDoesNotExist()
 
         composeRule
             .onNodeWithTag("offline_search_retry_button")
             .assertIsDisplayed()
             .performClick()
         assertEquals(1, retryClicks)
+
+        composeRule.runOnUiThread { activeError.value = null }
+        composeRule.waitForIdle()
 
         val emptyNode =
             composeRule

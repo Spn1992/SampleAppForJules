@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -444,12 +446,13 @@ fun SharedVaultPinSheet(
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
+                val keypadMaxWidth = (280f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier =
                         Modifier
-                            .widthIn(max = 280.dp)
+                            .widthIn(max = keypadMaxWidth)
                             .fillMaxWidth(),
                 ) {
                     val digitRows =
@@ -616,8 +619,8 @@ private fun SharedPinKeypadDigitButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = CircleShape,
-        contentPadding = PaddingValues(0.dp),
+        shape = RoundedCornerShape(percent = 50),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         colors =
             ButtonDefaults.buttonColors(
                 containerColor = extended.surfaceContainerLow,
@@ -625,7 +628,7 @@ private fun SharedPinKeypadDigitButton(
             ),
         modifier =
             Modifier
-                .size(56.dp)
+                .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
                 .testTag("vault_pin_key_$digit"),
     ) {
         Text(

@@ -50,4 +50,16 @@
     <string name="scheduler_queue_card_edit_cd_format">Edit scheduled message for %1$s</string>
     <string name="scheduler_queue_card_cancel_cta">Cancel</string>
     <string name="scheduler_queue_card_cancel_cd_format">Cancel scheduled message for %1$s</string>
+    <string name="scheduler_sheet_edit_sim_label">SIM card</string>
+    <string name="scheduler_sheet_edit_time_preview_format">Scheduled for %1$s</string>
+    <string name="scheduler_sheet_adjust_minus_1d">-1d</string>
+    <string name="scheduler_sheet_adjust_plus_1d">+1d</string>
+    <string name="scheduler_sheet_adjust_minus_1h">-1h</string>
+    <string name="scheduler_sheet_adjust_plus_1h">+1h</string>
+    <string name="scheduler_sheet_adjust_minus_15m">-15m</string>
+    <string name="scheduler_sheet_adjust_plus_15m">+15m</string>
+    <string name="scheduler_sheet_adjust_minus_1m">-1m</string>
+    <string name="scheduler_sheet_adjust_plus_1m">+1m</string>
+    <string name="scheduler_error_retry_cta">Retry</string>
+    <string name="scheduler_error_dismiss_cta">Dismiss</string>
 </resources>

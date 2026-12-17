@@ -106,8 +106,14 @@ class OnboardingViewModelTest {
                 // Still zero Telephony provider queries until onboarding completes!
                 assertEquals(0, providerQueries.get())
 
-                // 6. Complete notifications -> marks onboarding complete and starts background inbox sorting
+                // 6. Complete notifications -> transitions to optional BACKUP_RESTORE without querying Telephony
                 vm.onSkipNotificationsClicked()
+                assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
+                assertEquals("Optional · Restore", vm.uiState.value.stepLabel)
+                assertEquals(0, providerQueries.get())
+
+                // 7. Skip backup restore -> marks onboarding complete and starts background inbox sorting
+                vm.onSkipBackupRestoreClicked()
                 assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
                 assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
                 assertEquals(1, providerQueries.get())

@@ -226,6 +226,7 @@ class AospSimulatingTelephonyProvider(
                     dateEpochMillis = sms.dateMillis,
                     isRead = sms.read,
                     status = sms.status,
+                    subId = sms.subId,
                 )
             }
     }
@@ -240,6 +241,7 @@ class AospSimulatingTelephonyProvider(
                     dateEpochMillis = EpochMillis.fromMmsProvider(pdu.dateSeconds).value,
                     isRead = pdu.read,
                     status = pdu.status,
+                    subId = pdu.subId,
                 )
             }
     }

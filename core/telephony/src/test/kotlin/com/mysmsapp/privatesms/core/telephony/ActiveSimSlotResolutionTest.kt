@@ -90,6 +90,30 @@ class ActiveSimSlotResolutionTest {
     }
 
     @Test
+    fun `formatSimBadgeLabel returns null for all subscription IDs without modulo-2 slot guessing`() {
+        val subIds =
+            listOf(
+                SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                -5,
+                -1,
+                0,
+                1,
+                2,
+                3,
+                4,
+                7,
+                12,
+                99,
+            )
+        for (subId in subIds) {
+            assertNull(
+                "Expected neutral null badge for subId=$subId instead of modulo-2 slot guess",
+                SubscriptionIdExtractor.formatSimBadgeLabel(subId),
+            )
+        }
+    }
+
+    @Test
     fun `returns null gracefully when READ_PHONE_STATE permission is denied`() {
         val deniedProvider =
             object : ActiveSimProvider {

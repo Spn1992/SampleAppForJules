@@ -24,4 +24,16 @@
     <string name="onboarding_contacts_search_body">Find messages and pick recipients by contact name without memorizing phone numbers.</string>
     <string name="onboarding_contacts_private_title">100% private &amp; on-device</string>
     <string name="onboarding_contacts_private_body">Contacts are read locally only to match numbers and never leave your phone.</string>
+    <string name="onboarding_step_label_format">Step %1$d of %2$d</string>
+    <string name="onboarding_step_optional_contacts">Optional · Contacts</string>
+    <string name="onboarding_step_optional_restore">Optional · Restore</string>
+    <string name="onboarding_backup_restore_headline">Restore or import messages</string>
+    <string name="onboarding_backup_restore_body">Bring over your existing message history before opening your inbox, or skip this step and import anytime from Settings.</string>
+    <string name="onboarding_backup_restore_primary_cta">Restore or import messages</string>
+    <string name="onboarding_backup_restore_psmsbak_title">Encrypted .psmsbak archives</string>
+    <string name="onboarding_backup_restore_psmsbak_body">Restore a password-protected .psmsbak archive created by MySMSApp, including messages, vault items, and reminders.</string>
+    <string name="onboarding_backup_restore_xml_title">SMS Backup &amp; Restore .xml import</string>
+    <string name="onboarding_backup_restore_xml_body">Import standard SMS Backup &amp; Restore .xml exports locally on your device without uploading anything.</string>
+    <string name="onboarding_backup_restore_gdrive_title">Google Drive encrypted restore</string>
+    <string name="onboarding_backup_restore_gdrive_body">Sign in to download and decrypt your end-to-end encrypted Google Drive backup.</string>
 </resources>

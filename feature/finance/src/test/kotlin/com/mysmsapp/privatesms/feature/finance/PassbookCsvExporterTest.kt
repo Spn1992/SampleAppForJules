@@ -55,4 +55,37 @@ class PassbookCsvExporterTest {
         assertTrue("Expected RFC 4180 escaped merchant", lines[1].contains("\"AMZN, \"\"Prime\"\" ··4444\""))
         assertFalse("Full 16-digit card number must never appear in CSV", csv.contains("4111222233334444"))
     }
+
+    @Test
+    fun `csv export applies per-transaction category overrides when provided`() {
+        val txn =
+            FinancialTransaction(
+                id = "txn-kirana",
+                sourceSmsId = "sms-kirana",
+                accountId = "acct-hdfc-4321",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "4321",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                rrn = "412345678902",
+                merchantRaw = "SRI LAKSHMI KIRANA",
+                merchantNormalized = "sri lakshmi kirana",
+                merchantDisplayName = "Sri Lakshmi Kirana",
+                amountPaise = 75000L,
+                occurredAtEpochMillis = 1_710_000_000_000L,
+                paymentRail = PaymentRail.UPI,
+                direction = TransactionDirection.DEBIT,
+            )
+
+        val defaultCsv = PassbookCsvExporter.formatTransactionsToCsv(listOf(txn))
+        assertTrue("Expected automatic Other category without override", defaultCsv.contains(",Other,"))
+
+        val overriddenCsv =
+            PassbookCsvExporter.formatTransactionsToCsv(
+                transactions = listOf(txn),
+                categoryOverrides = mapOf(txn.id to PassbookExpenseCategory.FOOD_AND_DINING),
+            )
+        assertTrue("Expected overridden Food & Dining category", overriddenCsv.contains(",Food & Dining,"))
+        assertFalse("Automatic category must not be emitted when overridden", overriddenCsv.contains(",Other,"))
+    }
 }

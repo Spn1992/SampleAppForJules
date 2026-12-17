@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.reminders
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,6 +23,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,11 +46,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ReminderType
 import java.time.Instant
 import java.time.LocalDate
@@ -98,8 +103,6 @@ private const val ONE_HOUR_MILLIS = 3_600_000L
 private const val ONE_MINUTE_MILLIS = 60_000L
 private const val FIFTEEN_MINUTES_MILLIS = 15L * 60_000L
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Suppress("LongMethod")
 @Composable
 internal fun ReminderEditorBottomSheet(
     sheetTitle: String,
@@ -110,16 +113,46 @@ internal fun ReminderEditorBottomSheet(
     onDismiss: () -> Unit,
     onSave: (String, ReminderType, Long) -> Unit,
 ) {
+    ReminderEditorBottomSheet(
+        sheetTitle = sheetTitle,
+        initialTitle = initialTitle,
+        initialType = initialType,
+        initialEventEpochMillis = initialEventEpochMillis,
+        initialRecurrenceRule = null,
+        nowProvider = nowProvider,
+        onDismiss = onDismiss,
+        onSave = { title, type, triggerMillis, _ -> onSave(title, type, triggerMillis) },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+@Composable
+internal fun ReminderEditorBottomSheet(
+    sheetTitle: String,
+    initialTitle: String,
+    initialType: ReminderType,
+    initialEventEpochMillis: Long? = null,
+    initialRecurrenceRule: String? = null,
+    nowProvider: () -> Long = System::currentTimeMillis,
+    onDismiss: () -> Unit,
+    onSave: (String, ReminderType, Long, String?) -> Unit,
+) {
     val hasExistingTimestamp = initialEventEpochMillis != null && initialEventEpochMillis > 0L
-    val baseNowMillis = remember { nowProvider() }
+    val normalizedInitialRecurrence =
+        remember(initialRecurrenceRule) { ReminderRecurrencePreset.normalizeRule(initialRecurrenceRule) }
+    val initialRecurrencePreset =
+        remember(normalizedInitialRecurrence) { ReminderRecurrencePreset.fromRecurrenceRule(normalizedInitialRecurrence) }
+    val initialNowMillis = remember { nowProvider() }
+    var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
     val zone = remember { ZoneId.systemDefault() }
     val initialCustomZoned =
-        remember(initialEventEpochMillis, baseNowMillis) {
+        remember(initialEventEpochMillis, initialNowMillis) {
             val seedMillis =
                 if (hasExistingTimestamp) {
                     initialEventEpochMillis!!
                 } else {
-                    ReminderScheduleMath.computeTomorrowNineAmMillis(baseNowMillis, zone)
+                    ReminderScheduleMath.computeTomorrowNineAmMillis(initialNowMillis, zone)
                 }
             Instant.ofEpochMilli(seedMillis).atZone(zone)
         }
@@ -130,6 +163,9 @@ internal fun ReminderEditorBottomSheet(
         mutableStateOf(
             if (hasExistingTimestamp) ReminderTimePreset.KEEP_CURRENT.name else ReminderTimePreset.TOMORROW_9_AM.name,
         )
+    }
+    var selectedRecurrenceName by rememberSaveable(normalizedInitialRecurrence, initialEventEpochMillis) {
+        mutableStateOf(initialRecurrencePreset?.name)
     }
     var customEpochDay by rememberSaveable(initialEventEpochMillis) {
         mutableLongStateOf(initialCustomZoned.toLocalDate().toEpochDay())
@@ -143,6 +179,16 @@ internal fun ReminderEditorBottomSheet(
     val selectedPreset =
         runCatching { ReminderTimePreset.valueOf(selectedPresetName) }
             .getOrDefault(if (hasExistingTimestamp) ReminderTimePreset.KEEP_CURRENT else ReminderTimePreset.TOMORROW_9_AM)
+    val selectedRecurrencePreset =
+        selectedRecurrenceName?.let { name ->
+            runCatching { ReminderRecurrencePreset.valueOf(name) }.getOrNull()
+        }
+    val resolvedRecurrenceRule =
+        if (selectedRecurrencePreset != null) {
+            selectedRecurrencePreset.rrule
+        } else {
+            normalizedInitialRecurrence
+        }
     val availablePresets =
         remember(hasExistingTimestamp) {
             if (hasExistingTimestamp) {
@@ -152,6 +198,7 @@ internal fun ReminderEditorBottomSheet(
             }
         }
 
+    val effectiveNowMillis = maxOf(validationNowMillis, nowProvider())
     val triggerMillis =
         ReminderScheduleMath.computeEditorTriggerMillis(
             selectedPreset = selectedPreset,
@@ -159,11 +206,11 @@ internal fun ReminderEditorBottomSheet(
             customEpochDay = customEpochDay,
             customHour = customHour,
             customMinute = customMinute,
-            nowMillis = baseNowMillis,
+            nowMillis = effectiveNowMillis,
             zone = zone,
         )
     val isPreservingExistingTimestamp = selectedPreset == ReminderTimePreset.KEEP_CURRENT && hasExistingTimestamp
-    val isFutureTimestamp = triggerMillis > baseNowMillis
+    val isFutureTimestamp = triggerMillis > effectiveNowMillis
     val isTimestampValid = isPreservingExistingTimestamp || isFutureTimestamp
     val formattedTrigger =
         remember(triggerMillis, zone) {
@@ -225,6 +272,11 @@ internal fun ReminderEditorBottomSheet(
                 )
             }
 
+            ReminderRecurrenceChipRow(
+                selectedPreset = selectedRecurrencePreset,
+                onSelectPreset = { selectedRecurrenceName = it.name },
+            )
+
             Text(
                 text = stringResource(R.string.reminder_sheet_rings_at_format, formattedTrigger),
                 style = MaterialTheme.typography.bodySmall,
@@ -237,12 +289,31 @@ internal fun ReminderEditorBottomSheet(
                     text = stringResource(R.string.reminder_sheet_past_time_error),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("new_reminder_past_time_error"),
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Assertive }
+                            .testTag("new_reminder_past_time_error"),
                 )
             }
 
             Button(
-                onClick = { onSave(titleInput.trim(), selectedType, triggerMillis) },
+                onClick = {
+                    val saveNowMillis = nowProvider()
+                    validationNowMillis = saveNowMillis
+                    val resolvedTriggerMillis =
+                        ReminderScheduleMath.computeEditorTriggerMillis(
+                            selectedPreset = selectedPreset,
+                            initialEventEpochMillis = initialEventEpochMillis,
+                            customEpochDay = customEpochDay,
+                            customHour = customHour,
+                            customMinute = customMinute,
+                            nowMillis = saveNowMillis,
+                            zone = zone,
+                        )
+                    if (isPreservingExistingTimestamp || resolvedTriggerMillis > saveNowMillis) {
+                        onSave(titleInput.trim(), selectedType, resolvedTriggerMillis, resolvedRecurrenceRule)
+                    }
+                },
                 enabled = titleInput.isNotBlank() && isTimestampValid,
                 shape = CircleShape,
                 modifier =
@@ -289,11 +360,12 @@ internal fun SnoozeDurationBottomSheet(
     onDismiss: () -> Unit,
     onSelectSnooze: (durationMillis: Long, summaryLabel: String) -> Unit,
 ) {
-    val baseNowMillis = remember { nowProvider() }
+    val initialNowMillis = remember { nowProvider() }
+    var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
     val zone = remember { ZoneId.systemDefault() }
     val initialCustomZoned =
-        remember(baseNowMillis) {
-            Instant.ofEpochMilli(baseNowMillis + FIFTEEN_MINUTES_MILLIS).atZone(zone)
+        remember(initialNowMillis) {
+            Instant.ofEpochMilli(initialNowMillis + FIFTEEN_MINUTES_MILLIS).atZone(zone)
         }
 
     var showCustomPicker by rememberSaveable { mutableStateOf(false) }
@@ -303,6 +375,7 @@ internal fun SnoozeDurationBottomSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
 
+    val effectiveNowMillis = maxOf(validationNowMillis, nowProvider())
     val customTargetMillis =
         LocalDate
             .ofEpochDay(customEpochDay)
@@ -310,7 +383,7 @@ internal fun SnoozeDurationBottomSheet(
             .atZone(zone)
             .toInstant()
             .toEpochMilli()
-    val isCustomValid = customTargetMillis > baseNowMillis
+    val isCustomValid = customTargetMillis > effectiveNowMillis
     val formattedCustom =
         remember(customTargetMillis, zone) {
             formatReminderTriggerTimestamp(customTargetMillis, zone)
@@ -342,6 +415,7 @@ internal fun SnoozeDurationBottomSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            val extended = LocalPrivateSmsExtendedColors.current
             SnoozeDurationOption.entries.forEach { option ->
                 val optionLabel = stringResource(option.labelRes)
                 OutlinedButton(
@@ -358,6 +432,7 @@ internal fun SnoozeDurationBottomSheet(
                         }
                     },
                     shape = CircleShape,
+                    border = BorderStroke(1.dp, extended.controlBorder),
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -392,14 +467,20 @@ internal fun SnoozeDurationBottomSheet(
                         text = stringResource(R.string.reminder_snooze_past_error),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("snooze_custom_past_error"),
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Assertive }
+                                .testTag("snooze_custom_past_error"),
                     )
                 }
                 Button(
                     onClick = {
                         val nowMillis = nowProvider()
-                        val duration = (customTargetMillis - nowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
-                        onSelectSnooze(duration, formattedCustom)
+                        validationNowMillis = nowMillis
+                        if (customTargetMillis > nowMillis) {
+                            val duration = (customTargetMillis - nowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
+                            onSelectSnooze(duration, formattedCustom)
+                        }
                     },
                     enabled = isCustomValid,
                     shape = CircleShape,
@@ -478,6 +559,7 @@ private fun ReminderTypeChipRow(
     selectedType: ReminderType,
     onSelectType: (ReminderType) -> Unit,
 ) {
+    val extended = LocalPrivateSmsExtendedColors.current
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -489,10 +571,17 @@ private fun ReminderTypeChipRow(
             ReminderType.TRAVEL to R.string.reminder_type_travel,
             ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
         ).forEach { (type, labelRes) ->
+            val selected = selectedType == type
             FilterChip(
-                selected = selectedType == type,
+                selected = selected,
                 onClick = { onSelectType(type) },
                 label = { Text(stringResource(labelRes)) },
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = extended.controlBorder,
+                    ),
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -509,16 +598,24 @@ private fun ReminderPresetChipRow(
     selectedPreset: ReminderTimePreset,
     onSelectPreset: (ReminderTimePreset) -> Unit,
 ) {
+    val extended = LocalPrivateSmsExtendedColors.current
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         presets.forEach { preset ->
+            val selected = selectedPreset == preset
             FilterChip(
-                selected = selectedPreset == preset,
+                selected = selected,
                 onClick = { onSelectPreset(preset) },
                 label = { Text(stringResource(preset.labelRes)) },
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = extended.controlBorder,
+                    ),
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -538,16 +635,19 @@ private fun CustomDateTimeControls(
     onOpenDatePicker: () -> Unit,
     onOpenTimePicker: () -> Unit,
 ) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val buttonBorder = BorderStroke(1.dp, extended.controlBorder)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
                 onClick = onOpenDatePicker,
+                border = buttonBorder,
                 modifier =
                     Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("reminder_pick_date_button"),
             ) {
@@ -555,9 +655,9 @@ private fun CustomDateTimeControls(
             }
             OutlinedButton(
                 onClick = onOpenTimePicker,
+                border = buttonBorder,
                 modifier =
                     Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("reminder_pick_time_button"),
             ) {
@@ -571,36 +671,44 @@ private fun CustomDateTimeControls(
         ) {
             OutlinedButton(
                 onClick = { onUpdateDateTime(customEpochDay - 1L, customHour, customMinute) },
+                border = buttonBorder,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_custom_minus_1d"),
-            ) { Text("-1d") }
+            ) { Text(stringResource(R.string.reminder_adjust_minus_1d)) }
             OutlinedButton(
                 onClick = { onUpdateDateTime(customEpochDay + 1L, customHour, customMinute) },
+                border = buttonBorder,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_custom_plus_1d"),
-            ) { Text("+1d") }
+            ) { Text(stringResource(R.string.reminder_adjust_plus_1d)) }
             OutlinedButton(
                 onClick = { ReminderScheduleMath.adjustMinutes(customEpochDay, customHour, customMinute, -60, onUpdateDateTime) },
+                border = buttonBorder,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_custom_minus_1h"),
-            ) { Text("-1h") }
+            ) { Text(stringResource(R.string.reminder_adjust_minus_1h)) }
             OutlinedButton(
                 onClick = { ReminderScheduleMath.adjustMinutes(customEpochDay, customHour, customMinute, 60, onUpdateDateTime) },
+                border = buttonBorder,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_custom_plus_1h"),
-            ) { Text("+1h") }
+            ) { Text(stringResource(R.string.reminder_adjust_plus_1h)) }
             OutlinedButton(
                 onClick = { ReminderScheduleMath.adjustMinutes(customEpochDay, customHour, customMinute, -15, onUpdateDateTime) },
+                border = buttonBorder,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_custom_minus_15m"),
-            ) { Text("-15m") }
+            ) { Text(stringResource(R.string.reminder_adjust_minus_15m)) }
             OutlinedButton(
                 onClick = { ReminderScheduleMath.adjustMinutes(customEpochDay, customHour, customMinute, 15, onUpdateDateTime) },
+                border = buttonBorder,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_custom_plus_15m"),
-            ) { Text("+15m") }
+            ) { Text(stringResource(R.string.reminder_adjust_plus_15m)) }
             OutlinedButton(
                 onClick = { ReminderScheduleMath.adjustMinutes(customEpochDay, customHour, customMinute, -1, onUpdateDateTime) },
+                border = buttonBorder,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_custom_minus_1m"),
-            ) { Text("-1m") }
+            ) { Text(stringResource(R.string.reminder_adjust_minus_1m)) }
             OutlinedButton(
                 onClick = { ReminderScheduleMath.adjustMinutes(customEpochDay, customHour, customMinute, 1, onUpdateDateTime) },
+                border = buttonBorder,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("reminder_custom_plus_1m"),
-            ) { Text("+1m") }
+            ) { Text(stringResource(R.string.reminder_adjust_plus_1m)) }
         }
     }
 }
@@ -683,6 +791,7 @@ private fun ReminderTimePickerModal(
                 text = stringResource(R.string.reminder_select_time),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             TimePicker(state = timePickerState)
             Row(

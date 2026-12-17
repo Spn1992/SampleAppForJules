@@ -39,7 +39,10 @@ object SettingsLegalContent {
                 "headers, currency amounts, and recovery keys are automatically scrubbed before export.",
         )
 
-    fun loadOpenSourceLicenses(context: Context): List<OpenSourceLicenseEntry> {
+    fun loadOpenSourceLicenses(
+        context: Context,
+        offlineOnly: Boolean = BuildConfig.OFFLINE_ONLY,
+    ): List<OpenSourceLicenseEntry> {
         for (assetPath in CANDIDATE_LICENSEE_ASSET_PATHS) {
             val parsed =
                 runCatching {
@@ -51,7 +54,7 @@ object SettingsLegalContent {
                 return parsed
             }
         }
-        return fallbackOpenSourceLicenses()
+        return fallbackOpenSourceLicenses(offlineOnly = offlineOnly)
     }
 
     internal fun parseLicenseeArtifactsJson(rawJson: String): List<OpenSourceLicenseEntry> {
@@ -88,15 +91,37 @@ object SettingsLegalContent {
         if (array == null || array.length() == 0) return null
         val first = array.optJSONObject(0) ?: return null
         return first.optString("name").trim().ifEmpty {
-            first.optString("identifier").trim().ifEmpty { null }
+            first.optString("identifier").trim().ifEmpty {
+                first.optString("url").trim().ifEmpty { null }
+            }
         }
     }
 
-    fun fallbackOpenSourceLicenses(): List<OpenSourceLicenseEntry> =
+    private val CORE_FALLBACK_OPEN_SOURCE_LICENSES: List<OpenSourceLicenseEntry> =
         listOf(
             OpenSourceLicenseEntry(
                 name = "AndroidX Jetpack & Compose",
                 coordinate = "androidx.*",
+                license = "Apache License 2.0",
+            ),
+            OpenSourceLicenseEntry(
+                name = "Argon2kt",
+                coordinate = "com.lambdapioneer.argon2kt:argon2kt",
+                license = "MIT / Apache License 2.0",
+            ),
+            OpenSourceLicenseEntry(
+                name = "Bouncy Castle Provider",
+                coordinate = "org.bouncycastle:bcprov-jdk18on",
+                license = "Bouncy Castle Licence (MIT-style)",
+            ),
+            OpenSourceLicenseEntry(
+                name = "Dagger Hilt",
+                coordinate = "com.google.dagger:hilt-android",
+                license = "Apache License 2.0",
+            ),
+            OpenSourceLicenseEntry(
+                name = "Google Tink",
+                coordinate = "com.google.crypto.tink:tink-android",
                 license = "Apache License 2.0",
             ),
             OpenSourceLicenseEntry(
@@ -109,15 +134,19 @@ object SettingsLegalContent {
                 coordinate = "net.zetetic:sqlcipher-android",
                 license = "BSD-3-Clause",
             ),
-            OpenSourceLicenseEntry(
-                name = "Dagger Hilt",
-                coordinate = "com.google.dagger:hilt-android",
-                license = "Apache License 2.0",
-            ),
-            OpenSourceLicenseEntry(
-                name = "OkHttp (Standard Flavor Only)",
-                coordinate = "com.squareup.okhttp3:okhttp",
-                license = "Apache License 2.0",
-            ),
         )
+
+    private val OKHTTP_FALLBACK_LICENSE =
+        OpenSourceLicenseEntry(
+            name = "OkHttp",
+            coordinate = "com.squareup.okhttp3:okhttp",
+            license = "Apache License 2.0",
+        )
+
+    fun fallbackOpenSourceLicenses(offlineOnly: Boolean = BuildConfig.OFFLINE_ONLY): List<OpenSourceLicenseEntry> =
+        if (offlineOnly) {
+            CORE_FALLBACK_OPEN_SOURCE_LICENSES
+        } else {
+            CORE_FALLBACK_OPEN_SOURCE_LICENSES + OKHTTP_FALLBACK_LICENSE
+        }
 }

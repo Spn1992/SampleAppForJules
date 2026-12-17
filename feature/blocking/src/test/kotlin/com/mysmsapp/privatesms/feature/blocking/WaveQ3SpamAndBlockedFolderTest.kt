@@ -293,6 +293,8 @@ class WaveQ3SpamAndBlockedFolderTest {
         assertEquals("sms-1", restoredId)
 
         composeRule.onNodeWithTag("quarantined_review_delete_button").performClick()
+        composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_confirm_delete_message_confirm").performClick()
         assertEquals("sms-1", deletedId)
 
         composeRule.onNodeWithTag("quarantined_review_dialog").performKeyInput {

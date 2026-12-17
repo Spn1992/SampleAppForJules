@@ -17,6 +17,7 @@ enum class OnboardingStep {
     FINAL_GRANT,
     NOTIFICATIONS,
     CONTACTS,
+    BACKUP_RESTORE,
     COMPLETED,
 }
 
@@ -34,30 +35,36 @@ data class OnboardingUiState(
     val awaitingReturnFromAppInfo: Boolean = false,
     val statusAnnouncement: String? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
+    val cloudBackupEnabled: Boolean = false,
 ) {
-    val stepLabel: String
-        get() {
-            if (step == OnboardingStep.CONTACTS) {
-                return "Optional · Contacts"
+    val totalSteps: Int
+        get() = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
+
+    val stepNumber: Int
+        get() =
+            when (step) {
+                OnboardingStep.EXPLANATION,
+                OnboardingStep.ROLE_TRIGGER,
+                -> FIRST_STEP
+
+                OnboardingStep.APP_INFO_UNLOCK,
+                OnboardingStep.FINAL_GRANT,
+                -> SECOND_STEP
+
+                OnboardingStep.NOTIFICATIONS,
+                OnboardingStep.CONTACTS,
+                OnboardingStep.BACKUP_RESTORE,
+                OnboardingStep.COMPLETED,
+                -> totalSteps
             }
-            val totalSteps = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
-            val currentStep =
-                when (step) {
-                    OnboardingStep.EXPLANATION,
-                    OnboardingStep.ROLE_TRIGGER,
-                    -> FIRST_STEP
 
-                    OnboardingStep.APP_INFO_UNLOCK,
-                    OnboardingStep.FINAL_GRANT,
-                    -> SECOND_STEP
-
-                    OnboardingStep.NOTIFICATIONS,
-                    OnboardingStep.CONTACTS,
-                    OnboardingStep.COMPLETED,
-                    -> totalSteps
-                }
-            return "Step $currentStep of $totalSteps"
-        }
+    val stepLabel: String
+        get() =
+            when (step) {
+                OnboardingStep.CONTACTS -> "Optional · Contacts"
+                OnboardingStep.BACKUP_RESTORE -> "Optional · Restore"
+                else -> "Step $stepNumber of $totalSteps"
+            }
 
     val unlockChecklistPhase: UnlockChecklistPhase
         get() =
@@ -82,6 +89,8 @@ sealed interface OnboardingEffect {
     data object RequestNotificationsPermission : OnboardingEffect
 
     data object RequestContactsPermission : OnboardingEffect
+
+    data object OpenBackupRestore : OnboardingEffect
 
     data object NavigateToInbox : OnboardingEffect
 }

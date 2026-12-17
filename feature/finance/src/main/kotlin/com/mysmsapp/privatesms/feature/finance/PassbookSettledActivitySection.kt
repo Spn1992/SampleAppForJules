@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,8 +46,10 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +70,7 @@ internal fun LazyListScope.settledActivityItems(
     searchQuery: String = "",
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     selectedCategory: PassbookExpenseCategory? = null,
+    categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     hasActiveFilters: Boolean = selectedAccount != null,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
@@ -113,6 +119,7 @@ internal fun LazyListScope.settledActivityItems(
                 index = index,
                 totalCount = totalCount,
                 hideBalances = hideBalances,
+                categoryOverride = categoryOverrides[txn.id],
                 onClick = { onRowClick(txn) },
             )
         }
@@ -195,6 +202,12 @@ private fun PassbookActivityFiltersBar(
                         selected = isSelected,
                         onClick = { onSelectDirectionFilter(dir) },
                         label = { Text(dir.label) },
+                        border =
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = MaterialTheme.colorScheme.outline,
+                            ),
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
@@ -206,10 +219,17 @@ private fun PassbookActivityFiltersBar(
                 }
             }
             PassbookExpenseCategory.entries.forEach { category ->
+                val isSelected = selectedCategory == category
                 FilterChip(
-                    selected = selectedCategory == category,
+                    selected = isSelected,
                     onClick = { onToggleCategoryFilter(category) },
                     label = { Text(category.label) },
+                    border =
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = MaterialTheme.colorScheme.outline,
+                        ),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -220,6 +240,7 @@ private fun PassbookActivityFiltersBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettledActivityHeaderRow(
     selectedAccount: FinancialAccountRef?,
@@ -227,22 +248,24 @@ private fun SettledActivityHeaderRow(
     onClearAccountFilter: () -> Unit,
     onExportCsvClick: (() -> Unit)? = null,
 ) {
-    Row(
+    FlowRow(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         SectionHeader(
             title = stringResource(R.string.passbook_settled_activity_title),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             if (onExportCsvClick != null) {
                 TextButton(
@@ -258,7 +281,7 @@ private fun SettledActivityHeaderRow(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "Export CSV",
+                        text = stringResource(R.string.passbook_export_csv_button),
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 4.dp),
                     )
@@ -286,12 +309,12 @@ private fun SettledActivityHeaderRow(
                         Text(
                             text = selectedAccount.displayName,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(14.dp),
                         )
                     }
@@ -330,11 +353,13 @@ private fun SettledActivityEmptyCard(
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (hasActiveFilters) {
                 OutlinedButton(
                     onClick = onClearAllFilters,
                     shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -353,6 +378,7 @@ private fun SettledActivityRowSurface(
     index: Int,
     totalCount: Int,
     hideBalances: Boolean,
+    categoryOverride: PassbookExpenseCategory? = null,
     onClick: () -> Unit,
 ) {
     val isFirst = index == 0
@@ -397,6 +423,7 @@ private fun SettledActivityRowSurface(
             ActivityTransactionRow(
                 txn = txn,
                 hideBalances = hideBalances,
+                categoryOverride = categoryOverride,
                 onClick = onClick,
             )
         }

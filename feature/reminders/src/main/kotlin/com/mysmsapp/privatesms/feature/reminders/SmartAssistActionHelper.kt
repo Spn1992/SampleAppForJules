@@ -28,6 +28,8 @@ object SmartAssistActionHelper {
     const val URL_INDIGO_WEB_CHECKIN = "https://www.goindigo.in/web-check-in.html"
     const val URL_AIR_INDIA_FLIGHT_STATUS = "https://www.airindia.com/in/en/manage/flight-status.html"
     const val URL_AIR_INDIA_WEB_CHECKIN = "https://www.airindia.com/in/en/manage/web-checkin.html"
+    const val URL_AIR_INDIA_EXPRESS_FLIGHT_STATUS = "https://www.airindiaexpress.com/flight-status"
+    const val URL_AIR_INDIA_EXPRESS_WEB_CHECKIN = "https://www.airindiaexpress.com/check-in"
     const val URL_SPICEJET_FLIGHT_STATUS = "https://www.spicejet.com/"
     const val URL_SPICEJET_WEB_CHECKIN = "https://www.spicejet.com/"
     const val URL_AKASA_FLIGHT_STATUS = "https://www.akasaair.com/flight-status"
@@ -75,13 +77,6 @@ object SmartAssistActionHelper {
     }
 
     private fun deriveTravelActions(combinedLower: String): List<SmartAssistAction> {
-        if (TRAIN_KEYWORDS.any { combinedLower.contains(it) } || TRAIN_PNR_REGEX.containsMatchIn(combinedLower)) {
-            return listOf(
-                SmartAssistAction(id = "pnr_status", label = "PNR Status", url = URL_IRCTC_PNR_STATUS),
-                BOOK_CAB_ACTION,
-            )
-        }
-
         if (isFlightCombinedText(combinedLower)) {
             val portal = AIRLINE_PORTALS.firstOrNull { entry -> entry.tokens.any { combinedLower.contains(it) } }
             return if (portal != null) {
@@ -96,6 +91,13 @@ object SmartAssistActionHelper {
                     BOOK_CAB_ACTION,
                 )
             }
+        }
+
+        if (TRAIN_KEYWORDS.any { combinedLower.contains(it) } || TRAIN_PNR_REGEX.containsMatchIn(combinedLower)) {
+            return listOf(
+                SmartAssistAction(id = "pnr_status", label = "PNR Status", url = URL_IRCTC_PNR_STATUS),
+                BOOK_CAB_ACTION,
+            )
         }
 
         return listOf(BOOK_CAB_ACTION)
@@ -123,6 +125,11 @@ object SmartAssistActionHelper {
     private val AIRLINE_PORTALS =
         listOf(
             AirlinePortal(listOf("indigo", "6e-"), URL_INDIGO_FLIGHT_STATUS, URL_INDIGO_WEB_CHECKIN),
+            AirlinePortal(
+                listOf("air india express", "ix-"),
+                URL_AIR_INDIA_EXPRESS_FLIGHT_STATUS,
+                URL_AIR_INDIA_EXPRESS_WEB_CHECKIN,
+            ),
             AirlinePortal(
                 listOf("air india", "ai-", "vistara", "uk-"),
                 URL_AIR_INDIA_FLIGHT_STATUS,

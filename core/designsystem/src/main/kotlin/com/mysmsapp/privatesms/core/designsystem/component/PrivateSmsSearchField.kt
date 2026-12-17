@@ -12,7 +12,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
@@ -20,8 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 
 /**
  * Shared accessible search field wrapping [OutlinedTextField] with a required persistent
@@ -38,15 +39,15 @@ fun PrivateSmsSearchField(
     placeholder: String? = null,
     enabled: Boolean = true,
     isLoading: Boolean = false,
-    loadingContentDescription: String = "Searching",
-    clearButtonContentDescription: String = "Clear search",
+    loadingContentDescription: String = stringResource(R.string.search_field_loading_cd),
+    clearButtonContentDescription: String = stringResource(R.string.search_field_clear_cd),
     clearButtonTestTag: String? = null,
     onClear: () -> Unit = { onValueChange("") },
     keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     trailingContent: (@Composable () -> Unit)? = null,
     shape: Shape = RoundedCornerShape(12.dp),
-    colors: TextFieldColors = OutlinedTextFieldDefaults.colors(),
+    colors: TextFieldColors = PrivateSmsTextFieldDefaults.outlinedColors(),
 ) {
     require(label.isNotBlank()) {
         "PrivateSmsSearchField requires a non-blank label."

@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -44,17 +46,35 @@ internal fun ComposeScreenDialogs(
         AlertDialog(
             onDismissRequest = onDismissContactsPermissionRationale,
             modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
-            title = { Text(stringResource(R.string.compose_contacts_rationale_title)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.compose_contacts_rationale_title),
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
             text = {
-                Text(stringResource(R.string.compose_contacts_rationale_body))
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(stringResource(R.string.compose_contacts_rationale_body))
+                }
             },
             confirmButton = {
-                TextButton(onClick = onConfirmContactsPermissionRequest) {
+                TextButton(
+                    onClick = onConfirmContactsPermissionRequest,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.compose_contacts_rationale_allow))
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismissContactsPermissionRationale) {
+                TextButton(
+                    onClick = onDismissContactsPermissionRationale,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.compose_contacts_rationale_not_now))
                 }
             },
@@ -66,7 +86,12 @@ internal fun ComposeScreenDialogs(
         AlertDialog(
             onDismissRequest = onDismissMultiNumberContactDialog,
             modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
-            title = { Text(contactName.ifBlank { fallbackTitle }) },
+            title = {
+                Text(
+                    text = contactName.ifBlank { fallbackTitle },
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
             text = {
                 Column(
                     modifier =
@@ -110,7 +135,10 @@ internal fun ComposeScreenDialogs(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = onDismissMultiNumberContactDialog) {
+                TextButton(
+                    onClick = onDismissMultiNumberContactDialog,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.compose_cancel_action))
                 }
             },

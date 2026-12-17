@@ -27,9 +27,16 @@ interface AppSecurityPreferencesStore {
      */
     val wholeAppFlagSecureEnabled: StateFlow<Boolean>
 
+    val otpClipboardAutoClearSeconds: StateFlow<Int>
+        get() = MutableStateFlow(0)
+
     fun isWholeAppFlagSecureEnabled(): Boolean = wholeAppFlagSecureEnabled.value
 
     fun setWholeAppFlagSecureEnabled(enabled: Boolean)
+
+    fun currentOtpClipboardAutoClearSeconds(): Int = otpClipboardAutoClearSeconds.value
+
+    fun setOtpClipboardAutoClearSeconds(seconds: Int) = Unit
 }
 
 @Singleton
@@ -48,7 +55,8 @@ class SharedPreferencesAppSecurityPreferencesStore(
     private val appContext: Context = context.applicationContext ?: context
     private val stateLock = Any()
     private var hydrated: Boolean = false
-    private var writtenBeforeHydration: Boolean = false
+    private var flagSecureWrittenBeforeHydration: Boolean = false
+    private var otpAutoClearWrittenBeforeHydration: Boolean = false
 
     private val storeScope =
         CoroutineScope(
@@ -56,21 +64,32 @@ class SharedPreferencesAppSecurityPreferencesStore(
         )
 
     private val wholeAppFlagSecureState = MutableStateFlow(DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED)
+    private val otpClipboardAutoClearState = MutableStateFlow(DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
 
     override val wholeAppFlagSecureEnabled: StateFlow<Boolean> = wholeAppFlagSecureState.asStateFlow()
+    override val otpClipboardAutoClearSeconds: StateFlow<Int> = otpClipboardAutoClearState.asStateFlow()
 
     init {
         storeScope.launch {
             val persisted =
                 runCatching {
-                    appContext
-                        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .getBoolean(KEY_WHOLE_APP_FLAG_SECURE_ENABLED, DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED)
+                    val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    Pair(
+                        prefs.getBoolean(KEY_WHOLE_APP_FLAG_SECURE_ENABLED, DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED),
+                        prefs
+                            .getInt(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS, DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                            .coerceAtLeast(0),
+                    )
                 }.getOrNull()
             synchronized(stateLock) {
                 hydrated = true
-                if (persisted != null && !writtenBeforeHydration) {
-                    wholeAppFlagSecureState.value = persisted
+                if (persisted != null) {
+                    if (!flagSecureWrittenBeforeHydration) {
+                        wholeAppFlagSecureState.value = persisted.first
+                    }
+                    if (!otpAutoClearWrittenBeforeHydration) {
+                        otpClipboardAutoClearState.value = persisted.second
+                    }
                 }
             }
         }
@@ -79,7 +98,7 @@ class SharedPreferencesAppSecurityPreferencesStore(
     override fun setWholeAppFlagSecureEnabled(enabled: Boolean) {
         synchronized(stateLock) {
             if (!hydrated) {
-                writtenBeforeHydration = true
+                flagSecureWrittenBeforeHydration = true
             }
             wholeAppFlagSecureState.value = enabled
         }
@@ -95,21 +114,50 @@ class SharedPreferencesAppSecurityPreferencesStore(
         }
     }
 
+    override fun setOtpClipboardAutoClearSeconds(seconds: Int) {
+        val sanitized = seconds.coerceAtLeast(0)
+        synchronized(stateLock) {
+            if (!hydrated) {
+                otpAutoClearWrittenBeforeHydration = true
+            }
+            otpClipboardAutoClearState.value = sanitized
+        }
+        storeScope.launch {
+            val latest = synchronized(stateLock) { otpClipboardAutoClearState.value }
+            runCatching {
+                appContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS, latest)
+                    .apply()
+            }
+        }
+    }
+
     companion object {
         internal const val PREFS_NAME = "privatesms_app_security_prefs"
         internal const val KEY_WHOLE_APP_FLAG_SECURE_ENABLED = "whole_app_flag_secure_enabled"
         internal const val DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED = false
+        internal const val KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
+        internal const val DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = 0
     }
 }
 
 class InMemoryAppSecurityPreferencesStore(
     initialWholeAppFlagSecureEnabled: Boolean = false,
+    initialOtpClipboardAutoClearSeconds: Int = 0,
 ) : AppSecurityPreferencesStore {
     private val wholeAppFlagSecureState = MutableStateFlow(initialWholeAppFlagSecureEnabled)
+    private val otpClipboardAutoClearState = MutableStateFlow(initialOtpClipboardAutoClearSeconds.coerceAtLeast(0))
 
     override val wholeAppFlagSecureEnabled: StateFlow<Boolean> = wholeAppFlagSecureState.asStateFlow()
+    override val otpClipboardAutoClearSeconds: StateFlow<Int> = otpClipboardAutoClearState.asStateFlow()
 
     override fun setWholeAppFlagSecureEnabled(enabled: Boolean) {
         wholeAppFlagSecureState.value = enabled
+    }
+
+    override fun setOtpClipboardAutoClearSeconds(seconds: Int) {
+        otpClipboardAutoClearState.value = seconds.coerceAtLeast(0)
     }
 }

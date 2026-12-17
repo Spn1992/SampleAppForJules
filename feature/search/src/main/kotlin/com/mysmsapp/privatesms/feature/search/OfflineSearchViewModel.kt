@@ -76,7 +76,24 @@ class OfflineSearchViewModel(
     fun onQueryChange(newQuery: String) {
         pendingRetryAction = null
         _uiState.update { it.copy(query = newQuery, errorMessage = null) }
-        scheduleSearch(debounce = true, recordRecent = true)
+        scheduleSearch(debounce = true, recordRecent = false)
+    }
+
+    fun submitSearch() {
+        pendingRetryAction = null
+        scheduleSearch(debounce = false, recordRecent = true)
+    }
+
+    fun recordCurrentQueryAsRecent() {
+        val trimmed = _uiState.value.query.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.recordRecentQuery(trimmed)
+                }
+            }
+        }
     }
 
     fun clearQuery() {

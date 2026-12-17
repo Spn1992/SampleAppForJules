@@ -83,6 +83,7 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
@@ -130,7 +131,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -181,6 +184,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -492,6 +496,9 @@ fun ConversationMoveRuleScreen(
     onVoiceTypingClick: (() -> Unit)? = null,
     onVoiceTypingResult: ((String) -> Unit)? = null,
     onToggleSignatureEnabled: ((Boolean) -> Unit)? = null,
+    onForwardMessageWithAttachments: ((EvaluatedSmsMessage, List<String>) -> Unit)? = null,
+    onLockConversationToVaultResult: (suspend () -> Result<Unit>)? = null,
+    onEnterSelectionMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -502,6 +509,9 @@ fun ConversationMoveRuleScreen(
     var viewerPhotoPart by remember { mutableStateOf<ThreadMmsPart?>(null) }
     var pendingDeleteMessage by remember { mutableStateOf<EvaluatedSmsMessage?>(null) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
+    var showLockToVaultDialog by remember { mutableStateOf(false) }
+    var localSelectedMessageIds by remember(state.threadHeader.rawSender) { mutableStateOf<Set<String>>(emptySet()) }
+    var localPendingUndoAction by remember(state.threadHeader.rawSender) { mutableStateOf<ConversationUndoAction?>(null) }
     var pendingLegacySavePart by remember { mutableStateOf<ThreadMmsPart?>(null) }
     var localMediaError by remember(state.mmsStatusMessage) { mutableStateOf<String?>(null) }
     var localActionFeedback by remember(state.actionFeedbackMessage) { mutableStateOf<String?>(null) }
@@ -801,14 +811,114 @@ fun ConversationMoveRuleScreen(
         )
     }
 
-    if (showBatchDeleteDialog && state.isMultiSelectActive) {
+    val vaultLockErrorFallback = stringResource(R.string.inbox_vault_lock_error_fallback)
+    val effectiveSelectedIds =
+        if (onToggleMessageSelection != null || state.selectedMessageIds.isNotEmpty()) {
+            state.selectedMessageIds
+        } else {
+            localSelectedMessageIds
+        }
+    val effectiveMultiSelectActive = effectiveSelectedIds.isNotEmpty()
+    val effectivePendingUndo = state.pendingUndoAction ?: localPendingUndoAction
+    val handleToggleSelection: (String) -> Unit = { messageId ->
+        if (onToggleMessageSelection != null) {
+            onToggleMessageSelection(messageId)
+        } else {
+            localSelectedMessageIds =
+                if (messageId in localSelectedMessageIds) {
+                    localSelectedMessageIds - messageId
+                } else {
+                    localSelectedMessageIds + messageId
+                }
+        }
+    }
+    val handleEnterSelectionMode: () -> Unit = {
+        when {
+            onEnterSelectionMode != null -> onEnterSelectionMode()
+            state.messages.isNotEmpty() ->
+                handleToggleSelection(
+                    state.messages
+                        .last()
+                        .sms.messageId,
+                )
+        }
+    }
+    val handleSelectAll: () -> Unit = {
+        if (onSelectAllMessages != null) {
+            onSelectAllMessages()
+        } else {
+            val allIds = state.messages.map { it.sms.messageId }.toSet()
+            localSelectedMessageIds = if (allIds.isNotEmpty() && localSelectedMessageIds == allIds) emptySet() else allIds
+        }
+    }
+    val handleClearSelection: () -> Unit = {
+        if (onClearMessageSelection != null) {
+            onClearMessageSelection()
+        } else {
+            localSelectedMessageIds = emptySet()
+        }
+    }
+    val handleBatchToggleStar: () -> Unit = {
+        if (onBatchToggleStarSelected != null) {
+            onBatchToggleStarSelected()
+        } else {
+            localSelectedMessageIds.forEach(onToggleStarMessage)
+            localSelectedMessageIds = emptySet()
+        }
+    }
+    val handleBatchDeleteConfirm: () -> Unit = {
+        showBatchDeleteDialog = false
+        if (onBatchDeleteSelected != null) {
+            onBatchDeleteSelected()
+        } else {
+            val toDelete = state.messages.filter { it.sms.messageId in localSelectedMessageIds }
+            localSelectedMessageIds = emptySet()
+            toDelete.forEach(onDeleteMessage)
+            if (toDelete.isNotEmpty()) {
+                val count = toDelete.size
+                val summary = if (count == 1) "Deleted 1 message" else "Deleted $count messages"
+                localPendingUndoAction = ConversationUndoAction.BatchDelete(toDelete, summary)
+            }
+        }
+    }
+    val handleUndoAction: () -> Unit = {
+        if (state.pendingUndoAction != null && onUndoLastAction != null) {
+            onUndoLastAction()
+        } else {
+            val pending = localPendingUndoAction
+            localPendingUndoAction = null
+            if (pending is ConversationUndoAction.BatchDelete) {
+                pending.deletedMessages.forEach { msg -> onUndoDeleteMessage?.invoke(msg) }
+            }
+        }
+    }
+
+    if (showBatchDeleteDialog && effectiveMultiSelectActive) {
         ConversationBatchDeleteDialog(
-            selectedCount = state.selectedCount,
-            onConfirmDelete = {
-                showBatchDeleteDialog = false
-                onBatchDeleteSelected?.invoke()
-            },
+            selectedCount = effectiveSelectedIds.size,
+            onConfirmDelete = handleBatchDeleteConfirm,
             onDismiss = { showBatchDeleteDialog = false },
+        )
+    }
+
+    if (showLockToVaultDialog) {
+        ConversationVaultLockConfirmDialog(
+            onConfirmLock = {
+                showLockToVaultDialog = false
+                if (onLockConversationToVaultResult != null) {
+                    coroutineScope.launch {
+                        val result = runCatching { onLockConversationToVaultResult() }.getOrElse { Result.failure(it) }
+                        if (result.isFailure) {
+                            reportActionFeedback(result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: vaultLockErrorFallback)
+                        }
+                    }
+                } else {
+                    runCatching { onLockConversationToVault() }.onFailure { err ->
+                        reportActionFeedback(err.message?.takeIf { it.isNotBlank() } ?: vaultLockErrorFallback)
+                    }
+                }
+            },
+            onDismiss = { showLockToVaultDialog = false },
         )
     }
 
@@ -828,16 +938,19 @@ fun ConversationMoveRuleScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             when {
-                state.isMultiSelectActive -> {
+                effectiveMultiSelectActive -> {
+                    val allSelectedStarred =
+                        effectiveSelectedIds.isNotEmpty() &&
+                            effectiveSelectedIds.all { it in state.starredMessageIds }
                     ConversationMultiSelectTopBar(
-                        selectedCount = state.selectedCount,
+                        selectedCount = effectiveSelectedIds.size,
                         totalCount = state.messages.size,
-                        allSelectedStarred = state.areAllSelectedMessagesStarred,
+                        allSelectedStarred = allSelectedStarred,
                         callbacks =
                             MultiSelectBarCallbacks(
-                                onClearSelection = { onClearMessageSelection?.invoke() },
-                                onSelectAll = { onSelectAllMessages?.invoke() },
-                                onBatchToggleStar = { onBatchToggleStarSelected?.invoke() },
+                                onClearSelection = handleClearSelection,
+                                onSelectAll = handleSelectAll,
+                                onBatchToggleStar = handleBatchToggleStar,
                                 onBatchDeleteRequest = { showBatchDeleteDialog = true },
                             ),
                     )
@@ -872,7 +985,9 @@ fun ConversationMoveRuleScreen(
                         onOpenThreadSearch = handleOpenThreadSearch,
                         onOpenGroupParticipants = handleOpenGroupParticipants,
                         onBackClick = onBackClick,
-                        onLockConversationToVault = onLockConversationToVault,
+                        canSelectMessages = state.messages.isNotEmpty(),
+                        onSelectMessages = handleEnterSelectionMode,
+                        onLockConversationToVault = { showLockToVaultDialog = true },
                         onBlockSender = onBlockSender,
                         onReportSpam1909 = onReportSpam1909,
                         onMoveConversationToTrash = onMoveConversationToTrash,
@@ -1013,7 +1128,7 @@ fun ConversationMoveRuleScreen(
 
                         is ConversationTimelineItem.MessageItem -> {
                             val messageId = timelineItem.entry.item.sms.messageId
-                            val isItemSelected = messageId in state.selectedMessageIds
+                            val isItemSelected = messageId in effectiveSelectedIds
                             val isItemHighlighted =
                                 isItemSelected ||
                                     messageId == effectiveHighlightedMessageId ||
@@ -1047,13 +1162,14 @@ fun ConversationMoveRuleScreen(
                                 senderAttributionLabel = senderAttributionLabel,
                                 searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
                                 onSelectMessage = { id ->
-                                    if (state.isMultiSelectActive && onToggleMessageSelection != null) {
-                                        onToggleMessageSelection(id)
+                                    if (effectiveMultiSelectActive) {
+                                        handleToggleSelection(id)
                                     } else {
                                         onSelectMessage(id)
                                     }
                                 },
                                 onLongPressMessage = onLongPressMessage,
+                                onToggleSelectionAction = handleToggleSelection,
                                 onCopyOtp = { otpCode ->
                                     copyTextToClipboard(
                                         context = context,
@@ -1094,18 +1210,32 @@ fun ConversationMoveRuleScreen(
                         )
                         onCopyMessage(selectedItem.sms.body)
                     },
-                    onForwardClick = { onForwardMessage(selectedItem) },
+                    onForwardClick = {
+                        val attachmentUris =
+                            state.mmsMetaByMessageId[selectedItem.sms.messageId]
+                                ?.parts
+                                ?.mapNotNull { it.partUri.toString().takeIf(String::isNotBlank) }
+                                .orEmpty()
+                        if (onForwardMessageWithAttachments != null) {
+                            onForwardMessageWithAttachments(selectedItem, attachmentUris)
+                        } else {
+                            onForwardMessage(selectedItem)
+                        }
+                    },
                     onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
                     onDeleteClick = { pendingDeleteMessage = selectedItem },
                     onMoveToClick = onMoveSelectedMessage,
                 )
             }
 
-            state.pendingUndoAction?.let { undoAction ->
+            effectivePendingUndo?.let { undoAction ->
                 ConversationUndoBanner(
                     action = undoAction,
-                    onUndo = { onUndoLastAction?.invoke() },
-                    onDismiss = { onDismissPendingUndo?.invoke() },
+                    onUndo = handleUndoAction,
+                    onDismiss = {
+                        localPendingUndoAction = null
+                        onDismissPendingUndo?.invoke()
+                    },
                 )
             }
 
@@ -1831,6 +1961,8 @@ private fun ConversationTopBar(
     onOpenThreadSearch: () -> Unit = {},
     onOpenGroupParticipants: () -> Unit = {},
     onBackClick: () -> Unit,
+    canSelectMessages: Boolean = false,
+    onSelectMessages: () -> Unit = {},
     onLockConversationToVault: () -> Unit,
     onBlockSender: () -> Unit,
     onReportSpam1909: () -> Unit,
@@ -2001,8 +2133,27 @@ private fun ConversationTopBar(
                                             .testTag("conversation_menu_contact_action"),
                                 )
                             }
+                            if (canSelectMessages) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.inbox_menu_select_messages)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.SelectAll,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onSelectMessages()
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("conversation_menu_select_messages"),
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text("Lock conversation to Vault") },
+                                text = { Text(stringResource(R.string.inbox_menu_lock_to_vault)) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Outlined.Lock,
@@ -2020,7 +2171,7 @@ private fun ConversationTopBar(
                             )
                             if (!isGroupMmsThread) {
                                 DropdownMenuItem(
-                                    text = { Text("Block sender") },
+                                    text = { Text(stringResource(R.string.inbox_menu_block_sender)) },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Outlined.Block,
@@ -2037,7 +2188,7 @@ private fun ConversationTopBar(
                                             .testTag("conversation_menu_block_sender"),
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Report spam (1909)") },
+                                    text = { Text(stringResource(R.string.inbox_menu_report_spam)) },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Outlined.Report,
@@ -2189,6 +2340,31 @@ private fun IncomingSenderAttributionLabel(
     )
 }
 
+private fun MmsMessageMeta?.isPendingOrFailedDownload(): Boolean =
+    this != null &&
+        (
+            downloadState == MmsDownloadState.RETRYABLE_FAILURE ||
+                downloadState == MmsDownloadState.DOWNLOADING
+        )
+
+private fun Modifier.messageSelectionSemantics(
+    isSelected: Boolean,
+    selectActionLabel: String,
+    onToggleSelectionAction: (() -> Unit)?,
+): Modifier =
+    semantics {
+        selected = isSelected
+        onToggleSelectionAction?.let { toggle ->
+            customActions =
+                listOf(
+                    CustomAccessibilityAction(label = selectActionLabel) {
+                        toggle()
+                        true
+                    },
+                )
+        }
+    }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IncomingSmsBubble(
@@ -2202,6 +2378,7 @@ private fun IncomingSmsBubble(
     isFirstInGroup: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
+    onToggleSelectionAction: (() -> Unit)? = null,
     onCopyOtp: (String) -> Unit = {},
     onRetryMmsDownload: () -> Unit = {},
     onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
@@ -2221,13 +2398,7 @@ private fun IncomingSmsBubble(
             bottomStart = 18.dp,
         )
 
-    val isPendingOrFailedMms =
-        mmsMeta != null &&
-            (
-                mmsMeta.downloadState == MmsDownloadState.RETRYABLE_FAILURE ||
-                    mmsMeta.downloadState == MmsDownloadState.DOWNLOADING
-            )
-    if (isPendingOrFailedMms) {
+    if (mmsMeta.isPendingOrFailedDownload() && mmsMeta != null) {
         Column(modifier = Modifier.fillMaxWidth()) {
             IncomingSenderAttributionLabel(
                 label = senderAttributionLabel,
@@ -2260,13 +2431,17 @@ private fun IncomingSmsBubble(
             label = senderAttributionLabel,
             messageId = item.sms.messageId,
         )
-        val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
+        val hasMmsParts = !mmsMeta?.parts.isNullOrEmpty()
         val isOtpMessage = MessageLabel.OTP in item.decision.labels
         val extractedOtpCode =
             remember(item.sms.body, isOtpMessage) {
                 if (isOtpMessage) extractOtpCodeForBubble(item.sms.body) else null
             }
         var otpCopied by remember(item.sms.messageId, extractedOtpCode) { mutableStateOf(false) }
+        val selectActionLabel =
+            stringResource(
+                if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message,
+            )
         Surface(
             color = bgColor,
             shape = shape,
@@ -2274,8 +2449,11 @@ private fun IncomingSmsBubble(
             modifier =
                 Modifier
                     .widthIn(max = 288.dp)
-                    .semantics { selected = isSelected }
-                    .combinedClickable(
+                    .messageSelectionSemantics(
+                        isSelected = isSelected,
+                        selectActionLabel = selectActionLabel,
+                        onToggleSelectionAction = onToggleSelectionAction,
+                    ).combinedClickable(
                         onClick = onClick,
                         onLongClick = onLongClick,
                     ).testTag("sms_bubble_${item.sms.messageId}"),
@@ -2287,7 +2465,7 @@ private fun IncomingSmsBubble(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (hasMmsParts) {
+                if (hasMmsParts && mmsMeta != null) {
                     MmsPartsBlock(
                         parts = mmsMeta.parts,
                         isOutbound = false,
@@ -2361,6 +2539,7 @@ private fun OutboundSmsBubble(
     isFirstInGroup: Boolean,
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
+    onToggleSelectionAction: (() -> Unit)? = null,
     onRetryClick: () -> Unit,
     onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
     onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
@@ -2385,6 +2564,10 @@ private fun OutboundSmsBubble(
     val borderStroke = outboundBubbleBorder(isHighlighted, isFailed, colors)
     val columnWidthModifier = outboundBubbleWidthModifier(isFailed, hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty())
 
+    val selectActionLabel =
+        stringResource(
+            if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message,
+        )
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.CenterEnd,
@@ -2396,8 +2579,18 @@ private fun OutboundSmsBubble(
             modifier =
                 Modifier
                     .widthIn(max = if (isFailed) 296.dp else 288.dp)
-                    .semantics { selected = isSelected }
-                    .combinedClickable(
+                    .semantics {
+                        selected = isSelected
+                        onToggleSelectionAction?.let { toggle ->
+                            customActions =
+                                listOf(
+                                    CustomAccessibilityAction(label = selectActionLabel) {
+                                        toggle()
+                                        true
+                                    },
+                                )
+                        }
+                    }.combinedClickable(
                         onClick = onClick,
                         onLongClick = onLongClick,
                     ).testTag("outbound_sms_bubble_${item.sms.messageId}"),
@@ -3078,6 +3271,7 @@ private fun ConversationMessageListItem(
     searchQuery: String,
     onSelectMessage: (String) -> Unit,
     onLongPressMessage: (String) -> Unit,
+    onToggleSelectionAction: ((String) -> Unit)? = null,
     onCopyOtp: (String) -> Unit,
     onRetryFailedMessage: (String) -> Unit,
     onRetryMmsDownload: (Long) -> Unit,
@@ -3107,6 +3301,7 @@ private fun ConversationMessageListItem(
                 isFirstInGroup = entry.isFirstInGroup,
                 onClick = { onSelectMessage(messageId) },
                 onLongClick = { onLongPressMessage(messageId) },
+                onToggleSelectionAction = onToggleSelectionAction?.let { toggle -> { toggle(messageId) } },
                 onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
                 onOpenMmsImage = onOpenMmsImage,
                 onOpenMmsAttachment = onOpenMmsAttachment,
@@ -3127,6 +3322,7 @@ private fun ConversationMessageListItem(
                 isFirstInGroup = entry.isFirstInGroup,
                 onClick = { onSelectMessage(messageId) },
                 onLongClick = { onLongPressMessage(messageId) },
+                onToggleSelectionAction = onToggleSelectionAction?.let { toggle -> { toggle(messageId) } },
                 onCopyOtp = onCopyOtp,
                 onRetryMmsDownload = {
                     if (mmsMeta != null) onRetryMmsDownload(mmsMeta.mmsId)
@@ -3638,7 +3834,7 @@ private fun ConversationReplyBar(
                                 focusedPlaceholderColor = colors.onSurfaceVariant,
                                 unfocusedPlaceholderColor = colors.onSurfaceVariant,
                                 focusedBorderColor = colors.primary,
-                                unfocusedBorderColor = colors.outlineVariant.copy(alpha = 0.6f),
+                                unfocusedBorderColor = colors.outline,
                                 focusedContainerColor = colors.surfaceContainerLow,
                                 unfocusedContainerColor = colors.surfaceContainerLow,
                             ),
@@ -4354,7 +4550,7 @@ private fun DestinationChip(
             FilterChipDefaults.filterChipBorder(
                 enabled = true,
                 selected = isSelected,
-                borderColor = colors.outlineVariant.copy(alpha = 0.65f),
+                borderColor = colors.outline,
                 selectedBorderColor = Color.Transparent,
                 selectedBorderWidth = 0.dp,
             ),
@@ -4387,7 +4583,7 @@ private fun ScopedRuleRadioCard(
         if (isSelected) {
             BorderStroke(2.dp, colors.primary)
         } else {
-            BorderStroke(1.dp, colors.outlineVariant)
+            BorderStroke(1.dp, colors.outline)
         }
     val ringColor = if (isSelected) colors.primary else colors.onSurfaceVariant
 
@@ -4643,9 +4839,7 @@ private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String =
         "Matches similar message templates. Keeps OTPs, debits & balance alerts in Transactions."
     }
 
-private val OTP_CODE_CANDIDATE_REGEX = Regex("(?<![A-Za-z0-9.,])(\\d{4,8})(?![A-Za-z0-9.,])")
-
-internal fun extractOtpCodeForBubble(body: String): String? = OTP_CODE_CANDIDATE_REGEX.find(body)?.groupValues?.getOrNull(1)
+internal fun extractOtpCodeForBubble(body: String): String? = DeterministicOtpExtractor.extractOtpCode(body)
 
 internal fun copyTextToClipboard(
     context: Context,
@@ -4664,12 +4858,6 @@ internal fun copyTextToClipboard(
     clipboardManager.setPrimaryClip(clip)
 }
 
-private val THREAD_DATE_SAME_YEAR_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-
-private val THREAD_DATE_OTHER_YEAR_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
-
 private fun Long.toLocalDateOrNull(): LocalDate? =
     runCatching {
         Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -4677,11 +4865,12 @@ private fun Long.toLocalDateOrNull(): LocalDate? =
 
 private fun formatThreadDateSeparator(date: LocalDate): String {
     val today = LocalDate.now(ZoneId.systemDefault())
+    val locale = Locale.getDefault()
     return when {
         date == today -> "Today"
         date == today.minusDays(1) -> "Yesterday"
-        date.year == today.year -> date.format(THREAD_DATE_SAME_YEAR_FORMATTER)
-        else -> date.format(THREAD_DATE_OTHER_YEAR_FORMATTER)
+        date.year == today.year -> date.format(DateTimeFormatter.ofPattern("d MMM", locale))
+        else -> date.format(DateTimeFormatter.ofPattern("d MMM yyyy", locale))
     }
 }
 
@@ -4702,6 +4891,7 @@ private fun extractSenderInitials(rawSender: String): String? {
     if (trimmed.isEmpty()) return null
     val lettersOnly = trimmed.filter { it.isLetter() }
     if (lettersOnly.isEmpty()) return null
+    val locale = Locale.getDefault()
 
     // Handle TRAI-style hyphenated headers like "AX-HDFCBK-S" -> "HD"
     if (trimmed.contains('-')) {
@@ -4711,7 +4901,7 @@ private fun extractSenderInitials(rawSender: String): String? {
                 .filter { segment -> segment.length >= 3 && segment.any { it.isLetter() } }
                 .maxByOrNull { it.length }
         if (!coreSegment.isNullOrBlank()) {
-            return coreSegment.filter { it.isLetterOrDigit() }.take(2).uppercase(Locale.ENGLISH)
+            return coreSegment.filter { it.isLetterOrDigit() }.take(2).uppercase(locale)
         }
     }
 
@@ -4720,8 +4910,8 @@ private fun extractSenderInitials(rawSender: String): String? {
         words.size >= 2 -> {
             val first = words[0].firstOrNull { it.isLetter() }
             val second = words[1].firstOrNull { it.isLetter() }
-            listOfNotNull(first, second).joinToString("").uppercase(Locale.ENGLISH).ifEmpty { null }
+            listOfNotNull(first, second).joinToString("").uppercase(locale).ifEmpty { null }
         }
-        else -> lettersOnly.take(2).uppercase(Locale.ENGLISH)
+        else -> lettersOnly.take(2).uppercase(locale)
     }
 }

@@ -13,9 +13,13 @@
     <string name="applock_pin_configured_description">Vault PIN is set and securely protected on this device.</string>
     <string name="applock_pin_unconfigured_description">Set up a 4 to 8 digit Vault PIN so you can unlock App Lock and Private Vault when biometrics are unavailable.</string>
     <string name="applock_setup_pin_cta">Set up Vault PIN</string>
+    <string name="applock_change_pin_cta">Change Vault PIN</string>
+    <string name="applock_timeout_minutes_format">%1$d min</string>
     <string name="applock_gate_locked_title_format">%1$s Locked</string>
     <string name="applock_gate_subtitle">Authenticate with biometrics or your Vault PIN to access messages, reminders, and financial records.</string>
+    <string name="applock_gate_subtitle_pin_only">Enter your Vault PIN to access messages, reminders, and financial records.</string>
     <string name="applock_gate_biometric_cta">Unlock with Biometrics</string>
     <string name="applock_gate_pin_cta">Use Vault PIN</string>
+    <string name="applock_gate_pin_primary_cta">Unlock with Vault PIN</string>
     <string name="applock_gate_footer">Auto-locks when you leave the app · Screenshots blocked</string>
 </resources>

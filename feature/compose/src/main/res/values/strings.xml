@@ -8,4 +8,9 @@
     <string name="compose_back_cd">Back</string>
     <string name="compose_edit_scheduled_sms_title">Edit scheduled SMS</string>
     <string name="compose_new_message_title">New message</string>
+    <string name="compose_scheduled_recipient_readonly_note">Recipients cannot be changed while editing an existing scheduled SMS.</string>
+    <string name="compose_schedule_unavailable_with_attachments">Schedule Send is unavailable while MMS attachments are attached.</string>
+    <string name="compose_signature_hidden_label">Signature hidden</string>
+    <string name="compose_signature_show_action">Show</string>
+    <string name="compose_signature_show_cd">Show signature</string>
 </resources>
