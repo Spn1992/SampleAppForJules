@@ -494,6 +494,7 @@ private class FakeDatabaseKeyProvider : DatabaseKeyProvider {
 private class FakeDatabaseRecoveryController : DatabaseRecoveryController {
     private val state = MutableStateFlow<DatabaseKeyRecoveryState>(DatabaseKeyRecoveryState.Healthy)
     override val recoveryState: StateFlow<DatabaseKeyRecoveryState> = state
+    override val isResetInProgress: StateFlow<Boolean> = MutableStateFlow(false)
 
     override fun recordHealthyOpen() {
         state.value = DatabaseKeyRecoveryState.Healthy
