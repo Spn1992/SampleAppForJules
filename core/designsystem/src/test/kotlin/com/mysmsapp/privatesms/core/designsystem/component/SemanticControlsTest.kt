@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -31,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -376,5 +379,52 @@ class SemanticControlsTest {
         assertTrue(outlinedClicked)
         assertTrue(chipSelected)
         assertTrue(fabClicked)
+    }
+
+    @Test
+    fun privateSmsFilterChip_rendersSelectedCheckmarkSwapsLeadingIconPreservesRoleAndTouchTarget() {
+        composeRule.setContent {
+            var selected by remember { mutableStateOf(false) }
+            MySmsTheme(themePreference = ThemePreference.AMOLED) {
+                PrivateSmsFilterChip(
+                    selected = selected,
+                    onClick = { selected = !selected },
+                    label = { Text("Starred") },
+                    role = Role.RadioButton,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            modifier = Modifier.testTag("domain_star_icon"),
+                        )
+                    },
+                    modifier = Modifier.testTag("starred_chip"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val chip = composeRule.onNodeWithTag("starred_chip")
+        chip
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        // Unselected: domain leading icon is shown, checkmark is absent
+        composeRule.onNodeWithTag("domain_star_icon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true).assertDoesNotExist()
+
+        // Select chip: swaps to decorative checkmark without polluting ContentDescription
+        chip.performClick()
+        composeRule.waitForIdle()
+
+        chip.assertIsSelected()
+        composeRule.onNodeWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("domain_star_icon", useUnmergedTree = true).assertDoesNotExist()
+        assertNull(
+            "Checkmark leading icon must be decorative with no duplicate contentDescription",
+            chip.fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.ContentDescription) { null },
+        )
     }
 }

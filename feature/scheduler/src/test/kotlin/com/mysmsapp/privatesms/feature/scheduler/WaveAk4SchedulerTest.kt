@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -185,5 +187,59 @@ class WaveAk4SchedulerTest {
 
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.BODY_LOCKED_BANNER).assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).assertIsNotEnabled()
+    }
+
+    @Test
+    fun unifiedActionSheet_showsProgrammaticErrorAndPoliteLiveRegionWhenBodyBlank() {
+        val fixedNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
+        var saveCount = 0
+        val target =
+            ScheduledMessageActionSheetTarget(
+                scheduleUuid = "blank-body-uuid-1",
+                recipientTitle = "Rohan (+91 98201 44121)",
+                scheduleSubtitle = "Today, 10:30 AM",
+                bodyText = "Initial message",
+                scheduledForEpochMillis = fixedNow + 30L * 60L * 1_000L,
+                sentPartCount = 0,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduledMessageActionSheet(
+                    target = target,
+                    openDirectlyInEditMode = true,
+                    clockMillis = { fixedNow },
+                    onDismiss = {},
+                    onSaveEdit = { _, _, _ -> saveCount++ },
+                    onConfirmCancel = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_ERROR, useUnmergedTree = true).assertDoesNotExist()
+
+        // Clearing body displays explicit error state and blocks Save without disabling button
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextClearance()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Enter a message before saving."))
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, saveCount)
+
+        // Entering non-blank text clears error and allows Save
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextInput("Updated text")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_ERROR, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, saveCount)
     }
 }

@@ -22,13 +22,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -53,6 +50,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ReminderType
 import java.time.Instant
@@ -158,6 +157,8 @@ internal fun ReminderEditorBottomSheet(
         }
 
     var titleInput by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(initialTitle) }
+    var titleDirty by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(false) }
+    var submitAttempted by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(false) }
     var selectedTypeName by rememberSaveable(initialType, initialEventEpochMillis) { mutableStateOf(initialType.name) }
     var selectedPresetName by rememberSaveable(initialEventEpochMillis) {
         mutableStateOf(
@@ -234,11 +235,23 @@ internal fun ReminderEditorBottomSheet(
         ) {
             SheetHeaderRow(title = sheetTitle, closeTestTag = "new_reminder_close_button", onDismiss = onDismiss)
 
-            OutlinedTextField(
+            val showTitleError = (titleDirty || submitAttempted) && titleInput.isBlank()
+            val titleErrorMessage =
+                if (showTitleError) {
+                    stringResource(R.string.reminder_sheet_title_required_error)
+                } else {
+                    null
+                }
+            PrivateSmsLabeledTextField(
                 value = titleInput,
-                onValueChange = { titleInput = it },
-                label = { Text(stringResource(R.string.reminder_sheet_title_label)) },
-                placeholder = { Text(stringResource(R.string.reminder_sheet_title_placeholder)) },
+                onValueChange = {
+                    titleInput = it
+                    titleDirty = true
+                },
+                label = stringResource(R.string.reminder_sheet_title_label),
+                placeholder = stringResource(R.string.reminder_sheet_title_placeholder),
+                errorMessage = titleErrorMessage,
+                errorTestTag = "new_reminder_title_error",
                 singleLine = true,
                 modifier =
                     Modifier
@@ -298,6 +311,8 @@ internal fun ReminderEditorBottomSheet(
 
             Button(
                 onClick = {
+                    submitAttempted = true
+                    if (titleInput.isBlank()) return@Button
                     val saveNowMillis = nowProvider()
                     validationNowMillis = saveNowMillis
                     val resolvedTriggerMillis =
@@ -314,7 +329,7 @@ internal fun ReminderEditorBottomSheet(
                         onSave(titleInput.trim(), selectedType, resolvedTriggerMillis, resolvedRecurrenceRule)
                     }
                 },
-                enabled = titleInput.isNotBlank() && isTimestampValid,
+                enabled = isTimestampValid,
                 shape = CircleShape,
                 modifier =
                     Modifier
@@ -559,7 +574,6 @@ private fun ReminderTypeChipRow(
     selectedType: ReminderType,
     onSelectType: (ReminderType) -> Unit,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -572,16 +586,10 @@ private fun ReminderTypeChipRow(
             ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
         ).forEach { (type, labelRes) ->
             val selected = selectedType == type
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = selected,
                 onClick = { onSelectType(type) },
                 label = { Text(stringResource(labelRes)) },
-                border =
-                    FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = extended.controlBorder,
-                    ),
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -598,7 +606,6 @@ private fun ReminderPresetChipRow(
     selectedPreset: ReminderTimePreset,
     onSelectPreset: (ReminderTimePreset) -> Unit,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -606,16 +613,10 @@ private fun ReminderPresetChipRow(
     ) {
         presets.forEach { preset ->
             val selected = selectedPreset == preset
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = selected,
                 onClick = { onSelectPreset(preset) },
                 label = { Text(stringResource(preset.labelRes)) },
-                border =
-                    FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = selected,
-                        borderColor = extended.controlBorder,
-                    ),
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)

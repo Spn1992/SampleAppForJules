@@ -41,7 +41,6 @@ import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +85,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
@@ -272,6 +273,12 @@ fun RemindersRoute(
         }
     }
 
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.flushStagedCompletions()
+        }
+    }
+
     RemindersScreen(
         state = state,
         onOpenSchedulerClick = onOpenSchedulerClick,
@@ -280,6 +287,9 @@ fun RemindersRoute(
                 .onFailure { showLaunchFailure(exactAlarmError) }
         },
         onMarkReminderCompletedClick = viewModel::onMarkReminderCompleted,
+        onStageReminderCompletionClick = viewModel::onStageReminderCompletion,
+        onCancelStagedReminderCompletionClick = viewModel::onCancelStagedReminderCompletion,
+        onCommitStagedReminderCompletionClick = viewModel::onCommitStagedReminderCompletion,
         onConfirmSuggestedReminderClick = viewModel::onConfirmSuggestedReminder,
         onDismissSuggestedReminderClick = viewModel::onDismissReminder,
         onSnoozeReminderClick = { reminderId -> viewModel.onSnoozeReminder(reminderId) },
@@ -375,6 +385,9 @@ fun RemindersScreen(
     onDismissErrorClick: () -> Unit = {},
     onCreateReminderWithRecurrence: ((String, ReminderType, Long, String?, String?) -> Unit)? = null,
     onEditReminderWithRecurrence: ((String, String, ReminderType, Long, String?) -> Unit)? = null,
+    onStageReminderCompletionClick: ((String) -> Unit)? = null,
+    onCancelStagedReminderCompletionClick: ((String) -> Unit)? = null,
+    onCommitStagedReminderCompletionClick: ((String) -> Unit)? = null,
 ) {
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
     var editingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -609,7 +622,12 @@ fun RemindersScreen(
                         ReminderDetailCard(
                             item = reminder,
                             onMarkDoneClick = {
-                                onMarkReminderCompletedClick(reminder.reminderId)
+                                val useStagedCompletion = onStageReminderCompletionClick != null
+                                if (useStagedCompletion) {
+                                    onStageReminderCompletionClick(reminder.reminderId)
+                                } else {
+                                    onMarkReminderCompletedClick(reminder.reminderId)
+                                }
                                 val snackbarRes =
                                     if (reminder.reminderType == ReminderType.BILL) {
                                         R.string.reminders_marked_paid_snackbar
@@ -623,7 +641,16 @@ fun RemindersScreen(
                                             actionLabel = undoActionLabel,
                                             duration = SnackbarDuration.Long,
                                         )
-                                    if (result == SnackbarResult.ActionPerformed) {
+                                    if (useStagedCompletion) {
+                                        when (result) {
+                                            SnackbarResult.ActionPerformed -> {
+                                                onCancelStagedReminderCompletionClick?.invoke(reminder.reminderId)
+                                            }
+                                            SnackbarResult.Dismissed -> {
+                                                onCommitStagedReminderCompletionClick?.invoke(reminder.reminderId)
+                                            }
+                                        }
+                                    } else if (result == SnackbarResult.ActionPerformed) {
                                         onReopenReminderClick(reminder.reminderId)
                                     }
                                 }
@@ -899,7 +926,7 @@ private fun ReminderCategoryFilterRow(
     ) {
         ReminderFilterCategory.entries.forEach { category ->
             val isSelected = selectedFilter == category
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = isSelected,
                 onClick = { onSelectFilter(category) },
                 label = {

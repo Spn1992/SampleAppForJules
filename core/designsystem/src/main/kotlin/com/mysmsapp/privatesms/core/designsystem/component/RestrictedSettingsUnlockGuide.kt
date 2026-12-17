@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -570,7 +569,7 @@ private fun ActiveStepTwoCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         OemSkin.entries.forEach { skin ->
-                            FilterChip(
+                            PrivateSmsFilterChip(
                                 selected = skin == selectedOemSkin,
                                 onClick = { onSelectOemSkin(skin) },
                                 modifier = Modifier.heightIn(min = 48.dp),

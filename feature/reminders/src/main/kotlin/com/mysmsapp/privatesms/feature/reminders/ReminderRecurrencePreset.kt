@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,7 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 
 /**
  * Supported repeat cadence presets for recurring reminders, mapped to canonical RFC 5545 RRULE
@@ -100,7 +98,6 @@ internal fun ReminderRecurrenceChipRow(
     selectedPreset: ReminderRecurrencePreset?,
     onSelectPreset: (ReminderRecurrencePreset) -> Unit,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = stringResource(R.string.reminder_repeat_label),
@@ -114,16 +111,10 @@ internal fun ReminderRecurrenceChipRow(
         ) {
             ReminderRecurrencePreset.entries.forEach { preset ->
                 val selected = selectedPreset == preset
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = selected,
                     onClick = { onSelectPreset(preset) },
                     label = { Text(stringResource(preset.labelRes)) },
-                    border =
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = extended.controlBorder,
-                        ),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)

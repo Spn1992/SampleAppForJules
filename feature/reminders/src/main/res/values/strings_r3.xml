@@ -1,6 +1,7 @@
 <resources>
     <string name="reminder_sheet_title_label">Reminder title</string>
     <string name="reminder_sheet_title_placeholder">e.g. Pay electricity bill</string>
+    <string name="reminder_sheet_title_required_error">Enter a reminder title.</string>
     <string name="reminder_sheet_rings_at_format">Rings at %1$s · Works after restart</string>
     <string name="reminder_sheet_past_time_error">Choose a future date and time to arm this reminder.</string>
     <string name="reminder_sheet_save_cta">Save Reminder</string>
