@@ -92,7 +92,7 @@ class MmsPduStagingStore(
         maxBytes: Long = DEFAULT_MAX_MEDIA_EXPORT_BYTES,
     ): ExportedMmsMediaSlot {
         require(maxBytes > 0L) { "maxBytes must be positive" }
-        val normalizedMime = mimeType.trim().lowercase(Locale.ROOT).ifBlank { "application/octet-stream" }
+        val normalizedMime = normalizeBaseMimeType(mimeType).ifBlank { "application/octet-stream" }
         val slotId = generateSlotId()
         val extension = safeExtensionForMimeType(normalizedMime)
         val targetFile = resolveConfinedExportFile(mediaExportDirectory(), slotId, extension)
@@ -260,6 +260,23 @@ class MmsPduStagingStore(
         private const val STREAM_BUFFER_BYTES: Int = 8_192
         internal val SLOT_ID_REGEX = Regex("^[a-f0-9]{32}$")
         internal val EXTENSION_REGEX = Regex("^\\.[a-z0-9]{2,5}$")
+
+        /**
+         * Explicit allowlist of passive media/document MIME types safe to export and hand off
+         * to external viewer or share apps. Excludes active/executable types such as `text/html`,
+         * `application/xhtml+xml`, `image/svg+xml`, and `application/vnd.android.package-archive`.
+         */
+        val ALLOWED_EXTERNAL_MEDIA_MIME_TYPES: Set<String> = MIME_EXTENSION_MAP.keys
+
+        /**
+         * Strips optional RFC 2045 MIME parameters (anything after `;`), trims whitespace, and
+         * lowercases the base media type.
+         */
+        fun normalizeBaseMimeType(rawMimeType: String): String =
+            rawMimeType
+                .substringBefore(';')
+                .trim()
+                .lowercase(Locale.ROOT)
     }
 }
 

@@ -59,15 +59,14 @@ class ScopedInboxRepository(
                     .getAllOverrides()
                     .associate { it.messageId to it.toModel() }
 
-            val decisions =
-                messages.map { sms ->
-                    sms to
-                        scorer.classify(
-                            sms = sms,
-                            scopedRules = rules,
-                            singleMessageOverrides = overrides,
-                        )
-                }
+            val batchDecisions =
+                scorer.classifyBatch(
+                    messages = messages,
+                    scopedRules = rules,
+                    singleMessageOverrides = overrides,
+                    includeTemplateHash = false,
+                )
+            val decisions = messages.zip(batchDecisions)
 
             val auditRecords =
                 decisions.map { (_, decision) ->
@@ -317,13 +316,17 @@ class ScopedInboxRepository(
                     .singleMessageOverrideDao()
                     .getAllOverrides()
                     .associate { it.messageId to it.toModel() }
-            messages.associate { sms ->
-                sms.messageId to
-                    scorer.classify(
-                        sms = sms,
-                        scopedRules = rules,
-                        singleMessageOverrides = overrides,
-                    )
+            val batchDecisions =
+                scorer.classifyBatch(
+                    messages = messages,
+                    scopedRules = rules,
+                    singleMessageOverrides = overrides,
+                    includeTemplateHash = false,
+                )
+            buildMap(messages.size) {
+                for (i in messages.indices) {
+                    put(messages[i].messageId, batchDecisions[i])
+                }
             }
         }
 

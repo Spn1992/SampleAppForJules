@@ -285,4 +285,34 @@ class PrivacySafeLoggerTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun `recordClassificationBatch records FIFO tail and maps empty templateHash to omitted sentinel`() {
+        val logger = PrivacySafeLogger(maxClassificationEntries = 3)
+        val smallBatch = listOf(sampleDecision("rule.a", templateHash = ""), sampleDecision("rule.b", templateHash = ""))
+        logger.recordClassificationBatch(smallBatch, latencyMicrosPerItem = 45L)
+        assertEquals(listOf("rule.a", "rule.b"), logger.entries().map { it.winningRuleId })
+        assertTrue(logger.entries().all { it.normalizedTemplateHash == ClassificationAuditLogEntry.OMITTED_TEMPLATE_HASH })
+        assertTrue(logger.formattedLines().all { it.contains("tplHash=omitted") && it.contains("txScore=0.92 promoScore=0.05") })
+
+        val largeBatch = (1..5).map { idx -> sampleDecision("rule.batch.$idx", templateHash = "") }
+        logger.recordClassificationBatch(largeBatch, latencyMicrosPerItem = 12L)
+        assertEquals(listOf("rule.batch.3", "rule.batch.4", "rule.batch.5"), logger.entries().map { it.winningRuleId })
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `sanitizeHexHash rejects omitted sentinel directly so raw text cannot bypass validation`() {
+        ClassificationAuditLogEntry.sanitizeHexHash(ClassificationAuditLogEntry.OMITTED_TEMPLATE_HASH)
+    }
+
+    @Test
+    fun `fast ASCII sanitizeId and score formatting match expected outputs`() {
+        assertEquals("anchor.otp:v1_0-a", ClassificationAuditLogEntry.sanitizeId("anchor.otp:v1_0-a"))
+        assertEquals("bad_id_here", ClassificationAuditLogEntry.sanitizeId("bad id/here"))
+        assertEquals(64, ClassificationAuditLogEntry.sanitizeId("a".repeat(80)).length)
+        assertEquals("0.00", ClassificationAuditLogEntry.formatScoreTwoDecimals(0.0))
+        assertEquals("0.05", ClassificationAuditLogEntry.formatScoreTwoDecimals(0.05))
+        assertEquals("0.92", ClassificationAuditLogEntry.formatScoreTwoDecimals(0.92))
+        assertEquals("1.00", ClassificationAuditLogEntry.formatScoreTwoDecimals(1.0))
+    }
 }

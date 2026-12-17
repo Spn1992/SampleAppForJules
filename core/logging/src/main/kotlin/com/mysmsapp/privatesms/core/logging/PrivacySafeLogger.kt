@@ -314,25 +314,92 @@ data class ClassificationAuditLogEntry(
     val passbookEligible: Boolean,
     val latencyMicros: Long,
 ) {
-    fun formatLine(): String =
-        "rule=${sanitizeId(winningRuleId)} pack=${sanitizeId(rulePackVersion)} " +
+    fun formatLine(): String {
+        val safeTemplateHash =
+            if (normalizedTemplateHash == OMITTED_TEMPLATE_HASH) {
+                OMITTED_TEMPLATE_HASH
+            } else {
+                sanitizeHexHash(normalizedTemplateHash)
+            }
+        return "rule=${sanitizeId(winningRuleId)} pack=${sanitizeId(rulePackVersion)} " +
             "suffix=${traiSuffix.name} cat=${category.name} " +
             "txScore=$transactionScoreRounded promoScore=$promotionScoreRounded " +
-            "tplHash=${sanitizeHexHash(normalizedTemplateHash)} " +
+            "tplHash=$safeTemplateHash " +
             "phishing=$phishingFlagged passbook=$passbookEligible latencyUs=$latencyMicros"
+    }
 
     companion object {
-        private val SAFE_ID_REGEX = Regex("[^A-Za-z0-9_.:-]")
-        private val HEX_HASH_REGEX = Regex("^[a-fA-F0-9]{16,64}$")
+        const val OMITTED_TEMPLATE_HASH = "omitted"
+        private const val MAX_ID_LENGTH = 64
+        private const val MIN_HEX_HASH_LENGTH = 16
+        private const val MAX_HEX_HASH_LENGTH = 64
+        private const val SCORE_SCALE = 100.0
+        private const val SCORE_DIVISOR = 100L
+        private const val TWO_DIGIT_THRESHOLD = 10
 
-        fun sanitizeId(raw: String): String = raw.replace(SAFE_ID_REGEX, "_").take(64)
+        fun sanitizeId(raw: String): String {
+            val limit = minOf(raw.length, MAX_ID_LENGTH)
+            var allSafe = true
+            for (i in 0 until limit) {
+                if (!isSafeIdChar(raw[i])) {
+                    allSafe = false
+                    break
+                }
+            }
+            if (allSafe) {
+                return if (raw.length <= MAX_ID_LENGTH) raw else raw.substring(0, limit)
+            }
+            val chars = CharArray(limit)
+            for (i in 0 until limit) {
+                val c = raw[i]
+                chars[i] = if (isSafeIdChar(c)) c else '_'
+            }
+            return String(chars)
+        }
 
         fun sanitizeHexHash(hash: String): String {
-            require(HEX_HASH_REGEX.matches(hash)) {
+            val len = hash.length
+            require(len in MIN_HEX_HASH_LENGTH..MAX_HEX_HASH_LENGTH) {
                 "Template hash must be a hex digest without raw text."
             }
-            return hash.lowercase(Locale.ROOT)
+            var hasUppercase = false
+            for (i in 0 until len) {
+                val c = hash[i]
+                val isLowerHex = (c in '0'..'9') || (c in 'a'..'f')
+                if (!isLowerHex) {
+                    require(c in 'A'..'F') {
+                        "Template hash must be a hex digest without raw text."
+                    }
+                    hasUppercase = true
+                }
+            }
+            return if (hasUppercase) hash.lowercase(Locale.ROOT) else hash
         }
+
+        internal fun formatScoreTwoDecimals(score: Double): String {
+            if (!score.isFinite()) return String.format(Locale.US, "%.2f", score)
+            val scaled = Math.round(score * SCORE_SCALE)
+            val negative = scaled < 0L
+            val absScaled = if (negative) -scaled else scaled
+            val whole = absScaled / SCORE_DIVISOR
+            val frac = (absScaled % SCORE_DIVISOR).toInt()
+            return buildString(6) {
+                if (negative) append('-')
+                append(whole)
+                append('.')
+                if (frac < TWO_DIGIT_THRESHOLD) append('0')
+                append(frac)
+            }
+        }
+
+        private fun isSafeIdChar(c: Char): Boolean =
+            (c in 'A'..'Z') ||
+                (c in 'a'..'z') ||
+                (c in '0'..'9') ||
+                c == '_' ||
+                c == '.' ||
+                c == ':' ||
+                c == '-'
     }
 }
 
@@ -411,10 +478,22 @@ interface AppLogger {
 }
 
 interface DiagnosticLogger {
+    val maxClassificationEntries: Int
+        get() = PrivacySafeLogger.DEFAULT_MAX_CLASSIFICATION_ENTRIES
+
     fun recordClassification(
         decision: ClassificationDecision,
         latencyMicros: Long,
     )
+
+    fun recordClassificationBatch(
+        decisions: List<ClassificationDecision>,
+        latencyMicrosPerItem: Long,
+    ) {
+        for (decision in decisions) {
+            recordClassification(decision, latencyMicrosPerItem)
+        }
+    }
 
     fun entries(): List<ClassificationAuditLogEntry>
 
@@ -425,7 +504,7 @@ interface DiagnosticLogger {
 
 @Singleton
 class PrivacySafeLogger(
-    private val maxClassificationEntries: Int = DEFAULT_MAX_CLASSIFICATION_ENTRIES,
+    override val maxClassificationEntries: Int = DEFAULT_MAX_CLASSIFICATION_ENTRIES,
     private val maxStructuredEntries: Int = DEFAULT_MAX_STRUCTURED_ENTRIES,
 ) : AppLogger,
     DiagnosticLogger {
@@ -580,25 +659,64 @@ class PrivacySafeLogger(
         decision: ClassificationDecision,
         latencyMicros: Long,
     ) {
-        val entry =
-            ClassificationAuditLogEntry(
-                category = decision.category,
-                traiSuffix = decision.traiHeader.suffix,
-                winningRuleId = ClassificationAuditLogEntry.sanitizeId(decision.winningRuleId),
-                rulePackVersion = ClassificationAuditLogEntry.sanitizeId(decision.rulePackVersion),
-                transactionScoreRounded = String.format(Locale.US, "%.2f", decision.transactionScore),
-                promotionScoreRounded = String.format(Locale.US, "%.2f", decision.promotionScore),
-                normalizedTemplateHash = ClassificationAuditLogEntry.sanitizeHexHash(decision.normalizedTemplateHash),
-                phishingFlagged = decision.phishingBanner != null,
-                passbookEligible = decision.passbookEligible,
-                latencyMicros = latencyMicros.coerceAtLeast(0L),
-            )
+        val entry = buildClassificationEntry(decision, latencyMicros)
         synchronized(bufferLock) {
             if (buffer.size >= maxClassificationEntries) {
                 buffer.removeFirst()
             }
             buffer.addLast(entry)
         }
+    }
+
+    override fun recordClassificationBatch(
+        decisions: List<ClassificationDecision>,
+        latencyMicrosPerItem: Long,
+    ) {
+        if (decisions.isEmpty()) return
+        val startIndex = (decisions.size - maxClassificationEntries).coerceAtLeast(0)
+        val count = decisions.size - startIndex
+        val entries = ArrayList<ClassificationAuditLogEntry>(count)
+        for (i in startIndex until decisions.size) {
+            entries.add(buildClassificationEntry(decisions[i], latencyMicrosPerItem))
+        }
+        synchronized(bufferLock) {
+            val overflow = (buffer.size + entries.size) - maxClassificationEntries
+            if (overflow > 0) {
+                if (overflow >= buffer.size) {
+                    buffer.clear()
+                } else {
+                    repeat(overflow) { buffer.removeFirst() }
+                }
+            }
+            for (entry in entries) {
+                buffer.addLast(entry)
+            }
+        }
+    }
+
+    private fun buildClassificationEntry(
+        decision: ClassificationDecision,
+        latencyMicros: Long,
+    ): ClassificationAuditLogEntry {
+        val rawHash = decision.normalizedTemplateHash
+        val safeHash =
+            if (rawHash.isEmpty()) {
+                ClassificationAuditLogEntry.OMITTED_TEMPLATE_HASH
+            } else {
+                ClassificationAuditLogEntry.sanitizeHexHash(rawHash)
+            }
+        return ClassificationAuditLogEntry(
+            category = decision.category,
+            traiSuffix = decision.traiHeader.suffix,
+            winningRuleId = ClassificationAuditLogEntry.sanitizeId(decision.winningRuleId),
+            rulePackVersion = ClassificationAuditLogEntry.sanitizeId(decision.rulePackVersion),
+            transactionScoreRounded = ClassificationAuditLogEntry.formatScoreTwoDecimals(decision.transactionScore),
+            promotionScoreRounded = ClassificationAuditLogEntry.formatScoreTwoDecimals(decision.promotionScore),
+            normalizedTemplateHash = safeHash,
+            phishingFlagged = decision.phishingBanner != null,
+            passbookEligible = decision.passbookEligible,
+            latencyMicros = latencyMicros.coerceAtLeast(0L),
+        )
     }
 
     override fun entries(): List<ClassificationAuditLogEntry> = synchronized(bufferLock) { buffer.toList() }

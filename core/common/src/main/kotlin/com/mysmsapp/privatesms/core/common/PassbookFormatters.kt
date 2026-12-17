@@ -128,7 +128,7 @@ object MerchantNormalizer {
             lower.contains("swiggy") -> "Swiggy"
             lower.contains("namma metro") || lower.contains("bmrc") || lower.contains("metro") -> "Namma Metro"
             else ->
-                trimmed.split(Regex("\\s+")).joinToString(" ") { token ->
+                trimmed.split(MULTI_SPACE).joinToString(" ") { token ->
                     if (token.length <= 3 && token.all { it.isUpperCase() }) {
                         token
                     } else {
@@ -182,8 +182,16 @@ object InrCurrencyFormatter {
 
 object SmsDateFormatter {
     private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+    private val MULTI_SPACE: Regex = Regex("\\s+")
     private val SHORT_DAY_MONTH_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
     private val MONTH_YEAR_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
+    private val DD_MM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH)
+    private val D_M_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d-M-yyyy", Locale.ENGLISH)
+    private val DD_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH)
+    private val D_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH)
+    private val DD_SPACE_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
+    private val D_SPACE_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+    private val YYYY_MM_DD_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH)
 
     fun formatAsPerLastSms(
         epochMillis: Long,
@@ -236,45 +244,78 @@ object SmsDateFormatter {
                 .trim()
                 .replace('/', '-')
                 .replace(',', ' ')
-                .replace(Regex("\\s+"), " ")
+                .replace(MULTI_SPACE, " ")
+        if (cleaned.isEmpty()) return null
 
-        val patterns =
-            listOf(
-                DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("d-M-yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH),
-            )
-        for (fmt in patterns) {
-            runCatching {
-                val ld = LocalDate.parse(cleaned, fmt)
-                return ld
-                    .atTime(9, 0)
-                    .atZone(INDIA_ZONE)
-                    .toInstant()
-                    .toEpochMilli()
-            }
+        val localDate = parseIndianLocalDate(cleaned, defaultYear) ?: return null
+        return localDate
+            .atTime(9, 0)
+            .atZone(INDIA_ZONE)
+            .toInstant()
+            .toEpochMilli()
+    }
+
+    private fun parseIndianLocalDate(
+        cleaned: String,
+        defaultYear: Int,
+    ): LocalDate? {
+        val hasDash = '-' in cleaned
+        val hasSpace = ' ' in cleaned
+        if (hasDash && !hasSpace) {
+            return parseDashDate(cleaned, defaultYear)
         }
-        val withoutYearPatterns =
-            listOf(
-                DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH),
-                DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH),
-            )
-        for (fmt in withoutYearPatterns) {
-            runCatching {
-                val ld = LocalDate.parse("$cleaned $defaultYear".replace(" ", if ('-' in cleaned) "-" else " "), fmt)
-                return ld
-                    .atTime(9, 0)
-                    .atZone(INDIA_ZONE)
-                    .toInstant()
-                    .toEpochMilli()
-            }
+        if (hasSpace && !hasDash) {
+            return parseSpaceDate(cleaned, defaultYear)
         }
         return null
+    }
+
+    private fun parseDashDate(
+        cleaned: String,
+        defaultYear: Int,
+    ): LocalDate? {
+        val parts = cleaned.split('-')
+        return when (parts.size) {
+            3 -> {
+                val first = parts[0]
+                val second = parts[1]
+                val fmt =
+                    when {
+                        first.length == 4 -> YYYY_MM_DD_FMT
+                        second.isNotEmpty() && second.all { it in '0'..'9' } ->
+                            if (first.length == 2 && second.length == 2) DD_MM_YYYY_FMT else D_M_YYYY_FMT
+                        first.length == 2 -> DD_MMM_YYYY_FMT
+                        else -> D_MMM_YYYY_FMT
+                    }
+                runCatching { LocalDate.parse(cleaned, fmt) }.getOrNull()
+            }
+
+            2 -> {
+                val fmt = if (parts[0].length == 2) DD_MMM_YYYY_FMT else D_MMM_YYYY_FMT
+                runCatching { LocalDate.parse("$cleaned-$defaultYear", fmt) }.getOrNull()
+            }
+
+            else -> null
+        }
+    }
+
+    private fun parseSpaceDate(
+        cleaned: String,
+        defaultYear: Int,
+    ): LocalDate? {
+        val parts = cleaned.split(' ')
+        return when (parts.size) {
+            3 -> {
+                val fmt = if (parts[0].length == 2) DD_SPACE_MMM_YYYY_FMT else D_SPACE_MMM_YYYY_FMT
+                runCatching { LocalDate.parse(cleaned, fmt) }.getOrNull()
+            }
+
+            2 -> {
+                val fmt = if (parts[0].length == 2) DD_SPACE_MMM_YYYY_FMT else D_SPACE_MMM_YYYY_FMT
+                runCatching { LocalDate.parse("$cleaned $defaultYear", fmt) }.getOrNull()
+            }
+
+            else -> null
+        }
     }
 }

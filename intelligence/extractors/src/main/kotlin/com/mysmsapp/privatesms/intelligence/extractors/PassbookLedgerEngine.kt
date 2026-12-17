@@ -46,7 +46,7 @@ open class PassbookLedgerEngine(
      * [FinancialTransaction] only when gated by a verified Transactions classification.
      */
     fun evaluateAndExtract(sms: IncomingSms): FinancialTransaction? {
-        val decision = scorer.classify(sms)
+        val decision = scorer.classify(sms, includeTemplateHash = false)
         return extractGated(sms, decision)
     }
 
@@ -127,22 +127,17 @@ open class PassbookLedgerEngine(
         var rowsReorderedByDuplicateMerge = false
 
         for (sms in sortedSms) {
-            if (!alreadyGated) {
-                val decision =
-                    scorer.classify(
-                        IncomingSms(
-                            messageId = sms.smsId,
-                            sender = sms.senderAddress,
-                            body = sms.body,
-                            timestampEpochMs = sms.timestampEpochMillis,
-                        ),
-                    )
-                if (decision.category == SmsCategory.PROMOTIONS ||
-                    decision.category == SmsCategory.SPAM ||
-                    decision.phishingBanner != null
-                ) {
-                    continue
-                }
+            if (!alreadyGated &&
+                scorer.shouldExcludeFromPassbook(
+                    IncomingSms(
+                        messageId = sms.smsId,
+                        sender = sms.senderAddress,
+                        body = sms.body,
+                        timestampEpochMs = sms.timestampEpochMillis,
+                    ),
+                )
+            ) {
+                continue
             }
             val extracted = extractor.extract(sms) ?: continue
 
