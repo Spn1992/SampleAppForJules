@@ -14,6 +14,7 @@ import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.rules.DeterministicSmartReplyEngine
@@ -111,6 +112,32 @@ interface SmsNotificationDispatcher {
         otpMetadata = otpMetadata,
     )
 
+    @Suppress("LongParameterList")
+    fun notifyIncomingSms(
+        messageUri: Uri?,
+        sender: String,
+        body: String,
+        subId: Int = -1,
+        threadId: Long? = null,
+        senderDisplayName: String? = null,
+        category: SmsCategory? = null,
+        otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
+        smartRepliesEnabled: Boolean = true,
+        isScamFlagged: Boolean = false,
+        routingOptions: IncomingNotificationRoutingOptions,
+    ) = notifyIncomingSms(
+        messageUri = messageUri,
+        sender = sender,
+        body = body,
+        subId = subId,
+        threadId = threadId,
+        senderDisplayName = senderDisplayName,
+        category = routingOptions.categoryOverride ?: category,
+        otpMetadata = otpMetadata,
+        smartRepliesEnabled = smartRepliesEnabled,
+        isScamFlagged = isScamFlagged || routingOptions.phishingBanner != null,
+    )
+
     fun notifyIncomingMms(
         mmsUri: Uri?,
         sender: String?,
@@ -159,6 +186,31 @@ interface SmsNotificationDispatcher {
         threadId = threadId,
         senderDisplayName = senderDisplayName,
         category = category,
+    )
+
+    @Suppress("LongParameterList")
+    fun notifyIncomingMms(
+        mmsUri: Uri?,
+        sender: String?,
+        subject: String?,
+        retryableDownloadPending: Boolean,
+        subId: Int = -1,
+        threadId: Long? = null,
+        senderDisplayName: String? = null,
+        category: SmsCategory? = null,
+        otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
+        isScamFlagged: Boolean = false,
+        routingOptions: IncomingNotificationRoutingOptions,
+    ) = notifyIncomingMms(
+        mmsUri = mmsUri,
+        sender = sender,
+        subject = subject,
+        retryableDownloadPending = retryableDownloadPending,
+        subId = subId,
+        threadId = threadId,
+        senderDisplayName = senderDisplayName,
+        category = routingOptions.categoryOverride ?: category,
+        otpMetadata = otpMetadata,
     )
 
     fun notifyFailedMessage(
@@ -211,13 +263,19 @@ object NotificationChannelRouter {
         sender: String?,
         body: String?,
         category: SmsCategory? = null,
+        categoryOverride: SmsCategory? = null,
+        isMutedSender: Boolean = false,
     ): String {
+        if (isMutedSender) {
+            return CHANNEL_PROMOTIONS
+        }
         val text = body.orEmpty()
         if (isOtpMessage(text)) {
             return CHANNEL_OTP
         }
-        if (category != null) {
-            return when (category) {
+        val effectiveCategory = categoryOverride ?: category
+        if (effectiveCategory != null) {
+            return when (effectiveCategory) {
                 SmsCategory.PROMOTIONS,
                 SmsCategory.SPAM,
                 -> CHANNEL_PROMOTIONS
@@ -239,6 +297,16 @@ object NotificationChannelRouter {
     }
 }
 
+/**
+ * Optional routing and safety metadata passed to [SmsNotificationDispatcher] for incoming
+ * SMS/MMS notifications.
+ */
+data class IncomingNotificationRoutingOptions(
+    val categoryOverride: SmsCategory? = null,
+    val isMutedSender: Boolean = false,
+    val phishingBanner: PhishingBanner? = null,
+)
+
 @Singleton
 class AndroidSmsNotificationDispatcher private constructor(
     private val context: Context,
@@ -246,6 +314,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     private val vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
     private val smartReplyGenerator: SmartReplyGenerator = DeterministicSmartReplyEngine(),
     private val smartRepliesEnabledDefault: Boolean = true,
+    private val routingStoresProvider: (() -> NotificationRoutingStores?)? = null,
 ) : SmsNotificationDispatcher {
     private data class ThreadMessageEntry(
         val text: String,
@@ -269,10 +338,12 @@ class AndroidSmsNotificationDispatcher private constructor(
         @ApplicationContext context: Context,
         privacyFilter: Lazy<MessageNotificationPrivacyFilter>,
         vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
+        routingStores: Lazy<NotificationRoutingStores>,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter.get() },
         vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
+        routingStoresProvider = { routingStores.get() },
     )
 
     constructor(
@@ -290,12 +361,14 @@ class AndroidSmsNotificationDispatcher private constructor(
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
         smartReplyGenerator: SmartReplyGenerator = DeterministicSmartReplyEngine(),
         smartRepliesEnabled: Boolean = true,
+        routingStores: NotificationRoutingStores = NotificationRoutingStores(),
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter },
         vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
         smartReplyGenerator = smartReplyGenerator,
         smartRepliesEnabledDefault = smartRepliesEnabled,
+        routingStoresProvider = { routingStores },
     )
 
     override fun ensureChannelsRegistered() {
@@ -367,7 +440,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         )
     }
 
-    @Suppress("LongMethod", "LongParameterList")
+    @Suppress("LongParameterList")
     override fun notifyIncomingSms(
         messageUri: Uri?,
         sender: String,
@@ -380,11 +453,62 @@ class AndroidSmsNotificationDispatcher private constructor(
         smartRepliesEnabled: Boolean,
         isScamFlagged: Boolean,
     ) {
+        notifyIncomingSms(
+            messageUri = messageUri,
+            sender = sender,
+            body = body,
+            subId = subId,
+            threadId = threadId,
+            senderDisplayName = senderDisplayName,
+            category = category,
+            otpMetadata = otpMetadata,
+            smartRepliesEnabled = smartRepliesEnabled,
+            isScamFlagged = isScamFlagged,
+            routingOptions = IncomingNotificationRoutingOptions(),
+        )
+    }
+
+    @Suppress("LongMethod", "LongParameterList")
+    override fun notifyIncomingSms(
+        messageUri: Uri?,
+        sender: String,
+        body: String,
+        subId: Int,
+        threadId: Long?,
+        senderDisplayName: String?,
+        category: SmsCategory?,
+        otpMetadata: OtpNotificationMetadata,
+        smartRepliesEnabled: Boolean,
+        isScamFlagged: Boolean,
+        routingOptions: IncomingNotificationRoutingOptions,
+    ) {
+        if (routingOptions.isMutedSender) return
         if (!isIncomingNotificationPermitted(threadId, sender, messageUri, body)) return
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
 
-        val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, body, category)
+        val stores = resolveRoutingStores()
+        val routing =
+            NotificationSafetyAndRoutingResolver.resolve(
+                messageUri = messageUri,
+                sender = sender,
+                body = body,
+                category = category,
+                categoryOverride = routingOptions.categoryOverride,
+                isScamFlagged = isScamFlagged,
+                phishingBanner = routingOptions.phishingBanner,
+                stores = stores,
+            )
+        val effectiveCategory = routing.resolvedCategory
+        val scamOrPhishing = routing.isScamOrPhishing
+        val channelId =
+            NotificationChannelRouter.selectIncomingChannelId(
+                sender = sender,
+                body = body,
+                category = effectiveCategory,
+                categoryOverride = routingOptions.categoryOverride,
+                isMutedSender = routingOptions.isMutedSender,
+            )
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
         if (isWholeAppLocked()) {
@@ -409,10 +533,10 @@ class AndroidSmsNotificationDispatcher private constructor(
                 channelId = channelId,
                 sender = sender,
                 body = body,
-                category = category,
+                category = effectiveCategory,
                 otpCode = otpCode,
                 smartRepliesEnabled = smartRepliesEnabled,
-                isScamFlagged = isScamFlagged,
+                isScamFlagged = scamOrPhishing,
             )
 
         val entries =
@@ -433,10 +557,10 @@ class AndroidSmsNotificationDispatcher private constructor(
 
         val isPersonalReplyEligible =
             smartRepliesEnabled &&
-                !isScamFlagged &&
+                !scamOrPhishing &&
                 otpCode == null &&
                 channelId == NotificationChannelRouter.CHANNEL_PERSONAL &&
-                (category == null || category == SmsCategory.PERSONAL)
+                (effectiveCategory == null || effectiveCategory == SmsCategory.PERSONAL)
         val notification =
             buildIncomingMessagingNotification(
                 notificationId = notificationId,
@@ -455,7 +579,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = isPersonalReplyEligible,
                 smartReplyChoices = smartReplyChoices,
-                suppressReplyAction = isScamFlagged || category == SmsCategory.SPAM,
+                suppressReplyAction = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
+                allowSystemGeneratedContextualActions = isPersonalReplyEligible,
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -506,7 +631,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         )
     }
 
-    @Suppress("LongMethod", "LongParameterList")
+    @Suppress("LongParameterList")
     override fun notifyIncomingMms(
         mmsUri: Uri?,
         sender: String?,
@@ -518,12 +643,63 @@ class AndroidSmsNotificationDispatcher private constructor(
         category: SmsCategory?,
         otpMetadata: OtpNotificationMetadata,
     ) {
+        notifyIncomingMms(
+            mmsUri = mmsUri,
+            sender = sender,
+            subject = subject,
+            retryableDownloadPending = retryableDownloadPending,
+            subId = subId,
+            threadId = threadId,
+            senderDisplayName = senderDisplayName,
+            category = category,
+            otpMetadata = otpMetadata,
+            isScamFlagged = false,
+            routingOptions = IncomingNotificationRoutingOptions(),
+        )
+    }
+
+    @Suppress("LongMethod", "LongParameterList")
+    override fun notifyIncomingMms(
+        mmsUri: Uri?,
+        sender: String?,
+        subject: String?,
+        retryableDownloadPending: Boolean,
+        subId: Int,
+        threadId: Long?,
+        senderDisplayName: String?,
+        category: SmsCategory?,
+        otpMetadata: OtpNotificationMetadata,
+        isScamFlagged: Boolean,
+        routingOptions: IncomingNotificationRoutingOptions,
+    ) {
+        if (routingOptions.isMutedSender) return
         if (!isIncomingNotificationPermitted(threadId, sender, mmsUri, subject)) return
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
 
-        val channelId = NotificationChannelRouter.selectIncomingChannelId(sender, subject, category)
         val normalizedSender = sender.orEmpty().trim()
+        val stores = resolveRoutingStores()
+        val routing =
+            NotificationSafetyAndRoutingResolver.resolve(
+                messageUri = mmsUri,
+                sender = normalizedSender,
+                body = subject.orEmpty(),
+                category = category,
+                categoryOverride = routingOptions.categoryOverride,
+                isScamFlagged = isScamFlagged,
+                phishingBanner = routingOptions.phishingBanner,
+                stores = stores,
+            )
+        val effectiveCategory = routing.resolvedCategory
+        val scamOrPhishing = routing.isScamOrPhishing
+        val channelId =
+            NotificationChannelRouter.selectIncomingChannelId(
+                sender = sender,
+                body = subject,
+                category = effectiveCategory,
+                categoryOverride = routingOptions.categoryOverride,
+                isMutedSender = routingOptions.isMutedSender,
+            )
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
         val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
         if (isWholeAppLocked()) {
@@ -585,6 +761,9 @@ class AndroidSmsNotificationDispatcher private constructor(
                 silentOverride = false,
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
+                allowGeneratedReplies = false,
+                suppressReplyAction = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
+                allowSystemGeneratedContextualActions = false,
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -818,6 +997,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         allowGeneratedReplies: Boolean = false,
         smartReplyChoices: List<String> = emptyList(),
         suppressReplyAction: Boolean = false,
+        allowSystemGeneratedContextualActions: Boolean = allowGeneratedReplies,
     ): Notification {
         val publicRedacted =
             buildRedactedPublicNotification(
@@ -857,6 +1037,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setPublicVersion(publicRedacted)
                 .setAutoCancel(true)
                 .setSilent(silentOverride)
+                .setAllowSystemGeneratedContextualActions(allowSystemGeneratedContextualActions)
 
         buildLaunchPendingIntent(
             requestCode = notificationId,
@@ -867,11 +1048,18 @@ class AndroidSmsNotificationDispatcher private constructor(
         if (otpCode != null) {
             val effectiveReceivedAt = otpMetadata.receivedAtEpochMs ?: receivedAtEpochMs
             val expiresAtEpochMs = otpMetadata.resolveExpiresAtEpochMs(effectiveReceivedAt)
+            val effectiveAutoClearSeconds =
+                otpMetadata.resolveClipboardAutoClearSeconds(
+                    OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySeconds(
+                        context = context,
+                        stores = resolveRoutingStores(),
+                    ),
+                )
             val otpExtras =
                 Bundle().apply {
                     putInt(
                         NotificationActionContract.EXTRA_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                        otpMetadata.clipboardAutoClearSeconds,
+                        effectiveAutoClearSeconds,
                     )
                     putLong(
                         NotificationActionContract.EXTRA_OTP_RECEIVED_AT_EPOCH_MS,
@@ -894,7 +1082,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     otpCode = otpCode,
                     sender = sender,
                     threadId = threadId,
-                    clipboardAutoClearSeconds = otpMetadata.clipboardAutoClearSeconds,
+                    clipboardAutoClearSeconds = effectiveAutoClearSeconds,
                     receivedAtEpochMs = effectiveReceivedAt,
                     expiresAtEpochMs = expiresAtEpochMs,
                 ),
@@ -906,7 +1094,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     sender = sender,
                     threadId = threadId,
                     messageUri = messageUri,
-                    clipboardAutoClearSeconds = otpMetadata.clipboardAutoClearSeconds,
+                    clipboardAutoClearSeconds = effectiveAutoClearSeconds,
                     receivedAtEpochMs = effectiveReceivedAt,
                     expiresAtEpochMs = expiresAtEpochMs,
                 ),
@@ -1313,6 +1501,8 @@ class AndroidSmsNotificationDispatcher private constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
+
+    private fun resolveRoutingStores(): NotificationRoutingStores? = routingStoresProvider?.let { runCatching { it.invoke() }.getOrNull() }
 
     private fun isIncomingNotificationPermitted(
         threadId: Long?,
