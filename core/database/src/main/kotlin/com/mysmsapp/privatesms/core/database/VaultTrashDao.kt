@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -43,6 +44,71 @@ interface VaultTrashDao {
 
     @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
     suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity>
+
+    @Query(
+        """
+        SELECT message_meta_id, protocol, provider_message_id
+        FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND provider_message_id IS NOT NULL
+          AND message_meta_id > :afterMessageMetaId
+        ORDER BY message_meta_id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getProviderBackedSyncKeysPage(
+        afterMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PROJECTION_PAGE_SIZE,
+    ): List<ProviderBackedSyncKeyProjection>
+
+    @Query(
+        """
+        SELECT message_meta_id, thread_id, protocol, address, display_title
+        FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND message_meta_id > :afterMessageMetaId
+        ORDER BY message_meta_id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getProviderBackedDisplayTitlesPage(
+        afterMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PROJECTION_PAGE_SIZE,
+    ): List<ProviderBackedDisplayTitleProjection>
+
+    @Query(
+        """
+        SELECT message_meta_id, protocol, provider_message_id, subscription_id, sim_slot
+        FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND provider_message_id IS NOT NULL
+          AND (subscription_id IS NULL OR sim_slot IS NULL)
+          AND message_meta_id > :afterMessageMetaId
+        ORDER BY message_meta_id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getProviderBackedMissingSimMetadataPage(
+        afterMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PROJECTION_PAGE_SIZE,
+    ): List<ProviderBackedSimBackfillProjection>
+
+    @Query(
+        """
+        UPDATE message_meta
+        SET subscription_id = :subscriptionId,
+            sim_slot = :simSlot,
+            updated_at_millis = :updatedAtMillis
+        WHERE message_meta_id = :messageMetaId
+          AND storage_state = 'PROVIDER_BACKED'
+        """,
+    )
+    suspend fun updateProviderBackedSimMetadata(
+        messageMetaId: Long,
+        subscriptionId: Int?,
+        simSlot: Int?,
+        updatedAtMillis: Long,
+    ): Int
 
     @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
     fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>>
@@ -325,6 +391,12 @@ interface VaultTrashDao {
         return updated
     }
 
+    @Query("SELECT rowid AS message_meta_id, searchable_body FROM message_search_fts WHERE rowid IN (:messageMetaIds)")
+    suspend fun getFtsSearchableBodiesByIdsChunk(messageMetaIds: List<Long>): List<FtsSearchableBodyProjection>
+
+    suspend fun getFtsSearchableBodiesByIds(messageMetaIds: List<Long>): List<FtsSearchableBodyProjection> =
+        chunkedIdQuery(messageMetaIds) { getFtsSearchableBodiesByIdsChunk(it) }
+
     @Query(
         """
         SELECT m.* FROM message_meta AS m
@@ -507,7 +579,53 @@ interface VaultTrashDao {
             upsertSuppressionTombstones(tombstones)
         }
     }
+
+    companion object {
+        const val DEFAULT_PROJECTION_PAGE_SIZE = 500
+    }
 }
+
+data class ProviderBackedSyncKeyProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "protocol")
+    val protocol: MessageProtocol,
+    @ColumnInfo(name = "provider_message_id")
+    val providerMessageId: Long,
+)
+
+data class ProviderBackedDisplayTitleProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "protocol")
+    val protocol: MessageProtocol,
+    @ColumnInfo(name = "address")
+    val address: String,
+    @ColumnInfo(name = "display_title")
+    val displayTitle: String,
+)
+
+data class ProviderBackedSimBackfillProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "protocol")
+    val protocol: MessageProtocol,
+    @ColumnInfo(name = "provider_message_id")
+    val providerMessageId: Long,
+    @ColumnInfo(name = "subscription_id")
+    val subscriptionId: Int?,
+    @ColumnInfo(name = "sim_slot")
+    val simSlot: Int?,
+)
+
+data class FtsSearchableBodyProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "searchable_body")
+    val searchableBody: String,
+)
 
 data class RestoredVaultTrashSmsBatchItem(
     val meta: MessageMetaEntity,

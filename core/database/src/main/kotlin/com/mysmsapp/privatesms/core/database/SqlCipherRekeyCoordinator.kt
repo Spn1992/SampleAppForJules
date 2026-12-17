@@ -4,11 +4,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
+import com.mysmsapp.privatesms.core.security.DatabaseKeyHealth
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import com.mysmsapp.privatesms.core.security.DatabaseKeyResult
 import com.mysmsapp.privatesms.core.security.DatabaseMasterKeyPolicy
 import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.core.security.WrappingKeyRotationResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.security.SecureRandom
@@ -110,6 +115,37 @@ sealed interface StagingRecoveryResult {
     ) : StagingRecoveryResult
 }
 
+enum class DatabaseKeyMaintenanceOperation {
+    ROTATE_WRAPPING_KEY,
+    REKEY_DATABASE,
+}
+
+sealed interface DatabaseKeyMaintenanceState {
+    data object Idle : DatabaseKeyMaintenanceState
+
+    data class InProgress(
+        val operation: DatabaseKeyMaintenanceOperation,
+    ) : DatabaseKeyMaintenanceState
+
+    data class WrappingKeyRotated(
+        val previousVersion: Int,
+        val newVersion: Int,
+        val newAlias: String,
+        val previousAliasRetired: Boolean,
+    ) : DatabaseKeyMaintenanceState
+
+    data class DatabaseRekeyed(
+        val wrappingKeyVersion: Int,
+        val wrappingKeyAlias: String,
+    ) : DatabaseKeyMaintenanceState
+
+    data class Failed(
+        val operation: DatabaseKeyMaintenanceOperation,
+        val message: String,
+        val failureReason: DatabaseKeyFailureReason? = null,
+    ) : DatabaseKeyMaintenanceState
+}
+
 /**
  * Crash-safe coordinator for on-demand SQLCipher database re-keying and startup orphan-staging
  * recovery.
@@ -126,6 +162,7 @@ sealed interface StagingRecoveryResult {
  *    - If promotion fails after re-keying succeeded, preserve the staging file so
  *      [recoverOrphanedStagingEnvelopeIfNeeded] can promote it cleanly on next startup.
  */
+@Suppress("TooManyFunctions")
 class SqlCipherRekeyCoordinator(
     private val keyProvider: DatabaseKeyProvider,
     private val rekeyExecutor: SqlCipherRekeyExecutor,
@@ -134,6 +171,60 @@ class SqlCipherRekeyCoordinator(
     private val secureRandom: SecureRandom = SecureRandom(),
 ) {
     private val rekeyLock = ReentrantLock()
+    private val mutableMaintenanceState =
+        MutableStateFlow<DatabaseKeyMaintenanceState>(DatabaseKeyMaintenanceState.Idle)
+    val maintenanceState: StateFlow<DatabaseKeyMaintenanceState> = mutableMaintenanceState.asStateFlow()
+
+    suspend fun inspectKeyHealth(): DatabaseKeyHealth =
+        withContext(Dispatchers.IO) {
+            rekeyLock.withLock {
+                keyProvider.inspectKeyHealth()
+            }
+        }
+
+    suspend fun rotateWrappingKey(): WrappingKeyRotationResult =
+        withContext(Dispatchers.IO) {
+            rotateWrappingKeyBlocking()
+        }
+
+    fun rotateWrappingKeyBlocking(): WrappingKeyRotationResult =
+        rekeyLock.withLock {
+            val recoveryRejection = recoveryModeRejectionMessage("rotate wrapping key")
+            if (recoveryRejection != null) {
+                val failure =
+                    WrappingKeyRotationResult.Failed(
+                        reason = DatabaseKeyFailureReason.KEYSTORE_ERROR,
+                        message = recoveryRejection,
+                    )
+                mutableMaintenanceState.value =
+                    DatabaseKeyMaintenanceState.Failed(
+                        operation = DatabaseKeyMaintenanceOperation.ROTATE_WRAPPING_KEY,
+                        message = failure.message,
+                        failureReason = failure.reason,
+                    )
+                return@withLock failure
+            }
+            mutableMaintenanceState.value =
+                DatabaseKeyMaintenanceState.InProgress(DatabaseKeyMaintenanceOperation.ROTATE_WRAPPING_KEY)
+            val result = keyProvider.rotateWrappingKey()
+            mutableMaintenanceState.value =
+                when (result) {
+                    is WrappingKeyRotationResult.Rotated ->
+                        DatabaseKeyMaintenanceState.WrappingKeyRotated(
+                            previousVersion = result.previousVersion,
+                            newVersion = result.newVersion,
+                            newAlias = result.newAlias,
+                            previousAliasRetired = result.previousAliasRetired,
+                        )
+                    is WrappingKeyRotationResult.Failed ->
+                        DatabaseKeyMaintenanceState.Failed(
+                            operation = DatabaseKeyMaintenanceOperation.ROTATE_WRAPPING_KEY,
+                            message = result.message,
+                            failureReason = result.reason,
+                        )
+                }
+            result
+        }
 
     suspend fun rekeyDatabase(): SqlCipherRekeyResult =
         withContext(Dispatchers.IO) {
@@ -142,25 +233,49 @@ class SqlCipherRekeyCoordinator(
 
     fun rekeyDatabaseBlocking(): SqlCipherRekeyResult =
         rekeyLock.withLock {
-            when (recoveryController?.recoveryState?.value) {
-                is DatabaseKeyRecoveryState.KeyUnwrapFailed -> {
-                    return@withLock SqlCipherRekeyResult.Failed(
-                        message = "Cannot rekey SQLCipher database while in key-unwrap recovery mode.",
+            val recoveryRejection = recoveryModeRejectionMessage("rekey SQLCipher database")
+            if (recoveryRejection != null) {
+                val failure = SqlCipherRekeyResult.Failed(message = recoveryRejection)
+                mutableMaintenanceState.value =
+                    DatabaseKeyMaintenanceState.Failed(
+                        operation = DatabaseKeyMaintenanceOperation.REKEY_DATABASE,
+                        message = failure.message,
                     )
-                }
-                is DatabaseKeyRecoveryState.ResetCompleted -> {
-                    return@withLock SqlCipherRekeyResult.Failed(
-                        message = "Cannot rekey SQLCipher database after recovery reset until app restart.",
-                    )
-                }
-                DatabaseKeyRecoveryState.Healthy, null -> Unit
+                return@withLock failure
             }
+            mutableMaintenanceState.value =
+                DatabaseKeyMaintenanceState.InProgress(DatabaseKeyMaintenanceOperation.REKEY_DATABASE)
             val freshKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey(secureRandom)
-            try {
-                executeSerializedRekey(freshKey)
-            } finally {
-                SecretMemory.zeroize(freshKey)
-            }
+            val result =
+                try {
+                    executeSerializedRekey(freshKey)
+                } finally {
+                    SecretMemory.zeroize(freshKey)
+                }
+            mutableMaintenanceState.value =
+                when (result) {
+                    is SqlCipherRekeyResult.Success ->
+                        DatabaseKeyMaintenanceState.DatabaseRekeyed(
+                            wrappingKeyVersion = result.wrappingKeyVersion,
+                            wrappingKeyAlias = result.wrappingKeyAlias,
+                        )
+                    is SqlCipherRekeyResult.Failed ->
+                        DatabaseKeyMaintenanceState.Failed(
+                            operation = DatabaseKeyMaintenanceOperation.REKEY_DATABASE,
+                            message = result.message,
+                            failureReason = result.failureReason,
+                        )
+                }
+            result
+        }
+
+    private fun recoveryModeRejectionMessage(action: String): String? =
+        when (recoveryController?.recoveryState?.value) {
+            is DatabaseKeyRecoveryState.KeyUnwrapFailed ->
+                "Cannot $action while in key-unwrap recovery mode."
+            is DatabaseKeyRecoveryState.ResetCompleted ->
+                "Cannot $action after recovery reset until app restart."
+            DatabaseKeyRecoveryState.Healthy, null -> null
         }
 
     /**

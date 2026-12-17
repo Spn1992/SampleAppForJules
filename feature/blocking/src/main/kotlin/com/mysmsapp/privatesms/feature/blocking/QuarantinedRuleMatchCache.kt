@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.blocking
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.CoroutineDispatcher
@@ -56,6 +57,26 @@ internal class QuarantinedRuleMatchCache(
 
     fun evaluate(
         messages: List<SmsMessageMetaEntity>,
+        rules: List<BlockRuleEntity>,
+        matcher: BlockRuleMatcher,
+    ): List<QuarantinedMessageItem> =
+        evaluateCandidates(
+            messages =
+                messages.map { entity ->
+                    QuarantineCandidateMessageProjection(
+                        smsId = entity.smsId,
+                        senderAddress = entity.senderAddress,
+                        previewBody = entity.previewBody,
+                        timestampEpochMillis = entity.timestampEpochMillis,
+                        category = entity.category,
+                    )
+                },
+            rules = rules,
+            matcher = matcher,
+        )
+
+    fun evaluateCandidates(
+        messages: List<QuarantineCandidateMessageProjection>,
         rules: List<BlockRuleEntity>,
         matcher: BlockRuleMatcher,
     ): List<QuarantinedMessageItem> {
@@ -126,7 +147,7 @@ internal class QuarantinedRuleMatchCache(
 
     private fun resolveMatchedRule(
         key: MessageMatchKey,
-        message: SmsMessageMetaEntity,
+        message: QuarantineCandidateMessageProjection,
         rules: List<BlockRuleEntity>,
         matcher: BlockRuleMatcher,
     ): BlockRuleEntity? {
@@ -155,7 +176,7 @@ internal class QuarantinedRuleMatchCache(
 
     private fun buildReason(
         matchedRule: BlockRuleEntity?,
-        message: SmsMessageMetaEntity,
+        message: QuarantineCandidateMessageProjection,
     ): QuarantineReason? =
         when {
             matchedRule != null -> {

@@ -198,10 +198,12 @@ class BlockingRepository private constructor(
                 )
             emitAll(
                 combine(
-                    messageDao.observeAllMessages().conflate(),
+                    messageDao
+                        .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
+                        .conflate(),
                     blockRuleDao.observeAllRules().conflate(),
                 ) { messages, rules ->
-                    matchCache.evaluate(
+                    matchCache.evaluateCandidates(
                         messages = messages,
                         rules = rules,
                         matcher = blockRuleMatcher,
