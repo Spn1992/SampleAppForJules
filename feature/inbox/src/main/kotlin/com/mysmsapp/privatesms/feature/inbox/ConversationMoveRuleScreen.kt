@@ -1,9 +1,11 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -114,6 +116,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -144,6 +147,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
@@ -536,6 +540,7 @@ fun ConversationMoveRuleScreen(
     var showLocalMessageDetailsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showLocalThreadGallery by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var galleryJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localThreadSearchQuery by remember(state.threadHeader.rawSender) { mutableStateOf("") }
     var localThreadSearchMatchIndex by remember(state.threadHeader.rawSender) { mutableStateOf(-1) }
@@ -716,6 +721,7 @@ fun ConversationMoveRuleScreen(
     }
     val handleJumpToMessageFromGallery: (String) -> Unit = { messageId ->
         showLocalThreadGallery = false
+        galleryJumpNonce += 1
         if (onJumpToMessageFromGallery != null) {
             onJumpToMessageFromGallery(messageId)
         } else {
@@ -729,6 +735,7 @@ fun ConversationMoveRuleScreen(
     }
 
     val contactVcardErrorText = stringResource(R.string.inbox_attach_contact_vcard_error)
+    val contactPermissionDeniedText = stringResource(R.string.inbox_attach_contact_permission_denied)
     val localMultiMediaPickerLauncher =
         rememberLauncherForActivityResult(
             ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CONVERSATION_MULTI_PHOTO_ITEMS),
@@ -750,6 +757,14 @@ fun ConversationMoveRuleScreen(
                 }
             }
         }
+    val localContactPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                localContactVCardLauncher.launch(null)
+            } else {
+                reportActionFeedback(contactPermissionDeniedText)
+            }
+        }
     val effectiveAttachVisualMediaClick: (() -> Unit)? =
         onAttachVisualMediaClick
             ?: onAddAttachments?.let {
@@ -761,7 +776,17 @@ fun ConversationMoveRuleScreen(
             }
     val effectiveAttachContactClick: (() -> Unit)? =
         onAttachContactClick
-            ?: onAddAttachments?.let { { localContactVCardLauncher.launch(null) } }
+            ?: onAddAttachments?.let {
+                {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        localContactVCardLauncher.launch(null)
+                    } else {
+                        localContactPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    }
+                }
+            }
 
     val contextualSmartReplies =
         remember(state.messages, state.outboundMetaByMessageId, smartRepliesEnabled, smartReplyProvider) {
@@ -1135,7 +1160,9 @@ fun ConversationMoveRuleScreen(
             var previousOldestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
             var previousOldestLazyIndex by remember(state.threadHeader.rawSender) { mutableStateOf<Int?>(null) }
             var hasInitializedScroll by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
-            var lastScrolledHighlightId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+            var lastScrolledHighlightKey by remember(state.threadHeader.rawSender) {
+                mutableStateOf<Pair<String, Int>?>(null)
+            }
 
             val currentTimelineItems by rememberUpdatedState(messageListState.timelineItems)
             val currentHeaderCount by rememberUpdatedState(headerCount)
@@ -1143,13 +1170,15 @@ fun ConversationMoveRuleScreen(
 
             LaunchedEffect(
                 effectiveHighlightedMessageId,
+                galleryJumpNonce,
                 messageListState.timelineItems,
                 headerCount,
                 state.hasMoreOlderMessages,
                 state.isLoadingOlderMessages,
             ) {
                 val targetId = effectiveHighlightedMessageId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-                if (targetId == lastScrolledHighlightId) return@LaunchedEffect
+                val targetKey = targetId to galleryJumpNonce
+                if (targetKey == lastScrolledHighlightKey) return@LaunchedEffect
                 val targetTimelineIndex =
                     messageListState.timelineItems.indexOfFirst { item ->
                         item is ConversationTimelineItem.MessageItem &&
@@ -1157,7 +1186,7 @@ fun ConversationMoveRuleScreen(
                     }
                 if (targetTimelineIndex >= 0) {
                     listState.scrollToItem(index = (headerCount + targetTimelineIndex).coerceAtLeast(0))
-                    lastScrolledHighlightId = targetId
+                    lastScrolledHighlightKey = targetKey
                 } else if (state.hasMoreOlderMessages && !state.isLoadingOlderMessages) {
                     currentOnLoadOlderMessages()
                 }

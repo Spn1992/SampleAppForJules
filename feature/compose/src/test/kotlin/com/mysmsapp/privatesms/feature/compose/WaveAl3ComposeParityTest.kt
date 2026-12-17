@@ -194,6 +194,27 @@ class WaveAl3ComposeParityTest {
     }
 
     @Test
+    fun `ComposeAttachPickerMenu hides Contact item when onAttachContactClick is null`() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeAttachPickerMenu(
+                    expanded = true,
+                    onDismissRequest = {},
+                    onAttachVisualMediaClick = {},
+                    onAttachContactClick = null,
+                    onAttachDocumentClick = {},
+                    onFallbackAttachClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_MENU_MEDIA).assertIsDisplayed()
+        composeRule.onAllNodesWithTag(ComposeTestTags.ATTACH_MENU_CONTACT).assertCountEquals(0)
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACH_MENU_FILES).assertIsDisplayed()
+        composeRule.onNodeWithText("Audio & contact card").assertIsDisplayed()
+    }
+
+    @Test
     fun `ComposeViewModel loads up to 8 deduplicated recent phone contacts and excludes selected`() {
         runBlocking {
             val dao = db.inboxThreadSummaryDao()

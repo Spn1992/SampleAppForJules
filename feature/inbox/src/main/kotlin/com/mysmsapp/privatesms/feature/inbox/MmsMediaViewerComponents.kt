@@ -10,7 +10,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -291,9 +291,15 @@ private fun MmsPhotoViewerContent(
                 offset = if (isCurrentPage) offset else Offset.Zero,
                 viewportSize = viewportSize,
                 isCurrentPage = isCurrentPage,
-                onLoadedStateChanged = { loaded -> if (isCurrentPage) onActivePageLoadedChanged(loaded) },
-                onTransform = { pan, zoom -> if (isCurrentPage) onTransform(pan, zoom) },
-                onDoubleTap = { if (isCurrentPage) onDoubleTap() },
+                onLoadedStateChanged = { loaded ->
+                    if (page == pagerState.currentPage) onActivePageLoadedChanged(loaded)
+                },
+                onTransform = { pan, zoom ->
+                    if (page == pagerState.currentPage) onTransform(pan, zoom)
+                },
+                onDoubleTap = {
+                    if (page == pagerState.currentPage) onDoubleTap()
+                },
             )
         }
     } else {
@@ -329,6 +335,10 @@ private fun MmsPhotoViewerPage(
     onDoubleTap: () -> Unit,
 ) {
     val context = LocalContext.current
+    val currentScale by rememberUpdatedState(scale)
+    val currentOnLoadedStateChanged by rememberUpdatedState(onLoadedStateChanged)
+    val currentOnTransform by rememberUpdatedState(onTransform)
+    val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     val photoState by produceState<PhotoLoadState>(
         initialValue = PhotoLoadState.Loading,
         key1 = part.partUri.toString(),
@@ -348,7 +358,7 @@ private fun MmsPhotoViewerPage(
 
     LaunchedEffect(photoState, isCurrentPage) {
         if (isCurrentPage) {
-            onLoadedStateChanged(photoState is PhotoLoadState.Loaded)
+            currentOnLoadedStateChanged(photoState is PhotoLoadState.Loaded)
         }
     }
 
@@ -388,11 +398,12 @@ private fun MmsPhotoViewerPage(
                         Modifier
                             .fillMaxSize()
                             .pointerInput(part.partUri, viewportSize) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    onTransform(pan, zoom)
-                                }
+                                detectZoomAwareTransformGestures(
+                                    isZoomedProvider = { currentScale > MIN_ZOOM_SCALE },
+                                    onGesture = { pan, zoom -> currentOnTransform(pan, zoom) },
+                                )
                             }.pointerInput(part.partUri) {
-                                detectTapGestures(onDoubleTap = { onDoubleTap() })
+                                detectTapGestures(onDoubleTap = { currentOnDoubleTap() })
                             }.graphicsLayer(
                                 scaleX = scale,
                                 scaleY = scale,

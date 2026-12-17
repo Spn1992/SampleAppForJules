@@ -1137,6 +1137,7 @@ class LiveConversationViewModel(
                 threadRecords
                     .filter { it.isOutbound }
                     .mapTo(HashSet()) { it.stableMessageId }
+            val availableSimsSnapshot = _uiState.value.availableSims
             val incomingModels =
                 threadRecords.mapIndexed { index, rec ->
                     val effectiveSender = effectiveSenders[index]
@@ -1146,7 +1147,7 @@ class LiveConversationViewModel(
                         body = rec.body,
                         timestampEpochMs = rec.timestampEpochMs,
                         formattedTime = formatBubbleTime(rec.timestampEpochMs),
-                        simSlot = if (rec.subId >= 0) rec.subId else 0,
+                        simSlot = resolveSimSlotNumber(rec.subId, availableSimsSnapshot),
                         isSavedContact = savedStatusBySender[effectiveSender] == true,
                     )
                 }
@@ -3242,6 +3243,14 @@ class LiveConversationViewModel(
                 highlightedMessageId = messageId,
             )
         }
+    }
+
+    private fun resolveSimSlotNumber(
+        subId: Int,
+        availableSims: List<ActiveSimSlot>,
+    ): Int {
+        if (subId < 0) return 0
+        return availableSims.firstOrNull { it.subscriptionId == subId }?.slotNumber ?: 0
     }
 
     private fun buildMessageSubIdMap(records: List<ThreadSmsRecord>): Map<String, Int> {
