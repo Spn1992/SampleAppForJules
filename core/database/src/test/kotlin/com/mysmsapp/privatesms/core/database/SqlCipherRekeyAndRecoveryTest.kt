@@ -51,36 +51,101 @@ class SqlCipherRekeyAndRecoveryTest {
     }
 
     @Test
-    fun rekeyCoordinator_executesPragmaRekeyPromotesStagingAndCleansUp() =
+    fun rekeyCoordinator_executesRekeyWithRawBytesMatchingOpenDerivationAndPromotesStaging() =
         runBlocking {
             val keyProvider = FakeStageableDatabaseKeyProvider()
             val originalKey = keyProvider.getOrCreateDatabaseKey()
-            var executedSql: String? = null
-            var stagingExistedDuringPragma = false
+            var executedKeyBytes: ByteArray? = null
+            var stagingExistedDuringRekey = false
 
             val coordinator =
                 SqlCipherRekeyCoordinator(
                     keyProvider = keyProvider,
                     rekeyExecutor =
-                        SqlCipherRekeyExecutor { sql ->
-                            executedSql = sql
-                            stagingExistedDuringPragma = keyProvider.hasStagedDatabaseKey()
+                        SqlCipherRekeyExecutor { newKeyBytes ->
+                            executedKeyBytes = newKeyBytes.copyOf()
+                            stagingExistedDuringRekey = keyProvider.hasStagedDatabaseKey()
                         },
                 )
 
             val result = coordinator.rekeyDatabase()
             assertTrue(result is SqlCipherRekeyResult.Success)
-            assertTrue("Staging envelope must exist before PRAGMA rekey runs", stagingExistedDuringPragma)
-            assertTrue(executedSql!!.startsWith("PRAGMA rekey = \"x'"))
+            assertTrue("Staging envelope must exist before SQLCipher rekey runs", stagingExistedDuringRekey)
+            assertEquals(DatabaseMasterKeyPolicy.RAW_DB_KEY_BYTES, executedKeyBytes!!.size)
             assertFalse("Staging envelope must be cleaned up after promotion", keyProvider.hasStagedDatabaseKey())
 
             val newActiveKey = keyProvider.getOrCreateDatabaseKey()
             assertNotEquals(originalKey.toList(), newActiveKey.toList())
-            assertEquals(
-                SqlCipherHexKeyFormatter.buildRekeyPragmaSql(newActiveKey),
-                executedSql,
-            )
+            assertArrayEquals(newActiveKey, executedKeyBytes)
         }
+
+    @Test
+    fun rekeyCoordinator_sanitizesFailureExceptionsSoHexKeyMaterialNeverLeaks() =
+        runBlocking {
+            val keyProvider = FakeStageableDatabaseKeyProvider()
+            val originalKey = keyProvider.getOrCreateDatabaseKey()
+            var capturedRawHex = ""
+            var capturedHexLiteral = ""
+
+            val coordinator =
+                SqlCipherRekeyCoordinator(
+                    keyProvider = keyProvider,
+                    rekeyExecutor =
+                        SqlCipherRekeyExecutor { newKeyBytes ->
+                            capturedHexLiteral = SqlCipherHexKeyFormatter.formatRawHexLiteral(newKeyBytes)
+                            capturedRawHex = newKeyBytes.joinToString("") { "%02x".format(it) }
+                            val innerCause =
+                                RuntimeException("while compiling: PRAGMA rekey = \"$capturedHexLiteral\"")
+                            throw IllegalStateException(
+                                "SQLite error for key $capturedRawHex ($capturedHexLiteral)",
+                                innerCause,
+                            )
+                        },
+                )
+
+            val result = coordinator.rekeyDatabase()
+            assertTrue(result is SqlCipherRekeyResult.Failed)
+            result as SqlCipherRekeyResult.Failed
+            assertFalse(result.stagingPreservedForRecovery)
+            assertFalse(keyProvider.hasStagedDatabaseKey())
+            assertArrayEquals(originalKey, keyProvider.getOrCreateDatabaseKey())
+
+            // Security guardrail: raw hex key material must NEVER appear in message, toString(), or cause
+            assertTrue(capturedRawHex.length == 64)
+            assertEquals(null, result.cause)
+            assertFalse(result.message.contains(capturedRawHex, ignoreCase = true))
+            assertFalse(result.message.contains(capturedHexLiteral, ignoreCase = true))
+            assertFalse(result.toString().contains(capturedRawHex, ignoreCase = true))
+            assertFalse(result.toString().contains(capturedHexLiteral, ignoreCase = true))
+            assertTrue(result.message.contains("IllegalStateException"))
+        }
+
+    @Test
+    fun roomSqlCipherRekeyExecutor_rejectsNonSqlCipherInMemoryDatabaseAndInvalidKeyLength() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val inMemoryDb = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val executor = RoomSqlCipherRekeyExecutor { inMemoryDb }
+
+            var threwInvalidLength = false
+            try {
+                executor.executeRekey(ByteArray(16))
+            } catch (_: IllegalArgumentException) {
+                threwInvalidLength = true
+            }
+            assertTrue(threwInvalidLength)
+
+            var threwWrongBackend = false
+            try {
+                executor.executeRekey(DatabaseMasterKeyPolicy.generateRandomDatabaseKey())
+            } catch (_: IllegalStateException) {
+                threwWrongBackend = true
+            }
+            assertTrue(threwWrongBackend)
+        } finally {
+            inMemoryDb.close()
+        }
+    }
 
     @Test
     fun rekeyCoordinator_rollsBackStagingOnPragmaRekeyFailure() =
@@ -184,42 +249,31 @@ class SqlCipherRekeyAndRecoveryTest {
                     )
             }
         val recoveryController =
-            DefaultDatabaseRecoveryController(
-                databaseFileProvider = { dbFile },
-                keyProvider = failingKeyProvider,
-                logger = PrivacySafeLogger(),
-                clockMillis = { 1_700_000_000_000L },
-            )
-
+            DefaultDatabaseRecoveryController({ dbFile }, failingKeyProvider, PrivacySafeLogger(), { 1_700_000_000_000L })
         var encryptedBuilderCalled = false
         val db =
             DatabaseModule.openOrRecoverPrivateSmsDatabase(
                 context = context,
                 keyProvider = failingKeyProvider,
                 recoveryController = recoveryController,
-                encryptedDatabaseBuilder = {
-                    encryptedBuilderCalled = true
-                    PrivateSmsDatabase.buildInMemoryForTest(context)
-                },
-                fallbackInMemoryBuilder = { PrivateSmsDatabase.buildInMemoryForTest(context) },
+                openHooks =
+                    DatabaseModule.DatabaseOpenHooks(
+                        encryptedDatabaseBuilder = {
+                            encryptedBuilderCalled = true
+                            PrivateSmsDatabase.buildInMemoryForTest(context)
+                        },
+                        fallbackInMemoryBuilder = { PrivateSmsDatabase.buildInMemoryForTest(context) },
+                    ),
             )
-
         try {
             assertFalse("Encrypted builder must not be called when key unwrap fails", encryptedBuilderCalled)
             assertTrue(recoveryController.isInRecoveryMode)
-
-            val state = recoveryController.recoveryState.value
-            assertTrue(state is DatabaseKeyRecoveryState.KeyUnwrapFailed)
-            state as DatabaseKeyRecoveryState.KeyUnwrapFailed
+            val state = recoveryController.recoveryState.value as DatabaseKeyRecoveryState.KeyUnwrapFailed
             assertEquals(DatabaseKeyFailureReason.AEAD_TAG_MISMATCH, state.reason)
             assertTrue(state.existingDatabasePreserved)
             assertEquals(dbFile.absolutePath, state.preservedDatabasePath)
-
-            // Guardrail: existing encrypted DB file MUST remain untouched on disk
             assertTrue(dbFile.exists())
             assertArrayEquals(sentinelEncryptedBytes, dbFile.readBytes())
-
-            // Rekey coordinator refuses rekey while in recovery mode
             val rekeyCoordinator =
                 SqlCipherRekeyCoordinator(
                     keyProvider = failingKeyProvider,
@@ -282,7 +336,124 @@ class SqlCipherRekeyAndRecoveryTest {
 
             // Subsequent key unwrap succeeds with fresh key
             assertTrue(keyProvider.tryGetOrCreateDatabaseKey() is DatabaseKeyResult.Success)
+
+            // Rekey coordinator MUST refuse rekey in ResetCompleted state until app restart
+            var rekeyExecutorCalled = false
+            val rekeyCoordinator =
+                SqlCipherRekeyCoordinator(
+                    keyProvider = keyProvider,
+                    rekeyExecutor =
+                        SqlCipherRekeyExecutor {
+                            rekeyExecutorCalled = true
+                        },
+                    recoveryController = controller,
+                )
+            val blockedResult = rekeyCoordinator.rekeyDatabase()
+            assertTrue(blockedResult is SqlCipherRekeyResult.Failed)
+            assertFalse(rekeyExecutorCalled)
         }
+
+    @Test
+    fun openOrRecoverPrivateSmsDatabase_recoversOrphanedStagingEnvelopeBeforeOpeningRoom() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME)
+        dbFile.parentFile?.mkdirs()
+        dbFile.writeBytes("simulated-rekeyed-sqlcipher-db".encodeToByteArray())
+
+        val keyProvider = FakeStageableDatabaseKeyProvider()
+        val stagedKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
+        assertTrue(keyProvider.stageDatabaseKeyForRekey(stagedKey) is DatabaseKeyResult.Success)
+        assertTrue(keyProvider.hasStagedDatabaseKey())
+
+        val recoveryController =
+            DefaultDatabaseRecoveryController(
+                databaseFileProvider = { dbFile },
+                keyProvider = keyProvider,
+                logger = PrivacySafeLogger(),
+                clockMillis = { 1_800_000_000_000L },
+            )
+
+        var keyPassedToRoom: ByteArray? = null
+        val db =
+            DatabaseModule.openOrRecoverPrivateSmsDatabase(
+                context = context,
+                keyProvider = keyProvider,
+                recoveryController = recoveryController,
+                openHooks =
+                    DatabaseModule.DatabaseOpenHooks(
+                        encryptedDatabaseBuilder = { rawKey ->
+                            keyPassedToRoom = rawKey.copyOf()
+                            PrivateSmsDatabase.buildInMemoryForTest(context)
+                        },
+                        fallbackInMemoryBuilder = {
+                            throw AssertionError("Fallback builder should not be used when staged key recovers cleanly")
+                        },
+                        canOpenDatabaseWithKey = { candidate ->
+                            SecretMemory.constantTimeEquals(candidate, stagedKey)
+                        },
+                    ),
+            )
+
+        try {
+            assertFalse("Orphaned staging envelope must be promoted and removed on startup", keyProvider.hasStagedDatabaseKey())
+            assertArrayEquals(stagedKey, keyPassedToRoom)
+            assertArrayEquals(stagedKey, keyProvider.getOrCreateDatabaseKey())
+            assertEquals(DatabaseKeyRecoveryState.Healthy, recoveryController.recoveryState.value)
+        } finally {
+            db.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun openOrRecoverPrivateSmsDatabase_entersRecoveryModeWhenOrphanedStagingIsUnrecoverable() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME)
+        dbFile.parentFile?.mkdirs()
+        val sentinelBytes = "simulated-unrecoverable-db".encodeToByteArray()
+        dbFile.writeBytes(sentinelBytes)
+
+        val keyProvider = FakeStageableDatabaseKeyProvider()
+        assertTrue(
+            keyProvider.stageDatabaseKeyForRekey(DatabaseMasterKeyPolicy.generateRandomDatabaseKey())
+                is DatabaseKeyResult.Success,
+        )
+
+        val recoveryController =
+            DefaultDatabaseRecoveryController(
+                databaseFileProvider = { dbFile },
+                keyProvider = keyProvider,
+                logger = PrivacySafeLogger(),
+                clockMillis = { 1_850_000_000_000L },
+            )
+
+        var encryptedBuilderCalled = false
+        val db =
+            DatabaseModule.openOrRecoverPrivateSmsDatabase(
+                context = context,
+                keyProvider = keyProvider,
+                recoveryController = recoveryController,
+                openHooks =
+                    DatabaseModule.DatabaseOpenHooks(
+                        encryptedDatabaseBuilder = {
+                            encryptedBuilderCalled = true
+                            PrivateSmsDatabase.buildInMemoryForTest(context)
+                        },
+                        fallbackInMemoryBuilder = { PrivateSmsDatabase.buildInMemoryForTest(context) },
+                        canOpenDatabaseWithKey = { false },
+                    ),
+            )
+
+        try {
+            assertFalse(encryptedBuilderCalled)
+            assertTrue(recoveryController.isInRecoveryMode)
+            assertTrue(dbFile.exists())
+            assertArrayEquals(sentinelBytes, dbFile.readBytes())
+        } finally {
+            db.close()
+            dbFile.delete()
+        }
+    }
 
     private class FakeStageableDatabaseKeyProvider : DatabaseKeyProvider {
         override val policy: DatabaseMasterKeyPolicy = DatabaseMasterKeyPolicy()

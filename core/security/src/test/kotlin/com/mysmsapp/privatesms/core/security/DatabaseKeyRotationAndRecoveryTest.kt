@@ -261,6 +261,191 @@ class DatabaseKeyRotationAndRecoveryTest {
         assertArrayEquals(reset.keyBytes, manager.getOrCreateDatabaseKey())
     }
 
+    @Test
+    fun `rotateWrappingKey refuses rotation and preserves alias while staging envelope exists`() {
+        val keyStore = InMemoryWrappingKeyStore()
+        val manager = createManager(tempDir, keyStore)
+        val originalKey = manager.getOrCreateDatabaseKey()
+
+        val stagedRawKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
+        assertTrue(manager.stageDatabaseKeyForRekey(stagedRawKey) is DatabaseKeyResult.Success)
+        assertTrue(manager.hasStagedDatabaseKey())
+
+        // Attempt wrapping-key rotation while staging envelope is present
+        val rotationResult = manager.rotateWrappingKey()
+        assertTrue(rotationResult is WrappingKeyRotationResult.Failed)
+        rotationResult as WrappingKeyRotationResult.Failed
+        assertEquals(DatabaseKeyFailureReason.KEYSTORE_ERROR, rotationResult.reason)
+
+        // v1 alias MUST still exist so staging envelope remains unwrappable
+        assertTrue(keyStore.getKey("privatesms_sqlcipher_wrapping_key_v1") != null)
+        assertNull(keyStore.getKey("privatesms_sqlcipher_wrapping_key_v2"))
+
+        val readStaged = manager.readStagedDatabaseKey() as DatabaseKeyResult.Success
+        assertArrayEquals(stagedRawKey, readStaged.keyBytes)
+        assertArrayEquals(originalKey, manager.getOrCreateDatabaseKey())
+
+        // Once staging is discarded, rotation succeeds normally
+        assertTrue(manager.discardStagedDatabaseKey())
+        val rotated = manager.rotateWrappingKey()
+        assertTrue(rotated is WrappingKeyRotationResult.Rotated)
+    }
+
+    @Test
+    fun `v2 envelope version Int MAX_VALUE and non-positive versions do not overflow`() {
+        val keyStore = InMemoryWrappingKeyStore()
+        val maxPolicy = DatabaseMasterKeyPolicy.policyForWrappingKeyVersion(Int.MAX_VALUE)
+        val maxKey = keyStore.createKey(maxPolicy)
+        val rawKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
+        val envelopeFile = File(tempDir, KeystoreDatabaseKeyManager.ENVELOPE_FILE_NAME)
+
+        // Valid v2 envelope at version == Int.MAX_VALUE: rotateWrappingKey must refuse instead of overflowing
+        val maxVersionEnvelope =
+            DatabaseMasterKeyPolicy.wrapVersionedWithSecretKey(
+                secretKey = maxKey,
+                rawKey = rawKey,
+                wrappingKeyVersion = Int.MAX_VALUE,
+            )
+        envelopeFile.writeBytes(maxVersionEnvelope)
+
+        val manager = createManager(tempDir, keyStore)
+        val rotationResult = manager.rotateWrappingKey()
+        assertTrue(rotationResult is WrappingKeyRotationResult.Failed)
+        rotationResult as WrappingKeyRotationResult.Failed
+        assertEquals(DatabaseKeyFailureReason.ENVELOPE_CORRUPTED, rotationResult.reason)
+        assertTrue(keyStore.getKey(maxPolicy.keystoreAlias) != null)
+
+        // Corrupted v2 envelope claiming version == Int.MAX_VALUE: resetCorruptedKeyEnvelope resets safely to v1
+        val corruptedMaxEnvelope = maxVersionEnvelope.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 0xFF).toByte() }
+        envelopeFile.writeBytes(corruptedMaxEnvelope)
+        val resetFromMax = manager.resetCorruptedKeyEnvelope() as DatabaseKeyResult.Success
+        assertEquals(DatabaseMasterKeyPolicy.INITIAL_WRAPPING_KEY_VERSION, resetFromMax.wrappingKeyVersion)
+        assertEquals(DatabaseMasterKeyPolicy.DEFAULT_KEYSTORE_ALIAS, resetFromMax.wrappingKeyAlias)
+        assertArrayEquals(resetFromMax.keyBytes, manager.getOrCreateDatabaseKey())
+
+        // Zero and negative versions in v2 envelope are rejected as ENVELOPE_CORRUPTED and reset safely to v1
+        for (invalidVersion in listOf(0, -1, Int.MIN_VALUE)) {
+            val invalidVersionEnvelope = maxVersionEnvelope.copyOf()
+            ByteBuffer.wrap(invalidVersionEnvelope, 1, 4).putInt(invalidVersion)
+            envelopeFile.writeBytes(invalidVersionEnvelope)
+            val unwrapFailure = manager.tryGetOrCreateDatabaseKey() as DatabaseKeyResult.Failure
+            assertEquals(DatabaseKeyFailureReason.ENVELOPE_CORRUPTED, unwrapFailure.reason)
+
+            val reset = manager.resetCorruptedKeyEnvelope() as DatabaseKeyResult.Success
+            assertEquals(DatabaseMasterKeyPolicy.INITIAL_WRAPPING_KEY_VERSION, reset.wrappingKeyVersion)
+        }
+    }
+
+    @Test
+    fun `rotation rollback restores partial write failure and reports rollback write failure cleanly`() {
+        val keyStore = InMemoryWrappingKeyStore()
+        var partialWriteThenThrow = false
+        var failRollback = false
+        val manager =
+            KeystoreDatabaseKeyManager(
+                noBackupDir = tempDir,
+                keyStore = keyStore,
+                legacyKeyWrapper = EphemeralAesGcmKeyWrapper(),
+                envelopeWriter = { file, bytes ->
+                    if (partialWriteThenThrow) {
+                        // Simulate modifying file before throwing IOException
+                        file.writeBytes(bytes)
+                        throw IOException("Injected post-write fsync failure")
+                    }
+                    writeBytesAtomically(file, bytes, syncFd = true)
+                },
+                secureRandom = SecureRandom(),
+                rollbackWriter = { file, bytes ->
+                    if (failRollback) {
+                        throw IOException("Injected rollback disk failure")
+                    }
+                    writeBytesAtomically(file, bytes, syncFd = true)
+                },
+            )
+
+        val originalKey = manager.getOrCreateDatabaseKey()
+        val envelopeFile = File(tempDir, KeystoreDatabaseKeyManager.ENVELOPE_FILE_NAME)
+        val originalEnvelopeBytes = envelopeFile.readBytes()
+
+        // 1. envelopeWriter modifies file then throws -> rollback MUST run and restore original bytes
+        partialWriteThenThrow = true
+        val partialFailure = manager.rotateWrappingKey() as WrappingKeyRotationResult.Failed
+        assertEquals(DatabaseKeyFailureReason.IO_ERROR, partialFailure.reason)
+        assertArrayEquals(originalEnvelopeBytes, envelopeFile.readBytes())
+        assertNull(keyStore.getKey("privatesms_sqlcipher_wrapping_key_v2"))
+
+        // 2. envelopeWriter writes new v2 envelope then throws AND rollback also fails ->
+        //    failure reports rollback error and preserves v2 alias so on-disk envelope is not orphaned
+        failRollback = true
+        val doubleFailure = manager.rotateWrappingKey() as WrappingKeyRotationResult.Failed
+        assertTrue(doubleFailure.message.contains("rollback write failed"))
+        assertTrue(doubleFailure.cause?.suppressed?.isNotEmpty() == true)
+        assertTrue(keyStore.getKey("privatesms_sqlcipher_wrapping_key_v2") != null)
+        // On-disk v2 envelope can still unwrap the original key because v2 alias was preserved
+        partialWriteThenThrow = false
+        failRollback = false
+        val recovered = manager.tryGetOrCreateDatabaseKey() as DatabaseKeyResult.Success
+        assertArrayEquals(originalKey, recovered.keyBytes)
+        assertEquals(2, recovered.wrappingKeyVersion)
+    }
+
+    @Test
+    fun `promoteStagedDatabaseKey tracks write attempts and reports rollback failures`() {
+        val keyStore = InMemoryWrappingKeyStore()
+        var failPromoteWrite = false
+        var failRollback = false
+        var rollbackInvocations = 0
+        val manager =
+            KeystoreDatabaseKeyManager(
+                noBackupDir = tempDir,
+                keyStore = keyStore,
+                legacyKeyWrapper = EphemeralAesGcmKeyWrapper(),
+                envelopeWriter = { file, bytes ->
+                    if (failPromoteWrite && file.name == KeystoreDatabaseKeyManager.ENVELOPE_FILE_NAME) {
+                        file.writeBytes(byteArrayOf(0, 1, 2))
+                        throw IOException("Injected promote write failure")
+                    }
+                    writeBytesAtomically(file, bytes, syncFd = true)
+                },
+                secureRandom = SecureRandom(),
+                rollbackWriter = { file, bytes ->
+                    rollbackInvocations += 1
+                    if (failRollback) {
+                        throw IOException("Injected promote rollback failure")
+                    }
+                    writeBytesAtomically(file, bytes, syncFd = true)
+                },
+            )
+
+        val originalKey = manager.getOrCreateDatabaseKey()
+        val stagedKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
+        assertTrue(manager.stageDatabaseKeyForRekey(stagedKey) is DatabaseKeyResult.Success)
+
+        // 1. Pre-write validation failure (wrong expected key) must NOT invoke rollbackWriter
+        val wrongExpectedKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey()
+        val mismatchResult = manager.promoteStagedDatabaseKey(wrongExpectedKey) as DatabaseKeyResult.Failure
+        assertEquals(0, rollbackInvocations)
+        assertTrue(manager.hasStagedDatabaseKey())
+        assertArrayEquals(originalKey, manager.getOrCreateDatabaseKey())
+
+        // 2. Active write fails after corrupting file -> rollback restores original active envelope
+        failPromoteWrite = true
+        val writeFailure = manager.promoteStagedDatabaseKey(stagedKey) as DatabaseKeyResult.Failure
+        assertEquals(DatabaseKeyFailureReason.IO_ERROR, writeFailure.reason)
+        assertEquals(1, rollbackInvocations)
+        assertTrue(manager.hasStagedDatabaseKey())
+        assertArrayEquals(originalKey, manager.getOrCreateDatabaseKey())
+
+        // 3. Active write fails AND rollback fails -> failure message & suppressed exception report rollback error
+        failRollback = true
+        val doubleFailure = manager.promoteStagedDatabaseKey(stagedKey) as DatabaseKeyResult.Failure
+        assertEquals(2, rollbackInvocations)
+        assertTrue(doubleFailure.message.contains("rollback write failed"))
+        assertTrue(doubleFailure.cause?.suppressed?.isNotEmpty() == true)
+        assertTrue(manager.hasStagedDatabaseKey())
+        assertTrue(mismatchResult.reason == DatabaseKeyFailureReason.KEYSTORE_ERROR)
+    }
+
     private fun createManager(
         dir: File,
         keyStore: DatabaseWrappingKeyStore,
