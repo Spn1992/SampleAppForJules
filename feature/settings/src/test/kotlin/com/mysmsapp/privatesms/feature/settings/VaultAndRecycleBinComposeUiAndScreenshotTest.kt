@@ -365,7 +365,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             }
         }
         composeRule.waitForIdle()
-        assertFalse(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+        assertTrue(
+            "FLAG_SECURE must be active on window while viewing Vault & Recycle Bin Hub",
+            FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window),
+        )
 
         // Enter Private Vault -> FLAG_SECURE must immediately engage!
         composeRule.onNodeWithTag("manage_vault_button").performClick()
@@ -409,10 +412,13 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             file = File("src/test/screenshots/private_vault_screen.png"),
         )
 
-        // Navigating back to hub releases temporary FLAG_SECURE
+        // Navigating back to hub keeps FLAG_SECURE active because VaultAndRecycleBinScreen protects hub counts/titles
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
-        assertFalse(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
+        assertTrue(
+            "FLAG_SECURE must remain active on Vault & Recycle Bin Hub",
+            FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window),
+        )
 
         // Enter Recycle Bin Review and capture screenshot
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()

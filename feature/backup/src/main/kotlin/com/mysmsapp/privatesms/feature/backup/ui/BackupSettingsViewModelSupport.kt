@@ -31,6 +31,7 @@ internal fun buildInitialBackupSettingsUiState(
         driveBannerAlert = if (driveSupported) DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs) else null,
         printableRecoveryKey = "",
         scheduleConfig = configRepository.getScheduleConfig(),
+        contentSelection = configRepository.getContentSelection(),
     )
 }
 
@@ -52,6 +53,7 @@ internal fun refreshBackupSettingsUiState(
                 null
             },
         scheduleConfig = configRepository.getScheduleConfig(),
+        contentSelection = configRepository.getContentSelection(),
     )
 }
 

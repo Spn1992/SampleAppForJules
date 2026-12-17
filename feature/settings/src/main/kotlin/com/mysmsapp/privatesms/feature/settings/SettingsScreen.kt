@@ -55,7 +55,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -225,9 +227,29 @@ fun SettingsRoute(
     onOpenAppLockClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onOpenSpamAndBlockedClick: () -> Unit = {},
+    onWholeAppFlagSecureChanged: ((Boolean) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var pendingDiagnosticsExport by remember { mutableStateOf<String?>(null) }
+
+    val diagnosticsExportLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("text/plain"),
+        ) { uri ->
+            val payload = pendingDiagnosticsExport
+            pendingDiagnosticsExport = null
+            if (uri != null && payload != null) {
+                val ok =
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(payload.toByteArray(Charsets.UTF_8))
+                            stream.flush()
+                        } != null
+                    }.getOrDefault(false)
+                viewModel.onDiagnosticsFileExported(ok)
+            }
+        }
 
     val roleLauncher =
         rememberLauncherForActivityResult(
@@ -309,6 +331,16 @@ fun SettingsRoute(
                 is SettingsEffect.CopyDiagnosticsReport -> {
                     copyDiagnosticsToClipboard(context = context, report = effect.report)
                 }
+
+                is SettingsEffect.ExportDiagnosticsReport -> {
+                    pendingDiagnosticsExport = effect.report
+                    runCatching {
+                        diagnosticsExportLauncher.launch(effect.suggestedFileName)
+                    }.onFailure {
+                        pendingDiagnosticsExport = null
+                        viewModel.onDiagnosticsFileExported(false)
+                    }
+                }
             }
         }
     }
@@ -353,6 +385,18 @@ fun SettingsRoute(
         modifier = modifier,
         onToggleSmsDeliveryReports = viewModel::onToggleSmsDeliveryReports,
         onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+        onToggleWholeAppFlagSecure = { enabled ->
+            viewModel.onToggleWholeAppFlagSecure(enabled)
+            onWholeAppFlagSecureChanged?.invoke(enabled)
+        },
+        onDismissRootWarning = viewModel::onDismissRootWarning,
+        onRefreshStorageUsage = viewModel::onRefreshStorageUsage,
+        onRunDatabaseIntegrityCheck = viewModel::onRunDatabaseIntegrityCheck,
+        onRunDatabaseVacuum = viewModel::onRunDatabaseVacuum,
+        onClearCaches = viewModel::onClearCachesClicked,
+        onClearSelectiveData = viewModel::onClearSelectiveDataConfirmed,
+        onEraseAllAppData = viewModel::onEraseAllAppManagedDataConfirmed,
+        onExportDiagnosticsFileClick = viewModel::onExportDiagnosticsFileClicked,
     )
 }
 
@@ -393,6 +437,15 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onToggleSmsDeliveryReports: (Boolean) -> Unit = {},
     onOpenSpamAndBlockedClick: () -> Unit = {},
+    onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
+    onDismissRootWarning: () -> Unit = {},
+    onRefreshStorageUsage: () -> Unit = {},
+    onRunDatabaseIntegrityCheck: () -> Unit = {},
+    onRunDatabaseVacuum: () -> Unit = {},
+    onClearCaches: () -> Unit = {},
+    onClearSelectiveData: (Set<SelectiveClearTarget>) -> Unit = {},
+    onEraseAllAppData: () -> Unit = {},
+    onExportDiagnosticsFileClick: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -619,6 +672,18 @@ fun SettingsScreen(
                 )
             }
 
+            if (uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed) {
+                SettingsRootTamperWarningBanner(
+                    indicators = uiState.rootTamperStatus.indicators,
+                    onDismiss = onDismissRootWarning,
+                )
+            }
+
+            SettingsWholeAppFlagSecureCard(
+                enabled = uiState.wholeAppFlagSecureEnabled,
+                onToggle = onToggleWholeAppFlagSecure,
+            )
+
             if (onOpenAppLockClick != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -717,6 +782,21 @@ fun SettingsScreen(
             SettingsSpamAndBlockedCard(
                 onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
             )
+
+            // Data Management & Maintenance Card
+            SettingsDataManagementCard(
+                storageBreakdown = uiState.storageBreakdown,
+                maintenanceResult = uiState.dbMaintenanceResult,
+                onRefreshStorage = onRefreshStorageUsage,
+                onRunIntegrityCheck = onRunDatabaseIntegrityCheck,
+                onRunVacuum = onRunDatabaseVacuum,
+                onClearCaches = onClearCaches,
+                onSelectiveClear = onClearSelectiveData,
+                onEraseAllAppData = onEraseAllAppData,
+            )
+
+            // About & Legal Card (Offline Privacy Policy & Open-Source Licenses)
+            SettingsAboutAndLegalCard()
 
             // Install Source & Privacy Diagnostics Card
             Surface(
@@ -817,6 +897,21 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = stringResource(R.string.settings_summary_copy_diagnostics_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onExportDiagnosticsFileClick,
+                        modifier =
+                            Modifier
+                                .padding(top = 4.dp)
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(SettingsWaveU2TestTags.EXPORT_DIAGNOSTICS_FILE_BUTTON),
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = "Export redacted diagnostics (.txt)",
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }

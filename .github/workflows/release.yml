@@ -176,6 +176,7 @@ jobs:
       - name: Run release Android Lint, Detekt, Spotless, license reports, CycloneDX SBOM generation, and CVE scan (osv-scanner)
         run: |
           set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
           test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json

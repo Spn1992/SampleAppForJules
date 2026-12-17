@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -20,11 +21,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -75,10 +79,12 @@ internal fun DriveRestorePickerBottomSheet(
     onContinueWithArchive: (DriveRemoteArchive) -> Unit,
     onRetry: () -> Unit,
     onRestoreLocalInstead: () -> Unit,
+    onDeleteArchive: ((DriveRemoteArchive) -> Unit)? = null,
 ) {
     var selectedFileId by remember(archives) {
         mutableStateOf(archives.firstOrNull()?.fileId)
     }
+    var pendingDeleteArchive by remember { mutableStateOf<DriveRemoteArchive?>(null) }
     val selectedArchive = archives.firstOrNull { it.fileId == selectedFileId } ?: archives.firstOrNull()
 
     MySmsModalBottomSheet(
@@ -110,6 +116,12 @@ internal fun DriveRestorePickerBottomSheet(
                         archives = archives,
                         selectedFileId = selectedArchive?.fileId,
                         onSelectFileId = { selectedFileId = it },
+                        onRequestDelete =
+                            if (onDeleteArchive != null) {
+                                { archive -> pendingDeleteArchive = archive }
+                            } else {
+                                null
+                            },
                     )
             }
 
@@ -159,6 +171,46 @@ internal fun DriveRestorePickerBottomSheet(
                 }
             }
         }
+    }
+
+    val archiveToDelete = pendingDeleteArchive
+    if (archiveToDelete != null && onDeleteArchive != null) {
+        AlertDialog(
+            modifier = Modifier.testTag("drive_delete_single_confirm_dialog"),
+            onDismissRequest = { pendingDeleteArchive = null },
+            title = { Text("Delete cloud backup?") },
+            text = {
+                Text(
+                    "Permanently delete ${archiveToDelete.name} from Google Drive? " +
+                        "Unreferenced remote attachment blobs will only be pruned if all remaining cloud archives verify cleanly.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteArchive = null
+                        onDeleteArchive(archiveToDelete)
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("drive_delete_single_confirm_btn"),
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteArchive = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
@@ -265,6 +317,7 @@ private fun DriveRestorePickerArchiveList(
     archives: List<DriveRemoteArchive>,
     selectedFileId: String?,
     onSelectFileId: (String) -> Unit,
+    onRequestDelete: ((DriveRemoteArchive) -> Unit)? = null,
 ) {
     Column(
         modifier =
@@ -281,6 +334,7 @@ private fun DriveRestorePickerArchiveList(
                 isLatest = index == 0,
                 selected = selected,
                 onClick = { onSelectFileId(archive.fileId) },
+                onRequestDelete = onRequestDelete?.let { callback -> { callback(archive) } },
             )
         }
     }
@@ -292,6 +346,7 @@ private fun DriveRemoteArchiveRow(
     isLatest: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
+    onRequestDelete: (() -> Unit)? = null,
 ) {
     val containerColor =
         if (selected) {
@@ -373,6 +428,21 @@ private fun DriveRemoteArchiveRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (onRequestDelete != null) {
+                IconButton(
+                    onClick = onRequestDelete,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("drive_archive_delete_btn_${archive.fileId}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Delete ${archive.name} from Google Drive",
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         }
     }

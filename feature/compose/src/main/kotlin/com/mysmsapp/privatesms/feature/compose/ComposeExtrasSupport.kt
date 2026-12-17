@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -54,7 +55,7 @@ internal object ComposeAttachmentValidator {
         )
 
     fun isSupportedMimeType(contentType: String): Boolean {
-        val normalized = contentType.trim().lowercase(Locale.ROOT)
+        val normalized = contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
         if (normalized.isEmpty()) return false
         return normalized.startsWith("image/") ||
             normalized.startsWith("video/") ||
@@ -138,6 +139,10 @@ internal object ComposeSignatureResolver {
     ): String {
         val cleanSig = activeSignature?.trim().orEmpty()
         if (body.isBlank() || cleanSig.isEmpty()) return body
+        val trimmedEnd = body.trimEnd()
+        if (trimmedEnd == cleanSig || trimmedEnd.endsWith("\n$cleanSig")) {
+            return body
+        }
         return "$body\n$cleanSig"
     }
 }
@@ -180,6 +185,26 @@ object ComposeVoiceTypingSupport {
         runCatching {
             intent.resolveActivity(context.packageManager) != null
         }.getOrDefault(false)
+
+    fun launchVoiceTyping(
+        context: Context,
+        prompt: String,
+        launchIntent: (Intent) -> Unit,
+        onUnavailable: () -> Unit,
+    ) {
+        val speechIntent = buildRecognizeSpeechIntent(prompt)
+        if (!isRecognizerAvailable(context, speechIntent)) {
+            onUnavailable()
+            return
+        }
+        try {
+            launchIntent(speechIntent)
+        } catch (_: ActivityNotFoundException) {
+            onUnavailable()
+        } catch (_: SecurityException) {
+            onUnavailable()
+        }
+    }
 
     fun extractSpokenText(
         resultCode: Int,

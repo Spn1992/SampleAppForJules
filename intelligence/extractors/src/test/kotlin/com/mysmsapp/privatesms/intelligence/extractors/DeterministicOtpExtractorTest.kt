@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -128,5 +129,34 @@ class DeterministicOtpExtractorTest {
         assertFalse(DeterministicOtpExtractor.isOtpMessage(nonOtp))
         assertNull(DeterministicOtpExtractor.extractOtpCode(nonOtp))
         assertNull(DeterministicOtpExtractor.extractOtp(nonOtp))
+    }
+
+    @Test
+    fun `maintains exact parity with OtpCodeExtractor across edge cases`() {
+        val samples =
+            listOf(
+                "Your verification code for Mac: 482915",
+                "We are sending 482915 as your verification code.",
+                "Airtel5G OTP is 482915. Do not share.",
+                "Jio5G verification code is 739104.",
+                "OAuth2 login code is 849201.",
+                "iPhone15 sign-in code is K9M2P4.",
+                "Do not share your Airtel5G OTP with anyone.",
+                "Do not share OTP. Visit https://example.com/very/long/support/path/exceeding/chars/482915 for help.",
+                "Your verification code was not requested. Visit app123.example.com/help for support.",
+                "Your verification code request dated 14-Jun-2026 expired.",
+                "Your OTP request on 14 Jun 2026 was cancelled.",
+                "Your OTP on 14-Jun-2026 is 482915. Valid for 5 mins.",
+            )
+
+        for (sms in samples) {
+            val sharedCode = OtpCodeExtractor.extractOtpCode(sms)
+            val extracted = extractor.extract(sms)
+            assertEquals("Parity mismatch for: $sms", sharedCode, extracted?.code)
+            assertEquals("isOtpMessage mismatch for: $sms", sharedCode != null, extractor.isOtpMessage(sms))
+            if (extracted != null) {
+                assertEquals(sharedCode!!.any(Char::isLetter), extracted.isAlphanumeric)
+            }
+        }
     }
 }
