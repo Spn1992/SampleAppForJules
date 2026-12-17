@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -85,6 +86,10 @@ data class SettingsUiState(
     val globalSmsSignature: String = "",
     val activeSims: List<ActiveSimSlot> = emptyList(),
     val perSimSignatures: Map<Int, String> = emptyMap(),
+    val autoDownloadMmsEnabled: Boolean = MmsAutoDownloadPreferencesStore.DEFAULT_AUTO_DOWNLOAD_MMS,
+    val autoDownloadMmsWhenRoamingEnabled: Boolean = MmsAutoDownloadPreferencesStore.DEFAULT_AUTO_DOWNLOAD_MMS_ROAMING,
+    val savedKeywordRules: List<SavedKeywordRuleSummary> = emptyList(),
+    val isEraseAllAuthPending: Boolean = false,
 )
 
 sealed interface SettingsEffect {
@@ -110,6 +115,8 @@ sealed interface SettingsEffect {
         val suggestedFileName: String,
         val report: String,
     ) : SettingsEffect
+
+    data object RequestEraseAllAuthentication : SettingsEffect
 }
 
 @HiltViewModel
@@ -138,6 +145,9 @@ class SettingsViewModel private constructor(
     private val otpClipboardAutoClearPreferencesStore: OtpClipboardAutoClearPreferencesStore? = null,
     private val smsSignaturePreferencesStore: SmsSignaturePreferencesStore? = null,
     private val activeSimProvider: ActiveSimProvider? = null,
+    private val mmsAutoDownloadPreferencesStore: MmsAutoDownloadPreferencesStore? = null,
+    private val keywordSortingRulesStore: KeywordSortingRulesStore? = null,
+    private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -163,6 +173,9 @@ class SettingsViewModel private constructor(
         otpClipboardAutoClearPreferencesStore: OtpClipboardAutoClearPreferencesStore,
         smsSignaturePreferencesStore: SmsSignaturePreferencesStore,
         activeSimProvider: ActiveSimProvider,
+        mmsAutoDownloadPreferencesStore: MmsAutoDownloadPreferencesStore,
+        keywordSortingRulesStore: KeywordSortingRulesStore,
+        vaultAuthSessionManager: VaultAuthSessionManager,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -188,6 +201,9 @@ class SettingsViewModel private constructor(
         otpClipboardAutoClearPreferencesStore = otpClipboardAutoClearPreferencesStore,
         smsSignaturePreferencesStore = smsSignaturePreferencesStore,
         activeSimProvider = activeSimProvider,
+        mmsAutoDownloadPreferencesStore = mmsAutoDownloadPreferencesStore,
+        keywordSortingRulesStore = keywordSortingRulesStore,
+        vaultAuthSessionManager = vaultAuthSessionManager,
     )
 
     constructor(
@@ -267,6 +283,9 @@ class SettingsViewModel private constructor(
         otpClipboardAutoClearPreferencesStore: OtpClipboardAutoClearPreferencesStore? = null,
         smsSignaturePreferencesStore: SmsSignaturePreferencesStore? = null,
         activeSimProvider: ActiveSimProvider? = null,
+        mmsAutoDownloadPreferencesStore: MmsAutoDownloadPreferencesStore? = null,
+        keywordSortingRulesStore: KeywordSortingRulesStore? = null,
+        vaultAuthSessionManager: VaultAuthSessionManager? = null,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -295,6 +314,9 @@ class SettingsViewModel private constructor(
         otpClipboardAutoClearPreferencesStore = otpClipboardAutoClearPreferencesStore,
         smsSignaturePreferencesStore = smsSignaturePreferencesStore,
         activeSimProvider = activeSimProvider,
+        mmsAutoDownloadPreferencesStore = mmsAutoDownloadPreferencesStore,
+        keywordSortingRulesStore = keywordSortingRulesStore,
+        vaultAuthSessionManager = vaultAuthSessionManager,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -435,6 +457,25 @@ class SettingsViewModel private constructor(
                             )
                         }
                     _uiState.update { it.copy(customFolders = summaries) }
+                }
+            }
+        }
+        if (mmsAutoDownloadPreferencesStore != null) {
+            viewModelScope.launch {
+                mmsAutoDownloadPreferencesStore.observePreferences().collect { prefs ->
+                    _uiState.update {
+                        it.copy(
+                            autoDownloadMmsEnabled = prefs.autoDownloadMms,
+                            autoDownloadMmsWhenRoamingEnabled = prefs.autoDownloadMmsWhenRoaming,
+                        )
+                    }
+                }
+            }
+        }
+        if (keywordSortingRulesStore != null) {
+            viewModelScope.launch {
+                keywordSortingRulesStore.observeRules().collect { rules ->
+                    _uiState.update { it.copy(savedKeywordRules = rules) }
                 }
             }
         }
@@ -776,13 +817,86 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun requiresAuthenticationForDataErasure(isBiometricAvailable: Boolean = false): Boolean {
+        val manager = vaultAuthSessionManager ?: return false
+        return manager.isAppLockEnabled.value ||
+            manager.isPinConfigured.value ||
+            manager.hasPinStorageReadError.value ||
+            isBiometricAvailable
+    }
+
+    fun onRequestEraseAllAppManagedData(isBiometricAvailable: Boolean = false) {
+        val manager = vaultAuthSessionManager
+        if (manager == null) {
+            executeEraseAllAppManagedData()
+            return
+        }
+        if (manager.hasPinStorageReadError.value && !isBiometricAvailable) {
+            _uiState.update {
+                it.copy(
+                    isEraseAllAuthPending = false,
+                    statusAnnouncement =
+                        "Unable to verify Vault PIN storage. App-managed data was not erased.",
+                )
+            }
+            return
+        }
+        if (requiresAuthenticationForDataErasure(isBiometricAvailable = isBiometricAvailable)) {
+            _uiState.update {
+                it.copy(
+                    isEraseAllAuthPending = true,
+                    statusAnnouncement = "Verify your identity to confirm erasing all app-managed data.",
+                )
+            }
+            _effects.trySend(SettingsEffect.RequestEraseAllAuthentication)
+            return
+        }
+        executeEraseAllAppManagedData()
+    }
+
+    fun onEraseAllAuthenticationSucceeded() {
+        if (!_uiState.value.isEraseAllAuthPending) return
+        _uiState.update { it.copy(isEraseAllAuthPending = false) }
+        executeEraseAllAppManagedData()
+    }
+
+    fun onEraseAllAuthenticationCancelled() {
+        _uiState.update {
+            it.copy(
+                isEraseAllAuthPending = false,
+                statusAnnouncement = "Authentication cancelled. App-managed data was not erased.",
+            )
+        }
+    }
+
+    fun onEraseAllAuthenticationFailed(reason: String? = null) {
+        val message =
+            reason?.takeIf { it.isNotBlank() }
+                ?: "Authentication failed. App-managed data was not erased."
+        _uiState.update {
+            it.copy(
+                isEraseAllAuthPending = false,
+                statusAnnouncement = message,
+            )
+        }
+    }
+
     fun onEraseAllAppManagedDataConfirmed() {
+        if (requiresAuthenticationForDataErasure(isBiometricAvailable = false)) {
+            onRequestEraseAllAppManagedData(isBiometricAvailable = false)
+            return
+        }
+        executeEraseAllAppManagedData()
+    }
+
+    private fun executeEraseAllAppManagedData() {
         val gateway = dataMaintenanceGateway ?: return
         viewModelScope.launch {
             val message = gateway.eraseAllAppManagedData()
             val updatedStorage = runCatching { gateway.computeStorageBreakdown() }.getOrNull()
             _uiState.update { current ->
                 current.copy(
+                    isEraseAllAuthPending = false,
                     storageBreakdown = updatedStorage ?: current.storageBreakdown,
                     statusAnnouncement = message,
                 )
@@ -1085,6 +1199,45 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun onToggleAutoDownloadMms(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                autoDownloadMmsEnabled = enabled,
+                autoDownloadMmsWhenRoamingEnabled = if (enabled) it.autoDownloadMmsWhenRoamingEnabled else false,
+                statusAnnouncement =
+                    if (enabled) {
+                        "Auto-download MMS enabled."
+                    } else {
+                        "Auto-download MMS disabled."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            mmsAutoDownloadPreferencesStore?.setAutoDownloadMms(enabled)
+            if (!enabled) {
+                mmsAutoDownloadPreferencesStore?.setAutoDownloadMmsWhenRoaming(false)
+            }
+        }
+    }
+
+    fun onToggleAutoDownloadMmsWhenRoaming(enabled: Boolean) {
+        if (!_uiState.value.autoDownloadMmsEnabled && enabled) return
+        _uiState.update {
+            it.copy(
+                autoDownloadMmsWhenRoamingEnabled = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "Auto-download MMS when roaming enabled."
+                    } else {
+                        "Auto-download MMS when roaming disabled."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            mmsAutoDownloadPreferencesStore?.setAutoDownloadMmsWhenRoaming(enabled)
+        }
+    }
+
     fun onRefreshNotificationChannels(channels: List<NotificationChannelStatus>) {
         _uiState.update { it.copy(notificationChannels = channels) }
     }
@@ -1173,6 +1326,119 @@ class SettingsViewModel private constructor(
             _uiState.update {
                 it.copy(statusAnnouncement = "Saved move rule deleted.")
             }
+        }
+    }
+
+    fun onUpdateMoveRule(
+        ruleId: String,
+        destinationCategory: SmsCategory,
+        scope: RuleScope,
+        customFolderName: String? = null,
+    ) {
+        val cleanedFolder = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch {
+            val existing = scopedMoveRuleDao?.getAllRules()?.firstOrNull { it.ruleId == ruleId }
+            if (existing != null) {
+                scopedMoveRuleDao.upsertRule(
+                    existing.copy(
+                        scope = scope.name,
+                        targetCategory = destinationCategory.name,
+                        customFolderName = cleanedFolder,
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            _uiState.update { current ->
+                current.copy(
+                    savedMoveRules =
+                        current.savedMoveRules.map { rule ->
+                            if (rule.ruleId == ruleId) {
+                                rule.copy(
+                                    scope = scope,
+                                    destinationCategory = destinationCategory,
+                                    customFolderName = cleanedFolder,
+                                )
+                            } else {
+                                rule
+                            }
+                        },
+                    statusAnnouncement = "Saved move rule updated.",
+                )
+            }
+            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+        }
+    }
+
+    fun onSaveKeywordRule(
+        ruleId: String? = null,
+        keyword: String,
+        matchStrategy: KeywordRuleMatchStrategy = KeywordRuleMatchStrategy.CONTAINS,
+        destinationCategory: SmsCategory = SmsCategory.PROMOTIONS,
+        customFolderName: String? = null,
+    ) {
+        val trimmed = keyword.trim()
+        if (!KeywordSortingRulesStore.isValidKeyword(trimmed)) {
+            _uiState.update {
+                it.copy(statusAnnouncement = "Keyword must be at least 2 characters.")
+            }
+            return
+        }
+        val cleanedFolder = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+        val isEditing = !ruleId.isNullOrBlank()
+        val effectiveId = ruleId?.takeIf { it.isNotBlank() } ?: "kw_${System.currentTimeMillis()}"
+        val savedRule =
+            SavedKeywordRuleSummary(
+                ruleId = effectiveId,
+                keyword = trimmed,
+                matchStrategy = matchStrategy,
+                destinationCategory = destinationCategory,
+                customFolderName = cleanedFolder,
+                isEnabled = true,
+            )
+        viewModelScope.launch {
+            val updated =
+                if (keywordSortingRulesStore != null) {
+                    keywordSortingRulesStore.upsertRule(savedRule)
+                } else {
+                    val current = _uiState.value.savedKeywordRules.toMutableList()
+                    val existingIdx = current.indexOfFirst { it.ruleId == effectiveId }
+                    if (existingIdx >= 0) {
+                        current[existingIdx] = savedRule
+                    } else {
+                        current.add(0, savedRule)
+                    }
+                    current
+                }
+            _uiState.update {
+                it.copy(
+                    savedKeywordRules = updated,
+                    statusAnnouncement =
+                        if (isEditing) {
+                            "Keyword rule updated."
+                        } else {
+                            "Keyword rule created."
+                        },
+                )
+            }
+            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+        }
+    }
+
+    fun onDeleteKeywordRule(ruleId: String) {
+        viewModelScope.launch {
+            val updated =
+                if (keywordSortingRulesStore != null) {
+                    keywordSortingRulesStore.deleteRule(ruleId)
+                } else {
+                    _uiState.value.savedKeywordRules.filterNot { it.ruleId == ruleId }
+                }
+            _uiState.update {
+                it.copy(
+                    savedKeywordRules = updated,
+                    statusAnnouncement = "Keyword rule deleted.",
+                )
+            }
+            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
         }
     }
 

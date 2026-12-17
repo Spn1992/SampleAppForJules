@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,8 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
@@ -45,6 +48,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 object SettingsWaveAj1TestTags {
@@ -283,7 +287,7 @@ internal fun SettingsOtpClipboardAutoClearCard(
                                     if (isSelected) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant
+                                        LocalPrivateSmsExtendedColors.current.controlBorder
                                     },
                             ),
                         modifier =
@@ -367,10 +371,21 @@ internal fun SettingsSmsSignatureCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                val sigSwitchCd = stringResource(R.string.settings_sms_signature_switch_cd)
                 Switch(
                     checked = isSignatureEnabled,
                     onCheckedChange = onToggleSignatureEnabled,
-                    modifier = Modifier.testTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH),
+                    colors =
+                        SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ),
+                    modifier =
+                        Modifier
+                            .testTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH)
+                            .semantics { contentDescription = sigSwitchCd },
                 )
             }
 

@@ -232,4 +232,8 @@
     <string name="device_integrity_warning_message">This device shows signs of root access or system modification. Local encryption and app lock carry residual risk on rooted devices. Messaging and all features remain available.</string>
     <string name="device_integrity_warning_icon_cd">Device security warning</string>
     <string name="device_integrity_warning_dismiss_cd">Dismiss rooted device security warning</string>
+
+    <!-- Wave AM1: Accessible single-tap / keyboard multi-select -->
+    <string name="inbox_thread_select_action">Select conversation</string>
+    <string name="inbox_thread_deselect_action">Deselect conversation</string>
 </resources>

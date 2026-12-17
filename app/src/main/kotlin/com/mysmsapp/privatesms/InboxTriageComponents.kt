@@ -55,7 +55,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -312,7 +311,7 @@ internal fun InboxSwipeableThreadRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InboxSwipeActionBackground(
+internal fun InboxSwipeActionBackground(
     direction: SwipeToDismissBoxValue,
     thread: InboxThreadSummary,
     leftSwipeAction: InboxSwipeAction,
@@ -330,7 +329,7 @@ private fun InboxSwipeActionBackground(
             InboxSwipeAction.MARK_READ_UNREAD -> scheme.primaryContainer to scheme.onPrimaryContainer
             InboxSwipeAction.ARCHIVE -> scheme.secondaryContainer to scheme.onSecondaryContainer
             InboxSwipeAction.MOVE_TO -> scheme.primary to scheme.onPrimary
-            InboxSwipeAction.STAR -> Color(0xFF744800) to Color.White
+            InboxSwipeAction.STAR -> scheme.tertiaryContainer to scheme.onTertiaryContainer
             InboxSwipeAction.MOVE_TO_TRASH -> scheme.errorContainer to scheme.onErrorContainer
         }
     val alignment =

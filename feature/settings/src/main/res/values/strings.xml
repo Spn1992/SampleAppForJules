@@ -234,6 +234,49 @@
     <string name="settings_rule_scope_all_non_otp">All non-OTP messages</string>
     <string name="settings_rule_scope_just_this">Just this message</string>
 
+    <!-- Wave AM1: MMS auto-download & roaming -->
+    <string name="settings_mms_card_title">MMS auto-download</string>
+    <string name="settings_mms_card_subtitle">Choose whether multimedia messages download automatically on your home network and while roaming.</string>
+    <string name="settings_mms_auto_download_title">Auto-download MMS</string>
+    <string name="settings_mms_auto_download_subtitle">Automatically retrieve incoming photos, videos, and group MMS on your home network.</string>
+    <string name="settings_mms_auto_download_switch_cd">Auto-download MMS on home network</string>
+    <string name="settings_mms_auto_download_roaming_title">Auto-download MMS when roaming</string>
+    <string name="settings_mms_auto_download_roaming_subtitle">Automatically retrieve MMS while roaming. Carrier roaming data charges may apply.</string>
+    <string name="settings_mms_auto_download_roaming_disabled_hint">Turn on Auto-download MMS first to allow automatic downloads while roaming.</string>
+    <string name="settings_mms_auto_download_roaming_switch_cd">Auto-download MMS when roaming</string>
+
+    <!-- Wave AM1: Keyword rules & in-place rule editing -->
+    <string name="settings_smart_sorting_add_keyword_cta">Add keyword rule</string>
+    <string name="settings_smart_sorting_keyword_section_title">Keyword rules</string>
+    <string name="settings_smart_sorting_no_keyword_rules">No keyword rules yet. Add a keyword to automatically sort matching messages from any sender.</string>
+    <string name="settings_smart_sorting_edit_rule_cd">Edit rule for %1$s</string>
+    <string name="settings_smart_sorting_edit_keyword_rule_cd">Edit keyword rule %1$s</string>
+    <string name="settings_smart_sorting_delete_keyword_rule_cd">Delete keyword rule %1$s</string>
+    <string name="settings_keyword_rule_create_title">Create keyword rule</string>
+    <string name="settings_keyword_rule_edit_title">Edit keyword rule</string>
+    <string name="settings_keyword_rule_input_label">Keyword or phrase</string>
+    <string name="settings_keyword_rule_input_placeholder">e.g. invoice, flight, coupon</string>
+    <string name="settings_keyword_rule_min_length_error">Enter at least 2 characters for the keyword.</string>
+    <string name="settings_keyword_rule_match_mode_label">Match mode</string>
+    <string name="settings_keyword_match_contains">Contains</string>
+    <string name="settings_keyword_match_whole_word">Whole word</string>
+    <string name="settings_rule_destination_label">Move matching messages to</string>
+    <string name="settings_move_rule_edit_title">Edit rule for %1$s</string>
+    <string name="settings_move_rule_scope_label">Rule scope</string>
+    <string name="settings_rule_save_cta">Save rule</string>
+
+    <!-- Wave AM1: Destructive erasure auth & accessibility labels -->
+    <string name="settings_erase_all_biometric_title">Confirm data erasure</string>
+    <string name="settings_erase_all_biometric_subtitle">Verify your identity before erasing all app-managed data</string>
+    <string name="settings_erase_all_biometric_negative">Use Vault PIN</string>
+    <string name="settings_erase_all_biometric_cancel">Cancel</string>
+    <string name="settings_erase_all_auth_cancelled">Authentication cancelled. App-managed data was not erased.</string>
+    <string name="settings_erase_all_auth_failed">Authentication failed. App-managed data was not erased.</string>
+    <string name="settings_erase_all_auth_unavailable">Biometrics unavailable. Enter your Vault PIN to confirm data erasure.</string>
+    <string name="settings_whole_app_flag_secure_switch_cd">Block screenshots app-wide</string>
+    <string name="settings_sms_signature_switch_cd">Enable outgoing SMS signatures</string>
+    <string name="settings_export_diagnostics_file_cta">Export redacted diagnostics (.txt)</string>
+
     <string name="offboarding_inventory_summary_format">Hidden inventory: %1$s (%2$s) · %3$s</string>
     <plurals name="offboarding_vault_threads_count">
         <item quantity="one">%1$d Private Vault thread</item>

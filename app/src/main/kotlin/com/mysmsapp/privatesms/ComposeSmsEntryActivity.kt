@@ -21,7 +21,13 @@ class ComposeSmsEntryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val draft = ComposeSmsUriParser.parseComposeIntent(intent)
-        val attachmentUris = ComposeSmsUriParser.parseComposeAttachmentUris(intent)
+        val rawAttachmentUris = ComposeSmsUriParser.parseComposeAttachmentUris(intent)
+        val attachmentUris =
+            IncomingComposeUriValidator.filterValidIncomingAttachmentUris(
+                context = this,
+                sourceIntent = intent,
+                rawUris = rawAttachmentUris,
+            )
         val hasIncomingReadGrant =
             ((intent?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
         takePersistableReadGrantsIfOffered(intent, attachmentUris)
