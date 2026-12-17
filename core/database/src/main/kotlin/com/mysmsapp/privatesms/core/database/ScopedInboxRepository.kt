@@ -334,13 +334,54 @@ class ScopedInboxRepository(
                     singleMessageOverrides = overrides,
                     includeTemplateHash = false,
                 )
-            buildMap(messages.size) {
-                for (i in messages.indices) {
-                    val sms = messages[i]
-                    put(sms.messageId, enrichDecisionWithLocalEngines(sms, batchDecisions[i]))
+            val enrichedAuditDecisions = ArrayList<ClassificationDecision>()
+            val scamFlaggedIds = ArrayList<String>()
+            val result =
+                buildMap(messages.size) {
+                    for (i in messages.indices) {
+                        val sms = messages[i]
+                        val base = batchDecisions[i]
+                        val enriched = enrichDecisionWithLocalEngines(sms, base)
+                        put(sms.messageId, enriched)
+                        if (enriched !== base) {
+                            enrichedAuditDecisions += enriched
+                            if (enriched.phishingBanner != null) {
+                                scamFlaggedIds += sms.messageId
+                            }
+                        }
+                    }
                 }
-            }
+            persistEnrichedEvaluationArtifacts(
+                enrichedDecisions = enrichedAuditDecisions,
+                scamFlaggedIds = scamFlaggedIds,
+                nowEpochMs = System.currentTimeMillis(),
+            )
+            result
         }
+
+    private suspend fun persistEnrichedEvaluationArtifacts(
+        enrichedDecisions: List<ClassificationDecision>,
+        scamFlaggedIds: List<String>,
+        nowEpochMs: Long,
+    ) {
+        if (enrichedDecisions.isNotEmpty()) {
+            database.classificationAuditDao().upsertAll(
+                enrichedDecisions.map { decision ->
+                    ClassificationAuditEntity.fromDecision(
+                        decision = decision,
+                        evaluatedAtEpochMs = nowEpochMs,
+                    )
+                },
+            )
+        }
+        if (scamFlaggedIds.isNotEmpty()) {
+            database.extractedOfferDao().syncExtractedOffersBatch(
+                ineligibleSourceSmsIds = scamFlaggedIds,
+                newOffers = emptyList(),
+            )
+            passbookRepository.deleteTransactionsBySourceSmsIds(scamFlaggedIds)
+        }
+    }
 
     private fun enrichDecisionWithLocalEngines(
         sms: IncomingSms,
@@ -377,7 +418,7 @@ class ScopedInboxRepository(
         } else if (updated.passbookEligible) {
             updated = updated.copy(passbookEligible = false)
         }
-        if (MessageLabel.OTP !in updated.labels && otpExtractor.extract(sms.body) != null) {
+        if (updated.phishingBanner == null && MessageLabel.OTP !in updated.labels && otpExtractor.extract(sms.body) != null) {
             updated = updated.copy(labels = updated.labels + MessageLabel.OTP)
         }
         return updated

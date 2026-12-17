@@ -19,7 +19,7 @@ dependencies {
     implementation(project(":core:logging"))
     implementation(project(":intelligence:rules"))
     implementation(project(":intelligence:extractors"))
-    implementation(project(":intelligence:scam"))
+    api(project(":intelligence:scam"))
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.androidx.test.core)

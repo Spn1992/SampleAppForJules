@@ -250,19 +250,42 @@ class ScopedInboxRepositoryTest {
                             "Verify your PAN immediately at http://bit.ly/claim-now or account will be suspended.",
                     timestampEpochMs = nowMs - 5_000L,
                 )
+            val promoOtpPhish =
+                IncomingSms(
+                    messageId = "sms:phish-promo-otp-1",
+                    sender = "VK-FAKEBK-P",
+                    body =
+                        "URGENT: 492817 is your OTP to reactivate suspended account. " +
+                            "Rs. 49,999 debited from A/c XX1234. Verify at bit.ly/kyc-fix",
+                    timestampEpochMs = nowMs - 2_000L,
+                )
 
-            // 1. Read-only rule evaluation must attach phishingBanner and set passbookEligible = false
+            // 1. Rule evaluation must attach phishingBanner, set passbookEligible = false,
+            //    and persist enriched audit records for downstream retention/Passbook/Offer queries
             val readOnlyDecisions =
-                repository.evaluateBatchWithPersistedRules(listOf(personalFinancialPhish, personalOfferPhish))
+                repository.evaluateBatchWithPersistedRules(
+                    listOf(personalFinancialPhish, personalOfferPhish, promoOtpPhish),
+                )
             val readOnlyFin = readOnlyDecisions.getValue("sms:phish-fin-1")
             assertNotNull(readOnlyFin.phishingBanner)
             assertFalse(readOnlyFin.passbookEligible)
             assertTrue(readOnlyFin.visibleInAllMessages)
+            val preFinAudit = db.classificationAuditDao().getByMessageId("sms:phish-fin-1")!!
+            assertTrue(preFinAudit.phishingFlagged)
+            assertFalse(preFinAudit.passbookEligible)
 
             val readOnlyOffer = readOnlyDecisions.getValue("sms:phish-offer-1")
             assertNotNull(readOnlyOffer.phishingBanner)
             assertFalse(readOnlyOffer.passbookEligible)
             assertTrue(readOnlyOffer.visibleInAllMessages)
+            val preOfferAudit = db.classificationAuditDao().getByMessageId("sms:phish-offer-1")!!
+            assertTrue(preOfferAudit.phishingFlagged)
+            assertFalse(preOfferAudit.passbookEligible)
+
+            val readOnlyPromoOtpPhish = readOnlyDecisions.getValue("sms:phish-promo-otp-1")
+            assertNotNull(readOnlyPromoOtpPhish.phishingBanner)
+            assertFalse(readOnlyPromoOtpPhish.passbookEligible)
+            assertFalse(MessageLabel.OTP in readOnlyPromoOtpPhish.labels)
 
             // 2. Persisted evaluation must persist phishingFlagged = true, passbookEligible = false,
             //    keep messages visible in All Messages, and exclude them from Passbook and Offers
@@ -324,13 +347,15 @@ class ScopedInboxRepositoryTest {
                 IncomingSms(
                     messageId = "sms:otp-personal-1",
                     sender = "+919876543210",
-                    body = "Use 482910 as your one-time verification code to sign in.",
+                    body = "Use 482910 as your one-time verification code.",
                     timestampEpochMs = nowMs - 2_000L,
                 )
 
-            // Read-only evaluation adds MessageLabel.OTP
+            // Rule evaluation adds MessageLabel.OTP and persists enriched audit record for retention cleanup
             val readOnly = repository.evaluateBatchWithPersistedRules(listOf(personalOtpSms))
             assertTrue(MessageLabel.OTP in readOnly.getValue("sms:otp-personal-1").labels)
+            val preOtpAudit = db.classificationAuditDao().getByMessageId("sms:otp-personal-1")!!
+            assertTrue(preOtpAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
 
             // Initial persisted evaluation stores OTP in labelsCsv
             val initial = repository.evaluateAndPersistBatch(listOf(personalOtpSms), nowEpochMs = nowMs)
