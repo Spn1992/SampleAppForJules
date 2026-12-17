@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -17,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
@@ -32,7 +30,8 @@ object DestructiveActionDialogTestTags {
  * Shared Material 3 confirmation dialog for irreversible or destructive actions
  * (e.g., permanently purging the Recycle Bin or cancelling a scheduled SMS).
  *
- * Enforces >= 48dp touch targets and explicit TalkBack descriptions per `docs/UI_SPEC.md`.
+ * Enforces >= 48dp touch targets, scrollable body, heading title, and explicit TalkBack
+ * descriptions per `docs/UI_SPEC.md`.
  */
 @Composable
 fun DestructiveActionConfirmDialog(
@@ -47,8 +46,9 @@ fun DestructiveActionConfirmDialog(
     confirmTestTag: String = DestructiveActionDialogTestTags.CONFIRM_BUTTON,
     dismissTestTag: String = DestructiveActionDialogTestTags.DISMISS_BUTTON,
 ) {
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
+        title = title,
         modifier = modifier.testTag(dialogTestTag),
         icon = {
             Icon(
@@ -58,14 +58,7 @@ fun DestructiveActionConfirmDialog(
                 modifier = Modifier.size(28.dp),
             )
         },
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
         text = {
             Text(
                 text = impactSummary,

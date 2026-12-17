@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -60,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.model.OemSkin
 
 /**
@@ -85,12 +87,13 @@ object UnlockGuideTestTags {
 
 @Composable
 fun OfflinePrivateBadge(modifier: Modifier = Modifier) {
+    val badgeCd = stringResource(R.string.unlock_offline_private_badge_cd)
     Surface(
         modifier =
             modifier
                 .testTag(UnlockGuideTestTags.OFFLINE_BADGE)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "Offline and Private: zero network permissions"
+                    contentDescription = badgeCd
                 },
         shape = CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -107,7 +110,7 @@ fun OfflinePrivateBadge(modifier: Modifier = Modifier) {
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-                text = "Offline & Private",
+                text = stringResource(R.string.unlock_offline_private_badge_label),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
@@ -141,7 +144,7 @@ fun GuidedStepTopBar(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Go back",
+                    contentDescription = stringResource(R.string.unlock_go_back_cd),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -224,7 +227,7 @@ fun RestrictedSettingsUnlockScreen(
                     ) {
                         if (primaryIsAppInfo) {
                             Text(
-                                text = "Open App Info",
+                                text = stringResource(R.string.unlock_open_app_info_cta),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -235,7 +238,7 @@ fun RestrictedSettingsUnlockScreen(
                             )
                         } else {
                             Text(
-                                text = "Set $appName as default SMS",
+                                text = stringResource(R.string.unlock_set_default_sms_format, appName),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -259,9 +262,9 @@ fun RestrictedSettingsUnlockScreen(
                         Text(
                             text =
                                 if (primaryIsAppInfo) {
-                                    "I enabled it, try again"
+                                    stringResource(R.string.unlock_enabled_try_again_cta)
                                 } else {
-                                    "Open App Info again"
+                                    stringResource(R.string.unlock_open_app_info_again_cta)
                                 },
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
@@ -311,15 +314,13 @@ fun RestrictedSettingsUnlockChecklistContent(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "Unlock default SMS access",
+                text = stringResource(R.string.unlock_screen_title),
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text =
-                    "Android requires one extra approval in App Info before outside-store " +
-                        "messaging apps can become your default SMS app.",
+                text = stringResource(R.string.unlock_screen_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -347,8 +348,8 @@ fun RestrictedSettingsUnlockChecklistContent(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Task 1: Completed
             CompletedChecklistCard(
-                title = "Triggered SMS role prompt",
-                subtitle = "Unlocked the hidden setting in Android App Info.",
+                title = stringResource(R.string.unlock_step1_title),
+                subtitle = stringResource(R.string.unlock_step1_subtitle),
             )
 
             // Task 2: Active or Completed depending on phase
@@ -362,8 +363,8 @@ fun RestrictedSettingsUnlockChecklistContent(
                 )
             } else {
                 CompletedChecklistCard(
-                    title = "Allow restricted settings",
-                    subtitle = "Returned from App Info — ready to grant default SMS access.",
+                    title = stringResource(R.string.unlock_step2_title),
+                    subtitle = stringResource(R.string.unlock_step2_subtitle_done),
                 )
             }
 
@@ -403,7 +404,7 @@ fun RestrictedSettingsUnlockChecklistContent(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Set $appName as default SMS",
+                            text = stringResource(R.string.unlock_set_default_sms_format, appName),
                             style = MaterialTheme.typography.titleMedium,
                             color =
                                 if (isStepThreeActive) {
@@ -415,9 +416,9 @@ fun RestrictedSettingsUnlockChecklistContent(
                         Text(
                             text =
                                 if (isStepThreeActive) {
-                                    "Confirm the Android prompt to finish setup and start offline inbox sorting."
+                                    stringResource(R.string.unlock_step3_subtitle_active)
                                 } else {
-                                    "Return here and we will finish setup automatically."
+                                    stringResource(R.string.unlock_step3_subtitle_upcoming)
                                 },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -487,7 +488,7 @@ private fun ActiveStepTwoCard(
                 ChecklistStatusIndicator(status = ChecklistItemStatus.ACTIVE)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Allow restricted settings",
+                        text = stringResource(R.string.unlock_step2_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -518,7 +519,7 @@ private fun ActiveStepTwoCard(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "Confirm with your fingerprint or screen PIN.",
+                    text = stringResource(R.string.unlock_confirm_biometric_pin),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -540,7 +541,7 @@ private fun ActiveStepTwoCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Phone skin steps (${selectedOemSkin.displayName})",
+                        text = stringResource(R.string.unlock_phone_skin_steps_format, selectedOemSkin.displayName),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -553,9 +554,9 @@ private fun ActiveStepTwoCard(
                             },
                         contentDescription =
                             if (isOemGuideExpanded) {
-                                "Collapse phone skin steps"
+                                stringResource(R.string.unlock_collapse_skin_steps_cd)
                             } else {
-                                "Expand phone skin steps"
+                                stringResource(R.string.unlock_expand_skin_steps_cd)
                             },
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -620,14 +621,19 @@ private fun SimulatedAppInfoDiagram(
     appName: String,
     menuTriggerLabel: String,
 ) {
+    val diagramCd =
+        stringResource(
+            R.string.unlock_diagram_cd_format,
+            menuTriggerLabel,
+            appName,
+        )
     Surface(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .testTag(UnlockGuideTestTags.APP_INFO_DIAGRAM)
                 .semantics(mergeDescendants = true) {
-                    contentDescription =
-                        "Visual diagram of Android App info screen: $menuTriggerLabel opens Allow restricted settings for $appName."
+                    contentDescription = diagramCd
                 },
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -652,7 +658,7 @@ private fun SimulatedAppInfoDiagram(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "App info",
+                        text = stringResource(R.string.unlock_diagram_app_info),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -716,7 +722,7 @@ private fun SimulatedAppInfoDiagram(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Installed",
+                            text = stringResource(R.string.unlock_diagram_installed),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -746,7 +752,7 @@ private fun SimulatedAppInfoDiagram(
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "Allow restricted settings",
+                            text = stringResource(R.string.unlock_step2_title),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -780,7 +786,7 @@ private fun ChecklistStatusIndicator(status: ChecklistItemStatus) {
             ) {
                 Icon(
                     imageVector = Icons.Filled.Check,
-                    contentDescription = "Completed",
+                    contentDescription = stringResource(R.string.unlock_step_completed_cd),
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -788,6 +794,7 @@ private fun ChecklistStatusIndicator(status: ChecklistItemStatus) {
         }
 
         ChecklistItemStatus.ACTIVE -> {
+            val currentStepCd = stringResource(R.string.unlock_step_current_cd)
             Box(
                 modifier =
                     Modifier
@@ -796,7 +803,7 @@ private fun ChecklistStatusIndicator(status: ChecklistItemStatus) {
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             shape = CircleShape,
                         ).semantics {
-                            contentDescription = "Current step"
+                            contentDescription = currentStepCd
                         },
                 contentAlignment = Alignment.Center,
             ) {
@@ -813,6 +820,7 @@ private fun ChecklistStatusIndicator(status: ChecklistItemStatus) {
         }
 
         ChecklistItemStatus.PENDING -> {
+            val upcomingStepCd = stringResource(R.string.unlock_step_upcoming_cd)
             Box(
                 modifier =
                     Modifier
@@ -822,7 +830,7 @@ private fun ChecklistStatusIndicator(status: ChecklistItemStatus) {
                             color = MaterialTheme.colorScheme.outlineVariant,
                             shape = CircleShape,
                         ).semantics {
-                            contentDescription = "Upcoming step"
+                            contentDescription = upcomingStepCd
                         },
             )
         }

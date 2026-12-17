@@ -17,6 +17,7 @@ enum class OnboardingStep {
     FINAL_GRANT,
     NOTIFICATIONS,
     CONTACTS,
+    BACKUP_RESTORE,
     COMPLETED,
 }
 
@@ -34,6 +35,7 @@ data class OnboardingUiState(
     val awaitingReturnFromAppInfo: Boolean = false,
     val statusAnnouncement: String? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
+    val cloudBackupEnabled: Boolean = false,
 ) {
     val totalSteps: Int
         get() = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
@@ -51,17 +53,18 @@ data class OnboardingUiState(
 
                 OnboardingStep.NOTIFICATIONS,
                 OnboardingStep.CONTACTS,
+                OnboardingStep.BACKUP_RESTORE,
                 OnboardingStep.COMPLETED,
                 -> totalSteps
             }
 
     val stepLabel: String
-        get() {
-            if (step == OnboardingStep.CONTACTS) {
-                return "Optional · Contacts"
+        get() =
+            when (step) {
+                OnboardingStep.CONTACTS -> "Optional · Contacts"
+                OnboardingStep.BACKUP_RESTORE -> "Optional · Restore"
+                else -> "Step $stepNumber of $totalSteps"
             }
-            return "Step $stepNumber of $totalSteps"
-        }
 
     val unlockChecklistPhase: UnlockChecklistPhase
         get() =
@@ -86,6 +89,8 @@ sealed interface OnboardingEffect {
     data object RequestNotificationsPermission : OnboardingEffect
 
     data object RequestContactsPermission : OnboardingEffect
+
+    data object OpenBackupRestore : OnboardingEffect
 
     data object NavigateToInbox : OnboardingEffect
 }

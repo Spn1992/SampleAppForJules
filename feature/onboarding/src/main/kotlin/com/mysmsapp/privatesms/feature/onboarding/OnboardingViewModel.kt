@@ -69,6 +69,7 @@ class OnboardingViewModel private constructor(
     private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
     private val initialNotifGranted = smsRoleController.isNotificationsPermissionGranted()
     private val initialContactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
+    private var shouldRefreshContactTitlesOnCompletion: Boolean = false
 
     private val _uiState =
         MutableStateFlow(
@@ -210,10 +211,15 @@ class OnboardingViewModel private constructor(
         if (roleHeld) {
             val contactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
             val currentStep = _uiState.value.step
-            if (currentStep != OnboardingStep.NOTIFICATIONS &&
-                currentStep != OnboardingStep.CONTACTS &&
-                currentStep != OnboardingStep.COMPLETED
-            ) {
+            val isPostRoleStep =
+                currentStep in
+                    setOf(
+                        OnboardingStep.NOTIFICATIONS,
+                        OnboardingStep.CONTACTS,
+                        OnboardingStep.BACKUP_RESTORE,
+                        OnboardingStep.COMPLETED,
+                    )
+            if (!isPostRoleStep) {
                 advanceAfterSmsRoleGranted()
             } else {
                 _uiState.update {
@@ -325,11 +331,23 @@ class OnboardingViewModel private constructor(
         if (effectiveGranted) {
             contactsResolver?.clearCache()
         }
-        completeOnboardingAndStartInboxSorting(refreshContactTitles = effectiveGranted)
+        advanceToBackupRestoreStep(refreshContactTitles = effectiveGranted)
     }
 
     fun onSkipContactsClicked() {
-        completeOnboardingAndStartInboxSorting(refreshContactTitles = false)
+        advanceToBackupRestoreStep(refreshContactTitles = false)
+    }
+
+    fun onPrimaryBackupRestoreActionClicked() {
+        _effects.trySend(OnboardingEffect.OpenBackupRestore)
+    }
+
+    fun onSkipBackupRestoreClicked() {
+        completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
+    }
+
+    fun onBackupRestoreCompleted() {
+        completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
     }
 
     private fun advanceAfterNotificationsStep() {
@@ -343,7 +361,17 @@ class OnboardingViewModel private constructor(
                 )
             }
         } else {
-            completeOnboardingAndStartInboxSorting(refreshContactTitles = resolver != null)
+            advanceToBackupRestoreStep(refreshContactTitles = resolver != null)
+        }
+    }
+
+    private fun advanceToBackupRestoreStep(refreshContactTitles: Boolean) {
+        shouldRefreshContactTitlesOnCompletion = refreshContactTitles
+        _uiState.update {
+            it.copy(
+                step = OnboardingStep.BACKUP_RESTORE,
+                statusAnnouncement = "Optional: restore an encrypted backup or import SMS history.",
+            )
         }
     }
 

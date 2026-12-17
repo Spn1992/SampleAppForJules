@@ -13,11 +13,14 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 /**
  * Shared dual-SIM selector chip backed by Material 3 [AssistChip] with guaranteed
@@ -29,9 +32,9 @@ fun SimSelectorChip(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onClickLabel: String = "Switch SIM",
+    onClickLabel: String = stringResource(R.string.sim_selector_switch_sim),
     enabled: Boolean = true,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    borderColor: Color = LocalPrivateSmsExtendedColors.current.controlBorder,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     labelStyle: TextStyle = MaterialTheme.typography.labelMedium,
 ) {

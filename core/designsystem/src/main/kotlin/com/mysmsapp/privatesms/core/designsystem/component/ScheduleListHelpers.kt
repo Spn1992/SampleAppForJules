@@ -14,6 +14,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 
@@ -84,12 +87,15 @@ fun ScheduleEmptyStateCard(
     body: String,
     cardTestTag: String,
     modifier: Modifier = Modifier,
+    titleIsHeading: Boolean = false,
+    actionContent: (@Composable () -> Unit)? = null,
 ) {
     Surface(
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag(cardTestTag),
+                .testTag(cardTestTag)
+                .semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border =
@@ -102,16 +108,27 @@ fun ScheduleEmptyStateCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (titleIsHeading) {
+                SectionHeader(
+                    title = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            } else {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = body,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (actionContent != null) {
+                actionContent()
+            }
         }
     }
 }
@@ -176,12 +193,14 @@ fun LazyListScope.scheduleEmptyStateItem(
     title: String,
     body: String,
     cardTestTag: String,
+    titleIsHeading: Boolean = false,
 ) {
     item(key = key) {
         ScheduleEmptyStateCard(
             title = title,
             body = body,
             cardTestTag = cardTestTag,
+            titleIsHeading = titleIsHeading,
         )
     }
 }
