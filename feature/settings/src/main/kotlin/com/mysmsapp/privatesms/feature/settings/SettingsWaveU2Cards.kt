@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,7 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -183,10 +188,21 @@ internal fun SettingsWholeAppFlagSecureCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val switchCd = stringResource(R.string.settings_whole_app_flag_secure_switch_cd)
             Switch(
                 checked = enabled,
                 onCheckedChange = onToggle,
-                modifier = Modifier.testTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_SWITCH),
+                colors =
+                    SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    ),
+                modifier =
+                    Modifier
+                        .testTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_SWITCH)
+                        .semantics { contentDescription = switchCd },
             )
         }
     }
@@ -370,13 +386,20 @@ internal fun SettingsDataManagementCard(
         AlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_DIALOG),
             onDismissRequest = { showEraseAllDialog = false },
-            title = { Text("Erase all app-managed data?") },
-            text = {
+            title = {
                 Text(
-                    "This permanently deletes all local app-managed data in SQLCipher (rules, custom folders, " +
-                        "Private Vault copies, Recycle Bin, reminders, Passbook records, and caches). " +
-                        "Your Android system TelephonyProvider SMS/MMS messages stay intact and will NOT be deleted.",
+                    text = "Erase all app-managed data?",
+                    modifier = Modifier.semantics { heading() },
                 )
+            },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "This permanently deletes all local app-managed data in SQLCipher (rules, custom folders, " +
+                            "Private Vault copies, Recycle Bin, reminders, Passbook records, and caches). " +
+                            "Your Android system TelephonyProvider SMS/MMS messages stay intact and will NOT be deleted.",
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -441,9 +464,17 @@ private fun SelectiveClearDialog(
     AlertDialog(
         modifier = Modifier.testTag(SettingsWaveU2TestTags.SELECTIVE_CLEAR_DIALOG),
         onDismissRequest = onDismiss,
-        title = { Text("Select app-managed data to clear") },
+        title = {
+            Text(
+                text = "Select app-managed data to clear",
+                modifier = Modifier.semantics { heading() },
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = "Android system SMS/MMS messages are never modified or deleted.",
                     style = MaterialTheme.typography.bodySmall,
@@ -452,14 +483,22 @@ private fun SelectiveClearDialog(
                 SelectiveClearTarget.entries.forEach { target ->
                     val checked = target in selected
                     Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = checked,
+                                    role = Role.Checkbox,
+                                    onValueChange = { isChecked ->
+                                        selected = if (isChecked) selected + target else selected - target
+                                    },
+                                ),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(
                             checked = checked,
-                            onCheckedChange = { isChecked ->
-                                selected = if (isChecked) selected + target else selected - target
-                            },
+                            onCheckedChange = null,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -552,7 +591,12 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
         AlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.PRIVACY_POLICY_DIALOG),
             onDismissRequest = { showPrivacyPolicy = false },
-            title = { Text("Privacy Policy (100% Offline)") },
+            title = {
+                Text(
+                    text = "Privacy Policy (100% Offline)",
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -590,7 +634,12 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
         AlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_DIALOG),
             onDismissRequest = { showLicenses = false },
-            title = { Text("Open-Source Licenses") },
+            title = {
+                Text(
+                    text = "Open-Source Licenses",
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),

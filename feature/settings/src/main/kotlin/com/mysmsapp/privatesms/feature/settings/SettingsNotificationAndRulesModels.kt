@@ -40,6 +40,29 @@ data class SavedMoveRuleSummary(
 }
 
 /**
+ * Matching mode for user-defined cross-sender keyword sorting rules.
+ */
+enum class KeywordRuleMatchStrategy {
+    CONTAINS,
+    WHOLE_WORD,
+}
+
+/**
+ * Lightweight UI summary of a persisted cross-sender keyword sorting rule.
+ */
+data class SavedKeywordRuleSummary(
+    val ruleId: String,
+    val keyword: String,
+    val matchStrategy: KeywordRuleMatchStrategy = KeywordRuleMatchStrategy.CONTAINS,
+    val destinationCategory: SmsCategory = SmsCategory.PERSONAL,
+    val customFolderName: String? = null,
+    val isEnabled: Boolean = true,
+) {
+    val destinationLabel: String
+        get() = customFolderName?.takeIf { it.isNotBlank() } ?: destinationCategory.name.lowercase().replaceFirstChar { it.uppercase() }
+}
+
+/**
  * Lightweight UI summary of a user-created custom folder for the Smart Sorting & Rules card.
  */
 data class CustomFolderSummary(

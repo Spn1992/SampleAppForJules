@@ -80,6 +80,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
@@ -88,6 +89,13 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.PackageSourceKind
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 
 object SettingsTestTags {
     const val LOST_ROLE_BANNER = "lost_default_sms_banner"
@@ -220,6 +228,7 @@ fun LostDefaultSmsBanner(
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod", "LongParameterList")
 fun SettingsRoute(
     viewModel: SettingsViewModel,
     onBackClick: (() -> Unit)?,
@@ -230,10 +239,90 @@ fun SettingsRoute(
     onOpenSpamAndBlockedClick: () -> Unit = {},
     onWholeAppFlagSecureChanged: ((Boolean) -> Unit)? = null,
     onOtpClipboardAutoClearSecondsChanged: ((Int) -> Unit)? = null,
+    authSessionManager: VaultAuthSessionManager? = null,
+    biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var pendingDiagnosticsExport by remember { mutableStateOf<String?>(null) }
+    var showErasePinSheet by remember { mutableStateOf(false) }
+    var erasePinError by remember { mutableStateOf<String?>(null) }
+
+    val authOrchestrator =
+        if (authSessionManager != null) {
+            rememberVaultAuthOrchestrator(
+                authSessionManager = authSessionManager,
+                biometricAuthenticator = biometricAuthenticator,
+            )
+        } else {
+            null
+        }
+    val isPinConfigured =
+        if (authSessionManager != null) {
+            authSessionManager.isPinConfigured.collectAsStateWithLifecycle().value
+        } else {
+            false
+        }
+    val isBiometricAvailableForErase =
+        authOrchestrator?.isBiometricAvailable(allowDeviceCredentialFallback = true) == true
+    val eraseBiometricTitle = stringResource(R.string.settings_erase_all_biometric_title)
+    val eraseBiometricSubtitle = stringResource(R.string.settings_erase_all_biometric_subtitle)
+    val eraseBiometricNegative =
+        if (isPinConfigured) {
+            stringResource(R.string.settings_erase_all_biometric_negative)
+        } else {
+            stringResource(R.string.settings_erase_all_biometric_cancel)
+        }
+    val eraseAuthUnavailableMessage = stringResource(R.string.settings_erase_all_auth_unavailable)
+    val eraseAuthFailedMessage = stringResource(R.string.settings_erase_all_auth_failed)
+
+    fun triggerEraseAllAuthentication() {
+        val orchestrator = authOrchestrator
+        if (orchestrator == null || authSessionManager == null) {
+            viewModel.onEraseAllAuthenticationFailed(eraseAuthFailedMessage)
+            return
+        }
+        val canUseBiometric = orchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
+        if (canUseBiometric) {
+            orchestrator.authenticateWithBiometrics(
+                request =
+                    VaultBiometricPromptRequest(
+                        title = eraseBiometricTitle,
+                        subtitle = eraseBiometricSubtitle,
+                        negativeButtonText = eraseBiometricNegative,
+                        allowDeviceCredentialFallback = true,
+                    ),
+                onActivityUnavailable = {
+                    if (isPinConfigured) {
+                        erasePinError = eraseAuthUnavailableMessage
+                        showErasePinSheet = true
+                    } else {
+                        viewModel.onEraseAllAuthenticationFailed(eraseAuthFailedMessage)
+                    }
+                },
+                onResult = { result ->
+                    handleEraseAllBiometricResult(
+                        result = result,
+                        isPinConfigured = isPinConfigured,
+                        unavailableMessage = eraseAuthUnavailableMessage,
+                        failedMessage = eraseAuthFailedMessage,
+                        onOpenPinSheet = { error ->
+                            erasePinError = error
+                            showErasePinSheet = true
+                        },
+                        onAuthenticated = viewModel::onEraseAllAuthenticationSucceeded,
+                        onCancelled = viewModel::onEraseAllAuthenticationCancelled,
+                        onFailed = viewModel::onEraseAllAuthenticationFailed,
+                    )
+                },
+            )
+        } else if (isPinConfigured) {
+            erasePinError = null
+            showErasePinSheet = true
+        } else {
+            viewModel.onEraseAllAuthenticationFailed(eraseAuthFailedMessage)
+        }
+    }
 
     val diagnosticsExportLauncher =
         rememberLauncherForActivityResult(
@@ -343,73 +432,113 @@ fun SettingsRoute(
                         viewModel.onDiagnosticsFileExported(false)
                     }
                 }
+
+                SettingsEffect.RequestEraseAllAuthentication -> {
+                    triggerEraseAllAuthentication()
+                }
             }
         }
     }
 
-    SettingsScreen(
-        uiState = uiState,
-        onBackClick = onBackClick,
-        onRestoreDefaultSmsClick = viewModel::onRestoreDefaultSmsClicked,
-        onOpenAppInfoClick = viewModel::onOpenAppInfoClicked,
-        onRetryRolePromptClick = viewModel::onManualRetryRoleClicked,
-        onToggleOemGuide = viewModel::onToggleOemGuide,
-        onSelectOemSkin = viewModel::onSelectOemSkin,
-        onSelectThemePreference = viewModel::onSelectThemePreference,
-        onToggleDynamicColor = viewModel::onToggleDynamicColor,
-        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
-        onOpenBackupClick = onOpenBackupClick,
-        onOpenAppLockClick = onOpenAppLockClick,
-        onSelectLeftSwipeAction = viewModel::onSelectLeftSwipeAction,
-        onSelectRightSwipeAction = viewModel::onSelectRightSwipeAction,
-        onSelectDefaultInboxTab = viewModel::onSelectDefaultInboxTab,
-        onOpenAppNotificationSettings = viewModel::onOpenAppNotificationSettingsClicked,
-        onOpenChannelSettings = viewModel::onOpenChannelNotificationSettingsClicked,
-        onRequestContactsPermissionClick = viewModel::onRequestContactsPermissionClicked,
-        onOpenContactsAppInfoClick = viewModel::onOpenContactsAppInfoClicked,
-        onCopyDiagnosticsClick = viewModel::onCopyDiagnosticsClicked,
-        onShareDiagnosticsClick = {
-            val report = viewModel.buildDiagnosticsReport()
-            val shared = shareDiagnosticsReport(context = context, report = report)
-            if (!shared) {
-                viewModel.onCopyDiagnosticsClicked()
-            }
-        },
-        onSelectOtpRetention = viewModel::onSelectOtpRetention,
-        onSelectPromotionsRetention = viewModel::onSelectPromotionsRetention,
-        onSelectBlockedRetention = viewModel::onSelectBlockedRetention,
-        onSelectSpamRetention = viewModel::onSelectSpamRetention,
-        onRunRetentionCleanupNow = viewModel::onRunRetentionCleanupNow,
-        onDeleteMoveRule = viewModel::onDeleteMoveRule,
-        onDeleteCustomFolder = viewModel::onDeleteCustomFolder,
-        onRenameCustomFolder = viewModel::onRenameCustomFolder,
-        onResortAllMessages = viewModel::onResortAllMessages,
-        modifier = modifier,
-        onToggleSmsDeliveryReports = viewModel::onToggleSmsDeliveryReports,
-        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
-        onToggleWholeAppFlagSecure = { enabled ->
-            viewModel.onToggleWholeAppFlagSecure(enabled)
-            onWholeAppFlagSecureChanged?.invoke(enabled)
-        },
-        onDismissRootWarning = viewModel::onDismissRootWarning,
-        onRefreshStorageUsage = viewModel::onRefreshStorageUsage,
-        onRunDatabaseIntegrityCheck = viewModel::onRunDatabaseIntegrityCheck,
-        onRunDatabaseVacuum = viewModel::onRunDatabaseVacuum,
-        onClearCaches = viewModel::onClearCachesClicked,
-        onClearSelectiveData = viewModel::onClearSelectiveDataConfirmed,
-        onEraseAllAppData = viewModel::onEraseAllAppManagedDataConfirmed,
-        onExportDiagnosticsFileClick = viewModel::onExportDiagnosticsFileClicked,
-        onRefreshDatabaseEncryptionStatus = viewModel::onRefreshDatabaseEncryptionStatus,
-        onRotateWrappingKeyClick = viewModel::onRotateWrappingKeyClicked,
-        onRekeySqlCipherDatabaseClick = viewModel::onRekeySqlCipherDatabaseClicked,
-        onSelectOtpClipboardAutoClearSeconds = { seconds ->
-            viewModel.onSelectOtpClipboardAutoClearSeconds(seconds)
-            onOtpClipboardAutoClearSecondsChanged?.invoke(seconds)
-        },
-        onToggleSmsSignatureEnabled = viewModel::onToggleSmsSignatureEnabled,
-        onSaveGlobalSmsSignature = viewModel::onSaveGlobalSmsSignature,
-        onSavePerSimSmsSignature = viewModel::onSavePerSimSmsSignature,
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        SettingsScreen(
+            uiState = uiState,
+            onBackClick = onBackClick,
+            onRestoreDefaultSmsClick = viewModel::onRestoreDefaultSmsClicked,
+            onOpenAppInfoClick = viewModel::onOpenAppInfoClicked,
+            onRetryRolePromptClick = viewModel::onManualRetryRoleClicked,
+            onToggleOemGuide = viewModel::onToggleOemGuide,
+            onSelectOemSkin = viewModel::onSelectOemSkin,
+            onSelectThemePreference = viewModel::onSelectThemePreference,
+            onToggleDynamicColor = viewModel::onToggleDynamicColor,
+            onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+            onOpenBackupClick = onOpenBackupClick,
+            onOpenAppLockClick = onOpenAppLockClick,
+            onSelectLeftSwipeAction = viewModel::onSelectLeftSwipeAction,
+            onSelectRightSwipeAction = viewModel::onSelectRightSwipeAction,
+            onSelectDefaultInboxTab = viewModel::onSelectDefaultInboxTab,
+            onOpenAppNotificationSettings = viewModel::onOpenAppNotificationSettingsClicked,
+            onOpenChannelSettings = viewModel::onOpenChannelNotificationSettingsClicked,
+            onRequestContactsPermissionClick = viewModel::onRequestContactsPermissionClicked,
+            onOpenContactsAppInfoClick = viewModel::onOpenContactsAppInfoClicked,
+            onCopyDiagnosticsClick = viewModel::onCopyDiagnosticsClicked,
+            onShareDiagnosticsClick = {
+                val report = viewModel.buildDiagnosticsReport()
+                val shared = shareDiagnosticsReport(context = context, report = report)
+                if (!shared) {
+                    viewModel.onCopyDiagnosticsClicked()
+                }
+            },
+            onSelectOtpRetention = viewModel::onSelectOtpRetention,
+            onSelectPromotionsRetention = viewModel::onSelectPromotionsRetention,
+            onSelectBlockedRetention = viewModel::onSelectBlockedRetention,
+            onSelectSpamRetention = viewModel::onSelectSpamRetention,
+            onRunRetentionCleanupNow = viewModel::onRunRetentionCleanupNow,
+            onDeleteMoveRule = viewModel::onDeleteMoveRule,
+            onDeleteCustomFolder = viewModel::onDeleteCustomFolder,
+            onRenameCustomFolder = viewModel::onRenameCustomFolder,
+            onResortAllMessages = viewModel::onResortAllMessages,
+            modifier = modifier,
+            onToggleSmsDeliveryReports = viewModel::onToggleSmsDeliveryReports,
+            onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+            onToggleWholeAppFlagSecure = { enabled ->
+                viewModel.onToggleWholeAppFlagSecure(enabled)
+                onWholeAppFlagSecureChanged?.invoke(enabled)
+            },
+            onDismissRootWarning = viewModel::onDismissRootWarning,
+            onRefreshStorageUsage = viewModel::onRefreshStorageUsage,
+            onRunDatabaseIntegrityCheck = viewModel::onRunDatabaseIntegrityCheck,
+            onRunDatabaseVacuum = viewModel::onRunDatabaseVacuum,
+            onClearCaches = viewModel::onClearCachesClicked,
+            onClearSelectiveData = viewModel::onClearSelectiveDataConfirmed,
+            onEraseAllAppData = {
+                viewModel.onRequestEraseAllAppManagedData(
+                    isBiometricAvailable = isBiometricAvailableForErase,
+                )
+            },
+            onExportDiagnosticsFileClick = viewModel::onExportDiagnosticsFileClicked,
+            onRefreshDatabaseEncryptionStatus = viewModel::onRefreshDatabaseEncryptionStatus,
+            onRotateWrappingKeyClick = viewModel::onRotateWrappingKeyClicked,
+            onRekeySqlCipherDatabaseClick = viewModel::onRekeySqlCipherDatabaseClicked,
+            onSelectOtpClipboardAutoClearSeconds = { seconds ->
+                viewModel.onSelectOtpClipboardAutoClearSeconds(seconds)
+                onOtpClipboardAutoClearSecondsChanged?.invoke(seconds)
+            },
+            onToggleSmsSignatureEnabled = viewModel::onToggleSmsSignatureEnabled,
+            onSaveGlobalSmsSignature = viewModel::onSaveGlobalSmsSignature,
+            onSavePerSimSmsSignature = viewModel::onSavePerSimSmsSignature,
+            onToggleAutoDownloadMms = viewModel::onToggleAutoDownloadMms,
+            onToggleAutoDownloadMmsWhenRoaming = viewModel::onToggleAutoDownloadMmsWhenRoaming,
+            onUpdateMoveRule = viewModel::onUpdateMoveRule,
+            onSaveKeywordRule = viewModel::onSaveKeywordRule,
+            onDeleteKeywordRule = viewModel::onDeleteKeywordRule,
+        )
+
+        if (showErasePinSheet && authSessionManager != null && authOrchestrator != null) {
+            SettingsEraseAllPinOverlay(
+                authSessionManager = authSessionManager,
+                authOrchestrator = authOrchestrator,
+                isBiometricAvailable = isBiometricAvailableForErase,
+                errorMessage = erasePinError,
+                failedMessage = eraseAuthFailedMessage,
+                onDismiss = {
+                    showErasePinSheet = false
+                    erasePinError = null
+                    viewModel.onEraseAllAuthenticationCancelled()
+                },
+                onRetryBiometric = {
+                    showErasePinSheet = false
+                    triggerEraseAllAuthentication()
+                },
+                onAuthenticated = {
+                    showErasePinSheet = false
+                    erasePinError = null
+                    viewModel.onEraseAllAuthenticationSucceeded()
+                },
+                onPinError = { message -> erasePinError = message },
+            )
+        }
+    }
 }
 
 @Composable
@@ -465,6 +594,22 @@ fun SettingsScreen(
     onToggleSmsSignatureEnabled: (Boolean) -> Unit = {},
     onSaveGlobalSmsSignature: (String) -> Unit = {},
     onSavePerSimSmsSignature: (subscriptionId: Int, signature: String) -> Unit = { _, _ -> },
+    onToggleAutoDownloadMms: (Boolean) -> Unit = {},
+    onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit = {},
+    onUpdateMoveRule: (
+        ruleId: String,
+        destinationCategory: SmsCategory,
+        scope: RuleScope,
+        customFolderName: String?,
+    ) -> Unit = { _, _, _, _ -> },
+    onSaveKeywordRule: (
+        ruleId: String?,
+        keyword: String,
+        matchStrategy: KeywordRuleMatchStrategy,
+        destinationCategory: SmsCategory,
+        customFolderName: String?,
+    ) -> Unit = { _, _, _, _, _ -> },
+    onDeleteKeywordRule: (String) -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -676,6 +821,10 @@ fun SettingsScreen(
                 onDeleteCustomFolder = onDeleteCustomFolder,
                 onRenameCustomFolder = onRenameCustomFolder,
                 onResortAllMessages = onResortAllMessages,
+                savedKeywordRules = uiState.savedKeywordRules,
+                onUpdateMoveRule = onUpdateMoveRule,
+                onSaveKeywordRule = onSaveKeywordRule,
+                onDeleteKeywordRule = onDeleteKeywordRule,
             )
 
             if (!uiState.statusAnnouncement.isNullOrBlank()) {
@@ -809,6 +958,14 @@ fun SettingsScreen(
             SettingsSmsDeliveryReportsCard(
                 enabled = uiState.smsDeliveryReportsEnabled,
                 onToggleEnabled = onToggleSmsDeliveryReports,
+            )
+
+            // MMS Auto-Download & Roaming Card
+            SettingsMmsAutoDownloadCard(
+                autoDownloadMms = uiState.autoDownloadMmsEnabled,
+                autoDownloadMmsWhenRoaming = uiState.autoDownloadMmsWhenRoamingEnabled,
+                onToggleAutoDownloadMms = onToggleAutoDownloadMms,
+                onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
             )
 
             // Global & Per-SIM SMS Signatures Card
@@ -955,7 +1112,7 @@ fun SettingsScreen(
                         shape = CircleShape,
                     ) {
                         Text(
-                            text = "Export redacted diagnostics (.txt)",
+                            text = stringResource(R.string.settings_export_diagnostics_file_cta),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -1058,7 +1215,7 @@ private fun SwipeActionSelectorRow(
                         if (isSelected) {
                             null
                         } else {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
                         },
                 ) {
                     Box(
@@ -1104,7 +1261,7 @@ private fun SettingsAppearanceCard(
                 .testTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1132,7 +1289,7 @@ private fun SettingsAppearanceCard(
                         .semantics { contentDescription = themeModeGroupCd },
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             ) {
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(
@@ -1297,6 +1454,7 @@ private fun SettingsDefaultSmsRoleCard(
                         } else {
                             stringResource(R.string.settings_default_sms_inactive_title)
                         },
+                    modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                     color =
                         if (uiState.isSmsRoleHeld) {

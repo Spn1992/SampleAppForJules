@@ -61,11 +61,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SmsCategory
 
 private val DEFAULT_TAB_OPTIONS =
     listOf(
@@ -608,6 +610,7 @@ internal fun SettingsAutoDeleteCard(
 }
 
 @Composable
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 internal fun SettingsSmartSortingCard(
     savedMoveRules: List<SavedMoveRuleSummary>,
     customFolders: List<CustomFolderSummary>,
@@ -616,10 +619,28 @@ internal fun SettingsSmartSortingCard(
     onRenameCustomFolder: (oldName: String, newName: String) -> Unit,
     onResortAllMessages: () -> Unit,
     modifier: Modifier = Modifier,
+    savedKeywordRules: List<SavedKeywordRuleSummary> = emptyList(),
+    onUpdateMoveRule: (
+        ruleId: String,
+        destinationCategory: SmsCategory,
+        scope: RuleScope,
+        customFolderName: String?,
+    ) -> Unit = { _, _, _, _ -> },
+    onSaveKeywordRule: (
+        ruleId: String?,
+        keyword: String,
+        matchStrategy: KeywordRuleMatchStrategy,
+        destinationCategory: SmsCategory,
+        customFolderName: String?,
+    ) -> Unit = { _, _, _, _, _ -> },
+    onDeleteKeywordRule: (String) -> Unit = {},
 ) {
     var isManagerExpanded by remember { mutableStateOf(false) }
     var renamingFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
     var renameInput by remember { mutableStateOf("") }
+    var editingMoveRule by remember { mutableStateOf<SavedMoveRuleSummary?>(null) }
+    var showKeywordRuleEditor by remember { mutableStateOf(false) }
+    var editingKeywordRule by remember { mutableStateOf<SavedKeywordRuleSummary?>(null) }
 
     Surface(
         modifier =
@@ -651,7 +672,7 @@ internal fun SettingsSmartSortingCard(
                 text =
                     stringResource(
                         R.string.settings_smart_sorting_counts_format,
-                        savedMoveRules.size,
+                        savedMoveRules.size + savedKeywordRules.size,
                         customFolders.size,
                     ),
                 style = MaterialTheme.typography.labelLarge,
@@ -719,25 +740,149 @@ internal fun SettingsSmartSortingCard(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            IconButton(
-                                onClick = { onDeleteMoveRule(rule.ruleId) },
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag(SettingsTestTags.deleteMoveRuleButton(rule.ruleId)),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Delete,
-                                    contentDescription =
-                                        stringResource(
-                                            R.string.settings_smart_sorting_delete_rule_cd,
-                                            rule.sender,
-                                        ),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { editingMoveRule = rule },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsWaveAm1TestTags.editMoveRuleButton(rule.ruleId)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_smart_sorting_edit_rule_cd,
+                                                rule.sender,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteMoveRule(rule.ruleId) },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsTestTags.deleteMoveRuleButton(rule.ruleId)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_smart_sorting_delete_rule_cd,
+                                                rule.sender,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
                     }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = stringResource(R.string.settings_smart_sorting_keyword_section_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+
+                if (savedKeywordRules.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_no_keyword_rules),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    savedKeywordRules.forEach { kwRule ->
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "\"${kwRule.keyword}\" -> ${kwRule.destinationLabel}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text =
+                                        when (kwRule.matchStrategy) {
+                                            KeywordRuleMatchStrategy.CONTAINS ->
+                                                stringResource(R.string.settings_keyword_match_contains)
+                                            KeywordRuleMatchStrategy.WHOLE_WORD ->
+                                                stringResource(R.string.settings_keyword_match_whole_word)
+                                        },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        editingKeywordRule = kwRule
+                                        showKeywordRuleEditor = true
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsWaveAm1TestTags.editKeywordRuleButton(kwRule.ruleId)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_smart_sorting_edit_keyword_rule_cd,
+                                                kwRule.keyword,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteKeywordRule(kwRule.ruleId) },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsWaveAm1TestTags.deleteKeywordRuleButton(kwRule.ruleId)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_smart_sorting_delete_keyword_rule_cd,
+                                                kwRule.keyword,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        editingKeywordRule = null
+                        showKeywordRuleEditor = true
+                    },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAm1TestTags.ADD_KEYWORD_RULE_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_add_keyword_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -877,6 +1022,35 @@ internal fun SettingsSmartSortingCard(
             },
         )
     }
+
+    val moveRuleToEdit = editingMoveRule
+    if (moveRuleToEdit != null) {
+        EditMoveRuleSheet(
+            rule = moveRuleToEdit,
+            customFolders = customFolders,
+            onDismiss = { editingMoveRule = null },
+            onSave = { ruleId, category, scope, customFolder ->
+                editingMoveRule = null
+                onUpdateMoveRule(ruleId, category, scope, customFolder)
+            },
+        )
+    }
+
+    if (showKeywordRuleEditor) {
+        KeywordRuleEditorSheet(
+            editingRule = editingKeywordRule,
+            customFolders = customFolders,
+            onDismiss = {
+                showKeywordRuleEditor = false
+                editingKeywordRule = null
+            },
+            onSave = { ruleId, keyword, strategy, category, customFolder ->
+                showKeywordRuleEditor = false
+                editingKeywordRule = null
+                onSaveKeywordRule(ruleId, keyword, strategy, category, customFolder)
+            },
+        )
+    }
 }
 
 @Composable
@@ -948,7 +1122,7 @@ private fun SelectablePillOption(
             if (isSelected) {
                 null
             } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
             },
     ) {
         Box(

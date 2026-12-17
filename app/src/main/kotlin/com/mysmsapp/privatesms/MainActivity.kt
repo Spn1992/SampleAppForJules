@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Bundle
@@ -19,6 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +41,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -96,6 +99,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -104,6 +112,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -158,6 +167,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.resolveUseDarkTheme
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
@@ -247,7 +257,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -255,6 +264,7 @@ import com.mysmsapp.privatesms.feature.search.OfflineSearchTab as FeatureOffline
 
 object AppRoutes {
     const val ONBOARDING = "onboarding"
+    const val ONBOARDING_RESTORE = "onboarding_restore"
     const val INBOX = "inbox"
     const val CONVERSATION = "conversation"
     const val CONVERSATION_ARG_SENDER = "senderAddress"
@@ -343,6 +353,8 @@ object InboxTestTags {
     fun customFolderChip(folderName: String): String = "inbox_custom_folder_chip_${folderName.trim().lowercase()}"
 
     fun threadRow(threadKey: String): String = "inbox_thread_$threadKey"
+
+    fun threadSelectAvatar(threadKey: String): String = "inbox_thread_select_avatar_$threadKey"
 
     fun unreadBadge(threadKey: String): String = "inbox_unread_badge_$threadKey"
 
@@ -488,7 +500,11 @@ class MainActivity : FragmentActivity() {
 
     private val newIntentListener =
         Consumer<Intent> { incoming ->
-            extractComposeDraftFromActivityIntent(incoming)?.let { draft ->
+            extractComposeDraftFromActivityIntent(
+                source = incoming,
+                ownPackageName = packageName,
+                packageManager = packageManager,
+            )?.let { draft ->
                 clearComposeExtras(incoming)
                 pendingComposeDraft.value = draft
             }
@@ -513,7 +529,11 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        extractComposeDraftFromActivityIntent(intent)?.let { draft ->
+        extractComposeDraftFromActivityIntent(
+            source = intent,
+            ownPackageName = packageName,
+            packageManager = packageManager,
+        )?.let { draft ->
             pendingComposeDraft.value = draft
         }
         extractConversationDeepLinkFromActivityIntent(intent)?.let { deepLink ->
@@ -758,9 +778,10 @@ class MainActivity : FragmentActivity() {
                         val draft = composeDraft ?: return@LaunchedEffect
                         pendingComposeDraft.value = null
                         clearComposeExtras(intent)
-                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                        val currentRoute = navController.currentDestination?.route
+                        if (currentRoute == AppRoutes.ONBOARDING || currentRoute == AppRoutes.ONBOARDING_RESTORE) {
                             navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                popUpTo(currentRoute) { inclusive = true }
                             }
                         }
                         navController.navigate(
@@ -781,9 +802,10 @@ class MainActivity : FragmentActivity() {
                         val target = conversationDeepLink ?: return@LaunchedEffect
                         pendingConversationDeepLink.value = null
                         clearConversationDeepLinkExtras(intent)
-                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                        val currentRoute = navController.currentDestination?.route
+                        if (currentRoute == AppRoutes.ONBOARDING || currentRoute == AppRoutes.ONBOARDING_RESTORE) {
                             navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                popUpTo(currentRoute) { inclusive = true }
                             }
                         }
                         navController.navigate(
@@ -803,9 +825,10 @@ class MainActivity : FragmentActivity() {
                         val destination = notificationDestination ?: return@LaunchedEffect
                         pendingNotificationDestination.value = null
                         clearNotificationDestinationExtras(intent)
-                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                        val currentRoute = navController.currentDestination?.route
+                        if (currentRoute == AppRoutes.ONBOARDING || currentRoute == AppRoutes.ONBOARDING_RESTORE) {
                             navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                popUpTo(currentRoute) { inclusive = true }
                             }
                         }
                         when (destination) {
@@ -892,9 +915,29 @@ class MainActivity : FragmentActivity() {
                                         viewModel = vm,
                                         onOnboardingCompleted = {
                                             if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                                                navController.navigate(AppRoutes.INBOX) {
+                                                navController.navigate(AppRoutes.ONBOARDING_RESTORE) {
                                                     popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
                                                 }
+                                            }
+                                        },
+                                    )
+                                }
+
+                                composable(AppRoutes.ONBOARDING_RESTORE) {
+                                    val openBackupFromOnboarding = {
+                                        navController.navigate(AppRoutes.INBOX) {
+                                            popUpTo(AppRoutes.ONBOARDING_RESTORE) { inclusive = true }
+                                        }
+                                        navController.navigate(AppRoutes.BACKUP) {
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                    OnboardingRestoreScreen(
+                                        onRestoreBackupClick = openBackupFromOnboarding,
+                                        onImportXmlClick = openBackupFromOnboarding,
+                                        onSkipToInboxClick = {
+                                            navController.navigate(AppRoutes.INBOX) {
+                                                popUpTo(AppRoutes.ONBOARDING_RESTORE) { inclusive = true }
                                             }
                                         },
                                     )
@@ -2156,6 +2199,8 @@ class MainActivity : FragmentActivity() {
                                         onOtpClipboardAutoClearSecondsChanged = { seconds ->
                                             securityPreferencesStore.setOtpClipboardAutoClearSeconds(seconds)
                                         },
+                                        authSessionManager = authSessionManager,
+                                        biometricAuthenticator = vaultBiometricAuthenticator,
                                     )
                                 }
 
@@ -2665,9 +2710,11 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private const val SAFE_ATTACHMENT_URI_SCHEME = "content"
-
-internal fun extractComposeDraftFromActivityIntent(source: Intent?): MainActivity.PendingComposeLaunchDraft? {
+internal fun extractComposeDraftFromActivityIntent(
+    source: Intent?,
+    ownPackageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
+    packageManager: PackageManager? = null,
+): MainActivity.PendingComposeLaunchDraft? {
     if (source == null) return null
     if (!source.getBooleanExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, false)) {
         return null
@@ -2688,20 +2735,18 @@ internal fun extractComposeDraftFromActivityIntent(source: Intent?): MainActivit
     val attachmentUris =
         (extraAttachmentList + extraAttachmentEncoded + parsedIntentAttachments)
             .map { it.trim() }
-            .filter(::isSafeContentAttachmentUri)
-            .distinct()
+            .filter {
+                IncomingComposeUriValidator.isValidContentAttachmentUri(
+                    rawUri = it,
+                    ownPackageName = ownPackageName,
+                    packageManager = packageManager,
+                )
+            }.distinct()
     return MainActivity.PendingComposeLaunchDraft(
         recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
         body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
         attachmentUris = attachmentUris,
     )
-}
-
-private fun isSafeContentAttachmentUri(rawUri: String): Boolean {
-    if (rawUri.isEmpty()) return false
-    val parsed = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return false
-    val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return false
-    return scheme == SAFE_ATTACHMENT_URI_SCHEME && !parsed.authority.isNullOrBlank()
 }
 
 private sealed interface PendingVaultLockAction {
@@ -4228,9 +4273,37 @@ internal fun InboxThreadRow(
 
     val leftSwipeLabel = localizedSwipeActionLabelForThread(leftSwipeAction, thread)
     val rightSwipeLabel = localizedSwipeActionLabelForThread(rightSwipeAction, thread)
+    val selectActionLabel =
+        if (isSelected) {
+            stringResource(R.string.inbox_thread_deselect_action)
+        } else {
+            stringResource(R.string.inbox_thread_select_action)
+        }
+    val avatarToggleCd =
+        if (isSelected) {
+            stringResource(R.string.inbox_thread_deselect_cd, thread.displayTitle)
+        } else {
+            stringResource(R.string.inbox_thread_select_cd, thread.displayTitle)
+        }
     val accessibilityActions =
-        remember(thread, leftSwipeAction, rightSwipeAction, isSmsRoleHeld, leftSwipeLabel, rightSwipeLabel) {
+        remember(
+            thread,
+            isSelected,
+            leftSwipeAction,
+            rightSwipeAction,
+            isSmsRoleHeld,
+            leftSwipeLabel,
+            rightSwipeLabel,
+            selectActionLabel,
+            onLongClick,
+        ) {
             buildList {
+                add(
+                    CustomAccessibilityAction(label = selectActionLabel) {
+                        onLongClick()
+                        true
+                    },
+                )
                 if (!leftSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld) {
                     add(
                         CustomAccessibilityAction(label = leftSwipeLabel) {
@@ -4256,7 +4329,17 @@ internal fun InboxThreadRow(
                 .fillMaxWidth()
                 .heightIn(min = 76.dp)
                 .background(rowBg)
-                .combinedClickable(
+                .focusable()
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type == KeyEventType.KeyUp &&
+                        (keyEvent.key == Key.Spacebar || keyEvent.key == Key.X)
+                    ) {
+                        onLongClick()
+                        true
+                    } else {
+                        false
+                    }
+                }.combinedClickable(
                     role = Role.Button,
                     onClickLabel =
                         if (isSelected) {
@@ -4283,10 +4366,18 @@ internal fun InboxThreadRow(
             modifier =
                 Modifier
                     .size(48.dp)
+                    .clip(CircleShape)
                     .background(
                         color = if (isSelected) selectedAvatarColors.container else avatarBg,
                         shape = CircleShape,
-                    ),
+                    ).focusable()
+                    .toggleable(
+                        value = isSelected,
+                        role = Role.Checkbox,
+                        onValueChange = { onLongClick() },
+                    ).semantics {
+                        contentDescription = avatarToggleCd
+                    }.testTag(InboxTestTags.threadSelectAvatar(thread.threadKey)),
             contentAlignment = Alignment.Center,
         ) {
             if (isSelected) {
