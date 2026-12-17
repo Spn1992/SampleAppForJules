@@ -28,4 +28,12 @@
     <string name="reminder_select_time">Select time</string>
     <string name="reminder_dialog_ok">OK</string>
     <string name="reminder_dialog_cancel">Cancel</string>
+    <string name="reminder_adjust_minus_1d">-1d</string>
+    <string name="reminder_adjust_plus_1d">+1d</string>
+    <string name="reminder_adjust_minus_1h">-1h</string>
+    <string name="reminder_adjust_plus_1h">+1h</string>
+    <string name="reminder_adjust_minus_15m">-15m</string>
+    <string name="reminder_adjust_plus_15m">+15m</string>
+    <string name="reminder_adjust_minus_1m">-1m</string>
+    <string name="reminder_adjust_plus_1m">+1m</string>
 </resources>

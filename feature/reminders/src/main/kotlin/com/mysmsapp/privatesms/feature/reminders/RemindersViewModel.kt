@@ -27,13 +27,17 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -42,7 +46,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 @HiltViewModel
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 class RemindersViewModel
     @Inject
     constructor(
@@ -58,11 +62,19 @@ class RemindersViewModel
     ) : ViewModel() {
         private val contactDisplayNameCache = RemindersContactDisplayNameCache()
 
+        private data class RemindersErrorState(
+            val message: String,
+            val retryAction: (suspend () -> Unit)? = null,
+        )
+
         private data class RemindersGateState(
             val canScheduleExactAlarms: Boolean,
             val armedDirectBootCount: Int,
             val isFinanceLocked: Boolean,
+            val errorState: RemindersErrorState? = null,
         )
+
+        private val errorFlow = MutableStateFlow<RemindersErrorState?>(null)
 
         private val isFinanceLockedFlow: Flow<Boolean> =
             combine(
@@ -80,19 +92,50 @@ class RemindersViewModel
                 coordinator.canScheduleExactAlarms,
                 coordinator.armedDirectBootCount,
                 isFinanceLockedFlow,
-            ) { canExact, armedCount, isFinanceLocked ->
+                errorFlow,
+            ) { canExact, armedCount, isFinanceLocked, errorState ->
                 RemindersGateState(
                     canScheduleExactAlarms = canExact,
                     armedDirectBootCount = armedCount,
                     isFinanceLocked = isFinanceLocked,
+                    errorState = errorState,
                 )
             }
 
         val uiState: StateFlow<RemindersUiState> =
             combine(
-                reminderDao.observeAllRemindersWithSchedules(),
-                ledgerDao.observeAllWithParts(),
-                passbookDao.observeReminders(),
+                reminderDao
+                    .observeAllRemindersWithSchedules()
+                    .catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        errorFlow.value =
+                            RemindersErrorState(
+                                message = "Unable to load reminders right now.",
+                                retryAction = { coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME) },
+                            )
+                        emit(emptyList())
+                    },
+                ledgerDao
+                    .observeAllWithParts()
+                    .catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        errorFlow.value =
+                            RemindersErrorState(
+                                message = "Unable to load scheduled SMS alerts right now.",
+                                retryAction = { coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME) },
+                            )
+                        emit(emptyList())
+                    },
+                passbookDao
+                    .observeReminders()
+                    .catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        errorFlow.value =
+                            RemindersErrorState(
+                                message = "Unable to load AutoPay notices right now.",
+                            )
+                        emit(emptyList())
+                    },
                 gateStateFlow,
             ) { reminders, messages, autoPayEntities, gateState ->
                 buildRemindersUiState(
@@ -103,7 +146,11 @@ class RemindersViewModel
                     armedDirectBootCount = gateState.armedDirectBootCount,
                     contactsResolver = contactsResolver,
                     contactDisplayNameCache = contactDisplayNameCache,
-                ).copy(isFinanceLocked = gateState.isFinanceLocked)
+                ).copy(
+                    isFinanceLocked = gateState.isFinanceLocked,
+                    errorMessage = gateState.errorState?.message,
+                    canRetryError = gateState.errorState?.retryAction != null,
+                )
             }.flowOn(dispatcherProvider.io)
                 .stateIn(
                     scope = viewModelScope,
@@ -118,7 +165,7 @@ class RemindersViewModel
 
         fun onForegroundResume() {
             contactDisplayNameCache.clear()
-            viewModelScope.launch {
+            runMutation("Could not refresh reminder schedules.") {
                 coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
             }
         }
@@ -131,7 +178,7 @@ class RemindersViewModel
         ) {
             val trimmedTitle = title.trim()
             if (trimmedTitle.isEmpty()) return
-            viewModelScope.launch {
+            runMutation("Could not save reminder.") {
                 coordinator.scheduleReminder(
                     reminderType = reminderType,
                     title = trimmedTitle,
@@ -143,20 +190,57 @@ class RemindersViewModel
         }
 
         fun onMarkReminderCompleted(reminderId: String) {
-            viewModelScope.launch {
+            runMutation("Could not mark reminder as completed.") {
                 coordinator.markReminderCompleted(reminderId)
             }
         }
 
         fun onConfirmSuggestedReminder(reminderId: String) {
-            viewModelScope.launch {
+            runMutation("Could not confirm suggested reminder.") {
                 coordinator.confirmSuggestedReminder(reminderId)
             }
         }
 
         fun onDismissReminder(reminderId: String) {
-            viewModelScope.launch {
+            runMutation("Could not dismiss reminder.") {
                 coordinator.dismissReminder(reminderId)
+            }
+        }
+
+        fun onReopenReminder(reminderId: String) {
+            runMutation("Could not reopen reminder.") {
+                val now = System.currentTimeMillis()
+                withContext(dispatcherProvider.io) {
+                    reminderDao.updateReminderStatus(
+                        reminderId = reminderId,
+                        status = ReminderStatus.ACTIVE.name,
+                        updatedAtEpochMillis = now,
+                    )
+                }
+                coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = now)
+            }
+        }
+
+        fun onRestoreSuggestedReminder(reminderId: String) {
+            runMutation("Could not restore suggested reminder.") {
+                val now = System.currentTimeMillis()
+                withContext(dispatcherProvider.io) {
+                    reminderDao.updateReminderStatus(
+                        reminderId = reminderId,
+                        status = ReminderStatus.SUGGESTED.name,
+                        updatedAtEpochMillis = now,
+                    )
+                }
+                coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = now)
+            }
+        }
+
+        fun onDeleteReminder(reminderId: String) {
+            runMutation("Could not delete reminder.") {
+                coordinator.dismissReminder(reminderId)
+                withContext(dispatcherProvider.io) {
+                    reminderDao.deleteSchedulesForReminder(reminderId)
+                }
             }
         }
 
@@ -164,7 +248,7 @@ class RemindersViewModel
             reminderId: String,
             snoozeDurationMillis: Long = DEFAULT_SNOOZE_DURATION_MILLIS,
         ) {
-            viewModelScope.launch {
+            runMutation("Could not snooze reminder.") {
                 coordinator.snoozeReminder(reminderId, snoozeDurationMillis)
             }
         }
@@ -177,7 +261,7 @@ class RemindersViewModel
         ) {
             val trimmedTitle = title.trim()
             if (trimmedTitle.isEmpty()) return
-            viewModelScope.launch {
+            runMutation("Could not undo snooze.") {
                 coordinator.updateReminder(
                     reminderId = reminderId,
                     title = trimmedTitle,
@@ -195,7 +279,7 @@ class RemindersViewModel
         ) {
             val trimmedTitle = title.trim()
             if (trimmedTitle.isEmpty()) return
-            viewModelScope.launch {
+            runMutation("Could not update reminder.") {
                 coordinator.updateReminder(
                     reminderId = reminderId,
                     title = trimmedTitle,
@@ -206,8 +290,38 @@ class RemindersViewModel
         }
 
         fun onRetryFailedSmsParts(scheduleUuid: String) {
-            viewModelScope.launch {
+            runMutation("Could not retry failed SMS parts.") {
                 radioDispatcher.retryFailedParts(scheduleUuid)
+            }
+        }
+
+        fun onRetryLastError() {
+            val pending = errorFlow.value ?: return
+            val action = pending.retryAction ?: return
+            runMutation(pending.message, action)
+        }
+
+        fun onDismissError() {
+            errorFlow.value = null
+        }
+
+        private fun runMutation(
+            failureMessage: String,
+            action: suspend () -> Unit,
+        ) {
+            viewModelScope.launch {
+                runCatching {
+                    action()
+                }.onSuccess {
+                    errorFlow.value = null
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        RemindersErrorState(
+                            message = failureMessage,
+                            retryAction = action,
+                        )
+                }
             }
         }
 

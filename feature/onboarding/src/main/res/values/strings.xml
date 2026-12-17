@@ -24,4 +24,6 @@
     <string name="onboarding_contacts_search_body">Find messages and pick recipients by contact name without memorizing phone numbers.</string>
     <string name="onboarding_contacts_private_title">100% private &amp; on-device</string>
     <string name="onboarding_contacts_private_body">Contacts are read locally only to match numbers and never leave your phone.</string>
+    <string name="onboarding_step_label_format">Step %1$d of %2$d</string>
+    <string name="onboarding_step_optional_contacts">Optional · Contacts</string>
 </resources>

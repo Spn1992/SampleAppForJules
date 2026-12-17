@@ -35,28 +35,32 @@ data class OnboardingUiState(
     val statusAnnouncement: String? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
 ) {
+    val totalSteps: Int
+        get() = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
+
+    val stepNumber: Int
+        get() =
+            when (step) {
+                OnboardingStep.EXPLANATION,
+                OnboardingStep.ROLE_TRIGGER,
+                -> FIRST_STEP
+
+                OnboardingStep.APP_INFO_UNLOCK,
+                OnboardingStep.FINAL_GRANT,
+                -> SECOND_STEP
+
+                OnboardingStep.NOTIFICATIONS,
+                OnboardingStep.CONTACTS,
+                OnboardingStep.COMPLETED,
+                -> totalSteps
+            }
+
     val stepLabel: String
         get() {
             if (step == OnboardingStep.CONTACTS) {
                 return "Optional · Contacts"
             }
-            val totalSteps = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
-            val currentStep =
-                when (step) {
-                    OnboardingStep.EXPLANATION,
-                    OnboardingStep.ROLE_TRIGGER,
-                    -> FIRST_STEP
-
-                    OnboardingStep.APP_INFO_UNLOCK,
-                    OnboardingStep.FINAL_GRANT,
-                    -> SECOND_STEP
-
-                    OnboardingStep.NOTIFICATIONS,
-                    OnboardingStep.CONTACTS,
-                    OnboardingStep.COMPLETED,
-                    -> totalSteps
-                }
-            return "Step $currentStep of $totalSteps"
+            return "Step $stepNumber of $totalSteps"
         }
 
     val unlockChecklistPhase: UnlockChecklistPhase

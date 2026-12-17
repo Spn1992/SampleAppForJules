@@ -6,6 +6,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,11 +59,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -70,14 +75,13 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 /**
  * Typed navigation destination descriptor and Stitch-verified screen entrypoint for `:feature:scheduler`.
@@ -99,6 +103,7 @@ data class ScheduledQueueItemUiModel(
     val scheduleUuid: String,
     val recipientTitle: String,
     val timingSubtitle: String,
+    val bodyPreview: String = "",
     val simBadgeLabel: String? = null,
     val isEditable: Boolean = true,
 )
@@ -108,6 +113,7 @@ data class EditableScheduledMessageMeta(
     val recipientTitle: String,
     val bodyText: String,
     val scheduledForEpochMillis: Long,
+    val subId: Int? = null,
     val simLabel: String? = null,
     val partCount: Int = 1,
     val hasSentParts: Boolean = false,
@@ -123,7 +129,10 @@ data class SchedulerUiState(
     val sentItems: List<ScheduledQueueItemUiModel> = emptyList(),
     val editableMetaByUuid: Map<String, EditableScheduledMessageMeta> = emptyMap(),
     val editableDetailsByUuid: Map<String, ScheduledMessageActionSheetTarget> = emptyMap(),
+    val availableSims: List<ActiveSimSlot> = emptyList(),
     val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val canRetryError: Boolean = false,
 ) {
     companion object {
         /**
@@ -192,29 +201,13 @@ fun SchedulerRoute(
     var pendingCancelUuid by remember { mutableStateOf<String?>(null) }
     var needsAttentionSheetUuid by remember { mutableStateOf<String?>(null) }
     var editingUuid by remember { mutableStateOf<String?>(null) }
-    var editPreset by remember { mutableStateOf(ScheduleSendPreset.CUSTOM) }
-    var editCustomEpochMillis by remember { mutableStateOf<Long?>(null) }
-    var editBodyText by remember { mutableStateOf("") }
-    var editValidationError by remember { mutableStateOf<String?>(null) }
 
     fun openInlineEdit(uuid: String) {
-        val meta = state.editableMetaByUuid[uuid]
-        if (meta == null) {
+        if (resolveActionSheetTarget(state, uuid) == null) {
             onEditScheduledSmsClick(uuid)
             return
         }
-        val now = System.currentTimeMillis()
-        val initialTime =
-            if (ScheduleSendTimeCalculator.isFutureTimestamp(meta.scheduledForEpochMillis, now)) {
-                meta.scheduledForEpochMillis
-            } else {
-                ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.TOMORROW_MORNING, now)
-            }
         editingUuid = uuid
-        editPreset = ScheduleSendPreset.CUSTOM
-        editCustomEpochMillis = initialTime
-        editBodyText = meta.bodyText
-        editValidationError = null
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -224,11 +217,23 @@ fun SchedulerRoute(
             onScheduleSmsClick = onScheduleSmsClick,
             onEditScheduledSmsClick = ::openInlineEdit,
             onSaveScheduledSmsEdit = viewModel::onUpdateScheduledMessage,
+            onSaveScheduledSmsEditWithDetails = { uuid, bodyText, scheduledFor, subId, updateSubId, simLabel ->
+                viewModel.onEditScheduledMessage(
+                    scheduleUuid = uuid,
+                    scheduledForEpochMillis = scheduledFor,
+                    bodyText = bodyText,
+                    subId = subId,
+                    updateSubId = updateSubId,
+                    simLabel = simLabel,
+                )
+            },
             onCancelScheduledSmsClick = { uuid -> pendingCancelUuid = uuid },
             onAllowExactTimingClick = { launchExactAlarmSettings(context, viewModel) },
             onRetryFailedPartsClick = viewModel::onRetryFailedParts,
             onEditOrCancelClick = { uuid -> needsAttentionSheetUuid = uuid },
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
+            onRetryErrorClick = viewModel::onRetryLastError,
+            onDismissErrorClick = viewModel::onDismissError,
             onSelectBottomTab = onNavigateBottomTab,
             initialSelectedScheduleUuid = initialSelectedScheduleUuid,
             showBottomNavBar = showBottomNavBar,
@@ -252,96 +257,28 @@ fun SchedulerRoute(
             )
         }
 
-        val activeEditUuid = editingUuid
-        val activeEditMeta = activeEditUuid?.let { state.editableMetaByUuid[it] }
-        if (activeEditUuid != null && activeEditMeta != null) {
-            val simPrefix = activeEditMeta.simLabel?.takeIf { it.isNotBlank() } ?: stringResource(R.string.scheduler_edit_default_sim)
-            val partLabel =
-                if (activeEditMeta.partCount == 1) {
-                    stringResource(R.string.scheduler_edit_part_single)
-                } else {
-                    stringResource(R.string.scheduler_edit_part_plural_format, activeEditMeta.partCount)
-                }
-            val futureTimeError = stringResource(R.string.scheduler_edit_future_time_error)
-            ScheduleSendModalBottomSheet(
-                title = stringResource(R.string.scheduler_attention_edit_cta),
-                selectedPreset = editPreset,
-                customScheduledEpochMillis = editCustomEpochMillis,
-                simAndPartSummary = stringResource(R.string.scheduler_edit_sim_part_format, simPrefix, partLabel),
-                canScheduleExactAlarms = state.canScheduleExactAlarms,
-                confirmButtonText = stringResource(R.string.scheduler_sheet_edit_save_cta),
-                validationError = editValidationError,
-                confirmEnabled = activeEditMeta.hasSentParts || editBodyText.isNotBlank(),
-                editableBodyText = if (activeEditMeta.hasSentParts) null else editBodyText,
-                onEditableBodyChanged =
-                    if (activeEditMeta.hasSentParts) {
-                        null
-                    } else {
-                        { next -> editBodyText = next }
-                    },
-                bodyLockedNote =
-                    if (activeEditMeta.hasSentParts) {
-                        stringResource(R.string.scheduler_edit_body_locked_note)
-                    } else {
-                        null
-                    },
-                onSelectPreset = { preset ->
-                    val now = System.currentTimeMillis()
-                    editPreset = preset
-                    val target =
-                        ScheduleSendTimeCalculator.computePresetEpochMillis(
-                            preset = preset,
-                            nowEpochMillis = now,
-                            customEpochMillis = editCustomEpochMillis,
-                        )
-                    editValidationError =
-                        if (ScheduleSendTimeCalculator.isFutureTimestamp(target, now)) {
-                            null
-                        } else {
-                            futureTimeError
-                        }
+        val activeEditTarget = editingUuid?.let { resolveActionSheetTarget(state, it) }
+        if (activeEditTarget != null) {
+            ScheduledMessageActionSheet(
+                target = activeEditTarget,
+                availableSims = state.availableSims,
+                openDirectlyInEditMode = true,
+                onDismiss = { editingUuid = null },
+                onConfirmCancel = { uuid ->
+                    editingUuid = null
+                    viewModel.onCancelScheduledMessage(uuid)
                 },
-                onAdjustCustomSchedule = { deltaDays, deltaMinutes ->
-                    val now = System.currentTimeMillis()
-                    val base =
-                        editCustomEpochMillis
-                            ?: ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM, now)
-                    val adjusted =
-                        ScheduleSendTimeCalculator.adjustCustomEpochMillis(
-                            baseEpochMillis = base,
-                            deltaDays = deltaDays,
-                            deltaMinutes = deltaMinutes,
-                        )
-                    editPreset = ScheduleSendPreset.CUSTOM
-                    editCustomEpochMillis = adjusted
-                    editValidationError =
-                        if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, now)) {
-                            null
-                        } else {
-                            futureTimeError
-                        }
-                },
-                onConfirmClick = {
-                    val now = System.currentTimeMillis()
-                    val target =
-                        ScheduleSendTimeCalculator.computePresetEpochMillis(
-                            preset = editPreset,
-                            nowEpochMillis = now,
-                            customEpochMillis = editCustomEpochMillis,
-                        )
-                    if (!ScheduleSendTimeCalculator.isFutureTimestamp(target, now)) {
-                        editValidationError = futureTimeError
-                        return@ScheduleSendModalBottomSheet
-                    }
+                onSaveEditWithDetails = { uuid, bodyText, scheduledFor, subId, updateSubId, simLabel ->
                     viewModel.onEditScheduledMessage(
-                        scheduleUuid = activeEditUuid,
-                        scheduledForEpochMillis = target,
-                        bodyText = if (activeEditMeta.hasSentParts) null else editBodyText,
-                        nowEpochMillis = now,
+                        scheduleUuid = uuid,
+                        scheduledForEpochMillis = scheduledFor,
+                        bodyText = bodyText,
+                        subId = subId,
+                        updateSubId = updateSubId,
+                        simLabel = simLabel,
                     )
                     editingUuid = null
                 },
-                onCancelClick = { editingUuid = null },
             )
         }
 
@@ -426,6 +363,7 @@ private fun NeedsAttentionActionSheet(
             OutlinedButton(
                 onClick = onCancelMessageClick,
                 shape = CircleShape,
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -486,6 +424,18 @@ fun SchedulerScreen(
     showBottomNavBar: Boolean = false,
     useInternalActionSheetOnCardTap: Boolean = true,
     modifier: Modifier = Modifier,
+    onSaveScheduledSmsEditWithDetails: (
+        (
+            scheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+        ) -> Unit
+    )? = null,
+    onRetryErrorClick: () -> Unit = {},
+    onDismissErrorClick: () -> Unit = {},
 ) {
     var activeSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
 
@@ -511,7 +461,7 @@ fun SchedulerScreen(
                     onClick = onScheduleSmsClick,
                     shape = CircleShape,
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -599,6 +549,17 @@ fun SchedulerScreen(
                 contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val errorMessage = state.errorMessage
+                if (!errorMessage.isNullOrBlank()) {
+                    item(key = "scheduler_error_banner") {
+                        SchedulerErrorBanner(
+                            message = errorMessage,
+                            canRetry = state.canRetryError,
+                            onRetry = onRetryErrorClick,
+                            onDismiss = onDismissErrorClick,
+                        )
+                    }
+                }
                 if (!state.statusMessage.isNullOrBlank()) {
                     item(key = "scheduler_status_banner") {
                         Surface(
@@ -744,12 +705,14 @@ fun SchedulerScreen(
         if (activeSheetTarget != null) {
             ScheduledMessageActionSheet(
                 target = activeSheetTarget,
+                availableSims = state.availableSims,
                 onDismiss = { activeSheetUuid = null },
                 onConfirmCancel = { uuid ->
                     onCancelScheduledSmsClick?.invoke(uuid)
                 },
                 onEditInComposer = onEditScheduledSmsClick,
                 onSaveEdit = onSaveScheduledSmsEdit,
+                onSaveEditWithDetails = onSaveScheduledSmsEditWithDetails,
             )
         }
     }
@@ -802,10 +765,16 @@ private fun ScheduledQueueCard(
                 }
             }
     val shape = RoundedCornerShape(16.dp)
+    val isInteractiveCard = onClick != null || onEditClick != null || onCancelClick != null
     val border =
         BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            color =
+                if (isInteractiveCard) {
+                    LocalPrivateSmsExtendedColors.current.controlBorder
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                },
         )
 
     if (onClick != null) {
@@ -873,6 +842,16 @@ private fun ScheduledQueueCardContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (item.bodyPreview.isNotBlank()) {
+                    Text(
+                        text = item.bodyPreview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("scheduled_body_preview_${item.scheduleUuid}"),
+                    )
+                }
             }
             Icon(
                 imageVector =
@@ -887,19 +866,20 @@ private fun ScheduledQueueCardContent(
             )
         }
         if (onEditClick != null || onCancelClick != null) {
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (onEditClick != null) {
                     val editCd = stringResource(R.string.scheduler_queue_card_edit_cd_format, item.recipientTitle)
                     OutlinedButton(
                         onClick = onEditClick,
                         shape = CircleShape,
+                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                         modifier =
                             Modifier
-                                .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("scheduled_edit_${item.scheduleUuid}")
                                 .semantics {
@@ -915,7 +895,6 @@ private fun ScheduledQueueCardContent(
                         onClick = onCancelClick,
                         modifier =
                             Modifier
-                                .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("scheduled_cancel_${item.scheduleUuid}")
                                 .semantics {
@@ -931,4 +910,55 @@ private fun ScheduledQueueCardContent(
             }
         }
     }
+}
+
+@Composable
+private fun SchedulerErrorBanner(
+    message: String,
+    canRetry: Boolean,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AccessibleStatusBanner(
+        message = message,
+        severity = AccessibleStatusBannerSeverity.Error,
+        modifier = modifier.testTag("scheduler_error_banner"),
+        actionsContent = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (canRetry) {
+                    TextButton(
+                        onClick = onRetry,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("scheduler_error_retry_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.scheduler_error_retry_cta),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("scheduler_error_dismiss_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.scheduler_error_dismiss_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        },
+    )
 }
