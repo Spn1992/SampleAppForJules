@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.database
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.test.runTest
@@ -10,6 +11,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -223,5 +225,320 @@ class ScopedInboxRepositoryTest {
             assertEquals(1, persistedAfterDelta.size)
             assertEquals("sms:dup-debit-1", persistedAfterDelta.single().sourceSmsId)
             assertEquals("sms:dup-debit-2", persistedAfterDelta.single().pairedSourceSmsId)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `personal-number phishing SMS is enriched with phishingBanner and excluded from Passbook and Offers across re-evaluation`() =
+        runTest {
+            val nowMs = 1_764_930_000_000L
+            val personalFinancialPhish =
+                IncomingSms(
+                    messageId = "sms:phish-fin-1",
+                    sender = "+919876543210",
+                    body =
+                        "INR 4,999.00 debited from HDFC Bank A/c XX4821 via UPI Ref 634011223344. " +
+                            "Your bank account will be blocked today. Update KYC immediately at http://bit.ly/hdfc-kyc-fix",
+                    timestampEpochMs = nowMs - 10_000L,
+                )
+            val personalOfferPhish =
+                IncomingSms(
+                    messageId = "sms:phish-offer-1",
+                    sender = "+919811122233",
+                    body =
+                        "HDFC Bank reward: Flat Rs.500 off! Use code CLAIM500. " +
+                            "Verify your PAN immediately at http://bit.ly/claim-now or account will be suspended.",
+                    timestampEpochMs = nowMs - 5_000L,
+                )
+            val promoOtpPhish =
+                IncomingSms(
+                    messageId = "sms:phish-promo-otp-1",
+                    sender = "VK-FAKEBK-P",
+                    body =
+                        "URGENT: 492817 is your OTP to reactivate suspended account. " +
+                            "Rs. 49,999 debited from A/c XX1234. Verify at bit.ly/kyc-fix",
+                    timestampEpochMs = nowMs - 2_000L,
+                )
+
+            // 1. Rule evaluation must attach phishingBanner, set passbookEligible = false,
+            //    and persist enriched audit records for downstream retention/Passbook/Offer queries
+            val readOnlyDecisions =
+                repository.evaluateBatchWithPersistedRules(
+                    listOf(personalFinancialPhish, personalOfferPhish, promoOtpPhish),
+                )
+            val readOnlyFin = readOnlyDecisions.getValue("sms:phish-fin-1")
+            assertNotNull(readOnlyFin.phishingBanner)
+            assertFalse(readOnlyFin.passbookEligible)
+            assertEquals("Blocked from Passbook (phishing guard)", readOnlyFin.whyIsThisHere.passbookNote)
+            assertTrue(readOnlyFin.visibleInAllMessages)
+            val preFinAudit = db.classificationAuditDao().getByMessageId("sms:phish-fin-1")!!
+            assertTrue(preFinAudit.phishingFlagged)
+            assertFalse(preFinAudit.passbookEligible)
+
+            val readOnlyOffer = readOnlyDecisions.getValue("sms:phish-offer-1")
+            assertNotNull(readOnlyOffer.phishingBanner)
+            assertFalse(readOnlyOffer.passbookEligible)
+            assertTrue(readOnlyOffer.visibleInAllMessages)
+            val preOfferAudit = db.classificationAuditDao().getByMessageId("sms:phish-offer-1")!!
+            assertTrue(preOfferAudit.phishingFlagged)
+            assertFalse(preOfferAudit.passbookEligible)
+
+            val readOnlyPromoOtpPhish = readOnlyDecisions.getValue("sms:phish-promo-otp-1")
+            assertNotNull(readOnlyPromoOtpPhish.phishingBanner)
+            assertFalse(readOnlyPromoOtpPhish.passbookEligible)
+            assertFalse(MessageLabel.OTP in readOnlyPromoOtpPhish.labels)
+
+            // 2. Persisted evaluation must persist phishingFlagged = true, passbookEligible = false,
+            //    keep messages visible in All Messages, and exclude them from Passbook and Offers
+            val evaluated =
+                repository.evaluateAndPersistBatch(
+                    messages = listOf(personalFinancialPhish, personalOfferPhish),
+                    nowEpochMs = nowMs,
+                )
+            val byId = evaluated.associateBy { it.sms.messageId }
+            assertNotNull(byId.getValue("sms:phish-fin-1").decision.phishingBanner)
+            assertFalse(byId.getValue("sms:phish-fin-1").decision.passbookEligible)
+            assertEquals(
+                "Blocked from Passbook (phishing guard)",
+                byId
+                    .getValue("sms:phish-fin-1")
+                    .decision.whyIsThisHere.passbookNote,
+            )
+            assertNull(byId.getValue("sms:phish-fin-1").financialTransaction)
+
+            assertNotNull(byId.getValue("sms:phish-offer-1").decision.phishingBanner)
+            assertFalse(byId.getValue("sms:phish-offer-1").decision.passbookEligible)
+            assertEquals(2, repository.filterAllMessagesView(evaluated).size)
+
+            val finAudit = db.classificationAuditDao().getByMessageId("sms:phish-fin-1")!!
+            assertTrue(finAudit.phishingFlagged)
+            assertFalse(finAudit.passbookEligible)
+            assertTrue(finAudit.visibleInAllMessages)
+
+            val offerAudit = db.classificationAuditDao().getByMessageId("sms:phish-offer-1")!!
+            assertTrue(offerAudit.phishingFlagged)
+            assertFalse(offerAudit.passbookEligible)
+            assertTrue(offerAudit.visibleInAllMessages)
+
+            assertTrue(repository.getAllPassbookTransactions().isEmpty())
+            assertTrue(db.passbookDao().getFinancialEligibleMessagesSnapshot().isEmpty())
+            assertTrue(db.extractedOfferDao().getAllOffersSnapshot().isEmpty())
+
+            // 3. Re-evaluating after a move rule change must NOT strip phishingBanner or re-admit to Passbook/Offers
+            repository.applyMoveDecision(
+                anchorSms = personalOfferPhish,
+                targetCategory = SmsCategory.PROMOTIONS,
+                scope = RuleScope.JUST_THIS_MESSAGE,
+                nowEpochMs = nowMs + 1_000L,
+            )
+            val reEvaluated =
+                repository.evaluateAndPersistBatch(
+                    messages = listOf(personalFinancialPhish, personalOfferPhish),
+                    nowEpochMs = nowMs + 2_000L,
+                )
+            val reById = reEvaluated.associateBy { it.sms.messageId }
+            assertNotNull(reById.getValue("sms:phish-fin-1").decision.phishingBanner)
+            assertFalse(reById.getValue("sms:phish-fin-1").decision.passbookEligible)
+            assertNotNull(reById.getValue("sms:phish-offer-1").decision.phishingBanner)
+            assertFalse(reById.getValue("sms:phish-offer-1").decision.passbookEligible)
+            assertTrue(db.classificationAuditDao().getByMessageId("sms:phish-offer-1")!!.phishingFlagged)
+            assertTrue(db.extractedOfferDao().getAllOffersSnapshot().isEmpty())
+            assertTrue(db.passbookDao().getFinancialEligibleMessagesSnapshot().isEmpty())
+        }
+
+    @Test
+    fun `OTP enrichment adds and preserves MessageLabel OTP across re-evaluation and move-rule updates`() =
+        runTest {
+            val nowMs = 1_764_931_000_000L
+            val personalOtpSms =
+                IncomingSms(
+                    messageId = "sms:otp-personal-1",
+                    sender = "+919876543210",
+                    body = "Use 482910 as your one-time verification code.",
+                    timestampEpochMs = nowMs - 2_000L,
+                )
+
+            // Rule evaluation adds MessageLabel.OTP and persists enriched audit record for retention cleanup
+            val readOnly = repository.evaluateBatchWithPersistedRules(listOf(personalOtpSms))
+            assertTrue(MessageLabel.OTP in readOnly.getValue("sms:otp-personal-1").labels)
+            val preOtpAudit = db.classificationAuditDao().getByMessageId("sms:otp-personal-1")!!
+            assertTrue(preOtpAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
+
+            // Initial persisted evaluation stores OTP in labelsCsv
+            val initial = repository.evaluateAndPersistBatch(listOf(personalOtpSms), nowEpochMs = nowMs)
+            assertTrue(MessageLabel.OTP in initial.single().decision.labels)
+            val initialAudit = db.classificationAuditDao().getByMessageId("sms:otp-personal-1")!!
+            assertTrue(initialAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
+
+            // Move-rule update + re-evaluation must preserve MessageLabel.OTP in decision and Room audit row
+            repository.applyMoveDecision(
+                anchorSms = personalOtpSms,
+                targetCategory = SmsCategory.PERSONAL,
+                scope = RuleScope.JUST_THIS_MESSAGE,
+                nowEpochMs = nowMs + 1_000L,
+            )
+            val afterMove = repository.evaluateAndPersistBatch(listOf(personalOtpSms), nowEpochMs = nowMs + 2_000L)
+            assertTrue(MessageLabel.OTP in afterMove.single().decision.labels)
+            val updatedAudit = db.classificationAuditDao().getByMessageId("sms:otp-personal-1")!!
+            assertTrue(updatedAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
+            assertTrue(updatedAudit.visibleInAllMessages)
+        }
+
+    @Test
+    fun `benign financial, offer, and outbound-style personal messages preserve existing behavior`() =
+        runTest {
+            val nowMs = 1_764_932_000_000L
+            val benignDebit =
+                IncomingSms(
+                    messageId = "sms:benign-debit-1",
+                    sender = "AX-HDFCBK-T",
+                    body = "INR 1,250.00 debited from HDFC Bank A/c XX4821 at SWIGGY via UPI Ref 634512345678.",
+                    timestampEpochMs = nowMs - 3_000L,
+                )
+            val benignOffer =
+                IncomingSms(
+                    messageId = "sms:benign-offer-1",
+                    sender = "VM-SWIGGY-P",
+                    body = "Flat Rs.150 off on Swiggy orders above Rs.399. Use code SWIGGY150. Valid till tonight!",
+                    timestampEpochMs = nowMs - 2_000L,
+                )
+            val outboundStylePersonal =
+                IncomingSms(
+                    messageId = "sms:outbound-chat-1",
+                    sender = "+919876501234",
+                    body = "Hey, I sent you the dinner split for Rs. 500 just now.",
+                    timestampEpochMs = nowMs - 1_000L,
+                )
+
+            val evaluated =
+                repository.evaluateAndPersistBatch(
+                    messages = listOf(benignDebit, benignOffer, outboundStylePersonal),
+                    nowEpochMs = nowMs,
+                )
+            val byId = evaluated.associateBy { it.sms.messageId }
+
+            // Benign financial debit remains eligible for Passbook and not flagged as phishing
+            val debitDecision = byId.getValue("sms:benign-debit-1").decision
+            assertNull(debitDecision.phishingBanner)
+            assertTrue(debitDecision.passbookEligible)
+            assertNotNull(byId.getValue("sms:benign-debit-1").financialTransaction)
+            val debitAudit = db.classificationAuditDao().getByMessageId("sms:benign-debit-1")!!
+            assertFalse(debitAudit.phishingFlagged)
+            assertTrue(debitAudit.passbookEligible)
+            assertEquals(listOf("sms:benign-debit-1"), db.passbookDao().getFinancialEligibleMessagesSnapshot().map { it.smsId })
+
+            // Benign promotional offer remains extracted and not flagged as phishing
+            val offerDecision = byId.getValue("sms:benign-offer-1").decision
+            assertNull(offerDecision.phishingBanner)
+            val offers = db.extractedOfferDao().getAllOffersSnapshot()
+            assertEquals(1, offers.size)
+            assertEquals("sms:benign-offer-1", offers.single().sourceSmsId)
+            assertEquals("SWIGGY150", offers.single().couponCode)
+
+            // Outbound-style personal chat is not falsely flagged as phishing or OTP and stays in All Messages
+            val chatDecision = byId.getValue("sms:outbound-chat-1").decision
+            assertNull(chatDecision.phishingBanner)
+            assertFalse(MessageLabel.OTP in chatDecision.labels)
+            assertFalse(chatDecision.passbookEligible)
+            assertTrue(chatDecision.visibleInAllMessages)
+            assertEquals(3, repository.filterAllMessagesView(evaluated).size)
+        }
+
+    @Test
+    fun `outboundMessageIds skip local scam and OTP enrichment in batch evaluation`() =
+        runTest {
+            val nowMs = 1_764_933_000_000L
+            val outboundKycReply =
+                IncomingSms(
+                    messageId = "sms:outbound-kyc-reply",
+                    sender = "+919876543210",
+                    body = "Please update your KYC at the bank branch, not by SMS.",
+                    timestampEpochMs = nowMs - 3_000L,
+                )
+            val outboundOtpReply =
+                IncomingSms(
+                    messageId = "sms:outbound-otp-reply",
+                    sender = "+919876543210",
+                    body = "Use verification code B4N8Q2 to sign in. Valid for 5 minutes.",
+                    timestampEpochMs = nowMs - 2_000L,
+                )
+            val inboundPhishing =
+                IncomingSms(
+                    messageId = "sms:inbound-phish-1",
+                    sender = "+919876543210",
+                    body =
+                        "Urgent: Your SBI bank account KYC will be blocked today. " +
+                            "Update your KYC now at http://bit.ly/fake-sbi-kyc",
+                    timestampEpochMs = nowMs - 1_000L,
+                )
+            val outboundIds = setOf(outboundKycReply.messageId, outboundOtpReply.messageId)
+            val batch = listOf(outboundKycReply, outboundOtpReply, inboundPhishing)
+
+            val ruleEval =
+                repository.evaluateBatchWithPersistedRules(
+                    messages = batch,
+                    outboundMessageIds = outboundIds,
+                )
+            assertNull(ruleEval.getValue(outboundKycReply.messageId).phishingBanner)
+            assertFalse(MessageLabel.OTP in ruleEval.getValue(outboundKycReply.messageId).labels)
+            assertNull(ruleEval.getValue(outboundOtpReply.messageId).phishingBanner)
+            assertFalse(MessageLabel.OTP in ruleEval.getValue(outboundOtpReply.messageId).labels)
+            assertNotNull(ruleEval.getValue(inboundPhishing.messageId).phishingBanner)
+
+            val persisted =
+                repository.evaluateAndPersistBatch(
+                    messages = batch,
+                    nowEpochMs = nowMs,
+                    outboundMessageIds = outboundIds,
+                )
+            val byId = persisted.associateBy { it.sms.messageId }
+            assertNull(byId.getValue(outboundKycReply.messageId).decision.phishingBanner)
+            assertFalse(MessageLabel.OTP in byId.getValue(outboundKycReply.messageId).decision.labels)
+            assertNull(byId.getValue(outboundOtpReply.messageId).decision.phishingBanner)
+            assertFalse(MessageLabel.OTP in byId.getValue(outboundOtpReply.messageId).decision.labels)
+            assertNotNull(byId.getValue(inboundPhishing.messageId).decision.phishingBanner)
+
+            val outboundKycAudit = db.classificationAuditDao().getByMessageId(outboundKycReply.messageId)!!
+            assertFalse(outboundKycAudit.phishingFlagged)
+            assertFalse(outboundKycAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
+
+            val outboundOtpAudit = db.classificationAuditDao().getByMessageId(outboundOtpReply.messageId)!!
+            assertFalse(outboundOtpAudit.phishingFlagged)
+            assertFalse(outboundOtpAudit.labelsCsv.split(',').contains(MessageLabel.OTP.name))
+        }
+
+    @Test
+    fun `applyMoveDecision SIMILAR_MESSAGES matches personal OTP messages using un-enriched intent labels`() =
+        runTest {
+            val nowMs = 1_764_934_000_000L
+            val anchorOtp =
+                IncomingSms(
+                    messageId = "sms:sim-otp-1",
+                    sender = "+919876543210",
+                    body = "Use 482910 as your one-time verification code.",
+                    timestampEpochMs = nowMs - 2_000L,
+                )
+            val similarOtp =
+                IncomingSms(
+                    messageId = "sms:sim-otp-2",
+                    sender = "+919876543210",
+                    body = "Use 913405 as your one-time verification code.",
+                    timestampEpochMs = nowMs - 1_000L,
+                )
+
+            val savedRule =
+                repository.applyMoveDecision(
+                    anchorSms = anchorOtp,
+                    targetCategory = SmsCategory.TRANSACTIONS,
+                    scope = RuleScope.SIMILAR_MESSAGES,
+                    nowEpochMs = nowMs,
+                )
+            assertNotNull(savedRule)
+            assertFalse(MessageLabel.OTP in savedRule!!.intentLabels)
+
+            val evaluated = repository.evaluateBatchWithPersistedRules(listOf(anchorOtp, similarOtp))
+            val similarDecision = evaluated.getValue(similarOtp.messageId)
+            assertEquals(SmsCategory.TRANSACTIONS, similarDecision.category)
+            assertTrue(MessageLabel.OTP in similarDecision.labels)
         }
 }

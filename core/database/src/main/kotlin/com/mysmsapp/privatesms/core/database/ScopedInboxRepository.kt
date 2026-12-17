@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
@@ -14,10 +15,15 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.intelligence.extractors.CouponExtractionInput
 import com.mysmsapp.privatesms.intelligence.extractors.CouponExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicCouponExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.OtpExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
+import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationInput
+import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,10 +49,13 @@ class ScopedInboxRepository(
     private val couponExtractor: CouponExtractorBoundary = DeterministicCouponExtractor(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val blockRuleMatcher: BlockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+    private val scamDetector: ScamSignalBoundary = DeterministicScamDetector(),
+    private val otpExtractor: OtpExtractorBoundary = DeterministicOtpExtractor(),
 ) {
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
         nowEpochMs: Long = System.currentTimeMillis(),
+        outboundMessageIds: Set<String> = emptySet(),
     ): List<EvaluatedSmsMessage> =
         withContext(ioDispatcher) {
             if (messages.isEmpty()) {
@@ -66,7 +75,16 @@ class ScopedInboxRepository(
                     singleMessageOverrides = overrides,
                     includeTemplateHash = false,
                 )
-            val decisions = messages.zip(batchDecisions)
+            val decisions =
+                messages.zip(batchDecisions) { sms, decision ->
+                    val resolvedDecision =
+                        if (sms.messageId in outboundMessageIds) {
+                            sanitizeOutboundDecision(decision)
+                        } else {
+                            enrichDecisionWithLocalEngines(sms, decision)
+                        }
+                    sms to resolvedDecision
+                }
 
             val auditRecords =
                 decisions.map { (_, decision) ->
@@ -307,7 +325,10 @@ class ScopedInboxRepository(
             )
         }
 
-    suspend fun evaluateBatchWithPersistedRules(messages: List<IncomingSms>): Map<String, ClassificationDecision> =
+    suspend fun evaluateBatchWithPersistedRules(
+        messages: List<IncomingSms>,
+        outboundMessageIds: Set<String> = emptySet(),
+    ): Map<String, ClassificationDecision> =
         withContext(ioDispatcher) {
             if (messages.isEmpty()) return@withContext emptyMap()
             val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
@@ -323,12 +344,124 @@ class ScopedInboxRepository(
                     singleMessageOverrides = overrides,
                     includeTemplateHash = false,
                 )
-            buildMap(messages.size) {
-                for (i in messages.indices) {
-                    put(messages[i].messageId, batchDecisions[i])
+            val enrichedAuditDecisions = ArrayList<ClassificationDecision>()
+            val scamFlaggedIds = ArrayList<String>()
+            val result =
+                buildMap(messages.size) {
+                    for (i in messages.indices) {
+                        val sms = messages[i]
+                        val base = batchDecisions[i]
+                        val enriched =
+                            if (sms.messageId in outboundMessageIds) {
+                                sanitizeOutboundDecision(base)
+                            } else {
+                                enrichDecisionWithLocalEngines(sms, base)
+                            }
+                        put(sms.messageId, enriched)
+                        if (enriched !== base) {
+                            enrichedAuditDecisions += enriched
+                            if (enriched.phishingBanner != null) {
+                                scamFlaggedIds += sms.messageId
+                            }
+                        }
+                    }
                 }
-            }
+            persistEnrichedEvaluationArtifacts(
+                enrichedDecisions = enrichedAuditDecisions,
+                scamFlaggedIds = scamFlaggedIds,
+                nowEpochMs = System.currentTimeMillis(),
+            )
+            result
         }
+
+    private suspend fun persistEnrichedEvaluationArtifacts(
+        enrichedDecisions: List<ClassificationDecision>,
+        scamFlaggedIds: List<String>,
+        nowEpochMs: Long,
+    ) {
+        if (enrichedDecisions.isNotEmpty()) {
+            database.classificationAuditDao().upsertAll(
+                enrichedDecisions.map { decision ->
+                    ClassificationAuditEntity.fromDecision(
+                        decision = decision,
+                        evaluatedAtEpochMs = nowEpochMs,
+                    )
+                },
+            )
+        }
+        if (scamFlaggedIds.isNotEmpty()) {
+            database.extractedOfferDao().syncExtractedOffersBatch(
+                ineligibleSourceSmsIds = scamFlaggedIds,
+                newOffers = emptyList(),
+            )
+            passbookRepository.deleteTransactionsBySourceSmsIds(scamFlaggedIds)
+        }
+    }
+
+    private fun sanitizeOutboundDecision(decision: ClassificationDecision): ClassificationDecision {
+        val hasPhishing = decision.phishingBanner != null
+        val hasOtp = MessageLabel.OTP in decision.labels
+        return if (!hasPhishing && !hasOtp) {
+            decision
+        } else {
+            decision.copy(
+                phishingBanner = null,
+                labels = decision.labels - MessageLabel.OTP,
+            )
+        }
+    }
+
+    private fun enrichDecisionWithLocalEngines(
+        sms: IncomingSms,
+        decision: ClassificationDecision,
+    ): ClassificationDecision {
+        var updated = decision
+        if (updated.phishingBanner == null) {
+            val scamResult =
+                scamDetector.evaluate(
+                    ScamEvaluationInput(
+                        sender = sms.sender,
+                        body = sms.body,
+                    ),
+                )
+            if (scamResult.isSuspicious) {
+                updated =
+                    updated.copy(
+                        phishingBanner =
+                            PhishingBanner(
+                                ruleId =
+                                    scamResult.signals
+                                        .firstOrNull()
+                                        ?.type
+                                        ?.name
+                                        ?: SCAM_FALLBACK_RULE_ID,
+                                title = SCAM_BANNER_TITLE,
+                                description =
+                                    scamResult.summaryReason
+                                        ?: SCAM_BANNER_FALLBACK_DESCRIPTION,
+                            ),
+                        passbookEligible = false,
+                        whyIsThisHere =
+                            updated.whyIsThisHere.copy(
+                                passbookNote = PASSBOOK_BLOCKED_PHISHING_NOTE,
+                            ),
+                    )
+            }
+        } else if (updated.passbookEligible) {
+            updated =
+                updated.copy(
+                    passbookEligible = false,
+                    whyIsThisHere =
+                        updated.whyIsThisHere.copy(
+                            passbookNote = PASSBOOK_BLOCKED_PHISHING_NOTE,
+                        ),
+                )
+        }
+        if (updated.phishingBanner == null && MessageLabel.OTP !in updated.labels && otpExtractor.extract(sms.body) != null) {
+            updated = updated.copy(labels = updated.labels + MessageLabel.OTP)
+        }
+        return updated
+    }
 
     suspend fun getRulesRevisionToken(): String =
         withContext(ioDispatcher) {
@@ -355,4 +488,13 @@ class ScopedInboxRepository(
      */
     fun filterAllMessagesView(evaluated: List<EvaluatedSmsMessage>): List<EvaluatedSmsMessage> =
         evaluated.filter { it.decision.visibleInAllMessages }
+
+    companion object {
+        private const val SCAM_FALLBACK_RULE_ID = "SCAM_HEURISTIC_V1"
+        private const val SCAM_BANNER_TITLE = "Potential scam or phishing SMS"
+        private const val SCAM_BANNER_FALLBACK_DESCRIPTION =
+            "Suspicious message detected. Verify sender before clicking links."
+        private const val PASSBOOK_BLOCKED_PHISHING_NOTE =
+            "Blocked from Passbook (phishing guard)"
+    }
 }

@@ -11,19 +11,26 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
 import com.mysmsapp.privatesms.core.security.VaultPinRecord
 import com.mysmsapp.privatesms.core.security.VaultPinStore
+import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
@@ -313,11 +320,131 @@ class WaveAm1SettingsTest {
         assertEquals("xyz", savedKeyword)
     }
 
+    @Test
+    fun `onUpdateMoveRule rejects JUST_THIS_MESSAGE and recomputes scopedCompositeKey when scope toggles`() =
+        runTest(testDispatcher) {
+            val initialModel =
+                ScopedMoveRule(
+                    ruleId = "rule-1",
+                    normalizedSender = "HDFCBK",
+                    displaySender = "HDFCBK",
+                    scope = RuleScope.SIMILAR_MESSAGES,
+                    targetCategory = SmsCategory.TRANSACTIONS,
+                    customFolderName = null,
+                    normalizedTemplateHash = "hash-abc",
+                    intentLabels = emptySet(),
+                    createdAtEpochMs = 1_000L,
+                    updatedAtEpochMs = 1_000L,
+                )
+            val initialEntity = ScopedMoveRuleEntity.fromModel(initialModel)
+            val moveRuleDao = WaveAm1InMemoryScopedMoveRuleDao(listOf(initialEntity))
+            val viewModel = buildSettingsViewModel(scopedMoveRuleDao = moveRuleDao)
+            advanceUntilIdle()
+
+            // JUST_THIS_MESSAGE must be ignored
+            viewModel.onUpdateMoveRule(
+                ruleId = "rule-1",
+                destinationCategory = SmsCategory.PROMOTIONS,
+                scope = RuleScope.JUST_THIS_MESSAGE,
+                customFolderName = null,
+            )
+            advanceUntilIdle()
+            assertEquals(initialEntity.scope, moveRuleDao.getAllRules().single().scope)
+            assertEquals(initialEntity.scopedCompositeKey, moveRuleDao.getAllRules().single().scopedCompositeKey)
+
+            // Toggling to ALL_NON_OTP must recompute scopedCompositeKey
+            viewModel.onUpdateMoveRule(
+                ruleId = "rule-1",
+                destinationCategory = SmsCategory.PROMOTIONS,
+                scope = RuleScope.ALL_NON_OTP,
+                customFolderName = "Deals",
+            )
+            advanceUntilIdle()
+            val toggledAll = moveRuleDao.getAllRules().single()
+            assertEquals(RuleScope.ALL_NON_OTP.name, toggledAll.scope)
+            assertEquals("ALL_NON_OTP:HDFCBK", toggledAll.scopedCompositeKey)
+            assertEquals("Deals", toggledAll.customFolderName)
+
+            // Toggling back to SIMILAR_MESSAGES must recompute scopedCompositeKey
+            viewModel.onUpdateMoveRule(
+                ruleId = "rule-1",
+                destinationCategory = SmsCategory.PERSONAL,
+                scope = RuleScope.SIMILAR_MESSAGES,
+                customFolderName = null,
+            )
+            advanceUntilIdle()
+            val toggledSimilar = moveRuleDao.getAllRules().single()
+            assertEquals(RuleScope.SIMILAR_MESSAGES.name, toggledSimilar.scope)
+            assertEquals(initialEntity.scopedCompositeKey, toggledSimilar.scopedCompositeKey)
+        }
+
+    @Test
+    fun `SettingsEraseAllPinOverlay verifies PIN for action without unlocking vault and wires device lock recovery`() {
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("123456".toCharArray())
+                lockVaultSession()
+            }
+        var authenticated = false
+        var retriedBiometric = 0
+
+        composeRule.setContent {
+            val orchestrator =
+                rememberVaultAuthOrchestrator(
+                    authSessionManager = authSession,
+                    biometricAuthenticator = AndroidXVaultBiometricAuthenticator(),
+                )
+            MySmsTheme {
+                SettingsEraseAllPinOverlay(
+                    authSessionManager = authSession,
+                    authOrchestrator = orchestrator,
+                    isBiometricAvailable = true,
+                    errorMessage = null,
+                    failedMessage = "Incorrect PIN",
+                    onDismiss = {},
+                    onRetryBiometric = { retriedBiometric++ },
+                    onAuthenticated = { authenticated = true },
+                    onPinError = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.ERASE_ALL_PIN_SHEET_OVERLAY).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("vault_pin_forgot_btn")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, retriedBiometric)
+
+        "123456".forEach { digit ->
+            composeRule
+                .onNodeWithTag("vault_pin_key_$digit")
+                .performScrollTo()
+                .performClick()
+        }
+        composeRule
+            .onNodeWithTag("vault_pin_submit_btn")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            testDispatcher.scheduler.advanceUntilIdle()
+            authenticated
+        }
+
+        assertTrue("PIN verification must authorize data erasure", authenticated)
+        assertFalse(
+            "Settings data erasure PIN check must not unlock Private Vault session",
+            authSession.isUnlocked.value,
+        )
+    }
+
     private fun buildSettingsViewModel(
         maintenance: SettingsDataMaintenanceGateway = WaveAm1FakeMaintenanceGateway(),
         authSession: VaultAuthSessionManager? = null,
         mmsStore: MmsAutoDownloadPreferencesStore? = null,
         keywordStore: KeywordSortingRulesStore? = null,
+        scopedMoveRuleDao: ScopedMoveRuleDao? = null,
     ): SettingsViewModel {
         val roleController = WaveAm1FakeRoleController()
         val onboardingStore = WaveAm1FakeOnboardingStore()
@@ -344,6 +471,7 @@ class WaveAm1SettingsTest {
             installSourceDetector = detector,
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,
+            scopedMoveRuleDao = scopedMoveRuleDao,
             distributionFlavor = DistributionFlavor.OFFLINE,
             dataMaintenanceGateway = maintenance,
             mmsAutoDownloadPreferencesStore = mmsStore,
@@ -351,6 +479,49 @@ class WaveAm1SettingsTest {
             vaultAuthSessionManager = authSession,
         )
     }
+}
+
+private class WaveAm1InMemoryScopedMoveRuleDao(
+    initial: List<ScopedMoveRuleEntity> = emptyList(),
+) : ScopedMoveRuleDao {
+    private val rules = MutableStateFlow(initial.associateBy { it.ruleId })
+
+    override suspend fun upsertRule(entity: ScopedMoveRuleEntity) {
+        rules.value = rules.value + (entity.ruleId to entity)
+    }
+
+    override suspend fun upsertRules(entities: List<ScopedMoveRuleEntity>) {
+        rules.value = rules.value + entities.associateBy { it.ruleId }
+    }
+
+    override suspend fun getRulesForSender(normalizedSender: String): List<ScopedMoveRuleEntity> =
+        rules.value.values.filter { it.normalizedSender == normalizedSender }
+
+    override suspend fun getAllRules(): List<ScopedMoveRuleEntity> = rules.value.values.toList()
+
+    override fun observeAllRules(): Flow<List<ScopedMoveRuleEntity>> = rules.map { it.values.toList() }
+
+    override suspend fun insertAllIgnore(entities: List<ScopedMoveRuleEntity>) {
+        val current = rules.value.toMutableMap()
+        entities.forEach { entity -> current.putIfAbsent(entity.ruleId, entity) }
+        rules.value = current
+    }
+
+    override suspend fun countAll(): Int = rules.value.size
+
+    override suspend fun getMaxUpdatedAt(): Long = rules.value.values.maxOfOrNull { it.updatedAtEpochMs } ?: 0L
+
+    override suspend fun deleteRuleById(ruleId: String) {
+        rules.value = rules.value - ruleId
+    }
+
+    override suspend fun deleteRulesByCustomFolderName(folderName: String): Int = 0
+
+    override suspend fun renameCustomFolderInRules(
+        oldFolderName: String,
+        newFolderName: String,
+        updatedAtEpochMs: Long,
+    ): Int = 0
 }
 
 private class WaveAm1InMemoryAppMetadataDao : AppMetadataDao {
