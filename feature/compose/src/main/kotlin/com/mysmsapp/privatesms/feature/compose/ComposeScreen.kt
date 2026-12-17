@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,6 +73,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -80,10 +84,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
+import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
@@ -284,12 +290,12 @@ data class ComposeUiState(
     val globalSignature: String = "",
     val perSimSignatures: Map<Int, String> = emptyMap(),
     val isSignatureEnabled: Boolean = true,
-    val quickReplyTemplates: List<String> = ComposeQuickReplyDefaults.DEFAULT_TEMPLATES,
+    val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
     val voiceTypingHintMessage: String? = null,
 ) {
     val activeSignature: String?
         get() =
-            ComposeSignatureResolver.resolveActiveSignature(
+            SmsSignatureResolver.resolveActiveSignature(
                 isSignatureEnabled = isSignatureEnabled,
                 globalSignature = globalSignature,
                 perSimSignatures = perSimSignatures,
@@ -297,7 +303,7 @@ data class ComposeUiState(
             )
 
     val effectiveBodyWithSignature: String
-        get() = ComposeSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
+        get() = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
     val parsedRecipients: List<String>
         get() =
             recipients
@@ -461,24 +467,10 @@ class ComposeViewModel(
         viewModelScope.launch {
             val loaded =
                 withContext(ioDispatcher) {
-                    val enabled =
-                        runCatching {
-                            dao.getByKey(ComposeSignatureResolver.KEY_SIGNATURE_ENABLED)?.metadataValue
-                        }.getOrNull()?.let { !it.equals("false", ignoreCase = true) } ?: true
-                    val globalSig =
-                        runCatching {
-                            dao.getByKey(ComposeSignatureResolver.KEY_GLOBAL_SIGNATURE)?.metadataValue
-                        }.getOrNull().orEmpty()
-                    val simSigs =
-                        _uiState.value.availableSims
-                            .mapNotNull { sim ->
-                                val sig =
-                                    runCatching {
-                                        dao.getByKey(ComposeSignatureResolver.simSignatureKey(sim.subscriptionId))?.metadataValue
-                                    }.getOrNull()?.takeIf { it.isNotBlank() }
-                                sig?.let { sim.subscriptionId to it }
-                            }.toMap()
-                    Triple(enabled, globalSig, simSigs)
+                    SmsSignatureResolver.loadSignatureSettings(
+                        subscriptionIds = _uiState.value.availableSims.map { it.subscriptionId },
+                        readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+                    )
                 }
             _uiState.update { current ->
                 current.copy(
@@ -486,10 +478,10 @@ class ComposeViewModel(
                         if (current.isEditingScheduledSms || hasUserToggledSignature) {
                             current.isSignatureEnabled
                         } else {
-                            loaded.first
+                            loaded.isEnabled
                         },
-                    globalSignature = if (current.globalSignature.isEmpty()) loaded.second else current.globalSignature,
-                    perSimSignatures = mergePersistedPerSimSignatures(current.perSimSignatures, loaded.third),
+                    globalSignature = if (current.globalSignature.isEmpty()) loaded.globalSignature else current.globalSignature,
+                    perSimSignatures = mergePersistedPerSimSignatures(current.perSimSignatures, loaded.perSimSignatures),
                 )
             }
         }
@@ -507,14 +499,10 @@ class ComposeViewModel(
         viewModelScope.launch {
             val loadedSimSigs =
                 withContext(ioDispatcher) {
-                    subIdsToLoad
-                        .mapNotNull { subId ->
-                            val sig =
-                                runCatching {
-                                    dao.getByKey(ComposeSignatureResolver.simSignatureKey(subId))?.metadataValue
-                                }.getOrNull()?.takeIf { it.isNotBlank() }
-                            sig?.let { subId to it }
-                        }.toMap()
+                    SmsSignatureResolver.loadPerSimSignatures(
+                        subscriptionIds = subIdsToLoad,
+                        readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+                    )
                 }
             if (loadedSimSigs.isEmpty()) return@launch
             var updatedAny = false
@@ -659,12 +647,12 @@ class ComposeViewModel(
     }
 
     fun onInsertQuickReplyTemplate(template: String) {
-        val nextBody = ComposeQuickReplyDefaults.insertTemplate(_uiState.value.body, template)
+        val nextBody = QuickReplyDefaults.insertTemplate(_uiState.value.body, template)
         onBodyChanged(nextBody)
     }
 
     fun onVoiceTypingTextRecognized(spokenText: String) {
-        val nextBody = ComposeVoiceTypingSupport.appendSpokenText(_uiState.value.body, spokenText)
+        val nextBody = VoiceTypingSupport.appendSpokenText(_uiState.value.body, spokenText)
         _uiState.update { it.copy(voiceTypingHintMessage = null) }
         onBodyChanged(nextBody)
     }
@@ -1667,7 +1655,7 @@ fun ComposeRoute(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult(),
         ) { result ->
-            ComposeVoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
+            VoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
                 viewModel.onVoiceTypingTextRecognized(spoken)
             }
         }
@@ -1748,7 +1736,7 @@ fun ComposeRoute(
         onToggleSignatureEnabled = viewModel::setSignatureEnabled,
         onInsertQuickReplyTemplate = viewModel::onInsertQuickReplyTemplate,
         onVoiceTypingClick = {
-            ComposeVoiceTypingSupport.launchVoiceTyping(
+            VoiceTypingSupport.launchVoiceTyping(
                 context = context,
                 prompt = voiceTypingPrompt,
                 launchIntent = { speechIntent -> voiceTypingLauncher.launch(speechIntent) },
@@ -1860,12 +1848,12 @@ fun ComposeScreen(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult(),
         ) { result ->
-            ComposeVoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
+            VoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
                 localVoiceTypingHint = null
                 if (onVoiceTypingResult != null) {
                     onVoiceTypingResult(spoken)
                 } else {
-                    onBodyChanged(ComposeVoiceTypingSupport.appendSpokenText(uiState.body, spoken))
+                    onBodyChanged(VoiceTypingSupport.appendSpokenText(uiState.body, spoken))
                 }
             }
         }
@@ -1873,7 +1861,7 @@ fun ComposeScreen(
         if (onVoiceTypingClick != null) {
             onVoiceTypingClick()
         } else {
-            ComposeVoiceTypingSupport.launchVoiceTyping(
+            VoiceTypingSupport.launchVoiceTyping(
                 context = context,
                 prompt = voiceTypingPrompt,
                 launchIntent = { speechIntent -> localVoiceTypingLauncher.launch(speechIntent) },
@@ -1885,7 +1873,7 @@ fun ComposeScreen(
         if (onInsertQuickReplyTemplate != null) {
             onInsertQuickReplyTemplate(template)
         } else {
-            onBodyChanged(ComposeQuickReplyDefaults.insertTemplate(uiState.body, template))
+            onBodyChanged(QuickReplyDefaults.insertTemplate(uiState.body, template))
         }
     }
 
@@ -2014,8 +2002,12 @@ fun ComposeScreen(
                 )
 
                 uiState.activeSignature?.let { activeSig ->
-                    ComposeSignaturePreviewRow(
-                        activeSignature = activeSig,
+                    SignaturePreviewRow(
+                        previewText = stringResource(R.string.compose_signature_preview_format, activeSig),
+                        disableActionLabel = stringResource(R.string.compose_signature_hide_cta),
+                        previewTestTag = ComposeTestTags.SIGNATURE_PREVIEW,
+                        disableButtonTestTag = ComposeTestTags.SIGNATURE_TOGGLE_BUTTON,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         onDisableSignatureClick =
                             onToggleSignatureEnabled?.let { toggle ->
                                 { toggle(false) }
@@ -2024,9 +2016,11 @@ fun ComposeScreen(
                 }
 
                 if (showQuickReplyStrip && uiState.quickReplyTemplates.isNotEmpty()) {
-                    ComposeQuickReplyTemplateStrip(
+                    QuickReplyTemplateStrip(
                         templates = uiState.quickReplyTemplates,
                         onSelectTemplate = handleInsertTemplate,
+                        stripTestTag = ComposeTestTags.QUICK_REPLY_STRIP,
+                        chipTestTag = ComposeTestTags::quickReplyChip,
                     )
                 }
 

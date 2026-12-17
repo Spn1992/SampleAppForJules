@@ -1,0 +1,121 @@
+package com.mysmsapp.privatesms.core.designsystem.component
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun SignaturePreviewRow(
+    previewText: String,
+    disableActionLabel: String,
+    previewTestTag: String,
+    disableButtonTestTag: String,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    onDisableSignatureClick: (() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(previewTestTag),
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Draw,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = previewText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (onDisableSignatureClick != null) {
+                TextButton(
+                    onClick = onDisableSignatureClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(disableButtonTestTag),
+                ) {
+                    Text(disableActionLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun QuickReplyTemplateStrip(
+    templates: List<String>,
+    onSelectTemplate: (String) -> Unit,
+    stripTestTag: String,
+    chipTestTag: (Int) -> String,
+    modifier: Modifier = Modifier,
+) {
+    if (templates.isEmpty()) return
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag(stripTestTag),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        templates.forEachIndexed { index, template ->
+            AssistChip(
+                onClick = { onSelectTemplate(template) },
+                label = {
+                    Text(
+                        text = template,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(chipTestTag(index)),
+            )
+        }
+    }
+}

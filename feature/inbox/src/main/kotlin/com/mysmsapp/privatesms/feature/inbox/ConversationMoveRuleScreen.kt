@@ -111,7 +111,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -141,6 +140,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -317,11 +319,11 @@ data class ConversationMoveUiState(
     val globalSignature: String = "",
     val perSimSignatures: Map<Int, String> = emptyMap(),
     val isSignatureEnabled: Boolean = true,
-    val quickReplyTemplates: List<String> = InboxQuickReplyDefaults.DEFAULT_TEMPLATES,
+    val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
 ) {
     val activeSignature: String?
         get() =
-            InboxSignatureResolver.resolveActiveSignature(
+            SmsSignatureResolver.resolveActiveSignature(
                 isSignatureEnabled = isSignatureEnabled,
                 globalSignature = globalSignature,
                 perSimSignatures = perSimSignatures,
@@ -1236,13 +1238,13 @@ fun ConversationMoveRuleScreen(
         if (state.showScheduleSheet) {
             val activeScheduleDraft =
                 replyDraftStateFlow
-                    ?.collectAsState()
+                    ?.collectAsStateWithLifecycle()
                     ?.value
                     ?.draft
                     ?.ifEmpty { state.replyDraft }
                     ?: state.replyDraft
             val effectiveScheduleDraft =
-                InboxSignatureResolver.applySignatureToBody(
+                SmsSignatureResolver.applySignatureToBody(
                     body = activeScheduleDraft,
                     activeSignature = state.activeSignature,
                 )
@@ -3317,7 +3319,7 @@ private fun rememberReplyBarStatus(
     val colors = MaterialTheme.colorScheme
     val effectiveDraft =
         remember(draft, activeSignature) {
-            InboxSignatureResolver.applySignatureToBody(body = draft, activeSignature = activeSignature)
+            SmsSignatureResolver.applySignatureToBody(body = draft, activeSignature = activeSignature)
         }
     val segmentMetrics = remember(effectiveDraft) { SmsSegmentCounter.calculate(effectiveDraft) }
     val effectiveMmsBudget =
@@ -3355,7 +3357,7 @@ private fun rememberIsolatedReplyDraft(
     fallbackIsDraftSaved: Boolean,
     isSendingReply: Boolean,
 ): Triple<String, Boolean, (String) -> Unit> {
-    val collectedDraftState = replyDraftStateFlow?.collectAsState()?.value
+    val collectedDraftState = replyDraftStateFlow?.collectAsStateWithLifecycle()?.value
     var localDraft by remember(threadKey, fallbackDraft) { mutableStateOf(fallbackDraft) }
     var wasSending by remember(threadKey) { mutableStateOf(false) }
     val shouldClearLocalFallback = wasSending && !isSendingReply && replyDraftStateFlow == null
@@ -3446,7 +3448,7 @@ private fun ConversationReplyBar(
     isGroupMmsThread: Boolean = false,
     groupTotalPeopleCount: Int = 0,
     activeSignature: String? = null,
-    quickReplyTemplates: List<String> = InboxQuickReplyDefaults.DEFAULT_TEMPLATES,
+    quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
     onDraftChanged: (String) -> Unit,
     onSendClick: () -> Unit,
     onScheduleClick: () -> Unit,
@@ -3564,7 +3566,7 @@ private fun ConversationReplyBar(
                         if (onInsertQuickReplyTemplate != null) {
                             onInsertQuickReplyTemplate(template)
                         } else {
-                            val next = InboxQuickReplyDefaults.insertTemplate(draft, template)
+                            val next = QuickReplyDefaults.insertTemplate(draft, template)
                             updateLocalDraft(next)
                             onDraftChanged(next)
                         }

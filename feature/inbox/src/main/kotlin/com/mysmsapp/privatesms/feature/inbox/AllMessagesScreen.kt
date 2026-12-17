@@ -28,6 +28,56 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 
+private fun isOrderedDescendingByTimestamp(messages: List<PassbookSmsRecord>): Boolean {
+    for (index in 1 until messages.size) {
+        if (messages[index - 1].timestampEpochMillis < messages[index].timestampEpochMillis) {
+            return false
+        }
+    }
+    return true
+}
+
+private fun promoteHighlightedMessages(
+    messages: List<PassbookSmsRecord>,
+    highlightedSmsId: String,
+): List<PassbookSmsRecord> {
+    var highlightedCount = 0
+    var firstHighlightedIndex = -1
+    for (index in messages.indices) {
+        if (messages[index].smsId == highlightedSmsId) {
+            if (firstHighlightedIndex == -1) {
+                firstHighlightedIndex = index
+            }
+            highlightedCount += 1
+        }
+    }
+    if (highlightedCount == 0 || (highlightedCount == 1 && firstHighlightedIndex == 0)) {
+        return messages
+    }
+    val promoted = ArrayList<PassbookSmsRecord>(messages.size)
+    messages.filterTo(promoted) { it.smsId == highlightedSmsId }
+    messages.filterTo(promoted) { it.smsId != highlightedSmsId }
+    return promoted
+}
+
+internal fun orderAllMessagesForDisplay(
+    messages: List<PassbookSmsRecord>,
+    highlightedSmsId: String?,
+): List<PassbookSmsRecord> {
+    if (messages.size <= 1) return messages
+    if (!isOrderedDescendingByTimestamp(messages)) {
+        return messages.sortedWith(
+            compareByDescending<PassbookSmsRecord> { it.smsId == highlightedSmsId }
+                .thenByDescending { it.timestampEpochMillis },
+        )
+    }
+    return if (highlightedSmsId == null) {
+        messages
+    } else {
+        promoteHighlightedMessages(messages, highlightedSmsId)
+    }
+}
+
 /**
  * Enforces SPEC.md Section 4.1 Golden Rule:
  * Every message stays reachable in All Messages, and Passbook deep-links directly to its source SMS.
@@ -42,10 +92,7 @@ fun AllMessagesScreen(
 ) {
     val ordered =
         remember(messages, highlightedSmsId) {
-            messages.sortedWith(
-                compareByDescending<PassbookSmsRecord> { it.smsId == highlightedSmsId }
-                    .thenByDescending { it.timestampEpochMillis },
-            )
+            orderAllMessagesForDisplay(messages, highlightedSmsId)
         }
 
     Column(

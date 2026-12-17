@@ -18,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -203,12 +205,12 @@ class WaveT2ComposeExtrasTest {
         composeRule.onNodeWithTag(ComposeTestTags.QUICK_REPLY_STRIP).assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.quickReplyChip(0)).assertIsDisplayed().performClick()
 
-        assertEquals(ComposeQuickReplyDefaults.DEFAULT_TEMPLATES.first(), viewModel.uiState.value.body)
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES.first(), viewModel.uiState.value.body)
     }
 
     @Test
     fun voiceTyping_buildsSystemRecognizerIntentAndShowsFallbackHintWhenUnavailable() {
-        val intent = ComposeVoiceTypingSupport.buildRecognizeSpeechIntent("Speak your message")
+        val intent = VoiceTypingSupport.buildRecognizeSpeechIntent("Speak your message")
         assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, intent.action)
         assertEquals(
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
@@ -219,8 +221,8 @@ class WaveT2ComposeExtrasTest {
             Intent().apply {
                 putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS, arrayListOf("See you at 5 PM"))
             }
-        assertEquals("See you at 5 PM", ComposeVoiceTypingSupport.extractSpokenText(Activity.RESULT_OK, resultIntent))
-        assertNull(ComposeVoiceTypingSupport.extractSpokenText(Activity.RESULT_CANCELED, resultIntent))
+        assertEquals("See you at 5 PM", VoiceTypingSupport.extractSpokenText(Activity.RESULT_OK, resultIntent))
+        assertNull(VoiceTypingSupport.extractSpokenText(Activity.RESULT_CANCELED, resultIntent))
 
         val viewModel = buildViewModel()
         composeRule.setContent {
