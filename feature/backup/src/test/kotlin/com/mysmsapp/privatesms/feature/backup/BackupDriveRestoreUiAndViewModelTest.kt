@@ -234,7 +234,12 @@ class BackupDriveRestoreUiAndViewModelTest {
                         fakeDriveClient,
                         logger,
                     ),
-                restoreManager = BackupRestoreManager(restoreStore, logger),
+                restoreManager =
+                    BackupRestoreManager(
+                        store = restoreStore,
+                        logger = logger,
+                        streamingEngine = StreamingBackupEngine(allowCloudBackup = true),
+                    ),
                 options = BackupSettingsViewModelOptions(isDriveSupportedOverride = true, ioDispatcher = Dispatchers.Unconfined),
                 driveSyncClient = fakeDriveClient,
             )
@@ -262,6 +267,7 @@ class BackupDriveRestoreUiAndViewModelTest {
             viewModel.uiState.value.lastRestoreSummary
                 ?.messagesInserted,
         )
+        assertEquals(1, fakeDriveClient.openArchiveStreamCalls)
         assertEquals("Cloud backup message", runBlocking { restoreStore.currentMessages() }.single().body)
     }
 
@@ -347,6 +353,8 @@ private class FakeSingleArchiveDriveSyncClient(
     private val encryptedBytes: ByteArray,
 ) : DriveSyncClient {
     override val isSupportedInFlavor: Boolean = true
+    var openArchiveStreamCalls: Int = 0
+        private set
 
     override suspend fun uploadEncryptedArchiveStream(
         accessToken: String,
@@ -366,5 +374,8 @@ private class FakeSingleArchiveDriveSyncClient(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         fileId: String,
-    ): InputStream = ByteArrayInputStream(encryptedBytes)
+    ): InputStream {
+        openArchiveStreamCalls++
+        return ByteArrayInputStream(encryptedBytes)
+    }
 }
