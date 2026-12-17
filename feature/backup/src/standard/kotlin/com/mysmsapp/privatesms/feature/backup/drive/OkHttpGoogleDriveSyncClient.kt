@@ -8,6 +8,13 @@ import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.StandardBackupTransportModule
 import com.mysmsapp.privatesms.feature.backup.saf.parseBlobShaFromName
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -29,6 +36,7 @@ import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 @Serializable
 private data class DriveFileListResponse(
@@ -67,10 +75,17 @@ class OkHttpGoogleDriveSyncClient(
     private val logger: PrivacySafeLogger,
     private val baseApiUrl: String = DEFAULT_DRIVE_API_BASE_URL,
     private val httpClient: OkHttpClient = StandardBackupTransportModule.provideDriveBackupHttpClient(),
+    private val maxConcurrentDeletes: Int = DEFAULT_MAX_CONCURRENT_REQUESTS,
 ) : DriveSyncClient {
+    init {
+        require(maxConcurrentDeletes >= 1) { "maxConcurrentDeletes must be >= 1" }
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
+    private val folderResolutionLock = Any()
     private val rootFolderCache = ConcurrentHashMap<FolderCacheKey, String>()
     private val subfolderCache = ConcurrentHashMap<SubfolderCacheKey, String>()
+    private val blobFileIdCache = ConcurrentHashMap<FolderCacheKey, ConcurrentHashMap<String, String>>()
 
     override val isSupportedInFlavor: Boolean = true
 
@@ -307,9 +322,20 @@ class OkHttpGoogleDriveSyncClient(
                     is FolderResolution.Error -> return@withContext emptySet()
                     is FolderResolution.NotFound -> return@withContext emptySet()
                 }
-            listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
-                .mapNotNull { parseBlobShaFromName(it.name) }
-                .toSet()
+            val listed = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
+            val blobMap = ConcurrentHashMap<String, String>()
+            val shas = HashSet<String>(listed.items.size)
+            for (item in listed.items) {
+                val sha = parseBlobShaFromName(item.name) ?: continue
+                shas.add(sha)
+                if (blobMap.size < MAX_BLOB_FILE_ID_CACHE_ENTRIES) {
+                    blobMap[sha] = item.id
+                }
+            }
+            if (listed.complete) {
+                replaceBlobFileIdCache(accessToken, scopeMode, blobMap)
+            }
+            shas
         }
 
     override suspend fun blobExists(
@@ -414,7 +440,7 @@ class OkHttpGoogleDriveSyncClient(
                         .build()
 
                 val uploaded: DriveFileItem =
-                    httpClient.newCall(uploadRequest).execute().use { resp ->
+                    executeCancellable(uploadRequest).use { resp ->
                         val respBody = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful) {
                             if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
@@ -451,42 +477,124 @@ class OkHttpGoogleDriveSyncClient(
     ): InputStream =
         withContext(Dispatchers.IO) {
             validateAllowedScope(scopeMode)
-            val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
-            val rootFolderId =
-                when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
-                    is FolderResolution.Ok -> root.folderId
-                    else -> throw IOException("Remote backup root folder not found")
-                }
-            val blobsFolderId =
-                when (
-                    val blobs =
-                        resolveSubfolder(
-                            accessToken,
-                            scopeMode,
-                            rootFolderId,
-                            DriveSyncClient.BLOBS_SUBFOLDER_NAME,
-                            createIfMissing = false,
-                        )
-                ) {
-                    is FolderResolution.Ok -> blobs.folderId
-                    else -> throw IOException("Remote blobs/ folder not found")
-                }
-            val fileItem =
-                findFileInFolder(accessToken, scopeMode, blobsFolderId, fileName)
-                    ?: throw IOException("Remote sidecar blob not found: $fileName")
+            val normalizedSha = sha256Hex.trim().lowercase()
+            val fileName = SidecarBlobCipher.blobFileName(normalizedSha)
+            val cacheKey = FolderCacheKey(scopeMode, tokenFingerprint(accessToken))
 
-            openDriveFileMediaStream(
-                accessToken = accessToken,
-                fileId = fileItem.id,
-                resourceLabel = "blob $fileName",
-            )
+            openCachedBlobInputStream(accessToken, scopeMode, cacheKey, normalizedSha, fileName)
+                ?: openFallbackBlobInputStream(accessToken, scopeMode, cacheKey, normalizedSha, fileName)
         }
+
+    private fun openCachedBlobInputStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        cacheKey: FolderCacheKey,
+        normalizedSha: String,
+        fileName: String,
+    ): InputStream? {
+        val cachedFileId = blobFileIdCache[cacheKey]?.get(normalizedSha) ?: return null
+        return when (
+            val attempt =
+                tryOpenDriveFileMediaStream(
+                    accessToken = accessToken,
+                    fileId = cachedFileId,
+                    resourceLabel = "blob $fileName",
+                )
+        ) {
+            is MediaStreamResult.Success -> attempt.stream
+            is MediaStreamResult.HttpError -> {
+                if (attempt.code == HTTP_NOT_FOUND) {
+                    blobFileIdCache[cacheKey]?.remove(normalizedSha, cachedFileId)
+                    null
+                } else {
+                    if (attempt.code == HTTP_UNAUTHORIZED || attempt.code == HTTP_FORBIDDEN) {
+                        evictFolderCache(accessToken, scopeMode)
+                    }
+                    throw IOException("Failed to download remote blob $fileName (HTTP ${attempt.code})")
+                }
+            }
+        }
+    }
+
+    private fun openFallbackBlobInputStream(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        cacheKey: FolderCacheKey,
+        normalizedSha: String,
+        fileName: String,
+    ): InputStream {
+        val rootFolderId =
+            when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
+                is FolderResolution.Ok -> root.folderId
+                else -> throw IOException("Remote backup root folder not found")
+            }
+        val blobsFolderId =
+            when (
+                val blobs =
+                    resolveSubfolder(
+                        accessToken,
+                        scopeMode,
+                        rootFolderId,
+                        DriveSyncClient.BLOBS_SUBFOLDER_NAME,
+                        createIfMissing = false,
+                    )
+            ) {
+                is FolderResolution.Ok -> blobs.folderId
+                else -> throw IOException("Remote blobs/ folder not found")
+            }
+        val fileItem =
+            findFileInFolder(accessToken, scopeMode, blobsFolderId, fileName)
+                ?: throw IOException("Remote sidecar blob not found: $fileName")
+
+        cacheBlobFileId(cacheKey, normalizedSha, fileItem.id)
+
+        return when (
+            val fallbackAttempt =
+                tryOpenDriveFileMediaStream(
+                    accessToken = accessToken,
+                    fileId = fileItem.id,
+                    resourceLabel = "blob $fileName",
+                )
+        ) {
+            is MediaStreamResult.Success -> fallbackAttempt.stream
+            is MediaStreamResult.HttpError -> {
+                if (fallbackAttempt.code == HTTP_UNAUTHORIZED ||
+                    fallbackAttempt.code == HTTP_FORBIDDEN ||
+                    fallbackAttempt.code == HTTP_NOT_FOUND
+                ) {
+                    evictFolderCache(accessToken, scopeMode)
+                }
+                throw IOException("Failed to download remote blob $fileName (HTTP ${fallbackAttempt.code})")
+            }
+        }
+    }
+
+    private sealed interface MediaStreamResult {
+        data class Success(
+            val stream: InputStream,
+        ) : MediaStreamResult
+
+        data class HttpError(
+            val code: Int,
+        ) : MediaStreamResult
+    }
 
     private fun openDriveFileMediaStream(
         accessToken: String,
         fileId: String,
         resourceLabel: String,
-    ): InputStream {
+    ): InputStream =
+        when (val result = tryOpenDriveFileMediaStream(accessToken, fileId, resourceLabel)) {
+            is MediaStreamResult.Success -> result.stream
+            is MediaStreamResult.HttpError ->
+                throw IOException("Failed to download remote $resourceLabel (HTTP ${result.code})")
+        }
+
+    private fun tryOpenDriveFileMediaStream(
+        accessToken: String,
+        fileId: String,
+        resourceLabel: String,
+    ): MediaStreamResult {
         val downloadReq =
             Request
                 .Builder()
@@ -499,7 +607,7 @@ class OkHttpGoogleDriveSyncClient(
         if (!response.isSuccessful) {
             val code = response.code
             response.close()
-            throw IOException("Failed to download remote $resourceLabel (HTTP $code)")
+            return MediaStreamResult.HttpError(code)
         }
         val bodyStream =
             response.body?.byteStream()
@@ -508,15 +616,17 @@ class OkHttpGoogleDriveSyncClient(
                     throw IOException("Empty response body for remote $resourceLabel")
                 }
 
-        return object : FilterInputStream(bodyStream) {
-            override fun close() {
-                try {
-                    super.close()
-                } finally {
-                    response.close()
+        return MediaStreamResult.Success(
+            object : FilterInputStream(bodyStream) {
+                override fun close() {
+                    try {
+                        super.close()
+                    } finally {
+                        response.close()
+                    }
                 }
-            }
-        }
+            },
+        )
     }
 
     private fun parseDriveTimestampEpochMs(isoTimestamp: String?): Long? {
@@ -552,24 +662,25 @@ class OkHttpGoogleDriveSyncClient(
                     else -> return@withContext 0
                 }
 
-            val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
-            var deleted = 0
-            for (item in remoteBlobs) {
-                val sha = parseBlobShaFromName(item.name) ?: continue
-                if (sha !in normalizedReferenced) {
-                    val delReq =
-                        Request
-                            .Builder()
-                            .url("$baseApiUrl/drive/v3/files/${item.id}")
-                            .header("Authorization", "Bearer $accessToken")
-                            .delete()
-                            .build()
-                    httpClient.newCall(delReq).execute().use { delResp ->
-                        if (delResp.isSuccessful) deleted++
-                    }
+            val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId).items
+            val staleBlobs =
+                remoteBlobs.mapNotNull { item ->
+                    val sha = parseBlobShaFromName(item.name) ?: return@mapNotNull null
+                    if (sha !in normalizedReferenced) sha to item.id else null
                 }
-            }
-            deleted
+            val cacheKey = FolderCacheKey(scopeMode, tokenFingerprint(accessToken))
+            val fileIdToSha = staleBlobs.associate { (sha, fileId) -> fileId to sha }
+            deleteFilesConcurrently(
+                accessToken = accessToken,
+                scopeMode = scopeMode,
+                fileIds = staleBlobs.map { it.second },
+                onDeleted = { deletedFileId ->
+                    val deletedSha = fileIdToSha[deletedFileId]
+                    if (deletedSha != null) {
+                        blobFileIdCache[cacheKey]?.remove(deletedSha, deletedFileId)
+                    }
+                },
+            )
         }
 
     override suspend fun deleteRemoteArchive(
@@ -678,7 +789,7 @@ class OkHttpGoogleDriveSyncClient(
                         else -> null
                     }
                 if (blobsFolderId != null) {
-                    val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
+                    val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId).items
                     for (blobItem in remoteBlobs) {
                         val delReq =
                             Request
@@ -693,6 +804,7 @@ class OkHttpGoogleDriveSyncClient(
                             }
                         }
                     }
+                    blobFileIdCache.remove(FolderCacheKey(scopeMode, tokenFingerprint(accessToken)))
                 }
 
                 logger.info(
@@ -754,9 +866,12 @@ class OkHttpGoogleDriveSyncClient(
             DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> {
                 val key = FolderCacheKey(scopeMode, tokenFingerprint(accessToken))
                 rootFolderCache[key]?.let { return FolderResolution.Ok(it) }
-                getOrCreateVisibleBackupFolder(accessToken, createIfMissing).also { res ->
-                    if (res is FolderResolution.Ok) {
-                        cacheEntry(rootFolderCache, key, res.folderId)
+                synchronized(folderResolutionLock) {
+                    rootFolderCache[key]?.let { return FolderResolution.Ok(it) }
+                    getOrCreateVisibleBackupFolder(accessToken, createIfMissing).also { res ->
+                        if (res is FolderResolution.Ok) {
+                            cacheEntry(rootFolderCache, key, res.folderId)
+                        }
                     }
                 }
             }
@@ -836,9 +951,24 @@ class OkHttpGoogleDriveSyncClient(
         val cacheKey = SubfolderCacheKey(scopeMode, tokenFingerprint(accessToken), parentFolderId, folderName)
         subfolderCache[cacheKey]?.let { return FolderResolution.Ok(it) }
 
-        val space = driveSpaceFor(scopeMode)
+        return synchronized(folderResolutionLock) {
+            subfolderCache[cacheKey]?.let { return FolderResolution.Ok(it) }
+            queryOrCreateSubfolder(
+                accessToken = accessToken,
+                cacheKey = cacheKey,
+                createIfMissing = createIfMissing,
+            )
+        }
+    }
+
+    private fun queryOrCreateSubfolder(
+        accessToken: String,
+        cacheKey: SubfolderCacheKey,
+        createIfMissing: Boolean,
+    ): FolderResolution {
+        val space = driveSpaceFor(cacheKey.scopeMode)
         val query =
-            "name = '$folderName' and '$parentFolderId' in parents and " +
+            "name = '${cacheKey.folderName}' and '${cacheKey.parentFolderId}' in parents and " +
                 "mimeType = '$FOLDER_MIME_TYPE' and trashed = false"
         val listUrl =
             "$baseApiUrl/drive/v3/files"
@@ -874,9 +1004,9 @@ class OkHttpGoogleDriveSyncClient(
 
         val createMeta =
             DriveCreateFileMetadata(
-                name = folderName,
+                name = cacheKey.folderName,
                 mimeType = FOLDER_MIME_TYPE,
-                parents = listOf(parentFolderId),
+                parents = listOf(cacheKey.parentFolderId),
             )
         val createReq =
             Request
@@ -924,17 +1054,27 @@ class OkHttpGoogleDriveSyncClient(
                 .build()
 
         return httpClient.newCall(listReq).execute().use { resp ->
-            if (!resp.isSuccessful) return null
+            if (!resp.isSuccessful) {
+                if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
+                    evictFolderCache(accessToken, scopeMode)
+                }
+                return null
+            }
             val body = resp.body?.string().orEmpty()
             json.decodeFromString<DriveFileListResponse>(body).files.firstOrNull()
         }
     }
 
+    private data class BlobListResult(
+        val items: List<DriveFileItem>,
+        val complete: Boolean,
+    )
+
     private fun listBlobFilesInFolder(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         blobsFolderId: String,
-    ): List<DriveFileItem> {
+    ): BlobListResult {
         val space = driveSpaceFor(scopeMode)
         val query = "'$blobsFolderId' in parents and trashed = false"
         val allBlobs = ArrayList<DriveFileItem>()
@@ -942,7 +1082,9 @@ class OkHttpGoogleDriveSyncClient(
         var pageToken: String? = null
 
         while (true) {
-            val page = fetchBlobListPage(accessToken, scopeMode, space, query, pageToken) ?: return allBlobs
+            val page =
+                fetchBlobListPage(accessToken, scopeMode, space, query, pageToken)
+                    ?: return BlobListResult(items = allBlobs, complete = false)
             page.files
                 .filter { it.name.endsWith(SidecarBlobCipher.BLOB_EXTENSION) }
                 .forEach { allBlobs.add(it) }
@@ -950,7 +1092,7 @@ class OkHttpGoogleDriveSyncClient(
             if (!visitedTokens.add(next)) break
             pageToken = next
         }
-        return allBlobs
+        return BlobListResult(items = allBlobs, complete = true)
     }
 
     private fun fetchBlobListPage(
@@ -994,8 +1136,90 @@ class OkHttpGoogleDriveSyncClient(
         scopeMode: DriveSyncScopeMode,
     ) {
         val fp = tokenFingerprint(accessToken)
-        rootFolderCache.remove(FolderCacheKey(scopeMode, fp))
+        val folderKey = FolderCacheKey(scopeMode, fp)
+        rootFolderCache.remove(folderKey)
         subfolderCache.keys.removeIf { it.scopeMode == scopeMode && it.tokenFingerprint == fp }
+        blobFileIdCache.remove(folderKey)
+    }
+
+    private fun replaceBlobFileIdCache(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        entries: ConcurrentHashMap<String, String>,
+    ) {
+        val key = FolderCacheKey(scopeMode, tokenFingerprint(accessToken))
+        if (blobFileIdCache.size >= MAX_FOLDER_CACHE_ENTRIES && !blobFileIdCache.containsKey(key)) {
+            blobFileIdCache.clear()
+        }
+        blobFileIdCache[key] = entries
+    }
+
+    private fun cacheBlobFileId(
+        key: FolderCacheKey,
+        normalizedSha: String,
+        fileId: String,
+    ) {
+        if (blobFileIdCache.size >= MAX_FOLDER_CACHE_ENTRIES && !blobFileIdCache.containsKey(key)) {
+            blobFileIdCache.clear()
+        }
+        val bucket = blobFileIdCache.computeIfAbsent(key) { ConcurrentHashMap() }
+        if (bucket.size < MAX_BLOB_FILE_ID_CACHE_ENTRIES || bucket.containsKey(normalizedSha)) {
+            bucket[normalizedSha] = fileId
+        }
+    }
+
+    private suspend fun executeCancellable(request: Request): okhttp3.Response {
+        currentCoroutineContext().ensureActive()
+        val call = httpClient.newCall(request)
+        val cancelHandle =
+            currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    call.cancel()
+                }
+            }
+        return try {
+            call.execute()
+        } catch (io: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw io
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
+
+    private suspend fun deleteFilesConcurrently(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        fileIds: List<String>,
+        onDeleted: (String) -> Unit = {},
+    ): Int {
+        if (fileIds.isEmpty()) return 0
+        val semaphore = Semaphore(maxConcurrentDeletes)
+        val deletedCount = AtomicInteger(0)
+        coroutineScope {
+            for (fileId in fileIds) {
+                launch(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val delReq =
+                            Request
+                                .Builder()
+                                .url("$baseApiUrl/drive/v3/files/$fileId")
+                                .header("Authorization", "Bearer $accessToken")
+                                .delete()
+                                .build()
+                        executeCancellable(delReq).use { delResp ->
+                            if (delResp.isSuccessful) {
+                                deletedCount.incrementAndGet()
+                                onDeleted(fileId)
+                            } else if (delResp.code == HTTP_UNAUTHORIZED || delResp.code == HTTP_FORBIDDEN) {
+                                evictFolderCache(accessToken, scopeMode)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return deletedCount.get()
     }
 
     private fun <K> cacheEntry(
@@ -1017,7 +1241,7 @@ class OkHttpGoogleDriveSyncClient(
         return digest.take(TOKEN_FINGERPRINT_BYTES).joinToString("") { "%02x".format(it) }
     }
 
-    private fun rotateRemoteArchives(
+    private suspend fun rotateRemoteArchives(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         parentFolderId: String,
@@ -1055,20 +1279,11 @@ class OkHttpGoogleDriveSyncClient(
             }
 
         if (files.size <= keepLastN) return 0
-        var deleted = 0
-        for (stale in files.drop(keepLastN)) {
-            val delReq =
-                Request
-                    .Builder()
-                    .url("$baseApiUrl/drive/v3/files/${stale.id}")
-                    .header("Authorization", "Bearer $accessToken")
-                    .delete()
-                    .build()
-            httpClient.newCall(delReq).execute().use { delResp ->
-                if (delResp.isSuccessful) deleted++
-            }
-        }
-        return deleted
+        return deleteFilesConcurrently(
+            accessToken = accessToken,
+            scopeMode = scopeMode,
+            fileIds = files.drop(keepLastN).map { it.id },
+        )
     }
 
     private fun driveSpaceFor(scopeMode: DriveSyncScopeMode): String =
@@ -1098,12 +1313,14 @@ class OkHttpGoogleDriveSyncClient(
 
     companion object {
         const val DEFAULT_DRIVE_API_BASE_URL = "https://www.googleapis.com"
+        const val DEFAULT_MAX_CONCURRENT_REQUESTS = 4
         private const val ARCHIVE_EXTENSION = ".psmsbak"
         private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
         private const val OCTET_STREAM_MIME = "application/octet-stream"
         private const val STREAM_COPY_BUFFER_BYTES = 64 * 1024
         private const val BLOB_LIST_PAGE_SIZE = 1000
         private const val MAX_FOLDER_CACHE_ENTRIES = 16
+        private const val MAX_BLOB_FILE_ID_CACHE_ENTRIES = 10_000
         private const val TOKEN_FINGERPRINT_BYTES = 8
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_FORBIDDEN = 403

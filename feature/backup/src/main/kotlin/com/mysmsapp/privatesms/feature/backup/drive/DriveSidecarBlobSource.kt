@@ -28,12 +28,16 @@ class DriveSidecarBlobSource(
 
     override fun blobExists(sha256Hex: String): Boolean = sha256Hex.lowercase() in remoteBlobShas
 
-    override fun openBlobInputStream(sha256Hex: String): InputStream =
-        runBlocking {
+    override fun openBlobInputStream(sha256Hex: String): InputStream {
+        // Ensure the remote blob index is populated once before streaming so clients like
+        // OkHttpGoogleDriveSyncClient can resolve the Drive file ID directly without per-blob queries.
+        remoteBlobShas
+        return runBlocking {
             driveSyncClient.openRemoteBlobInputStream(
                 accessToken = accessToken,
                 scopeMode = scopeMode,
                 sha256Hex = sha256Hex,
             )
         }
+    }
 }

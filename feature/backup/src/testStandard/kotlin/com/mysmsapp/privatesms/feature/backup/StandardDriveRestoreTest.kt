@@ -43,6 +43,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreUnlockCredential
 
+@Suppress("TooManyFunctions")
 class StandardDriveRestoreTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -255,6 +256,141 @@ class StandardDriveRestoreTest {
             assertTrue(listCiphertextCacheFiles(stagingDir).isEmpty())
         }
 
+    @Test
+    fun driveRestore_multipleMmsAttachments_issuesZeroPerBlobMetadataQueriesAfterPaginatedListing() =
+        runTest {
+            val attachmentCount = 20
+            val passphrase = "drive-multi-restore-passphrase".toCharArray()
+            val fixture = createMultiAttachmentArchiveFixture(passphrase, attachmentCount, testArgon2Config)
+            val perBlobMetadataQueries = AtomicInteger(0)
+            val blobListPages = AtomicInteger(0)
+            val blobMediaDownloads = AtomicInteger(0)
+
+            server.dispatcher =
+                createMultiBlobRestoreDispatcher(
+                    fixture = fixture,
+                    perBlobMetadataQueries = perBlobMetadataQueries,
+                    blobListPages = blobListPages,
+                    blobMediaDownloads = blobMediaDownloads,
+                )
+
+            val logger = PrivacySafeLogger()
+            val client = createDriveClient(logger)
+            val restoreStore = InMemorySmsRestoreStore()
+            val restoreManager = BackupRestoreManager(restoreStore, logger)
+            val blobSource = DriveSidecarBlobSource(client, "ya29.multi-restore", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+
+            val outcome =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = {
+                        runBlocking {
+                            client.openRemoteArchiveInputStream(
+                                "ya29.multi-restore",
+                                DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                                "remote_archive_multi",
+                            )
+                        }
+                    },
+                    credential = CoreUnlockCredential.Passphrase(passphrase),
+                    blobSource = blobSource,
+                    stagingDirectory = tempFolder.newFolder("drive_restore_multi"),
+                    storageKind = BackupStorageKind.GOOGLE_DRIVE_APPDATA,
+                ) as RestoreOutcome.Completed
+
+            assertEquals(attachmentCount, outcome.summary.mmsMessagesInserted)
+            assertEquals(attachmentCount, outcome.summary.attachmentsRestored)
+            assertEquals(0, outcome.summary.missingAttachments)
+            assertEquals(0, perBlobMetadataQueries.get())
+            assertEquals(2, blobListPages.get())
+            assertEquals(attachmentCount, blobMediaDownloads.get())
+            for ((sha, expectedBytes) in fixture.rawAttachments) {
+                assertArrayEquals(expectedBytes, restoreStore.restoredAttachmentBytes(sha))
+            }
+        }
+
+    @Test
+    fun driveRestore_staleCachedBlobFileId404_evictsAndFallsBackToFindFileInFolder() =
+        runTest {
+            val passphrase = "drive-stale-fallback-pass".toCharArray()
+            val rawAttachment = "drive-mms-stale-fallback-bytes".toByteArray()
+            val blobSha256 = PartPayloadHasher.sha256Hex(rawAttachment)
+            val blobFileName = SidecarBlobCipher.blobFileName(blobSha256)
+            val (archiveBytes, encryptedBlobBytes) = createSmsAndMmsArchive(passphrase, rawAttachment, blobSha256)
+            val staleDownloadAttempts = AtomicInteger(0)
+            val fallbackMetadataQueries = AtomicInteger(0)
+            val freshDownloadAttempts = AtomicInteger(0)
+
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            path.contains("/drive/v3/files/remote_archive_stale") && path.contains("alt=media") ->
+                                MockResponse().setResponseCode(200).setBody(Buffer().write(archiveBytes))
+                            path.contains("/drive/v3/files/stale_blob_id") && path.contains("alt=media") -> {
+                                staleDownloadAttempts.incrementAndGet()
+                                MockResponse().setResponseCode(404).setBody("""{"error":{"code":404}}""")
+                            }
+                            path.contains("/drive/v3/files/fresh_blob_id") && path.contains("alt=media") -> {
+                                freshDownloadAttempts.incrementAndGet()
+                                MockResponse().setResponseCode(200).setBody(Buffer().write(encryptedBlobBytes))
+                            }
+                            path.contains(blobFileName) -> {
+                                fallbackMetadataQueries.incrementAndGet()
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files":[{"id":"fresh_blob_id","name":"$blobFileName"}]}""")
+                            }
+                            path.contains("blobs_folder_stale") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files":[{"id":"stale_blob_id","name":"$blobFileName"}]}""")
+                            path.contains("visible_folder_stale") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files":[{"id":"blobs_folder_stale","name":"${DriveSyncClient.BLOBS_SUBFOLDER_NAME}"}]}""")
+                            path.contains("/drive/v3/files") -> {
+                                val folderName = DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files":[{"id":"visible_folder_stale","name":"$folderName"}]}""")
+                            }
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                }
+
+            val logger = PrivacySafeLogger()
+            val client = createDriveClient(logger)
+            val restoreStore = InMemorySmsRestoreStore()
+            val restoreManager = BackupRestoreManager(restoreStore, logger)
+            val blobSource = DriveSidecarBlobSource(client, "ya29.stale-token", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+
+            val outcome =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = {
+                        runBlocking {
+                            client.openRemoteArchiveInputStream(
+                                "ya29.stale-token",
+                                DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                                "remote_archive_stale",
+                            )
+                        }
+                    },
+                    credential = CoreUnlockCredential.Passphrase(passphrase),
+                    blobSource = blobSource,
+                    stagingDirectory = tempFolder.newFolder("drive_restore_stale"),
+                    storageKind = BackupStorageKind.GOOGLE_DRIVE_APPDATA,
+                ) as RestoreOutcome.Completed
+
+            assertEquals(1, outcome.summary.attachmentsRestored)
+            assertEquals(0, outcome.summary.missingAttachments)
+            assertEquals(1, staleDownloadAttempts.get())
+            assertEquals(1, fallbackMetadataQueries.get())
+            assertEquals(1, freshDownloadAttempts.get())
+            assertArrayEquals(rawAttachment, restoreStore.restoredAttachmentBytes(blobSha256))
+        }
+
     private fun createDriveClient(logger: PrivacySafeLogger = PrivacySafeLogger()): OkHttpGoogleDriveSyncClient =
         OkHttpGoogleDriveSyncClient(
             logger = logger,
@@ -377,6 +513,131 @@ class StandardDriveRestoreTest {
                     }
                 }
             }
+    }
+}
+
+private data class MultiAttachmentArchiveFixture(
+    val archiveBytes: ByteArray,
+    val rawAttachments: Map<String, ByteArray>,
+    val encryptedBlobs: Map<String, ByteArray>,
+)
+
+private fun createMultiAttachmentArchiveFixture(
+    passphrase: CharArray,
+    attachmentCount: Int,
+    argon2Config: Argon2idConfig,
+): MultiAttachmentArchiveFixture {
+    val backupId = UUID.randomUUID()
+    val rawAttachments = LinkedHashMap<String, ByteArray>()
+    val encryptedBlobs = LinkedHashMap<String, ByteArray>()
+    val blobRefs = ArrayList<SidecarBlobReference>(attachmentCount)
+    val mmsRecords = ArrayList<MmsMessageRecord>(attachmentCount)
+
+    for (idx in 1..attachmentCount) {
+        val raw = "drive-mms-attachment-payload-$idx-${"x".repeat(idx)}".toByteArray()
+        val sha = PartPayloadHasher.sha256Hex(raw)
+        val encOut = ByteArrayOutputStream()
+        val meta = SidecarBlobCipher.encryptBlob(ByteArrayInputStream(raw), encOut, sha, backupId)
+        val encBytes = encOut.toByteArray()
+        rawAttachments[sha] = raw
+        encryptedBlobs[sha] = encBytes
+        blobRefs.add(
+            SidecarBlobReference(
+                sha256Hex = sha,
+                contentType = "image/jpeg",
+                plaintextSizeBytes = raw.size.toLong(),
+                encryptedSizeBytes = encBytes.size.toLong(),
+                keyBase64 = meta.keyBase64,
+                originBackupId = backupId.toString(),
+            ),
+        )
+        mmsRecords.add(
+            MmsMessageRecord(
+                timestampEpochMs = 1_764_920_000_000L + idx * 1000L,
+                messageBox = 1,
+                messageId = "mms-multi-$idx",
+                subject = "Photo $idx",
+                addresses = listOf(MmsAddressRecord(address = "+15550001111", type = 137)),
+                parts = listOf(MmsPartRecord(0, "image/jpeg", "photo_$idx.jpg", blobSha256 = sha, byteSize = raw.size.toLong())),
+            ),
+        )
+    }
+
+    val archiveOut = ByteArrayOutputStream()
+    val store =
+        SafDocumentBackupStore(
+            outputOpener = { archiveOut.apply { reset() } },
+            inputOpener = { ByteArrayInputStream(archiveOut.toByteArray()) },
+        )
+    StreamingBackupEngine(allowCloudBackup = true).createAndVerifyBackup(
+        destinationStore = store,
+        passphrase = passphrase.copyOf(),
+        recoveryKey = RecoveryKey.generate(),
+        argon2Config = argon2Config,
+        backupId = backupId,
+        createdAtEpochMillis = 1_764_928_800_000L,
+    ) { plaintextOut ->
+        val writer = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
+        writer.writeRecord(NdjsonArchiveRecord.Header(backupId = backupId.toString(), createdAtEpochMs = 1_764_928_800_000L))
+        mmsRecords.forEach { writer.writeRecord(NdjsonArchiveRecord.Mms(it)) }
+        blobRefs.forEach { writer.writeRecord(NdjsonArchiveRecord.BlobRef(it)) }
+        writer.flush()
+    }
+    return MultiAttachmentArchiveFixture(archiveOut.toByteArray(), rawAttachments, encryptedBlobs)
+}
+
+private fun createMultiBlobRestoreDispatcher(
+    fixture: MultiAttachmentArchiveFixture,
+    perBlobMetadataQueries: AtomicInteger,
+    blobListPages: AtomicInteger,
+    blobMediaDownloads: AtomicInteger,
+): Dispatcher {
+    val orderedShas = fixture.rawAttachments.keys.toList()
+    val fileIdBySha = orderedShas.mapIndexed { i, sha -> sha to "blob_id_${i + 1}" }.toMap()
+    val shaByFileId = fileIdBySha.entries.associate { (sha, id) -> id to sha }
+    val page1Items =
+        orderedShas.take(10).joinToString(",") { sha ->
+            """{"id":"${fileIdBySha[sha]}","name":"${SidecarBlobCipher.blobFileName(sha)}"}"""
+        }
+    val page2Items =
+        orderedShas.drop(10).joinToString(",") { sha ->
+            """{"id":"${fileIdBySha[sha]}","name":"${SidecarBlobCipher.blobFileName(sha)}"}"""
+        }
+    return object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            val path = request.path.orEmpty()
+            return when {
+                path.contains("/drive/v3/files/remote_archive_multi") && path.contains("alt=media") ->
+                    MockResponse().setResponseCode(200).setBody(Buffer().write(fixture.archiveBytes))
+                path.contains("alt=media") -> {
+                    val fileId = path.substringAfter("/drive/v3/files/").substringBefore("?")
+                    val sha = shaByFileId[fileId] ?: return MockResponse().setResponseCode(404)
+                    blobMediaDownloads.incrementAndGet()
+                    MockResponse().setResponseCode(200).setBody(Buffer().write(fixture.encryptedBlobs.getValue(sha)))
+                }
+                path.contains("name%20%3D%20") && path.contains(".psmsblob") -> {
+                    perBlobMetadataQueries.incrementAndGet()
+                    MockResponse().setResponseCode(500)
+                }
+                path.contains("blobs_folder_multi") && path.contains("pageToken=page_2") -> {
+                    blobListPages.incrementAndGet()
+                    MockResponse().setResponseCode(200).setBody("""{"files":[$page2Items]}""")
+                }
+                path.contains("blobs_folder_multi") -> {
+                    blobListPages.incrementAndGet()
+                    MockResponse().setResponseCode(200).setBody("""{"nextPageToken":"page_2","files":[$page1Items]}""")
+                }
+                path.contains("visible_folder_multi") ->
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"files":[{"id":"blobs_folder_multi","name":"${DriveSyncClient.BLOBS_SUBFOLDER_NAME}"}]}""")
+                path.contains("/drive/v3/files") -> {
+                    val folderName = DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME
+                    MockResponse().setResponseCode(200).setBody("""{"files":[{"id":"visible_folder_multi","name":"$folderName"}]}""")
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
     }
 }
 

@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
+import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.MmsPartRecord
@@ -25,12 +26,21 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
 import com.mysmsapp.privatesms.feature.backup.ui.DriveTokenResolution
 import com.mysmsapp.privatesms.feature.backup.ui.resolveValidDriveAccessToken
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 interface BackupConfigRepository {
     fun getSafFolderConfig(): SafFolderConfig?
@@ -115,7 +125,12 @@ class BackupOrchestrator
         private val argon2Config: Argon2idConfig = Argon2idConfig(),
         private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
         private val driveOAuthClient: DriveOAuthClient = NoOpDriveOAuthClient,
+        private val maxConcurrentDriveBlobUploads: Int = DEFAULT_MAX_CONCURRENT_DRIVE_UPLOADS,
     ) {
+        init {
+            require(maxConcurrentDriveBlobUploads >= 1) { "maxConcurrentDriveBlobUploads must be >= 1" }
+        }
+
         /**
          * Executes a bounded-memory end-to-end encrypted `PSMSBK01` streaming backup with sidecar MMS blobs:
          * 1. Seeds known per-blob encryption keys from retained `PSMSBK01` archives in the primary SAF folder.
@@ -389,43 +404,33 @@ class BackupOrchestrator
                                 .listRemoteBlobs(token, activeDriveStatus.scopeMode)
                                 .mapTo(HashSet()) { it.lowercase() }
                         knownRemoteBlobs = remoteBlobs
-                        for ((sha256, ref) in referencedBlobTable) {
-                            val normalizedSha = sha256.lowercase()
-                            if (normalizedSha in remoteBlobs) {
-                                driveBlobsSkipped++
-                                continue
-                            }
-                            val blobUpload =
-                                driveSyncClient.uploadEncryptedBlobStream(
-                                    accessToken = token,
-                                    scopeMode = activeDriveStatus.scopeMode,
-                                    sha256Hex = sha256,
-                                    encryptedSizeBytes = ref.encryptedSizeBytes.takeIf { it > 0L } ?: -1L,
-                                    openBlobStream = { blobIndex.openInputStream(sha256) },
-                                )
-                            when (blobUpload) {
-                                is DriveUploadOutcome.Success -> {
-                                    driveBlobsUploaded++
-                                    remoteBlobs.add(normalizedSha)
-                                }
-                                is DriveUploadOutcome.Failure -> {
-                                    configRepository.updateDriveSyncStatus(
-                                        activeDriveStatus.copy(lastErrorType = blobUpload.errorType),
-                                    )
-                                    return@withContext BackupExecutionReport(
-                                        safResult = safResult,
-                                        driveMirrored = false,
-                                        driveError = blobUpload.errorType,
-                                        newBlobsEncrypted = newBlobsEncrypted,
-                                        existingBlobsSkipped = existingBlobsSkipped,
-                                        driveBlobsUploaded = driveBlobsUploaded,
-                                        driveBlobsSkipped = driveBlobsSkipped,
-                                        messageCount = messageCount,
-                                        senderRuleCount = senderRuleCount,
-                                        financeRecordCount = financeRecordCount,
-                                    )
-                                }
-                            }
+                        val uploadSummary =
+                            uploadMissingDriveBlobs(
+                                token = token,
+                                scopeMode = activeDriveStatus.scopeMode,
+                                referencedBlobTable = referencedBlobTable,
+                                remoteBlobs = remoteBlobs,
+                                blobIndex = blobIndex,
+                            )
+                        driveBlobsUploaded = uploadSummary.uploadedCount
+                        driveBlobsSkipped = uploadSummary.skippedCount
+                        val failure = uploadSummary.failure
+                        if (failure != null) {
+                            configRepository.updateDriveSyncStatus(
+                                activeDriveStatus.copy(lastErrorType = failure.errorType),
+                            )
+                            return@withContext BackupExecutionReport(
+                                safResult = safResult,
+                                driveMirrored = false,
+                                driveError = failure.errorType,
+                                newBlobsEncrypted = newBlobsEncrypted,
+                                existingBlobsSkipped = existingBlobsSkipped,
+                                driveBlobsUploaded = driveBlobsUploaded,
+                                driveBlobsSkipped = driveBlobsSkipped,
+                                messageCount = messageCount,
+                                senderRuleCount = senderRuleCount,
+                                financeRecordCount = financeRecordCount,
+                            )
                         }
                     }
 
@@ -505,4 +510,79 @@ class BackupOrchestrator
                     SecretMemory.zeroize(passphrase)
                 }
             }
+
+        private suspend fun uploadMissingDriveBlobs(
+            token: String,
+            scopeMode: DriveSyncScopeMode,
+            referencedBlobTable: Map<String, SidecarBlobReference>,
+            remoteBlobs: MutableSet<String>,
+            blobIndex: SafBlobIndex,
+        ): BlobUploadBatchResult {
+            val (alreadyRemote, pendingUploads) =
+                referencedBlobTable.entries.partition { (sha256, _) -> sha256.lowercase() in remoteBlobs }
+            val skippedCount = alreadyRemote.size
+            if (pendingUploads.isEmpty()) {
+                return BlobUploadBatchResult(uploadedCount = 0, skippedCount = skippedCount, failure = null)
+            }
+
+            val semaphore = Semaphore(maxConcurrentDriveBlobUploads)
+            val uploadedCount = AtomicInteger(0)
+            val uploadedShas = ConcurrentHashMap.newKeySet<String>()
+            val firstFailure = AtomicReference<DriveUploadOutcome.Failure?>(null)
+
+            val failure =
+                try {
+                    coroutineScope {
+                        for ((sha256, ref) in pendingUploads) {
+                            launch {
+                                semaphore.withPermit {
+                                    ensureActive()
+                                    val outcome =
+                                        driveSyncClient.uploadEncryptedBlobStream(
+                                            accessToken = token,
+                                            scopeMode = scopeMode,
+                                            sha256Hex = sha256,
+                                            encryptedSizeBytes = ref.encryptedSizeBytes.takeIf { it > 0L } ?: -1L,
+                                            openBlobStream = { blobIndex.openInputStream(sha256) },
+                                        )
+                                    when (outcome) {
+                                        is DriveUploadOutcome.Success -> {
+                                            uploadedCount.incrementAndGet()
+                                            uploadedShas.add(sha256.lowercase())
+                                        }
+                                        is DriveUploadOutcome.Failure -> {
+                                            firstFailure.compareAndSet(null, outcome)
+                                            throw BlobUploadFailureException(outcome)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    null
+                } catch (abort: BlobUploadFailureException) {
+                    firstFailure.get() ?: abort.failure
+                }
+
+            remoteBlobs.addAll(uploadedShas)
+            return BlobUploadBatchResult(
+                uploadedCount = uploadedCount.get(),
+                skippedCount = skippedCount,
+                failure = failure,
+            )
+        }
+
+        private data class BlobUploadBatchResult(
+            val uploadedCount: Int,
+            val skippedCount: Int,
+            val failure: DriveUploadOutcome.Failure?,
+        )
+
+        private class BlobUploadFailureException(
+            val failure: DriveUploadOutcome.Failure,
+        ) : RuntimeException("Drive blob upload failed: ${failure.diagnosticCode}")
+
+        companion object {
+            const val DEFAULT_MAX_CONCURRENT_DRIVE_UPLOADS = 4
+        }
     }

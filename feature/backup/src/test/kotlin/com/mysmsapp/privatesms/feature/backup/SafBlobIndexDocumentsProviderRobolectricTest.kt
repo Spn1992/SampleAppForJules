@@ -58,6 +58,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
@@ -441,7 +442,7 @@ private class BenchmarkBackupConfigRepo(
 
 private class CountingDriveSyncClient : DriveSyncClient {
     override val isSupportedInFlavor: Boolean = true
-    private val uploadedBlobs = LinkedHashSet<String>()
+    private val uploadedBlobs: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     override suspend fun listRemoteBlobs(
         accessToken: String,

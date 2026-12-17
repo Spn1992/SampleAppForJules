@@ -37,6 +37,7 @@ internal class AndroidSafBlobIndex(
     private val treeUri: Uri,
     private val checkWritePermission: () -> Boolean,
 ) : SafBlobIndex {
+    private val indexLock = Any()
     private val blobsBySha = LinkedHashMap<String, Uri>()
     private var blobsDirUri: Uri? = null
 
@@ -44,14 +45,20 @@ internal class AndroidSafBlobIndex(
         refreshIndex()
     }
 
-    override fun contains(sha256Hex: String): Boolean = normalizeSha(sha256Hex) in blobsBySha
+    override fun contains(sha256Hex: String): Boolean =
+        synchronized(indexLock) {
+            normalizeSha(sha256Hex) in blobsBySha
+        }
 
-    override fun listBlobs(): Set<String> = blobsBySha.keys.toSet()
+    override fun listBlobs(): Set<String> =
+        synchronized(indexLock) {
+            blobsBySha.keys.toSet()
+        }
 
     override fun openInputStream(sha256Hex: String): InputStream {
         val sha = normalizeSha(sha256Hex)
         val indexedUri =
-            blobsBySha[sha]
+            synchronized(indexLock) { blobsBySha[sha] }
                 ?: throw FileNotFoundException(
                     "Sidecar blob not found in SAF blobs/: ${SidecarBlobCipher.blobFileName(sha)}",
                 )
@@ -68,7 +75,7 @@ internal class AndroidSafBlobIndex(
         val sha = normalizeSha(sha256Hex)
         val fileName = SidecarBlobCipher.blobFileName(sha)
         val dirUri = ensureBlobsDirUri()
-        blobsBySha.remove(sha)?.let { existingUri ->
+        synchronized(indexLock) { blobsBySha.remove(sha) }?.let { existingUri ->
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, existingUri) }
         }
         val createdUri = createBlobDocumentWithRetry(dirUri, fileName)
@@ -82,20 +89,24 @@ internal class AndroidSafBlobIndex(
                 writer(out)
                 out.flush()
             }
-            blobsBySha[sha] = createdUri
+            synchronized(indexLock) {
+                blobsBySha[sha] = createdUri
+            }
             succeeded = true
             return countingOut.bytesWritten
         } finally {
             if (!succeeded) {
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, createdUri) }
-                blobsBySha.remove(sha)
+                synchronized(indexLock) {
+                    blobsBySha.remove(sha)
+                }
             }
         }
     }
 
     override fun deleteBlob(sha256Hex: String): Boolean {
         val sha = normalizeSha(sha256Hex)
-        val existingUri = blobsBySha[sha] ?: return false
+        val existingUri = synchronized(indexLock) { blobsBySha[sha] } ?: return false
         val deleted =
             try {
                 DocumentsContract.deleteDocument(context.contentResolver, existingUri)
@@ -105,7 +116,9 @@ internal class AndroidSafBlobIndex(
                 false
             }
         if (deleted) {
-            blobsBySha.remove(sha)
+            synchronized(indexLock) {
+                blobsBySha.remove(sha)
+            }
             return true
         }
         return retryDeleteAfterRefresh(sha)
@@ -129,7 +142,7 @@ internal class AndroidSafBlobIndex(
         refreshIndex()
         val fileName = SidecarBlobCipher.blobFileName(sha)
         val refreshedUri =
-            blobsBySha[sha]
+            synchronized(indexLock) { blobsBySha[sha] }
                 ?: throw FileNotFoundException("Sidecar blob not found in SAF blobs/: $fileName")
         return context.contentResolver.openInputStream(refreshedUri)
             ?: throw IOException("Failed to open SAF blob input stream for $fileName")
@@ -137,16 +150,20 @@ internal class AndroidSafBlobIndex(
 
     private fun retryDeleteAfterRefresh(sha: String): Boolean {
         refreshIndex()
-        val refreshedUri = blobsBySha[sha] ?: return false
+        val refreshedUri = synchronized(indexLock) { blobsBySha[sha] } ?: return false
         val deleted =
             try {
                 DocumentsContract.deleteDocument(context.contentResolver, refreshedUri)
             } catch (_: FileNotFoundException) {
-                blobsBySha.remove(sha)
+                synchronized(indexLock) {
+                    blobsBySha.remove(sha)
+                }
                 return false
             }
         if (deleted) {
-            blobsBySha.remove(sha)
+            synchronized(indexLock) {
+                blobsBySha.remove(sha)
+            }
         }
         return deleted
     }
@@ -176,42 +193,45 @@ internal class AndroidSafBlobIndex(
         return created ?: throw IOException("DocumentsProvider refused to create blob $fileName")
     }
 
-    private fun ensureBlobsDirUri(): Uri {
-        blobsDirUri?.let { return it }
-        val rootDocId =
-            runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-                ?: throw IOException("Unable to resolve SAF tree root")
-        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
-        val createdDir =
-            DocumentsContract.createDocument(
-                context.contentResolver,
-                rootDocUri,
-                DocumentsContract.Document.MIME_TYPE_DIR,
-                SidecarBlobCipher.BLOBS_SUBFOLDER_NAME,
-            ) ?: throw IOException("Unable to resolve or create SAF blobs/ directory")
-        blobsDirUri = createdDir
-        return createdDir
-    }
+    private fun ensureBlobsDirUri(): Uri =
+        synchronized(indexLock) {
+            blobsDirUri?.let { return it }
+            val rootDocId =
+                runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                    ?: throw IOException("Unable to resolve SAF tree root")
+            val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+            val createdDir =
+                DocumentsContract.createDocument(
+                    context.contentResolver,
+                    rootDocUri,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    SidecarBlobCipher.BLOBS_SUBFOLDER_NAME,
+                ) ?: throw IOException("Unable to resolve or create SAF blobs/ directory")
+            blobsDirUri = createdDir
+            createdDir
+        }
 
     private fun refreshIndex() {
-        blobsBySha.clear()
-        blobsDirUri = null
-        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return
-        val blobsDocId = findBlobsDirectoryDocumentId(context, treeUri, rootDocId) ?: return
-        blobsDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, blobsDocId)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, blobsDocId)
-        val cursor = context.contentResolver.query(childrenUri, BLOB_INDEX_PROJECTION, null, null, null) ?: return
-        cursor.use { c ->
-            val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            while (c.moveToNext()) {
-                val docId = if (idIdx >= 0) c.getString(idIdx) else null
-                val displayName = if (nameIdx >= 0) c.getString(nameIdx) else null
-                val mimeType = if (mimeIdx >= 0) c.getString(mimeIdx) else null
-                if (docId.isNullOrBlank() || mimeType == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                val sha = parseBlobShaFromName(displayName) ?: continue
-                blobsBySha[sha] = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        synchronized(indexLock) {
+            blobsBySha.clear()
+            blobsDirUri = null
+            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return
+            val blobsDocId = findBlobsDirectoryDocumentId(context, treeUri, rootDocId) ?: return
+            blobsDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, blobsDocId)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, blobsDocId)
+            val cursor = context.contentResolver.query(childrenUri, BLOB_INDEX_PROJECTION, null, null, null) ?: return
+            cursor.use { c ->
+                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (c.moveToNext()) {
+                    val docId = if (idIdx >= 0) c.getString(idIdx) else null
+                    val displayName = if (nameIdx >= 0) c.getString(nameIdx) else null
+                    val mimeType = if (mimeIdx >= 0) c.getString(mimeIdx) else null
+                    if (docId.isNullOrBlank() || mimeType == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    val sha = parseBlobShaFromName(displayName) ?: continue
+                    blobsBySha[sha] = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                }
             }
         }
     }
@@ -263,27 +283,34 @@ internal class DirectorySafBlobIndex(
     private val blobsDir: File,
     private val checkWritePermission: () -> Boolean,
 ) : SafBlobIndex {
+    private val indexLock = Any()
     private val blobsBySha = LinkedHashMap<String, File>()
 
     init {
         refreshIndex()
     }
 
-    override fun contains(sha256Hex: String): Boolean = normalizeSha(sha256Hex) in blobsBySha
+    override fun contains(sha256Hex: String): Boolean =
+        synchronized(indexLock) {
+            normalizeSha(sha256Hex) in blobsBySha
+        }
 
-    override fun listBlobs(): Set<String> = blobsBySha.keys.toSet()
+    override fun listBlobs(): Set<String> =
+        synchronized(indexLock) {
+            blobsBySha.keys.toSet()
+        }
 
     override fun openInputStream(sha256Hex: String): InputStream {
         val sha = normalizeSha(sha256Hex)
         val file =
-            blobsBySha[sha]
+            synchronized(indexLock) { blobsBySha[sha] }
                 ?: throw FileNotFoundException("Sidecar blob does not exist: ${SidecarBlobCipher.blobFileName(sha)}")
         return try {
             FileInputStream(file)
         } catch (_: FileNotFoundException) {
             refreshIndex()
             val refreshed =
-                blobsBySha[sha]
+                synchronized(indexLock) { blobsBySha[sha] }
                     ?: throw FileNotFoundException("Sidecar blob does not exist: ${SidecarBlobCipher.blobFileName(sha)}")
             FileInputStream(refreshed)
         }
@@ -314,7 +341,9 @@ internal class DirectorySafBlobIndex(
                 tempFile.copyTo(finalFile, overwrite = true)
                 tempFile.delete()
             }
-            blobsBySha[sha] = finalFile
+            synchronized(indexLock) {
+                blobsBySha[sha] = finalFile
+            }
             succeeded = true
             return countingOut.bytesWritten
         } finally {
@@ -326,36 +355,42 @@ internal class DirectorySafBlobIndex(
 
     override fun deleteBlob(sha256Hex: String): Boolean {
         val sha = normalizeSha(sha256Hex)
-        val file = blobsBySha[sha] ?: return false
+        val file = synchronized(indexLock) { blobsBySha[sha] } ?: return false
         if (!file.exists()) {
             refreshIndex()
-            val refreshed = blobsBySha[sha] ?: return false
+            val refreshed = synchronized(indexLock) { blobsBySha[sha] } ?: return false
             val deleted = refreshed.exists() && refreshed.delete()
             if (deleted) {
-                blobsBySha.remove(sha)
+                synchronized(indexLock) {
+                    blobsBySha.remove(sha)
+                }
             }
             return deleted
         }
         val deleted = file.delete()
         if (deleted) {
-            blobsBySha.remove(sha)
+            synchronized(indexLock) {
+                blobsBySha.remove(sha)
+            }
         }
         return deleted
     }
 
     private fun refreshIndex() {
-        blobsBySha.clear()
-        if (!blobsDir.exists()) return
-        blobsDir
-            .listFiles()
-            ?.asSequence()
-            ?.filter { it.isFile }
-            ?.forEach { file ->
-                val sha = parseBlobShaFromName(file.name)
-                if (sha != null) {
-                    blobsBySha[sha] = file
+        synchronized(indexLock) {
+            blobsBySha.clear()
+            if (!blobsDir.exists()) return
+            blobsDir
+                .listFiles()
+                ?.asSequence()
+                ?.filter { it.isFile }
+                ?.forEach { file ->
+                    val sha = parseBlobShaFromName(file.name)
+                    if (sha != null) {
+                        blobsBySha[sha] = file
+                    }
                 }
-            }
+        }
     }
 }
 

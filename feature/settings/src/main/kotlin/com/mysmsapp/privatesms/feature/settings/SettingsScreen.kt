@@ -75,6 +75,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -1318,13 +1319,7 @@ internal fun resolveAppVersionLabel(context: Context): String =
                 packageManager.getPackageInfo(context.packageName, 0)
             }
         val versionName = packageInfo.versionName?.trim().orEmpty()
-        val versionCode =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                packageInfo.longVersionCode
-            } else {
-                @Suppress("DEPRECATION")
-                packageInfo.versionCode.toLong()
-            }
+        val versionCode = PackageInfoCompat.getLongVersionCode(packageInfo)
         when {
             versionName.isNotEmpty() -> "$versionName ($versionCode)"
             versionCode > 0L -> "($versionCode)"
