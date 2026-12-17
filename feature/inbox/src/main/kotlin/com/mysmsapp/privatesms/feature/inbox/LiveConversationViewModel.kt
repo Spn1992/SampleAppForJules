@@ -2300,16 +2300,29 @@ class LiveConversationViewModel(
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
             val result =
-                withContext(ioDispatcher) {
-                    val inputs = loadMmsAttachmentInputs(attachments, draft) ?: return@withContext null
-                    coordinator.sendMultimediaMessage(
-                        OutboundMmsRequest(
-                            recipients = recipients,
-                            textBody = draft.takeIf { it.isNotBlank() },
-                            attachments = inputs,
-                            subscriptionId = effectiveSubId,
-                        ),
-                    )
+                try {
+                    withContext(ioDispatcher) {
+                        val inputs = loadMmsAttachmentInputs(attachments, draft) ?: return@withContext null
+                        coordinator.sendMultimediaMessage(
+                            OutboundMmsRequest(
+                                recipients = recipients,
+                                textBody = draft.takeIf { it.isNotBlank() },
+                                attachments = inputs,
+                                subscriptionId = effectiveSubId,
+                            ),
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    _uiState.update {
+                        it.copy(
+                            isSendingReply = false,
+                            mmsStatusMessage = "Could not send MMS right now. Your draft and attachments were preserved.",
+                            canRetryReplySend = true,
+                        )
+                    }
+                    return@launch
                 }
             handleMmsSubmissionResult(result, primaryRecipient)
         }
@@ -2688,6 +2701,23 @@ class LiveConversationViewModel(
         }
     }
 
+    fun enterSelectionMode() {
+        _uiState.update { current ->
+            if (current.selectedMessageIds.isNotEmpty() || current.messages.isEmpty()) {
+                current
+            } else {
+                val targetId =
+                    current.messages
+                        .last()
+                        .sms.messageId
+                current.copy(
+                    selectedMessageIds = setOf(targetId),
+                    activeSheetMode = ActiveSheetMode.NONE,
+                )
+            }
+        }
+    }
+
     fun toggleMessageSelection(messageId: String) {
         _uiState.update { current ->
             val nextSelected =
@@ -2751,7 +2781,7 @@ class LiveConversationViewModel(
         persistBatchStarState(messageIds = selectedIds, starred = applyStarred)
     }
 
-    fun deleteSelectedMessages() {
+    fun deleteSelectedMessages(onPersistDelete: ((List<EvaluatedSmsMessage>) -> Unit)? = null) {
         val snapshot = _uiState.value
         val selectedIds = snapshot.selectedMessageIds
         if (selectedIds.isEmpty()) return
@@ -2773,9 +2803,10 @@ class LiveConversationViewModel(
                     ),
             )
         }
+        onPersistDelete?.invoke(deletedMessages)
     }
 
-    fun undoLastAction() {
+    fun undoLastAction(onPersistUndoDelete: ((List<EvaluatedSmsMessage>) -> Unit)? = null) {
         val action = _uiState.value.pendingUndoAction ?: return
         when (action) {
             is ConversationUndoAction.BatchStar -> {
@@ -2806,6 +2837,7 @@ class LiveConversationViewModel(
                         pendingUndoAction = null,
                     )
                 }
+                onPersistUndoDelete?.invoke(action.deletedMessages)
             }
         }
     }

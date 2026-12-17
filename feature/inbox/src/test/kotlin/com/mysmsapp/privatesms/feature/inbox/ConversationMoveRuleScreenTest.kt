@@ -468,6 +468,9 @@ class ConversationMoveRuleScreenTest {
         composeRule.onNodeWithText("Move to Trash").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_vault_lock_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_lock_confirm_btn").performClick()
+        composeRule.waitForIdle()
         assertEquals(1, lockedToVaultCount)
 
         // Re-open overflow menu and click Move to Trash

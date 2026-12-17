@@ -127,7 +127,7 @@ internal fun ConversationThreadSearchTopBar(
                             focusedContainerColor = colors.surfaceContainerLowest,
                             unfocusedContainerColor = colors.surfaceContainerLowest,
                             focusedBorderColor = colors.primary,
-                            unfocusedBorderColor = colors.outlineVariant.copy(alpha = 0.6f),
+                            unfocusedBorderColor = colors.outline,
                         ),
                     modifier =
                         Modifier

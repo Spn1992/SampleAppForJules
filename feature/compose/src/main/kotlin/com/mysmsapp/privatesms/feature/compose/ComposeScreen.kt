@@ -15,7 +15,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,9 +60,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,7 +90,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBott
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
-import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
@@ -180,6 +180,11 @@ object ComposeTestTags {
     const val ATTACHMENT_ERROR_BANNER = "compose_attachment_error_banner"
     const val SIGNATURE_PREVIEW = "compose_signature_preview"
     const val SIGNATURE_TOGGLE_BUTTON = "compose_signature_toggle_button"
+    const val SIGNATURE_HIDDEN_ROW = "compose_signature_hidden_row"
+    const val SIGNATURE_SHOW_BUTTON = "compose_signature_show_button"
+    const val RECIPIENT_ERROR_TEXT = "compose_recipient_error_text"
+    const val SCHEDULED_RECIPIENT_READONLY_NOTE = "compose_scheduled_recipient_readonly_note"
+    const val SCHEDULE_ATTACHMENTS_NOTE = "compose_schedule_attachments_note"
     const val QUICK_REPLY_TOGGLE_BUTTON = "compose_quick_reply_toggle_button"
     const val QUICK_REPLY_STRIP = "compose_quick_reply_strip"
     const val VOICE_TYPING_BUTTON = "compose_voice_typing_button"
@@ -286,6 +291,7 @@ data class ComposeUiState(
     val customScheduledEpochMillis: Long? = null,
     val scheduleValidationError: String? = null,
     val isDraftSaved: Boolean = false,
+    val recipientValidationError: String? = null,
     val attachmentValidationError: String? = null,
     val globalSignature: String = "",
     val perSimSignatures: Map<Int, String> = emptyMap(),
@@ -301,6 +307,15 @@ data class ComposeUiState(
                 perSimSignatures = perSimSignatures,
                 selectedSubscriptionId = selectedSubscriptionId,
             )
+
+    val hasConfiguredSignature: Boolean
+        get() =
+            SmsSignatureResolver.resolveActiveSignature(
+                isSignatureEnabled = true,
+                globalSignature = globalSignature,
+                perSimSignatures = perSimSignatures,
+                selectedSubscriptionId = selectedSubscriptionId,
+            ) != null
 
     val effectiveBodyWithSignature: String
         get() = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
@@ -535,19 +550,31 @@ class ComposeViewModel(
         return merged
     }
 
+    private fun canRestorePersistedDraft(current: ComposeUiState): Boolean {
+        val hasText = current.recipients.isNotEmpty() || current.body.isNotEmpty()
+        val hasAttachments = current.pendingAttachments.isNotEmpty()
+        return !hasText && !hasAttachments && !current.isEditingScheduledSms
+    }
+
     private fun restorePersistedDraft() {
         viewModelScope.launch {
             val restored = draftStorage.restore() ?: return@launch
+            var restoredAttachments = false
             _uiState.update { current ->
-                if (current.recipients.isEmpty() && current.body.isEmpty() && !current.isEditingScheduledSms) {
+                if (canRestorePersistedDraft(current)) {
+                    restoredAttachments = restored.attachments.isNotEmpty()
                     current.copy(
                         recipients = restored.recipients,
                         body = restored.body,
+                        pendingAttachments = restored.attachments,
                         isDraftSaved = true,
                     )
                 } else {
                     current
                 }
+            }
+            if (restoredAttachments) {
+                recalculateMmsBudget()
             }
         }
     }
@@ -722,9 +749,11 @@ class ComposeViewModel(
     }
 
     fun onRecipientsChanged(next: String) {
+        if (_uiState.value.isEditingScheduledSms) return
         _uiState.update {
             it.copy(
                 recipients = next,
+                recipientValidationError = null,
                 statusMessage = null,
                 isStatusError = false,
                 lastFailedAction = null,
@@ -772,6 +801,7 @@ class ComposeViewModel(
                     ),
                 contactSuggestions = emptyList(),
                 multiNumberContactChoices = emptyList(),
+                recipientValidationError = null,
                 statusMessage = null,
                 isDraftSaved = false,
             )
@@ -915,9 +945,13 @@ class ComposeViewModel(
                 parsedRecipients = snapshot.parsedRecipients,
                 body = snapshot.body,
                 roleHeld = smsRoleController.isSmsRoleHeld(),
+                attachments = snapshot.pendingAttachments,
             )
         _uiState.update { current ->
-            if (current.recipients == snapshot.recipients && current.body == snapshot.body) {
+            if (current.recipients == snapshot.recipients &&
+                current.body == snapshot.body &&
+                current.pendingAttachments == snapshot.pendingAttachments
+            ) {
                 current.copy(isDraftSaved = hasContent)
             } else {
                 current
@@ -944,7 +978,7 @@ class ComposeViewModel(
         for (raw in uriStrings) {
             val cleaned = raw.trim()
             val uri = if (cleaned.isNotEmpty()) runCatching { Uri.parse(cleaned) }.getOrNull() else null
-            if (uri == null || uri.scheme.isNullOrBlank()) {
+            if (uri == null || !ComposeAttachmentValidator.isAllowedAttachmentUri(cleaned)) {
                 invalidCount++
             } else {
                 parsed += uri
@@ -989,6 +1023,9 @@ class ComposeViewModel(
             }
             if (shouldRecalculate) {
                 recalculateMmsBudget()
+            }
+            if (validAttachments.isNotEmpty()) {
+                scheduleDraftPersist()
             }
         }
     }
@@ -1063,6 +1100,7 @@ class ComposeViewModel(
         if (shouldRecalculate) {
             recalculateMmsBudget()
         }
+        scheduleDraftPersist()
     }
 
     private fun recalculateMmsBudget() {
@@ -1099,6 +1137,18 @@ class ComposeViewModel(
     fun onOpenScheduleSheet() {
         val snapshot = _uiState.value
         if (!snapshot.canSchedule) return
+        if (!snapshot.isEditingScheduledSms) {
+            val validation = ComposeRecipientValidator.validate(snapshot.parsedRecipients)
+            if (validation is RecipientValidationResult.Invalid) {
+                _uiState.update {
+                    it.copy(
+                        recipientValidationError = validation.errorMessage,
+                        statusMessage = null,
+                    )
+                }
+                return
+            }
+        }
         val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
         val defaultCustom =
             snapshot.customScheduledEpochMillis
@@ -1175,6 +1225,18 @@ class ComposeViewModel(
         val recipientList = snapshot.parsedRecipients
         if (recipientList.isEmpty() || snapshot.body.isBlank() || snapshot.isSending) {
             return
+        }
+        if (!snapshot.isEditingScheduledSms) {
+            val validation = ComposeRecipientValidator.validate(recipientList)
+            if (validation is RecipientValidationResult.Invalid) {
+                _uiState.update {
+                    it.copy(
+                        showScheduleSheet = false,
+                        recipientValidationError = validation.errorMessage,
+                    )
+                }
+                return
+            }
         }
         val dispatcher = scheduledSmsRadioDispatcher
         if (dispatcher == null) {
@@ -1265,6 +1327,16 @@ class ComposeViewModel(
             (snapshot.body.isBlank() && snapshot.pendingAttachments.isEmpty()) ||
             snapshot.isSending
         ) {
+            return
+        }
+        val recipientValidation = ComposeRecipientValidator.validate(recipientList)
+        if (recipientValidation is RecipientValidationResult.Invalid) {
+            _uiState.update {
+                it.copy(
+                    recipientValidationError = recipientValidation.errorMessage,
+                    statusMessage = null,
+                )
+            }
             return
         }
 
@@ -1933,6 +2005,8 @@ fun ComposeScreen(
                     OutlinedTextField(
                         value = uiState.recipients,
                         onValueChange = onRecipientsChanged,
+                        readOnly = uiState.isEditingScheduledSms,
+                        isError = uiState.recipientValidationError != null,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -1941,30 +2015,56 @@ fun ComposeScreen(
                         placeholder = { Text(stringResource(R.string.compose_recipients_placeholder)) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        trailingIcon = {
-                            IconButton(
-                                onClick = onPickContactClick,
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag(ComposeTestTags.PICK_CONTACT_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PersonAdd,
-                                    contentDescription = stringResource(R.string.compose_pick_contact_cd),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        },
+                        trailingIcon =
+                            if (uiState.isEditingScheduledSms) {
+                                null
+                            } else {
+                                {
+                                    IconButton(
+                                        onClick = onPickContactClick,
+                                        modifier =
+                                            Modifier
+                                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                .testTag(ComposeTestTags.PICK_CONTACT_BUTTON),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.PersonAdd,
+                                            contentDescription = stringResource(R.string.compose_pick_contact_cd),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            },
                     )
 
-                    if (uiState.shouldShowInlineContactsPermissionCard) {
+                    if (uiState.isEditingScheduledSms) {
+                        Text(
+                            text = stringResource(R.string.compose_scheduled_recipient_readonly_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag(ComposeTestTags.SCHEDULED_RECIPIENT_READONLY_NOTE),
+                        )
+                    }
+
+                    uiState.recipientValidationError?.let { errorText ->
+                        Text(
+                            text = errorText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier =
+                                Modifier
+                                    .testTag(ComposeTestTags.RECIPIENT_ERROR_TEXT)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+
+                    if (!uiState.isEditingScheduledSms && uiState.shouldShowInlineContactsPermissionCard) {
                         InlineContactsPermissionCard(
                             showOpenSettings = uiState.contactsPermissionDeniedOnce,
                             onAllowContactsClick = onAllowContactsClick,
                             onOpenContactsSettingsClick = onOpenContactsSettingsClick,
                         )
-                    } else if (uiState.contactSuggestions.isNotEmpty()) {
+                    } else if (!uiState.isEditingScheduledSms && uiState.contactSuggestions.isNotEmpty()) {
                         ContactSuggestionsCard(
                             suggestions = uiState.contactSuggestions,
                             onSelectContact = onSelectContactSuggestion,
@@ -2001,19 +2101,10 @@ fun ComposeScreen(
                     },
                 )
 
-                uiState.activeSignature?.let { activeSig ->
-                    SignaturePreviewRow(
-                        previewText = stringResource(R.string.compose_signature_preview_format, activeSig),
-                        disableActionLabel = stringResource(R.string.compose_signature_hide_cta),
-                        previewTestTag = ComposeTestTags.SIGNATURE_PREVIEW,
-                        disableButtonTestTag = ComposeTestTags.SIGNATURE_TOGGLE_BUTTON,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        onDisableSignatureClick =
-                            onToggleSignatureEnabled?.let { toggle ->
-                                { toggle(false) }
-                            },
-                    )
-                }
+                ComposeSignatureSection(
+                    uiState = uiState,
+                    onToggleSignatureEnabled = onToggleSignatureEnabled,
+                )
 
                 if (showQuickReplyStrip && uiState.quickReplyTemplates.isNotEmpty()) {
                     QuickReplyTemplateStrip(
@@ -2124,7 +2215,9 @@ fun ComposeScreen(
                     )
                 }
 
-                // Split action bar matching approved Stitch design (34e7f6de822e40c5b9563b23fd39ab4a)
+                if (uiState.pendingAttachments.isNotEmpty()) {
+                    ComposeScheduleAttachmentsNote()
+                }
                 val scheduleSendLabel = stringResource(R.string.compose_schedule_send_cta)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2141,7 +2234,7 @@ fun ComposeScreen(
                                 .testTag(ComposeTestTags.SCHEDULE_BUTTON)
                                 .semantics { contentDescription = scheduleSendLabel },
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Schedule,
