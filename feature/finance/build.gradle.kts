@@ -17,11 +17,10 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:security"))
     implementation(project(":intelligence:extractors"))
-    implementation(project(":feature:reminders"))
-    implementation(project(":feature:inbox"))
 
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
+    testImplementation(project(":feature:reminders"))
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
