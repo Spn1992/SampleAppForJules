@@ -8,11 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -21,6 +24,8 @@ import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
@@ -253,5 +258,39 @@ class WaveAm1AppTest {
             }
         composeRule.waitForIdle()
         assertEquals(3, selectionToggles)
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    fun `InboxSwipeActionBackground renders STAR action across Light, Dark, and AMOLED themes`() {
+        val thread =
+            InboxThreadSummary(
+                threadKey = "thread:star",
+                threadId = 43L,
+                senderAddress = "+15550002222",
+                displayTitle = "Sam",
+                avatarInitials = "S",
+                snippet = "Important note",
+                timestampEpochMs = 1_765_500_000_000L,
+                formattedTimestamp = "2m",
+                unreadCount = 0,
+                isMms = false,
+                category = SmsCategory.PERSONAL,
+            )
+
+        composeRule.setContent {
+            listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED).forEach { pref ->
+                MySmsTheme(themePreference = pref) {
+                    InboxSwipeActionBackground(
+                        direction = SwipeToDismissBoxValue.EndToStart,
+                        thread = thread,
+                        leftSwipeAction = InboxSwipeAction.STAR,
+                        rightSwipeAction = InboxSwipeAction.MOVE_TO,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(3, composeRule.onAllNodesWithText("Star").fetchSemanticsNodes().size)
     }
 }
