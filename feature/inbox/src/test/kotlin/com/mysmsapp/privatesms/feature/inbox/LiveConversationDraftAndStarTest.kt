@@ -412,12 +412,12 @@ class LiveConversationDraftAndStarTest {
 
             val vm = createSimTestViewModel(repo, simProvider)
 
-            // Thread loads while READ_PHONE_STATE is not yet granted -> fallback badge label "SIM 2" for subId 12
+            // Thread loads while READ_PHONE_STATE is not yet granted -> no modulo-2 slot guessing for subId 12
             vm.bindConversation(senderAddress = "+919820144500", threadId = 500L)
             val beforeSimLoad = vm.uiState.value
             assertEquals(SubscriptionManager.INVALID_SUBSCRIPTION_ID, beforeSimLoad.selectedSubscriptionId)
-            assertEquals("SIM 2", beforeSimLoad.outboundMetaByMessageId["sms:51"]?.simLabel)
-            assertEquals("SIM 2", beforeSimLoad.mmsMetaByMessageId["mms:52"]?.simLabel)
+            assertNull(beforeSimLoad.outboundMetaByMessageId["sms:51"]?.simLabel)
+            assertNull(beforeSimLoad.mmsMetaByMessageId["mms:52"]?.simLabel)
 
             // Now active SIMs load where subId 12 is actually slot 1 (simSlotIndex = 0) and subId 7 is default slot 2
             simProvider.hasPermission = true

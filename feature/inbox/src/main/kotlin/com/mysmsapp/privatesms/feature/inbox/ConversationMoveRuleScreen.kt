@@ -181,6 +181,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -4643,9 +4644,7 @@ private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String =
         "Matches similar message templates. Keeps OTPs, debits & balance alerts in Transactions."
     }
 
-private val OTP_CODE_CANDIDATE_REGEX = Regex("(?<![A-Za-z0-9.,])(\\d{4,8})(?![A-Za-z0-9.,])")
-
-internal fun extractOtpCodeForBubble(body: String): String? = OTP_CODE_CANDIDATE_REGEX.find(body)?.groupValues?.getOrNull(1)
+internal fun extractOtpCodeForBubble(body: String): String? = DeterministicOtpExtractor.extractOtpCode(body)
 
 internal fun copyTextToClipboard(
     context: Context,

@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":core:telephony"))
     implementation(project(":intelligence:rules"))
     implementation(project(":intelligence:extractors"))
+    implementation(project(":intelligence:scam"))
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
