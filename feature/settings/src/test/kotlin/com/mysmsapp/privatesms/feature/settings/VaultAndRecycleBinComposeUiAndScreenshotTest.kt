@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -559,17 +561,29 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertFalse(authSession.isUnlocked.value)
         composeRule.onNodeWithTag("vault_pin_status_message").assertIsDisplayed()
 
-        // Advance clock past 2s backoff and wait for the UI throttle countdown ticker to clear
+        // Advance clock past 2s backoff and wait for both the UI throttle countdown ticker
+        // and the prior background PIN verification coroutine (isVerifyingPin) to clear so
+        // the keypad is re-enabled before entering the next PIN.
         now += 3_000L
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
                 .onAllNodesWithText("Try again in", substring = true)
                 .fetchSemanticsNodes()
-                .isEmpty()
+                .isEmpty() &&
+                composeRule
+                    .onAllNodes(hasTestTag("vault_pin_key_2") and isEnabled())
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
         }
         composeRule.waitForIdle()
         listOf('2', '5', '8', '0').forEach { digit ->
             composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule
+                .onAllNodes(hasTestTag("vault_pin_submit_btn") and isEnabled())
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         }
         composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) { authSession.isUnlocked.value }
