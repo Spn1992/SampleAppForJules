@@ -2061,7 +2061,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
     companion object {
         const val DEFAULT_BATCH_SIZE = 250
-        const val MAX_IN_CLAUSE_CHUNK_SIZE = 500
+        const val MAX_IN_CLAUSE_CHUNK_SIZE = MMS_MAX_IN_CLAUSE_CHUNK_SIZE
         private val THREAD_SUMMARY_COMPARATOR =
             compareByDescending<InboxThreadSummary> { it.isPinned }
                 .thenByDescending { if (it.isPinned) it.pinnedAtMillis else 0L }
