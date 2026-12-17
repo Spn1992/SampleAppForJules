@@ -126,10 +126,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -143,9 +141,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SampledLocalImageThumbnail
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -168,6 +167,7 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
+import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
@@ -242,6 +242,7 @@ data class OutboundMessageMeta(
     val status: OutboundMessageStatus,
     val simLabel: String? = null,
     val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+    val deliveryReportStatus: SmsDeliveryReportStatus = SmsDeliveryReportStatus.NONE,
 )
 
 /**
@@ -305,7 +306,17 @@ data class ConversationMoveUiState(
     val threadSearchQuery: String = "",
     val threadSearchMatchIds: List<String> = emptyList(),
     val activeThreadSearchMatchIndex: Int = -1,
+    val selectedMessageIds: Set<String> = emptySet(),
+    val pendingUndoAction: ConversationUndoAction? = null,
 ) {
+    val isMultiSelectActive: Boolean
+        get() = selectedMessageIds.isNotEmpty()
+
+    val selectedCount: Int
+        get() = selectedMessageIds.size
+
+    val areAllSelectedMessagesStarred: Boolean
+        get() = selectedMessageIds.isNotEmpty() && selectedMessageIds.all { it in starredMessageIds }
     val groupTotalPeopleCount: Int
         get() = if (isGroupMmsThread) groupParticipants.size + 1 else 0
 
@@ -449,6 +460,13 @@ fun ConversationMoveRuleScreen(
     onUndoDeleteMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
     onBlockSenderAddress: ((String) -> Unit)? = null,
     onReportSpam1909Address: ((String) -> Unit)? = null,
+    onToggleMessageSelection: ((String) -> Unit)? = null,
+    onSelectAllMessages: (() -> Unit)? = null,
+    onClearMessageSelection: (() -> Unit)? = null,
+    onBatchToggleStarSelected: (() -> Unit)? = null,
+    onBatchDeleteSelected: (() -> Unit)? = null,
+    onUndoLastAction: (() -> Unit)? = null,
+    onDismissPendingUndo: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -458,6 +476,7 @@ fun ConversationMoveRuleScreen(
     val selectedItem = remember(state.messages, state.selectedMessageId) { state.selectedItem }
     var viewerPhotoPart by remember { mutableStateOf<ThreadMmsPart?>(null) }
     var pendingDeleteMessage by remember { mutableStateOf<EvaluatedSmsMessage?>(null) }
+    var showBatchDeleteDialog by remember { mutableStateOf(false) }
     var pendingLegacySavePart by remember { mutableStateOf<ThreadMmsPart?>(null) }
     var localMediaError by remember(state.mmsStatusMessage) { mutableStateOf<String?>(null) }
     var localActionFeedback by remember(state.actionFeedbackMessage) { mutableStateOf<String?>(null) }
@@ -757,6 +776,17 @@ fun ConversationMoveRuleScreen(
         )
     }
 
+    if (showBatchDeleteDialog && state.isMultiSelectActive) {
+        ConversationBatchDeleteDialog(
+            selectedCount = state.selectedCount,
+            onConfirmDelete = {
+                showBatchDeleteDialog = false
+                onBatchDeleteSelected?.invoke()
+            },
+            onDismiss = { showBatchDeleteDialog = false },
+        )
+    }
+
     if (state.showSimPermissionRationale) {
         SimPermissionRationaleDialog(
             onConfirm = onConfirmSimPermissionRequest,
@@ -772,40 +802,57 @@ fun ConversationMoveRuleScreen(
                 .background(colors.surface),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (effectiveSearchOpen) {
-                ConversationThreadSearchTopBar(
-                    query = effectiveSearchQuery,
-                    matchCount = effectiveSearchMatchIds.size,
-                    activeMatchIndex = effectiveActiveSearchIndex,
-                    hasMoreOlderMessages = state.hasMoreOlderMessages,
-                    isLoadingOlderMessages = state.isLoadingOlderMessages,
-                    onQueryChange = handleThreadSearchQueryChange,
-                    onCloseClick = handleCloseThreadSearch,
-                    onPreviousMatchClick = handlePreviousThreadMatch,
-                    onNextMatchClick = handleNextThreadMatch,
-                    onLoadOlderClick = onLoadOlderMessages,
-                )
-            } else {
-                ConversationTopBar(
-                    header = state.threadHeader,
-                    displayTitle = state.headerDisplayTitle,
-                    displaySubtitle = state.headerDisplaySubtitle,
-                    contactPhotoUri = state.contactPhotoUri,
-                    isGroupMmsThread = state.isGroupMmsThread,
-                    groupParticipants = state.groupParticipants,
-                    canCallSender = canDirectPhoneAction,
-                    canOpenOrAddContact = canDirectPhoneAction,
-                    isSavedContact = isSavedContact,
-                    onCallSender = handleCallSender,
-                    onOpenOrAddContact = handleOpenOrAddContact,
-                    onOpenThreadSearch = handleOpenThreadSearch,
-                    onOpenGroupParticipants = handleOpenGroupParticipants,
-                    onBackClick = onBackClick,
-                    onLockConversationToVault = onLockConversationToVault,
-                    onBlockSender = onBlockSender,
-                    onReportSpam1909 = onReportSpam1909,
-                    onMoveConversationToTrash = onMoveConversationToTrash,
-                )
+            when {
+                state.isMultiSelectActive -> {
+                    ConversationMultiSelectTopBar(
+                        selectedCount = state.selectedCount,
+                        totalCount = state.messages.size,
+                        allSelectedStarred = state.areAllSelectedMessagesStarred,
+                        callbacks =
+                            MultiSelectBarCallbacks(
+                                onClearSelection = { onClearMessageSelection?.invoke() },
+                                onSelectAll = { onSelectAllMessages?.invoke() },
+                                onBatchToggleStar = { onBatchToggleStarSelected?.invoke() },
+                                onBatchDeleteRequest = { showBatchDeleteDialog = true },
+                            ),
+                    )
+                }
+                effectiveSearchOpen -> {
+                    ConversationThreadSearchTopBar(
+                        query = effectiveSearchQuery,
+                        matchCount = effectiveSearchMatchIds.size,
+                        activeMatchIndex = effectiveActiveSearchIndex,
+                        hasMoreOlderMessages = state.hasMoreOlderMessages,
+                        isLoadingOlderMessages = state.isLoadingOlderMessages,
+                        onQueryChange = handleThreadSearchQueryChange,
+                        onCloseClick = handleCloseThreadSearch,
+                        onPreviousMatchClick = handlePreviousThreadMatch,
+                        onNextMatchClick = handleNextThreadMatch,
+                        onLoadOlderClick = onLoadOlderMessages,
+                    )
+                }
+                else -> {
+                    ConversationTopBar(
+                        header = state.threadHeader,
+                        displayTitle = state.headerDisplayTitle,
+                        displaySubtitle = state.headerDisplaySubtitle,
+                        contactPhotoUri = state.contactPhotoUri,
+                        isGroupMmsThread = state.isGroupMmsThread,
+                        groupParticipants = state.groupParticipants,
+                        canCallSender = canDirectPhoneAction,
+                        canOpenOrAddContact = canDirectPhoneAction,
+                        isSavedContact = isSavedContact,
+                        onCallSender = handleCallSender,
+                        onOpenOrAddContact = handleOpenOrAddContact,
+                        onOpenThreadSearch = handleOpenThreadSearch,
+                        onOpenGroupParticipants = handleOpenGroupParticipants,
+                        onBackClick = onBackClick,
+                        onLockConversationToVault = onLockConversationToVault,
+                        onBlockSender = onBlockSender,
+                        onReportSpam1909 = onReportSpam1909,
+                        onMoveConversationToTrash = onMoveConversationToTrash,
+                    )
+                }
             }
 
             val messageListState =
@@ -941,8 +988,10 @@ fun ConversationMoveRuleScreen(
 
                         is ConversationTimelineItem.MessageItem -> {
                             val messageId = timelineItem.entry.item.sms.messageId
+                            val isItemSelected = messageId in state.selectedMessageIds
                             val isItemHighlighted =
-                                messageId == effectiveHighlightedMessageId ||
+                                isItemSelected ||
+                                    messageId == effectiveHighlightedMessageId ||
                                     (
                                         state.activeSheetMode != ActiveSheetMode.NONE &&
                                             messageId == selectedItem?.sms?.messageId
@@ -968,10 +1017,17 @@ fun ConversationMoveRuleScreen(
                                 entry = timelineItem.entry,
                                 mmsMeta = mmsMeta,
                                 isHighlighted = isItemHighlighted,
+                                isSelected = isItemSelected,
                                 isStarred = isItemStarred,
                                 senderAttributionLabel = senderAttributionLabel,
                                 searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
-                                onSelectMessage = onSelectMessage,
+                                onSelectMessage = { id ->
+                                    if (state.isMultiSelectActive && onToggleMessageSelection != null) {
+                                        onToggleMessageSelection(id)
+                                    } else {
+                                        onSelectMessage(id)
+                                    }
+                                },
                                 onLongPressMessage = onLongPressMessage,
                                 onCopyOtp = { otpCode ->
                                     copyTextToClipboard(
@@ -1020,29 +1076,20 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
+            state.pendingUndoAction?.let { undoAction ->
+                ConversationUndoBanner(
+                    action = undoAction,
+                    onUndo = { onUndoLastAction?.invoke() },
+                    onDismiss = { onDismissPendingUndo?.invoke() },
+                )
+            }
+
             effectiveActionFeedback?.let { feedback ->
-                Surface(
-                    color = colors.secondaryContainer,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("conversation_action_feedback_banner")
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = feedback,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSecondaryContainer,
-                            modifier = Modifier.weight(1f),
-                        )
+                AccessibleStatusBanner(
+                    message = feedback,
+                    severity = AccessibleStatusBannerSeverity.Info,
+                    modifier = Modifier.testTag("conversation_action_feedback_banner"),
+                    trailingContent = {
                         TextButton(
                             onClick = {
                                 localActionFeedback = null
@@ -1052,33 +1099,16 @@ fun ConversationMoveRuleScreen(
                         ) {
                             Text("OK", color = colors.primary)
                         }
-                    }
-                }
+                    },
+                )
             }
 
             effectiveMmsStatusMessage?.let { statusText ->
-                Surface(
-                    color = colors.errorContainer,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("conversation_mms_status_banner")
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onErrorContainer,
-                            modifier = Modifier.weight(1f),
-                        )
+                AccessibleStatusBanner(
+                    message = statusText,
+                    severity = AccessibleStatusBannerSeverity.Error,
+                    modifier = Modifier.testTag("conversation_mms_status_banner"),
+                    trailingContent = {
                         TextButton(
                             onClick = {
                                 localMediaError = null
@@ -1088,33 +1118,16 @@ fun ConversationMoveRuleScreen(
                         ) {
                             Text("Dismiss", color = colors.error)
                         }
-                    }
-                }
+                    },
+                )
             }
 
             state.scheduleConfirmationMessage?.let { confirmationText ->
-                Surface(
-                    color = colors.secondaryContainer,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("conversation_schedule_confirmation_banner")
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = confirmationText,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = colors.onSecondaryContainer,
-                            modifier = Modifier.weight(1f),
-                        )
+                AccessibleStatusBanner(
+                    message = confirmationText,
+                    severity = AccessibleStatusBannerSeverity.Info,
+                    modifier = Modifier.testTag("conversation_schedule_confirmation_banner"),
+                    trailingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
                                 onClick = onOpenSchedulerClick,
@@ -1132,8 +1145,8 @@ fun ConversationMoveRuleScreen(
                                 Text("Dismiss", color = colors.onSecondaryContainer)
                             }
                         }
-                    }
-                }
+                    },
+                )
             }
 
             SnackbarHost(
@@ -1181,15 +1194,7 @@ fun ConversationMoveRuleScreen(
                     ?: state.replyDraft
             val segmentMetrics = remember(activeScheduleDraft) { SmsSegmentCounter.calculate(activeScheduleDraft) }
             val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .background(colors.onSurface.copy(alpha = 0.35f))
-                        .clickable(onClick = onDismissScheduleSheet)
-                        .testTag("conversation_schedule_scrim"),
-            )
-            ScheduleSendBottomSheet(
+            ScheduleSendModalBottomSheet(
                 selectedPreset = state.selectedSchedulePreset,
                 customScheduledEpochMillis = state.customScheduledEpochMillis,
                 simAndPartSummary = "${state.selectedSimChipLabel} · $partLabel",
@@ -1199,7 +1204,7 @@ fun ConversationMoveRuleScreen(
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
                 onConfirmClick = onConfirmScheduleReply,
                 onCancelClick = onDismissScheduleSheet,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modalTestTag = "conversation_schedule_scrim",
             )
         } else {
             ConversationModalSheetOverlay(
@@ -2131,6 +2136,7 @@ private fun IncomingSmsBubble(
     senderAttributionLabel: String? = null,
     searchQuery: String = "",
     isHighlighted: Boolean,
+    isSelected: Boolean = false,
     isStarred: Boolean = false,
     isFirstInGroup: Boolean,
     onClick: () -> Unit,
@@ -2145,6 +2151,7 @@ private fun IncomingSmsBubble(
     onEmailClick: (String) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
     val shape =
         RoundedCornerShape(
             topStart = if (isFirstInGroup) 4.dp else 18.dp,
@@ -2176,12 +2183,7 @@ private fun IncomingSmsBubble(
 
     val bgColor = if (isHighlighted) colors.secondaryContainer else colors.surfaceContainerHigh
     val textColor = if (isHighlighted) colors.onSecondaryContainer else colors.onSurface
-    val metaColor =
-        if (isHighlighted) {
-            colors.onSecondaryContainer.copy(alpha = 0.80f)
-        } else {
-            colors.onSurfaceVariant
-        }
+    val metaColor = extended.subtleText
     val borderStroke =
         if (isHighlighted) {
             BorderStroke(2.dp, colors.primary)
@@ -2211,6 +2213,7 @@ private fun IncomingSmsBubble(
             modifier =
                 Modifier
                     .widthIn(max = 288.dp)
+                    .semantics { selected = isSelected }
                     .combinedClickable(
                         onClick = onClick,
                         onLongClick = onLongClick,
@@ -2292,8 +2295,10 @@ private fun OutboundSmsBubble(
     mmsMeta: MmsMessageMeta? = null,
     searchQuery: String = "",
     isHighlighted: Boolean = false,
+    isSelected: Boolean = false,
     isStarred: Boolean = false,
     isFirstInGroup: Boolean,
+    onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
     onRetryClick: () -> Unit,
     onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
@@ -2330,8 +2335,9 @@ private fun OutboundSmsBubble(
             modifier =
                 Modifier
                     .widthIn(max = if (isFailed) 296.dp else 288.dp)
+                    .semantics { selected = isSelected }
                     .combinedClickable(
-                        onClick = {},
+                        onClick = onClick,
                         onLongClick = onLongClick,
                     ).testTag("outbound_sms_bubble_${item.sms.messageId}"),
         ) {
@@ -2503,6 +2509,7 @@ private fun MmsVideoPosterTile(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    val outboundAttachment = LocalPrivateSmsExtendedColors.current.outboundAttachment
     val videoMeta by produceState(initialValue = VideoPosterMeta(), key1 = part.partUri.toString()) {
         value =
             withContext(Dispatchers.IO) {
@@ -2516,10 +2523,10 @@ private fun MmsVideoPosterTile(
                 .fillMaxWidth()
                 .height(160.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.16f) else colors.surfaceContainerLow)
+                .background(if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow)
                 .border(
                     width = 1.dp,
-                    color = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant,
+                    color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.25f) else colors.outlineVariant,
                     shape = RoundedCornerShape(12.dp),
                 ).clickable(
                     role = Role.Button,
@@ -2539,7 +2546,7 @@ private fun MmsVideoPosterTile(
             Icon(
                 imageVector = Icons.Outlined.Videocam,
                 contentDescription = part.filename ?: "Video attachment",
-                tint = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.6f) else colors.onSurfaceVariant,
+                tint = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant,
                 modifier =
                     Modifier
                         .align(Alignment.Center)
@@ -2637,14 +2644,15 @@ private fun MmsAudioPlayerPill(
         }
     }
 
-    val pillBg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.14f) else colors.surfaceContainerLow
-    val pillFg = if (isOutbound) colors.onPrimaryContainer else colors.onSurface
-    val subFg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant
+    val outboundAttachment = LocalPrivateSmsExtendedColors.current.outboundAttachment
+    val pillBg = if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow
+    val pillFg = if (isOutbound) outboundAttachment.content else colors.onSurface
+    val subFg = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant
 
     Surface(
         color = pillBg,
         shape = CircleShape,
-        border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
+        border = BorderStroke(1.dp, if (isOutbound) outboundAttachment.content.copy(alpha = 0.25f) else colors.outlineVariant),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -2682,7 +2690,7 @@ private fun MmsAudioPlayerPill(
                         .testTag("mms_audio_toggle_${part.partId}"),
             ) {
                 Surface(
-                    color = if (isOutbound) colors.onPrimaryContainer else colors.primaryContainer,
+                    color = if (isOutbound) outboundAttachment.content else colors.primaryContainer,
                     shape = CircleShape,
                     modifier = Modifier.size(36.dp),
                 ) {
@@ -2690,7 +2698,7 @@ private fun MmsAudioPlayerPill(
                         Icon(
                             imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (isPlaying) "Pause audio" else "Play audio",
-                            tint = if (isOutbound) colors.primaryContainer else colors.onPrimaryContainer,
+                            tint = if (isOutbound) outboundAttachment.container else colors.onPrimaryContainer,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -2749,15 +2757,16 @@ private fun MmsVCardAttachmentCard(
                 extractVCardFormattedName(context, part.partUri)
             }
     }
-    val cardBg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.12f) else colors.surfaceContainerLow
-    val cardFg = if (isOutbound) colors.onPrimaryContainer else colors.onSurface
-    val subFg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant
+    val outboundAttachment = LocalPrivateSmsExtendedColors.current.outboundAttachment
+    val cardBg = if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow
+    val cardFg = if (isOutbound) outboundAttachment.content else colors.onSurface
+    val subFg = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant
 
     Surface(
         onClick = onClick,
         color = cardBg,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
+        border = BorderStroke(1.dp, if (isOutbound) outboundAttachment.content.copy(alpha = 0.25f) else colors.outlineVariant),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -2770,7 +2779,7 @@ private fun MmsVCardAttachmentCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                color = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.16f) else colors.secondaryContainer,
+                color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
                 shape = CircleShape,
                 modifier = Modifier.size(36.dp),
             ) {
@@ -2778,7 +2787,7 @@ private fun MmsVCardAttachmentCard(
                     Icon(
                         imageVector = Icons.Outlined.ContactPage,
                         contentDescription = "Contact card",
-                        tint = if (isOutbound) colors.onPrimaryContainer else colors.primary,
+                        tint = if (isOutbound) outboundAttachment.content else colors.primary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -2914,16 +2923,17 @@ private fun MmsAttachmentFileChip(
     onSaveClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val chipBg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.10f) else colors.surfaceContainerLow
-    val chipFg = if (isOutbound) colors.onPrimaryContainer else colors.onSurface
-    val subFg = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant
+    val outboundAttachment = LocalPrivateSmsExtendedColors.current.outboundAttachment
+    val chipBg = if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow
+    val chipFg = if (isOutbound) outboundAttachment.content else colors.onSurface
+    val subFg = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant
     val (icon, typeLabel) = attachmentFileIconAndLabel(part)
 
     Surface(
         onClick = onClick,
         color = chipBg,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.25f) else colors.outlineVariant),
+        border = BorderStroke(1.dp, if (isOutbound) outboundAttachment.content.copy(alpha = 0.25f) else colors.outlineVariant),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -2936,7 +2946,7 @@ private fun MmsAttachmentFileChip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                color = if (isOutbound) colors.onPrimaryContainer.copy(alpha = 0.16f) else colors.secondaryContainer,
+                color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.size(36.dp),
             ) {
@@ -2944,7 +2954,7 @@ private fun MmsAttachmentFileChip(
                     Icon(
                         imageVector = icon,
                         contentDescription = typeLabel,
-                        tint = if (isOutbound) colors.onPrimaryContainer else colors.primary,
+                        tint = if (isOutbound) outboundAttachment.content else colors.primary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -3001,6 +3011,7 @@ private fun ConversationMessageListItem(
     entry: ConversationMessageEntry,
     mmsMeta: MmsMessageMeta?,
     isHighlighted: Boolean,
+    isSelected: Boolean = false,
     isStarred: Boolean,
     senderAttributionLabel: String?,
     searchQuery: String,
@@ -3030,8 +3041,10 @@ private fun ConversationMessageListItem(
                 mmsMeta = mmsMeta,
                 searchQuery = searchQuery,
                 isHighlighted = isHighlighted,
+                isSelected = isSelected,
                 isStarred = isStarred,
                 isFirstInGroup = entry.isFirstInGroup,
+                onClick = { onSelectMessage(messageId) },
                 onLongClick = { onLongPressMessage(messageId) },
                 onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
                 onOpenMmsImage = onOpenMmsImage,
@@ -3048,6 +3061,7 @@ private fun ConversationMessageListItem(
                 senderAttributionLabel = senderAttributionLabel,
                 searchQuery = searchQuery,
                 isHighlighted = isHighlighted,
+                isSelected = isSelected,
                 isStarred = isStarred,
                 isFirstInGroup = entry.isFirstInGroup,
                 onClick = { onSelectMessage(messageId) },
@@ -3169,7 +3183,7 @@ private fun MessageActionBar(
                 MessageActionButton(
                     icon = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
                     label = "Star",
-                    tint = if (isStarred) colors.primary else colors.onSurfaceVariant,
+                    tint = if (isStarred) LocalPrivateSmsExtendedColors.current.starAccent else colors.onSurfaceVariant,
                     testTag = "message_action_star",
                     onClick = onStarClick,
                     modifier = Modifier.weight(1f),
@@ -3830,137 +3844,143 @@ private fun CustomFolderPickerOverlay(
     val colors = MaterialTheme.colorScheme
     var newFolderName by remember { mutableStateOf("") }
 
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(colors.onSurface.copy(alpha = 0.45f))
-                .imePadding()
-                .clickable(onClick = onDismiss)
-                .testTag("custom_folder_picker_overlay"),
-        contentAlignment = Alignment.Center,
+    MySmsModalDialog(
+        onDismissRequest = onDismiss,
+        fullScreen = true,
+        containerColor = Color.Transparent,
+        contentColor = colors.onSurface,
+        testTag = "custom_folder_picker_overlay",
     ) {
-        Surface(
-            color = colors.surfaceContainerLowest,
-            shape = RoundedCornerShape(24.dp),
-            shadowElevation = 12.dp,
+        Box(
             modifier =
                 Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .clickable(enabled = false, onClick = {})
-                    .testTag("custom_folder_picker_card"),
+                    .fillMaxSize()
+                    .background(colors.onSurface.copy(alpha = 0.45f))
+                    .imePadding()
+                    .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
+            Surface(
+                color = colors.surfaceContainerLowest,
+                shape = RoundedCornerShape(24.dp),
+                shadowElevation = 12.dp,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 24.dp)
+                        .clickable(enabled = false, onClick = {})
+                        .testTag("custom_folder_picker_card"),
             ) {
-                Text(
-                    text = "Choose or create folder",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                    text = "Pick an existing custom folder or create a new one stored offline on your device.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SectionHeader(
+                        title = "Choose or create folder",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "Pick an existing custom folder or create a new one stored offline on your device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
 
-                if (existingFolders.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (folder in existingFolders) {
-                            val isSelected = folder.equals(selectedFolderName, ignoreCase = true)
-                            Surface(
-                                color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
-                                shape = RoundedCornerShape(12.dp),
-                                border =
-                                    BorderStroke(
-                                        1.dp,
-                                        if (isSelected) colors.primary else colors.outlineVariant,
-                                    ),
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clickable(role = Role.Button) { onSelectFolder(folder) }
-                                        .testTag("custom_folder_option_$folder"),
-                            ) {
-                                Row(
+                    if (existingFolders.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (folder in existingFolders) {
+                                val isSelected = folder.equals(selectedFolderName, ignoreCase = true)
+                                Surface(
+                                    color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border =
+                                        BorderStroke(
+                                            1.dp,
+                                            if (isSelected) colors.primary else colors.outlineVariant,
+                                        ),
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                            .heightIn(min = 48.dp)
+                                            .clickable(role = Role.Button) { onSelectFolder(folder) }
+                                            .testTag("custom_folder_option_$folder"),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Folder,
-                                        contentDescription = null,
-                                        tint = if (isSelected) colors.onSecondaryContainer else colors.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Text(
-                                        text = folder,
-                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                        color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (isSelected) {
+                                    Row(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Selected",
-                                            tint = colors.onSecondaryContainer,
-                                            modifier = Modifier.size(18.dp),
+                                            imageVector = Icons.Outlined.Folder,
+                                            contentDescription = null,
+                                            tint = if (isSelected) colors.onSecondaryContainer else colors.primary,
+                                            modifier = Modifier.size(20.dp),
                                         )
+                                        Text(
+                                            text = folder,
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                            color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = colors.onSecondaryContainer,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                OutlinedTextField(
-                    value = newFolderName,
-                    onValueChange = { newFolderName = it },
-                    label = { Text("New folder name") },
-                    placeholder = { Text("e.g., Bills, Travel, Receipts") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("custom_folder_name_input"),
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = { newFolderName = it },
+                        label = { Text("New folder name") },
+                        placeholder = { Text("e.g., Bills, Travel, Receipts") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier =
                             Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("custom_folder_cancel_button"),
+                                .fillMaxWidth()
+                                .testTag("custom_folder_name_input"),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Cancel")
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    PrivateSmsPrimaryButton(
-                        onClick = { onSelectFolder(newFolderName.trim()) },
-                        enabled = newFolderName.trim().isNotEmpty(),
-                        shape = CircleShape,
-                        modifier =
-                            Modifier
-                                .testTag("custom_folder_save_button"),
-                    ) {
-                        Text("Use folder")
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("custom_folder_cancel_button"),
+                        ) {
+                            Text("Cancel")
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        PrivateSmsPrimaryButton(
+                            onClick = { onSelectFolder(newFolderName.trim()) },
+                            enabled = newFolderName.trim().isNotEmpty(),
+                            shape = CircleShape,
+                            modifier =
+                                Modifier
+                                    .testTag("custom_folder_save_button"),
+                        ) {
+                            Text("Use folder")
+                        }
                     }
                 }
             }

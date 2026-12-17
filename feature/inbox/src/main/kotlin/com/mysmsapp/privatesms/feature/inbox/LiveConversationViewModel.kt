@@ -322,6 +322,8 @@ class LiveConversationViewModel(
                 threadSearchQuery = "",
                 threadSearchMatchIds = emptyList(),
                 activeThreadSearchMatchIndex = -1,
+                selectedMessageIds = emptySet(),
+                pendingUndoAction = null,
             )
         }
     }
@@ -691,6 +693,8 @@ class LiveConversationViewModel(
                 selectedMessageId = null,
                 hasMoreOlderMessages = false,
                 isLoadingOlderMessages = false,
+                selectedMessageIds = emptySet(),
+                pendingUndoAction = null,
             )
         }
     }
@@ -1106,6 +1110,7 @@ class LiveConversationViewModel(
                     status = uiStatus,
                     simLabel = resolveSimLabel(rec.subId, activeSims),
                     subscriptionId = rec.subId,
+                    deliveryReportStatus = rec.deliveryReportStatus,
                 )
         }
         return result
@@ -2381,6 +2386,154 @@ class LiveConversationViewModel(
                         starredAtEpochMillis = System.currentTimeMillis(),
                     ),
                 )
+            }
+        }
+    }
+
+    fun toggleMessageSelection(messageId: String) {
+        _uiState.update { current ->
+            val nextSelected =
+                if (messageId in current.selectedMessageIds) {
+                    current.selectedMessageIds - messageId
+                } else {
+                    current.selectedMessageIds + messageId
+                }
+            current.copy(
+                selectedMessageIds = nextSelected,
+                activeSheetMode = if (nextSelected.isNotEmpty()) ActiveSheetMode.NONE else current.activeSheetMode,
+            )
+        }
+    }
+
+    fun selectAllMessages() {
+        _uiState.update { current ->
+            val allIds = current.messages.map { it.sms.messageId }.toSet()
+            val nextSelected = if (allIds.isNotEmpty() && current.selectedMessageIds == allIds) emptySet() else allIds
+            current.copy(
+                selectedMessageIds = nextSelected,
+                activeSheetMode = if (nextSelected.isNotEmpty()) ActiveSheetMode.NONE else current.activeSheetMode,
+            )
+        }
+    }
+
+    fun clearMessageSelection() {
+        _uiState.update { it.copy(selectedMessageIds = emptySet()) }
+    }
+
+    fun batchToggleStarSelectedMessages() {
+        val snapshot = _uiState.value
+        val selectedIds = snapshot.selectedMessageIds
+        if (selectedIds.isEmpty()) return
+        val applyStarred = !selectedIds.all { it in snapshot.starredMessageIds }
+        val count = selectedIds.size
+        val summary =
+            if (applyStarred) {
+                if (count == 1) "Starred 1 message" else "Starred $count messages"
+            } else {
+                if (count == 1) "Removed star from 1 message" else "Removed star from $count messages"
+            }
+        _uiState.update { current ->
+            val nextStarred =
+                if (applyStarred) {
+                    current.starredMessageIds + selectedIds
+                } else {
+                    current.starredMessageIds - selectedIds
+                }
+            current.copy(
+                starredMessageIds = nextStarred,
+                selectedMessageIds = emptySet(),
+                pendingUndoAction =
+                    ConversationUndoAction.BatchStar(
+                        messageIds = selectedIds,
+                        appliedStarred = applyStarred,
+                        summaryMessage = summary,
+                    ),
+            )
+        }
+        persistBatchStarState(messageIds = selectedIds, starred = applyStarred)
+    }
+
+    fun deleteSelectedMessages() {
+        val snapshot = _uiState.value
+        val selectedIds = snapshot.selectedMessageIds
+        if (selectedIds.isEmpty()) return
+        val deletedMessages = snapshot.messages.filter { it.sms.messageId in selectedIds }
+        if (deletedMessages.isEmpty()) {
+            clearMessageSelection()
+            return
+        }
+        val count = deletedMessages.size
+        val summary = if (count == 1) "Deleted 1 message" else "Deleted $count messages"
+        _uiState.update { current ->
+            current.copy(
+                messages = current.messages.filterNot { it.sms.messageId in selectedIds },
+                selectedMessageIds = emptySet(),
+                pendingUndoAction =
+                    ConversationUndoAction.BatchDelete(
+                        deletedMessages = deletedMessages,
+                        summaryMessage = summary,
+                    ),
+            )
+        }
+    }
+
+    fun undoLastAction() {
+        val action = _uiState.value.pendingUndoAction ?: return
+        when (action) {
+            is ConversationUndoAction.BatchStar -> {
+                val restoredStarred = !action.appliedStarred
+                _uiState.update { current ->
+                    val nextStarred =
+                        if (restoredStarred) {
+                            current.starredMessageIds + action.messageIds
+                        } else {
+                            current.starredMessageIds - action.messageIds
+                        }
+                    current.copy(
+                        starredMessageIds = nextStarred,
+                        pendingUndoAction = null,
+                    )
+                }
+                persistBatchStarState(messageIds = action.messageIds, starred = restoredStarred)
+            }
+
+            is ConversationUndoAction.BatchDelete -> {
+                _uiState.update { current ->
+                    val existingIds = current.messages.map { it.sms.messageId }.toSet()
+                    val restored =
+                        (current.messages + action.deletedMessages.filterNot { it.sms.messageId in existingIds })
+                            .sortedBy { it.sms.timestampEpochMs }
+                    current.copy(
+                        messages = restored,
+                        pendingUndoAction = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissPendingUndoAction() {
+        _uiState.update { it.copy(pendingUndoAction = null) }
+    }
+
+    private fun persistBatchStarState(
+        messageIds: Set<String>,
+        starred: Boolean,
+    ) {
+        val dao = starredMessageDao ?: return
+        viewModelScope.launch(ioDispatcher) {
+            val now = System.currentTimeMillis()
+            for (messageId in messageIds) {
+                if (starred) {
+                    dao.star(
+                        StarredMessageEntity(
+                            messageId = messageId,
+                            starredAtEpochMillis = now,
+                        ),
+                    )
+                } else {
+                    dao.unstar(messageId)
+                }
             }
         }
     }
