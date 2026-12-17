@@ -17,26 +17,35 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.UserManager
 import android.provider.BaseColumns
 import android.provider.Telephony
 import android.telephony.SmsManager
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusMapper
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -265,12 +274,102 @@ class SmsDeliveryReportCustodyTest {
             assertNotEquals(pendingSignature.latestSmsStatusHash, deliveredSignature.latestSmsStatusHash)
         }
 
-    private fun createOutboundHandler(transport: SmsTransportGateway): OutboundSmsCustodyHandler =
+    @Test
+    fun `OutboundSmsCustodyHandler writes STATUS_NONE and passes null deliveryIntentFactory when delivery reports disabled`() {
+        val transport = CapturingSmsTransportGateway(partCount = 2)
+        val handler = createOutboundHandler(transport, deliveryReportsEnabled = false)
+
+        val result =
+            handler.sendAndPersistSms(
+                recipients = listOf("+919876543220"),
+                body = "Long multipart message sent with delivery reports disabled",
+                subId = 1,
+            ) as OutboundSmsResult.Sent
+
+        val smsUri = result.messageUris.single()
+        val smsId = ContentUris.parseId(smsUri)
+        assertEquals(Telephony.Sms.STATUS_NONE, smsProvider.rows[smsId]?.status)
+        assertEquals(2, transport.capturedSentIntents.size)
+        assertTrue(transport.capturedDeliveryIntents.isEmpty())
+        assertTrue(transport.sawNullDeliveryIntentFactory)
+
+        handler.onSendStatusResult(smsUri, "+919876543220", 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+        transport.capturedSentIntents.clear()
+        transport.capturedDeliveryIntents.clear()
+        transport.sawNullDeliveryIntentFactory = false
+
+        val retried = handler.retryFailedSms(smsUri)
+        assertTrue(retried is OutboundSmsResult.Sent)
+        assertEquals(Telephony.Sms.STATUS_NONE, smsProvider.rows[smsId]?.status)
+        assertTrue(transport.capturedDeliveryIntents.isEmpty())
+        assertTrue(transport.sawNullDeliveryIntentFactory)
+    }
+
+    @Test
+    fun `TelephonyMetadataPreferenceReader reads AppMetadataDao and fails closed when locked or unavailable`() =
+        runTest {
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val dao = db.appMetadataDao()
+                val reader = TelephonyMetadataPreferenceReader(context = context, appMetadataDao = dao)
+
+                assertFalse("Default must be false when key absent", reader.isSmsDeliveryReportsEnabled())
+                assertFalse("Suspend default must be false when key absent", reader.isSmsDeliveryReportsEnabledSuspend())
+
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = TelephonyMetadataPreferenceReader.KEY_SMS_DELIVERY_REPORTS_ENABLED,
+                        metadataValue = "true",
+                        createdAtEpochMillis = 1000L,
+                        updatedAtEpochMillis = 1000L,
+                    ),
+                )
+                assertTrue(reader.isSmsDeliveryReportsEnabled())
+                assertTrue(reader.isSmsDeliveryReportsEnabledSuspend())
+
+                val userManager = context.getSystemService(UserManager::class.java)
+                if (userManager != null) {
+                    shadowOf(userManager).setUserUnlocked(false)
+                    assertFalse("Direct Boot locked must fail closed to false", reader.isSmsDeliveryReportsEnabled())
+                    assertFalse("Direct Boot locked suspend must fail closed to false", reader.isSmsDeliveryReportsEnabledSuspend())
+                    shadowOf(userManager).setUserUnlocked(true)
+                }
+
+                val throwingDao =
+                    object : AppMetadataDao {
+                        override fun observeByKey(key: String): Flow<AppMetadataEntity?> = emptyFlow()
+
+                        override suspend fun getByKey(key: String): AppMetadataEntity? = error("Encrypted DB locked")
+
+                        override suspend fun upsert(entity: AppMetadataEntity) = Unit
+
+                        override suspend fun deleteByKey(key: String) = Unit
+                    }
+                val failingReader = TelephonyMetadataPreferenceReader(context = context, appMetadataDao = throwingDao)
+                assertFalse(failingReader.isSmsDeliveryReportsEnabled())
+                assertFalse(failingReader.isSmsDeliveryReportsEnabledSuspend())
+                assertNull(dao.getByKey("nonexistent_key"))
+            } finally {
+                db.close()
+            }
+        }
+
+    private fun createOutboundHandler(
+        transport: SmsTransportGateway,
+        deliveryReportsEnabled: Boolean = true,
+    ): OutboundSmsCustodyHandler =
         OutboundSmsCustodyHandler(
             context = context,
             smsTransportGateway = transport,
             notificationDispatcher = NoOpNotificationDispatcher(),
             backgroundInboxSorter = NoOpInboxSorter(),
+            preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = deliveryReportsEnabled),
         )
 
     private fun createDeliveryReceiver(
@@ -334,9 +433,12 @@ class SmsDeliveryReportCustodyTest {
                 },
         )
 
-    private class CapturingSmsTransportGateway : SmsTransportGateway {
+    private class CapturingSmsTransportGateway(
+        private val partCount: Int = 1,
+    ) : SmsTransportGateway {
         val capturedSentIntents = mutableListOf<PendingIntent>()
         val capturedDeliveryIntents = mutableListOf<PendingIntent>()
+        var sawNullDeliveryIntentFactory: Boolean = false
 
         override fun sendTextSms(
             subId: Int,
@@ -354,8 +456,13 @@ class SmsDeliveryReportCustodyTest {
             sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
             deliveryIntentFactory: ((partIndex: Int, totalParts: Int) -> PendingIntent?)?,
         ) {
-            sentIntentFactory(0, 1)?.let { capturedSentIntents += it }
-            deliveryIntentFactory?.invoke(0, 1)?.let { capturedDeliveryIntents += it }
+            if (deliveryIntentFactory == null) {
+                sawNullDeliveryIntentFactory = true
+            }
+            for (partIndex in 0 until partCount) {
+                sentIntentFactory(partIndex, partCount)?.let { capturedSentIntents += it }
+                deliveryIntentFactory?.invoke(partIndex, partCount)?.let { capturedDeliveryIntents += it }
+            }
         }
 
         override fun downloadMultimediaMessage(
