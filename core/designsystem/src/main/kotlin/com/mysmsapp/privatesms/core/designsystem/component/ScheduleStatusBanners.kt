@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +46,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 
@@ -113,7 +115,7 @@ fun ExactTimingPausedBanner(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.WarningAmber,
-                    contentDescription = "Exact timing warning",
+                    contentDescription = stringResource(R.string.schedule_exact_timing_warning_cd),
                     tint = MaterialTheme.colorScheme.error,
                     modifier =
                         Modifier
@@ -122,21 +124,20 @@ fun ExactTimingPausedBanner(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Exact timing paused",
+                        text = stringResource(R.string.schedule_exact_timing_paused_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text =
-                            "Android turned off exact alarms. Reminders and scheduled texts use a " +
-                                "10-minute battery window until you restore exact timing.",
+                        text = stringResource(R.string.schedule_exact_timing_paused_body),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.92f),
                     )
                 }
             }
 
+            val allowExactTimingCd = stringResource(R.string.schedule_allow_exact_timing_cd)
             PrivateSmsPrimaryButton(
                 onClick = onAllowExactTimingClick,
                 modifier =
@@ -144,13 +145,13 @@ fun ExactTimingPausedBanner(
                         .fillMaxWidth()
                         .testTag(ScheduleStatusTestTags.ALLOW_EXACT_TIMING_BUTTON)
                         .semantics {
-                            contentDescription = "Allow Exact Timing in Android Alarms and reminders settings"
+                            contentDescription = allowExactTimingCd
                         },
                 shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Text(
-                    text = "Allow Exact Timing",
+                    text = stringResource(R.string.schedule_allow_exact_timing_cta),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -165,7 +166,7 @@ fun ExactTimingPausedBanner(
 @Composable
 fun LockedRebootReadyStrip(
     modifier: Modifier = Modifier,
-    messageText: String = "Locked-reboot ready: encrypted wake times active before first unlock (zero message text exposed)",
+    messageText: String = stringResource(R.string.schedule_locked_reboot_ready_default),
 ) {
     Surface(
         modifier =
@@ -275,7 +276,13 @@ fun PerSegmentNeedsAttentionCard(
                     item.segments.forEach { segment ->
                         val isFailed = segment.state == ScheduledMessagePartState.FAILED
                         val isSent = segment.state == ScheduledMessagePartState.SENT
-                        val lineText = "Part ${segment.partNumber} of ${segment.totalParts}: ${segment.statusDetail}"
+                        val lineText =
+                            stringResource(
+                                R.string.schedule_segment_status_format,
+                                segment.partNumber,
+                                segment.totalParts,
+                                segment.statusDetail,
+                            )
                         Row(
                             modifier =
                                 Modifier
@@ -322,6 +329,12 @@ fun PerSegmentNeedsAttentionCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val retryActionCd =
+                    stringResource(
+                        R.string.schedule_retry_action_cd_format,
+                        item.retryButtonLabel,
+                        item.recipientTitle,
+                    )
                 PrivateSmsPrimaryButton(
                     onClick = { onRetryFailedPartsClick(item.scheduleUuid) },
                     enabled = item.failedPartCount > 0,
@@ -330,7 +343,7 @@ fun PerSegmentNeedsAttentionCard(
                             .fillMaxWidth()
                             .testTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_BUTTON_PREFIX}${item.scheduleUuid}")
                             .semantics {
-                                contentDescription = "${item.retryButtonLabel} for ${item.recipientTitle}"
+                                contentDescription = retryActionCd
                             },
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -341,6 +354,11 @@ fun PerSegmentNeedsAttentionCard(
                     )
                 }
 
+                val editOrCancelCd =
+                    stringResource(
+                        R.string.schedule_edit_or_cancel_cd_format,
+                        item.recipientTitle,
+                    )
                 PrivateSmsAccentTextButton(
                     onClick = { onEditOrCancelClick(item.scheduleUuid) },
                     modifier =
@@ -348,12 +366,12 @@ fun PerSegmentNeedsAttentionCard(
                             .fillMaxWidth()
                             .testTag("${ScheduleStatusTestTags.EDIT_OR_CANCEL_BUTTON_PREFIX}${item.scheduleUuid}")
                             .semantics {
-                                contentDescription = "Edit or cancel scheduled message for ${item.recipientTitle}"
+                                contentDescription = editOrCancelCd
                             },
                     shape = CircleShape,
                 ) {
                     Text(
-                        text = "Edit or cancel",
+                        text = stringResource(R.string.schedule_edit_or_cancel_label),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

@@ -46,9 +46,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -129,7 +131,11 @@ fun StagedAttachmentStrip(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${attachment.displayName}",
+                                contentDescription =
+                                    stringResource(
+                                        R.string.mms_attachment_remove_cd_format,
+                                        attachment.displayName,
+                                    ),
                                 tint = colors.inverseOnSurface,
                                 modifier = Modifier.size(14.dp),
                             )
@@ -180,7 +186,11 @@ fun StagedAttachmentStrip(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${attachment.displayName}",
+                                contentDescription =
+                                    stringResource(
+                                        R.string.mms_attachment_remove_cd_format,
+                                        attachment.displayName,
+                                    ),
                                 tint = colors.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -213,7 +223,7 @@ fun SplitAttachPickerMenu(
         modifier = modifier,
     ) {
         DropdownMenuItem(
-            text = { Text("Photos & videos") },
+            text = { Text(stringResource(R.string.mms_attach_photos_videos)) },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Outlined.PhotoLibrary,
@@ -230,7 +240,7 @@ fun SplitAttachPickerMenu(
                     .let { base -> if (mediaItemTestTag != null) base.testTag(mediaItemTestTag) else base },
         )
         DropdownMenuItem(
-            text = { Text("Audio & contact card") },
+            text = { Text(stringResource(R.string.mms_attach_audio_vcard)) },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Outlined.Description,

@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -16,8 +15,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 /**
  * Decoupled UI option for dual-SIM selection so `:core:designsystem` keeps zero dependency on `:core:telephony`.
@@ -39,7 +41,7 @@ fun DualSimSelectorChip(
     onRequestSimPermissionRationale: () -> Unit,
     chipTestTag: String,
     modifier: Modifier = Modifier,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    borderColor: Color = LocalPrivateSmsExtendedColors.current.controlBorder,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     labelStyle: TextStyle = MaterialTheme.typography.labelMedium,
 ) {
@@ -50,9 +52,9 @@ fun DualSimSelectorChip(
             label = selectedSimLabel,
             onClickLabel =
                 if (!hasReadPhoneStatePermission) {
-                    "Request SIM permission"
+                    stringResource(R.string.sim_selector_request_permission)
                 } else {
-                    "Switch SIM"
+                    stringResource(R.string.sim_selector_switch_sim)
                 },
             onClick = {
                 when {
@@ -97,24 +99,27 @@ fun SimPermissionRationaleDialog(
     dialogTestTag: String,
     modifier: Modifier = Modifier,
 ) {
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
+        title = stringResource(R.string.sim_permission_dialog_title),
         modifier = modifier.testTag(dialogTestTag),
-        title = { Text("Choose which SIM sends your SMS") },
         text = {
-            Text(
-                "Allow phone state access so MySMSApp can list your active SIM cards. " +
-                    "If you decline, messages still send using your default SIM.",
-            )
+            Text(stringResource(R.string.sim_permission_dialog_body))
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text("Allow")
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.sim_permission_dialog_allow))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Use default SIM")
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.sim_permission_dialog_use_default))
             }
         },
     )

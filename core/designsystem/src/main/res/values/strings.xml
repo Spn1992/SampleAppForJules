@@ -42,4 +42,67 @@
     <string name="vault_pin_error_min_length">Enter at least 4 digits.</string>
     <string name="vault_pin_error_mismatch">PINs do not match. Try again.</string>
     <string name="vault_pin_error_throttled_format">Too many failed attempts. Try again in %1$d seconds.</string>
+
+    <!-- PrivateSmsSelectionTopBar -->
+    <string name="selection_top_bar_close_cd">Close selection</string>
+    <string name="selection_top_bar_count_format">%1$d selected</string>
+
+    <!-- PrivateSmsSearchField -->
+    <string name="search_field_loading_cd">Searching</string>
+    <string name="search_field_clear_cd">Clear search</string>
+
+    <!-- ScreenTopBar -->
+    <string name="screen_top_bar_back_cd">Back</string>
+
+    <!-- SimSelectorChip & DualSimSelectorComponents -->
+    <string name="sim_selector_switch_sim">Switch SIM</string>
+    <string name="sim_selector_request_permission">Request SIM permission</string>
+    <string name="sim_permission_dialog_title">Choose which SIM sends your SMS</string>
+    <string name="sim_permission_dialog_body">Allow phone state access so MySMSApp can list your active SIM cards. If you decline, messages still send using your default SIM.</string>
+    <string name="sim_permission_dialog_allow">Allow</string>
+    <string name="sim_permission_dialog_use_default">Use default SIM</string>
+
+    <!-- MmsAttachmentComponents -->
+    <string name="mms_attachment_remove_cd_format">Remove %1$s</string>
+    <string name="mms_attach_photos_videos">Photos &amp; videos</string>
+    <string name="mms_attach_audio_vcard">Audio &amp; contact card</string>
+
+    <!-- ScheduleStatusBanners -->
+    <string name="schedule_exact_timing_warning_cd">Exact timing warning</string>
+    <string name="schedule_exact_timing_paused_title">Exact timing paused</string>
+    <string name="schedule_exact_timing_paused_body">Android turned off exact alarms. Reminders and scheduled texts use a 10-minute battery window until you restore exact timing.</string>
+    <string name="schedule_allow_exact_timing_cd">Allow Exact Timing in Android Alarms and reminders settings</string>
+    <string name="schedule_allow_exact_timing_cta">Allow Exact Timing</string>
+    <string name="schedule_locked_reboot_ready_default">Locked-reboot ready: encrypted wake times active before first unlock (zero message text exposed)</string>
+    <string name="schedule_segment_status_format">Part %1$d of %2$d: %3$s</string>
+    <string name="schedule_retry_action_cd_format">%1$s for %2$s</string>
+    <string name="schedule_edit_or_cancel_cd_format">Edit or cancel scheduled message for %1$s</string>
+    <string name="schedule_edit_or_cancel_label">Edit or cancel</string>
+
+    <!-- RestrictedSettingsUnlockGuide -->
+    <string name="unlock_offline_private_badge_cd">Offline and Private: zero network permissions</string>
+    <string name="unlock_offline_private_badge_label">Offline &amp; Private</string>
+    <string name="unlock_go_back_cd">Go back</string>
+    <string name="unlock_open_app_info_cta">Open App Info</string>
+    <string name="unlock_set_default_sms_format">Set %1$s as default SMS</string>
+    <string name="unlock_enabled_try_again_cta">I enabled it, try again</string>
+    <string name="unlock_open_app_info_again_cta">Open App Info again</string>
+    <string name="unlock_screen_title">Unlock default SMS access</string>
+    <string name="unlock_screen_subtitle">Android requires one extra approval in App Info before outside-store messaging apps can become your default SMS app.</string>
+    <string name="unlock_step1_title">Triggered SMS role prompt</string>
+    <string name="unlock_step1_subtitle">Unlocked the hidden setting in Android App Info.</string>
+    <string name="unlock_step2_title">Allow restricted settings</string>
+    <string name="unlock_step2_subtitle_done">Returned from App Info — ready to grant default SMS access.</string>
+    <string name="unlock_step3_subtitle_active">Confirm the Android prompt to finish setup and start offline inbox sorting.</string>
+    <string name="unlock_step3_subtitle_upcoming">Return here and we will finish setup automatically.</string>
+    <string name="unlock_confirm_biometric_pin">Confirm with your fingerprint or screen PIN.</string>
+    <string name="unlock_phone_skin_steps_format">Phone skin steps (%1$s)</string>
+    <string name="unlock_collapse_skin_steps_cd">Collapse phone skin steps</string>
+    <string name="unlock_expand_skin_steps_cd">Expand phone skin steps</string>
+    <string name="unlock_diagram_cd_format">Visual diagram of Android App info screen: %1$s opens Allow restricted settings for %2$s.</string>
+    <string name="unlock_diagram_app_info">App info</string>
+    <string name="unlock_diagram_installed">Installed</string>
+    <string name="unlock_step_completed_cd">Completed</string>
+    <string name="unlock_step_current_cd">Current step</string>
+    <string name="unlock_step_upcoming_cd">Upcoming step</string>
 </resources>

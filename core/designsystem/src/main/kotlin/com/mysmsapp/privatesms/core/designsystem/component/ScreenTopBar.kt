@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 
 /**
  * Shared top bar for Android Compose screens that enforces programmatic heading semantics
@@ -46,7 +48,7 @@ fun ScreenTopBar(
     subtitleContent: (@Composable () -> Unit)? = null,
     onNavigateBack: (() -> Unit)? = null,
     backIcon: ImageVector = Icons.AutoMirrored.Filled.ArrowBack,
-    backContentDescription: String = "Back",
+    backContentDescription: String = stringResource(R.string.screen_top_bar_back_cd),
     backButtonTestTag: String? = null,
     leadingContent: (@Composable RowScope.() -> Unit)? = null,
     leadingSpacing: Dp = 4.dp,
