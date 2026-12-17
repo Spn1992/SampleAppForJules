@@ -313,6 +313,8 @@ object InboxTestTags {
     const val MOVE_TO_CANCEL_BUTTON = "inbox_move_to_cancel"
     const val OFFLINE_SEARCH_INPUT = "offline_search_input"
     const val OFFLINE_SEARCH_RESULTS = "offline_search_results_list"
+    const val DEVICE_INTEGRITY_WARNING_BANNER = "device_integrity_warning_banner"
+    const val DEVICE_INTEGRITY_DISMISS_BUTTON = "device_integrity_dismiss_button"
 
     fun filterChip(tab: InboxFilterTab): String = "inbox_filter_chip_${tab.name.lowercase()}"
 
@@ -426,6 +428,12 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var contactsResolver: ContactsResolver
 
+    @Inject
+    lateinit var appSecurityPreferencesStore: AppSecurityPreferencesStore
+
+    @Inject
+    lateinit var localDeviceIntegrityDetector: LocalDeviceIntegrityDetector
+
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
     private val lastProviderReconcileEpochMs = AtomicLong(0L)
 
@@ -523,6 +531,12 @@ class MainActivity : FragmentActivity() {
                 val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
                 val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
+                val wholeAppFlagSecureEnabled by appSecurityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
+                val deviceIntegrityAssessment =
+                    remember(localDeviceIntegrityDetector) {
+                        localDeviceIntegrityDetector.assess()
+                    }
+                var isDeviceIntegrityWarningDismissed by rememberSaveable { mutableStateOf(false) }
                 val activityLifecycleOwner = LocalLifecycleOwner.current
 
                 // Check whole-app, Vault, and Finance inactivity timeouts on ON_RESUME.
@@ -555,9 +569,12 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
-                // Keep FLAG_SECURE active during hydration, whenever whole-app lock is enabled, or on PIN storage
-                // read error so TaskSnapshotController cannot capture unredacted Recents thumbnails.
+                // Keep FLAG_SECURE active during hydration, whenever whole-app lock is enabled, on PIN storage
+                // read error, or when optional whole-app screen capture protection is enabled. Uses separate
+                // reference-counted FlagSecureScreenEffect tokens so toggling whole-app protection off never
+                // clears FLAG_SECURE on screens that require it.
                 FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockRequired)
+                FlagSecureScreenEffect(enabled = wholeAppFlagSecureEnabled)
 
                 // Hold NavHost creation until OnboardingCompletionState leaves Loading and auth state hydrates
                 if (onboardingState == OnboardingCompletionState.Loading || !isAuthStateHydrated) {
@@ -1124,6 +1141,12 @@ class MainActivity : FragmentActivity() {
                                         appName = bootstrapMetadata.appName,
                                         isSmsRoleHeld = isRoleHeld,
                                         sortingState = sortState,
+                                        showDeviceIntegrityWarning =
+                                            deviceIntegrityAssessment.isRootOrTamperDetected &&
+                                                !isDeviceIntegrityWarningDismissed,
+                                        onDismissDeviceIntegrityWarning = {
+                                            isDeviceIntegrityWarningDismissed = true
+                                        },
                                         threads = threads,
                                         starredMessageIndex = starredMessageIndex,
                                         defaultInboxTab = defaultInboxTab,
@@ -2066,6 +2089,7 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                    FlagSecureScreenEffect(enabled = true)
                                     val authSessionManager = remember { vaultAuthSessionManager.get() }
                                     DisposableEffect(authSessionManager) {
                                         isVaultRouteActive = true
@@ -2458,6 +2482,8 @@ class MainActivity : FragmentActivity() {
         if (threads.isEmpty()) return
         val repo = scopedInboxRepository.get()
         val now = System.currentTimeMillis()
+        val savedStatusBySender =
+            contactsResolver.resolveSavedContactStatus(threads.map { it.senderAddress })
         for (thread in threads) {
             val anchorSms =
                 IncomingSms(
@@ -2466,6 +2492,7 @@ class MainActivity : FragmentActivity() {
                     body = thread.snippet,
                     timestampEpochMs = thread.timestampEpochMs,
                     formattedTime = thread.formattedTimestamp,
+                    isSavedContact = savedStatusBySender[thread.senderAddress] == true,
                 )
             repo.applyMoveDecision(
                 anchorSms = anchorSms,
@@ -2624,17 +2651,11 @@ internal fun HighlightedAllMessagesSection(
                 emptyMap()
             } else {
                 withContext(Dispatchers.IO) {
-                    buildMap {
-                        addresses.forEach { addr ->
-                            contactsResolver
-                                .lookupByPhoneNumber(addr)
-                                ?.displayName
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { name ->
-                                    put(addr, name)
-                                }
-                        }
-                    }
+                    contactsResolver
+                        .lookupBatchByPhoneNumbers(addresses)
+                        .mapNotNull { (addr, summary) ->
+                            summary?.displayName?.takeIf { it.isNotBlank() }?.let { name -> addr to name }
+                        }.toMap()
                 }
             }
     }
@@ -2770,6 +2791,8 @@ internal fun MainWorkspaceShell(
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
     onCopyRecentOtp: (RecentOtpItem) -> Unit = {},
+    showDeviceIntegrityWarning: Boolean = false,
+    onDismissDeviceIntegrityWarning: () -> Unit = {},
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -2782,110 +2805,122 @@ internal fun MainWorkspaceShell(
             )
         },
     ) { innerPadding ->
-        Box(
+        Column(
             modifier =
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding),
         ) {
-            when (activeSection) {
-                PrimarySectionTab.MESSAGES -> {
-                    if (highlightedSmsId != null) {
-                        highlightedAllMessagesContent(highlightedSmsId)
-                    } else {
-                        InboxHomeScreen(
-                            appName = appName,
-                            isSmsRoleHeld = isSmsRoleHeld,
-                            sortingState = sortingState,
-                            threads = threads,
-                            starredMessageIndex = starredMessageIndex,
-                            defaultInboxTab = defaultInboxTab,
-                            customFolders = customFolders,
-                            vaultTrashInventory = vaultTrashInventory,
-                            statusBannerMessage = statusBannerMessage,
-                            statusBannerIsError = statusBannerIsError,
-                            onDismissStatusBanner = onDismissStatusBanner,
-                            onUndoStatusBanner = onUndoStatusBanner,
-                            statusBannerActionLabel = statusBannerActionLabel,
-                            onStatusBannerAction = onStatusBannerAction,
-                            leftSwipeAction = leftSwipeAction,
-                            rightSwipeAction = rightSwipeAction,
-                            capabilities = capabilities,
-                            onOpenSettingsClick = onOpenSettingsClick,
-                            onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
-                            onOpenComposeClick = onOpenComposeClick,
-                            onOpenRemindersClick = onOpenRemindersClick,
-                            onOpenOffersClick = onOpenOffersClick,
-                            onOpenSchedulerClick = onOpenSchedulerClick,
-                            onOpenBlockingClick = onOpenBlockingClick,
-                            onOpenThreadClick = onOpenThreadClick,
-                            onLockThreadsToVault = onLockThreadsToVault,
-                            onMoveThreadsToTrash = onMoveThreadsToTrash,
-                            onTogglePinThreads = onTogglePinThreads,
-                            onToggleStarThreads = onToggleStarThreads,
-                            onToggleArchiveThreads = onToggleArchiveThreads,
-                            onToggleMuteThreads = onToggleMuteThreads,
-                            onToggleReadThreads = onToggleReadThreads,
-                            onMoveThreadsToCategory = onMoveThreadsToCategory,
-                            retryingMmsThreadKeys = retryingMmsThreadKeys,
-                            onRetryMmsClick = onRetryMmsClick,
-                            onCopyRecentOtp = onCopyRecentOtp,
-                            onOpenGuidedOffboarding = {
-                                onOpenVaultAndRecycleBinClick?.invoke()
-                            },
-                            onRequestDefaultSmsRole = onOpenSettingsClick,
-                        )
+            if (showDeviceIntegrityWarning) {
+                DeviceIntegrityWarningBanner(
+                    onDismiss = onDismissDeviceIntegrityWarning,
+                )
+            }
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+            ) {
+                when (activeSection) {
+                    PrimarySectionTab.MESSAGES -> {
+                        if (highlightedSmsId != null) {
+                            highlightedAllMessagesContent(highlightedSmsId)
+                        } else {
+                            InboxHomeScreen(
+                                appName = appName,
+                                isSmsRoleHeld = isSmsRoleHeld,
+                                sortingState = sortingState,
+                                threads = threads,
+                                starredMessageIndex = starredMessageIndex,
+                                defaultInboxTab = defaultInboxTab,
+                                customFolders = customFolders,
+                                vaultTrashInventory = vaultTrashInventory,
+                                statusBannerMessage = statusBannerMessage,
+                                statusBannerIsError = statusBannerIsError,
+                                onDismissStatusBanner = onDismissStatusBanner,
+                                onUndoStatusBanner = onUndoStatusBanner,
+                                statusBannerActionLabel = statusBannerActionLabel,
+                                onStatusBannerAction = onStatusBannerAction,
+                                leftSwipeAction = leftSwipeAction,
+                                rightSwipeAction = rightSwipeAction,
+                                capabilities = capabilities,
+                                onOpenSettingsClick = onOpenSettingsClick,
+                                onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+                                onOpenComposeClick = onOpenComposeClick,
+                                onOpenRemindersClick = onOpenRemindersClick,
+                                onOpenOffersClick = onOpenOffersClick,
+                                onOpenSchedulerClick = onOpenSchedulerClick,
+                                onOpenBlockingClick = onOpenBlockingClick,
+                                onOpenThreadClick = onOpenThreadClick,
+                                onLockThreadsToVault = onLockThreadsToVault,
+                                onMoveThreadsToTrash = onMoveThreadsToTrash,
+                                onTogglePinThreads = onTogglePinThreads,
+                                onToggleStarThreads = onToggleStarThreads,
+                                onToggleArchiveThreads = onToggleArchiveThreads,
+                                onToggleMuteThreads = onToggleMuteThreads,
+                                onToggleReadThreads = onToggleReadThreads,
+                                onMoveThreadsToCategory = onMoveThreadsToCategory,
+                                retryingMmsThreadKeys = retryingMmsThreadKeys,
+                                onRetryMmsClick = onRetryMmsClick,
+                                onCopyRecentOtp = onCopyRecentOtp,
+                                onOpenGuidedOffboarding = {
+                                    onOpenVaultAndRecycleBinClick?.invoke()
+                                },
+                                onRequestDefaultSmsRole = onOpenSettingsClick,
+                            )
+                        }
                     }
-                }
 
-                PrimarySectionTab.FINANCE -> financeContent()
+                    PrimarySectionTab.FINANCE -> financeContent()
 
-                PrimarySectionTab.REMINDERS ->
-                    RemindersRoute(
-                        viewModel = hiltViewModel(),
-                        onOpenSchedulerClick = onOpenSchedulerClick,
-                        onOpenSchedulerForSchedule = onOpenSchedulerForSchedule,
-                        capabilities = capabilities,
-                        onOpenSourceSms = { smsId ->
-                            onHighlightSms(smsId)
-                            onSelectSection(PrimarySectionTab.MESSAGES)
-                        },
-                    )
-
-                PrimarySectionTab.SEARCH -> {
-                    if (visibleInboxMessagesFlow != null) {
-                        val visibleMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
-                            initialValue = emptyList(),
+                    PrimarySectionTab.REMINDERS ->
+                        RemindersRoute(
+                            viewModel = hiltViewModel(),
+                            onOpenSchedulerClick = onOpenSchedulerClick,
+                            onOpenSchedulerForSchedule = onOpenSchedulerForSchedule,
+                            capabilities = capabilities,
+                            onOpenSourceSms = { smsId ->
+                                onHighlightSms(smsId)
+                                onSelectSection(PrimarySectionTab.MESSAGES)
+                            },
                         )
-                        var query by remember { mutableStateOf("") }
-                        val filtered =
-                            remember(visibleMessages, query) {
-                                val trimmed = query.trim()
-                                if (trimmed.isEmpty()) {
-                                    visibleMessages
-                                } else {
-                                    visibleMessages.filter {
-                                        it.displayTitle.contains(trimmed, ignoreCase = true) ||
-                                            it.previewSummary.contains(trimmed, ignoreCase = true) ||
-                                            it.address.contains(trimmed, ignoreCase = true)
+
+                    PrimarySectionTab.SEARCH -> {
+                        if (visibleInboxMessagesFlow != null) {
+                            val visibleMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
+                                initialValue = emptyList(),
+                            )
+                            var query by remember { mutableStateOf("") }
+                            val filtered =
+                                remember(visibleMessages, query) {
+                                    val trimmed = query.trim()
+                                    if (trimmed.isEmpty()) {
+                                        visibleMessages
+                                    } else {
+                                        visibleMessages.filter {
+                                            it.displayTitle.contains(trimmed, ignoreCase = true) ||
+                                                it.previewSummary.contains(trimmed, ignoreCase = true) ||
+                                                it.address.contains(trimmed, ignoreCase = true)
+                                        }
                                     }
                                 }
-                            }
-                        OfflineSearchTab(
-                            results = filtered,
-                            query = query,
-                            onQueryChange = { query = it },
-                            onOpenConversation = { sender -> onOpenSearchConversation(sender, -1L, null) },
-                            onOpenConversationThread = { sender, threadId ->
-                                onOpenSearchConversation(sender, threadId, null)
-                            },
-                            onOpenConversationResult = onOpenSearchConversation,
-                        )
-                    } else {
-                        OfflineSearchRoute(
-                            onOpenConversation = onOpenSearchConversation,
-                        )
+                            OfflineSearchTab(
+                                results = filtered,
+                                query = query,
+                                onQueryChange = { query = it },
+                                onOpenConversation = { sender -> onOpenSearchConversation(sender, -1L, null) },
+                                onOpenConversationThread = { sender, threadId ->
+                                    onOpenSearchConversation(sender, threadId, null)
+                                },
+                                onOpenConversationResult = onOpenSearchConversation,
+                            )
+                        } else {
+                            OfflineSearchRoute(
+                                onOpenConversation = onOpenSearchConversation,
+                            )
+                        }
                     }
                 }
             }
@@ -4252,10 +4287,11 @@ internal fun InboxThreadRow(
 
             val isMmsDownloading = isRetryingMms || thread.mmsDownloadState == MmsDownloadState.DOWNLOADING
             val showMmsBadge = isMmsDownloading || thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
+            val simBadgeLabel = thread.simBadgeLabel?.takeIf { it.isNotBlank() }
             val hasBadges =
                 thread.isOtp ||
                     thread.hasAutoPayNotice ||
-                    thread.simBadgeLabel != null ||
+                    simBadgeLabel != null ||
                     showMmsBadge
             if (hasBadges) {
                 Row(
@@ -4318,7 +4354,7 @@ internal fun InboxThreadRow(
                             )
                         }
                     }
-                    thread.simBadgeLabel?.let { simLabel ->
+                    simBadgeLabel?.let { simLabel ->
                         InboxThreadBadge(
                             text = simLabel,
                             backgroundColor = MaterialTheme.colorScheme.surfaceContainer,

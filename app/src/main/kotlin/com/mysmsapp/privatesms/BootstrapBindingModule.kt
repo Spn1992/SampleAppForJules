@@ -42,4 +42,12 @@ abstract class BootstrapBindingModule {
     @Binds
     @Singleton
     abstract fun bindTelephonySmsBatchIngestor(impl: SqlCipherTelephonySmsBatchIngestor): TelephonySmsBatchIngestor
+
+    @Binds
+    @Singleton
+    abstract fun bindAppSecurityPreferencesStore(impl: SharedPreferencesAppSecurityPreferencesStore): AppSecurityPreferencesStore
+
+    @Binds
+    @Singleton
+    abstract fun bindLocalDeviceIntegrityDetector(impl: AndroidLocalDeviceIntegrityDetector): LocalDeviceIntegrityDetector
 }

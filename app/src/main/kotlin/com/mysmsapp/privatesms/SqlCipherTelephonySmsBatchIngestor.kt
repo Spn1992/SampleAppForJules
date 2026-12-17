@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
+import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
@@ -10,6 +13,10 @@ import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
@@ -43,7 +50,7 @@ import javax.inject.Singleton
  *    `alreadyGated = true` and persisting only derived ledger tables.
  */
 @Singleton
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 class SqlCipherTelephonySmsBatchIngestor(
     private val scopedInboxRepository: ScopedInboxRepository,
     private val offlinePassbookRepository: OfflinePassbookRepository,
@@ -55,12 +62,20 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val otpExtractor: OtpExtractorBoundary = DeterministicOtpExtractor(),
     private val pruneReconcileIntervalMs: Long = DEFAULT_PRUNE_RECONCILE_INTERVAL_MS,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    private val classificationAuditDao: ClassificationAuditDao? = null,
+    private val extractedOfferDao: ExtractedOfferDao? = null,
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
         scopedInboxRepository: ScopedInboxRepository,
         offlinePassbookRepository: OfflinePassbookRepository,
         scheduleCoordinator: DirectBootScheduleCoordinator,
+        contactsResolver: ContactsResolver,
+        activeSimProvider: ActiveSimProvider,
+        classificationAuditDao: ClassificationAuditDao,
+        extractedOfferDao: ExtractedOfferDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -72,6 +87,10 @@ class SqlCipherTelephonySmsBatchIngestor(
         otpExtractor = DeterministicOtpExtractor(),
         pruneReconcileIntervalMs = DEFAULT_PRUNE_RECONCILE_INTERVAL_MS,
         clockMillis = { System.currentTimeMillis() },
+        contactsResolver = contactsResolver,
+        activeSimProvider = activeSimProvider,
+        classificationAuditDao = classificationAuditDao,
+        extractedOfferDao = extractedOfferDao,
     )
 
     private val passbookDirty = AtomicBoolean(false)
@@ -88,38 +107,93 @@ class SqlCipherTelephonySmsBatchIngestor(
                 messages.filter { it.smsId !in suppressedIds }
             }
         if (visibleMessages.isEmpty()) return emptyMap()
-        val nowMs = System.currentTimeMillis()
-        val incoming =
-            visibleMessages.map { msg ->
-                IncomingSms(
-                    messageId = msg.smsId,
-                    sender = msg.senderAddress,
-                    body = msg.body,
-                    timestampEpochMs = msg.timestampEpochMs,
-                    formattedTime = msg.formattedTime,
-                    simSlot = msg.simSlot,
-                )
-            }
+        val nowMs = clockMillis()
+        val incoming = mapToIncomingSmsBatch(visibleMessages)
         val evaluated =
             scopedInboxRepository.evaluateAndPersistBatch(
                 messages = incoming,
                 nowEpochMs = nowMs,
             )
+        val enrichedAuditDecisions = ArrayList<ClassificationDecision>()
+        val scamFlaggedIds = ArrayList<String>()
+        var removedScamFinancialTxn = false
         val enrichedEvaluated =
             evaluated.map { record ->
                 val enrichedDecision = enrichDecisionWithLocalEngines(record.sms, record.decision)
                 if (enrichedDecision === record.decision) {
                     record
                 } else {
+                    enrichedAuditDecisions += enrichedDecision
+                    if (enrichedDecision.phishingBanner != null) {
+                        scamFlaggedIds += record.sms.messageId
+                        if (record.financialTransaction != null || record.decision.passbookEligible) {
+                            removedScamFinancialTxn = true
+                        }
+                    }
                     record.copy(decision = enrichedDecision)
                 }
             }
+        persistEnrichedArtifacts(
+            enrichedDecisions = enrichedAuditDecisions,
+            scamFlaggedIds = scamFlaggedIds,
+            nowMs = nowMs,
+        )
         val decisionById = enrichedEvaluated.associate { it.sms.messageId to it.decision }
-        if (enrichedEvaluated.any { isFinancialDecision(it.decision) }) {
+        if (removedScamFinancialTxn || enrichedEvaluated.any { isFinancialDecision(it.decision) }) {
             passbookDirty.set(true)
         }
         extractSmartCards(enrichedEvaluated, nowMs)
         return decisionById
+    }
+
+    internal fun mapToIncomingSmsBatch(messages: List<IngestedTelephonyMessage>): List<IncomingSms> {
+        val savedStatusBySender =
+            contactsResolver.resolveSavedContactStatus(messages.map { it.senderAddress })
+        val useActiveSimResolution = activeSimProvider !== EmptyActiveSimProvider
+        val activeSimSlotMap =
+            if (useActiveSimResolution) {
+                AppSimSlotResolver.buildActiveSimSlotMap(activeSimProvider)
+            } else {
+                emptyMap()
+            }
+        return messages.map { msg ->
+            val resolvedSimSlot =
+                if (useActiveSimResolution) {
+                    AppSimSlotResolver.resolveSimSlotNumber(msg.simSlot, activeSimSlotMap) ?: 0
+                } else {
+                    msg.simSlot
+                }
+            IncomingSms(
+                messageId = msg.smsId,
+                sender = msg.senderAddress,
+                body = msg.body,
+                timestampEpochMs = msg.timestampEpochMs,
+                formattedTime = msg.formattedTime,
+                isSavedContact = savedStatusBySender[msg.senderAddress] == true,
+                simSlot = resolvedSimSlot,
+            )
+        }
+    }
+
+    private suspend fun persistEnrichedArtifacts(
+        enrichedDecisions: List<ClassificationDecision>,
+        scamFlaggedIds: List<String>,
+        nowMs: Long,
+    ) {
+        if (enrichedDecisions.isNotEmpty() && classificationAuditDao != null) {
+            val entities =
+                enrichedDecisions.map { decision ->
+                    ClassificationAuditEntity.fromDecision(
+                        decision = decision,
+                        evaluatedAtEpochMs = nowMs,
+                    )
+                }
+            classificationAuditDao.upsertAll(entities)
+        }
+        if (scamFlaggedIds.isNotEmpty()) {
+            extractedOfferDao?.deleteBySourceSmsIds(scamFlaggedIds)
+            offlinePassbookRepository.deleteTransactionsBySourceSmsIds(scamFlaggedIds)
+        }
     }
 
     private fun enrichDecisionWithLocalEngines(
@@ -284,18 +358,31 @@ class SqlCipherTelephonySmsBatchIngestor(
 
     override suspend fun evaluateBatchWithPersistedRules(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
         if (messages.isEmpty()) return emptyMap()
-        val incoming =
-            messages.map { msg ->
-                IncomingSms(
-                    messageId = msg.smsId,
-                    sender = msg.senderAddress,
-                    body = msg.body,
-                    timestampEpochMs = msg.timestampEpochMs,
-                    formattedTime = msg.formattedTime,
-                    simSlot = msg.simSlot,
-                )
+        val incoming = mapToIncomingSmsBatch(messages)
+        val baseDecisions = scopedInboxRepository.evaluateBatchWithPersistedRules(incoming)
+        val enrichedAuditDecisions = ArrayList<ClassificationDecision>()
+        val scamFlaggedIds = ArrayList<String>()
+        val result = LinkedHashMap<String, ClassificationDecision>(incoming.size)
+        for (sms in incoming) {
+            val base = baseDecisions[sms.messageId] ?: continue
+            val enriched = enrichDecisionWithLocalEngines(sms, base)
+            result[sms.messageId] = enriched
+            if (enriched !== base) {
+                enrichedAuditDecisions += enriched
+                if (enriched.phishingBanner != null) {
+                    scamFlaggedIds += sms.messageId
+                }
             }
-        return scopedInboxRepository.evaluateBatchWithPersistedRules(incoming)
+        }
+        persistEnrichedArtifacts(
+            enrichedDecisions = enrichedAuditDecisions,
+            scamFlaggedIds = scamFlaggedIds,
+            nowMs = clockMillis(),
+        )
+        if (scamFlaggedIds.isNotEmpty()) {
+            passbookDirty.set(true)
+        }
+        return result
     }
 
     override suspend fun getRulesRevisionToken(): String = scopedInboxRepository.getRulesRevisionToken()

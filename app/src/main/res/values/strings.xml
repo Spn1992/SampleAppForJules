@@ -219,4 +219,10 @@
     <string name="finance_auth_recover_failed">Device lock verification failed. Try again.</string>
     <string name="finance_auth_disable_failed_pin">Biometric verification failed. Enter your Finance PIN to disable Passbook lock.</string>
     <string name="finance_auth_failed_fallback">Biometric verification failed. Try again or use your Finance PIN.</string>
+
+    <!-- Offline device integrity warning banner -->
+    <string name="device_integrity_warning_title">Rooted or modified device detected</string>
+    <string name="device_integrity_warning_message">This device shows signs of root access or system modification. Local encryption and app lock carry residual risk on rooted devices. Messaging and all features remain available.</string>
+    <string name="device_integrity_warning_icon_cd">Device security warning</string>
+    <string name="device_integrity_warning_dismiss_cd">Dismiss rooted device security warning</string>
 </resources>
