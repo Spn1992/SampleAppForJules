@@ -1,10 +1,13 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.telephony.SubscriptionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,8 +30,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +69,10 @@ object InboxSignatureResolver {
     ): String {
         val cleanSig = activeSignature?.trim().orEmpty()
         if (body.isBlank() || cleanSig.isEmpty()) return body
+        val trimmedEnd = body.trimEnd()
+        if (trimmedEnd == cleanSig || trimmedEnd.endsWith("\n$cleanSig")) {
+            return body
+        }
         return "$body\n$cleanSig"
     }
 }
@@ -105,6 +115,26 @@ object InboxVoiceTypingSupport {
         runCatching {
             intent.resolveActivity(context.packageManager) != null
         }.getOrDefault(false)
+
+    fun launchVoiceTyping(
+        context: Context,
+        prompt: String,
+        launchIntent: (Intent) -> Unit,
+        onUnavailable: () -> Unit,
+    ) {
+        val speechIntent = buildRecognizeSpeechIntent(prompt)
+        if (!isRecognizerAvailable(context, speechIntent)) {
+            onUnavailable()
+            return
+        }
+        try {
+            launchIntent(speechIntent)
+        } catch (_: ActivityNotFoundException) {
+            onUnavailable()
+        } catch (_: SecurityException) {
+            onUnavailable()
+        }
+    }
 
     fun extractSpokenText(
         resultCode: Int,
@@ -252,5 +282,50 @@ internal fun ConversationReplyExtrasSection(
             templates = quickReplyTemplates,
             onSelectTemplate = onSelectTemplate,
         )
+    }
+}
+
+@Composable
+internal fun rememberReplyBarVoiceTypingClick(
+    draft: String,
+    updateLocalDraft: (String) -> Unit,
+    onDraftChanged: (String) -> Unit,
+    onVoiceTypingClick: (() -> Unit)?,
+    onVoiceTypingResult: ((String) -> Unit)?,
+    onVoiceTypingUnavailable: (String) -> Unit,
+): () -> Unit {
+    val context = LocalContext.current
+    val voiceTypingPrompt = stringResource(R.string.inbox_voice_typing_prompt)
+    val voiceTypingUnavailableHint = stringResource(R.string.inbox_voice_typing_unavailable_hint)
+    val latestDraft by rememberUpdatedState(draft)
+    val latestOnVoiceTypingResult by rememberUpdatedState(onVoiceTypingResult)
+    val latestOnDraftChanged by rememberUpdatedState(onDraftChanged)
+    val latestUpdateLocalDraft by rememberUpdatedState(updateLocalDraft)
+    val voiceTypingLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            InboxVoiceTypingSupport.extractSpokenText(result.resultCode, result.data)?.let { spoken ->
+                val resultCallback = latestOnVoiceTypingResult
+                if (resultCallback != null) {
+                    resultCallback(spoken)
+                } else {
+                    val next = InboxVoiceTypingSupport.appendSpokenText(latestDraft, spoken)
+                    latestUpdateLocalDraft(next)
+                    latestOnDraftChanged(next)
+                }
+            }
+        }
+    return {
+        if (onVoiceTypingClick != null) {
+            onVoiceTypingClick()
+        } else {
+            InboxVoiceTypingSupport.launchVoiceTyping(
+                context = context,
+                prompt = voiceTypingPrompt,
+                launchIntent = { speechIntent -> voiceTypingLauncher.launch(speechIntent) },
+                onUnavailable = { onVoiceTypingUnavailable(voiceTypingUnavailableHint) },
+            )
+        }
     }
 }

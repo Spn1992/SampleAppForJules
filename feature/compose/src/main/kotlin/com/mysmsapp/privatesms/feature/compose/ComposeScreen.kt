@@ -130,6 +130,7 @@ import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
@@ -440,6 +441,8 @@ class ComposeViewModel(
             ioDispatcher = ioDispatcher,
         )
     private var draftPersistJob: Job? = null
+    private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
+    private var hasUserToggledSignature: Boolean = false
 
     init {
         loadSignatureSettings()
@@ -479,12 +482,69 @@ class ComposeViewModel(
                 }
             _uiState.update { current ->
                 current.copy(
-                    isSignatureEnabled = loaded.first,
+                    isSignatureEnabled =
+                        if (current.isEditingScheduledSms || hasUserToggledSignature) {
+                            current.isSignatureEnabled
+                        } else {
+                            loaded.first
+                        },
                     globalSignature = if (current.globalSignature.isEmpty()) loaded.second else current.globalSignature,
-                    perSimSignatures = if (current.perSimSignatures.isEmpty()) loaded.third else current.perSimSignatures,
+                    perSimSignatures = mergePersistedPerSimSignatures(current.perSimSignatures, loaded.third),
                 )
             }
         }
+    }
+
+    private fun loadPerSimSignaturesForSims(sims: List<ActiveSimSlot>) {
+        val dao = appMetadataDao ?: return
+        val existing = _uiState.value.perSimSignatures
+        val subIdsToLoad =
+            sims
+                .map { it.subscriptionId }
+                .distinct()
+                .filter { it !in overriddenPerSimSignatureIds && it !in existing }
+        if (subIdsToLoad.isEmpty()) return
+        viewModelScope.launch {
+            val loadedSimSigs =
+                withContext(ioDispatcher) {
+                    subIdsToLoad
+                        .mapNotNull { subId ->
+                            val sig =
+                                runCatching {
+                                    dao.getByKey(ComposeSignatureResolver.simSignatureKey(subId))?.metadataValue
+                                }.getOrNull()?.takeIf { it.isNotBlank() }
+                            sig?.let { subId to it }
+                        }.toMap()
+                }
+            if (loadedSimSigs.isEmpty()) return@launch
+            var updatedAny = false
+            _uiState.update { current ->
+                val merged = mergePersistedPerSimSignatures(current.perSimSignatures, loadedSimSigs)
+                if (merged == current.perSimSignatures) {
+                    current
+                } else {
+                    updatedAny = true
+                    current.copy(perSimSignatures = merged)
+                }
+            }
+            if (updatedAny) {
+                recalculateMmsBudget()
+            }
+        }
+    }
+
+    private fun mergePersistedPerSimSignatures(
+        current: Map<Int, String>,
+        persisted: Map<Int, String>,
+    ): Map<Int, String> {
+        if (persisted.isEmpty()) return current
+        val merged = current.toMutableMap()
+        persisted.forEach { (subId, sig) ->
+            if (subId !in overriddenPerSimSignatureIds && subId !in merged) {
+                merged[subId] = sig
+            }
+        }
+        return merged
     }
 
     private fun restorePersistedDraft() {
@@ -531,6 +591,7 @@ class ComposeViewModel(
                     editingScheduleUuid = loaded.message.scheduleUuid,
                     selectedPreset = SchedulePresetOption.CUSTOM,
                     customScheduledEpochMillis = loaded.message.scheduledForEpochMillis,
+                    isSignatureEnabled = false,
                     statusMessage = null,
                 )
             }
@@ -577,6 +638,7 @@ class ComposeViewModel(
         subscriptionId: Int,
         signature: String,
     ) {
+        overriddenPerSimSignatureIds += subscriptionId
         val cleaned = signature.trim()
         _uiState.update { current ->
             val updated =
@@ -591,6 +653,7 @@ class ComposeViewModel(
     }
 
     fun setSignatureEnabled(enabled: Boolean) {
+        hasUserToggledSignature = true
         _uiState.update { it.copy(isSignatureEnabled = enabled) }
         recalculateMmsBudget()
     }
@@ -637,6 +700,9 @@ class ComposeViewModel(
                     contactsPermissionDeniedOnce =
                         if (hasContactsPerm) false else current.contactsPermissionDeniedOnce,
                 )
+        }
+        if (sims.isNotEmpty()) {
+            loadPerSimSignaturesForSims(sims)
         }
         if (hasContactsPerm && !previouslyHadContactsPerm) {
             refreshContactSuggestions(_uiState.value.recipients)
@@ -1298,6 +1364,7 @@ private object ComposeViewModelHelpers {
             editingScheduleUuid = initialScheduleUuid,
             showScheduleSheet = canOpenSheetImmediately,
             canScheduleExactAlarms = canScheduleExactAlarms,
+            isSignatureEnabled = initialScheduleUuid == null,
         )
     }
 
@@ -1681,14 +1748,12 @@ fun ComposeRoute(
         onToggleSignatureEnabled = viewModel::setSignatureEnabled,
         onInsertQuickReplyTemplate = viewModel::onInsertQuickReplyTemplate,
         onVoiceTypingClick = {
-            val speechIntent = ComposeVoiceTypingSupport.buildRecognizeSpeechIntent(voiceTypingPrompt)
-            if (ComposeVoiceTypingSupport.isRecognizerAvailable(context, speechIntent)) {
-                runCatching { voiceTypingLauncher.launch(speechIntent) }.onFailure {
-                    viewModel.onVoiceTypingUnavailable(voiceTypingUnavailableHint)
-                }
-            } else {
-                viewModel.onVoiceTypingUnavailable(voiceTypingUnavailableHint)
-            }
+            ComposeVoiceTypingSupport.launchVoiceTyping(
+                context = context,
+                prompt = voiceTypingPrompt,
+                launchIntent = { speechIntent -> voiceTypingLauncher.launch(speechIntent) },
+                onUnavailable = { viewModel.onVoiceTypingUnavailable(voiceTypingUnavailableHint) },
+            )
         },
         onDismissVoiceTypingHint = viewModel::dismissVoiceTypingHint,
     )
@@ -1808,14 +1873,12 @@ fun ComposeScreen(
         if (onVoiceTypingClick != null) {
             onVoiceTypingClick()
         } else {
-            val speechIntent = ComposeVoiceTypingSupport.buildRecognizeSpeechIntent(voiceTypingPrompt)
-            if (ComposeVoiceTypingSupport.isRecognizerAvailable(context, speechIntent)) {
-                runCatching { localVoiceTypingLauncher.launch(speechIntent) }.onFailure {
-                    localVoiceTypingHint = voiceTypingUnavailableHint
-                }
-            } else {
-                localVoiceTypingHint = voiceTypingUnavailableHint
-            }
+            ComposeVoiceTypingSupport.launchVoiceTyping(
+                context = context,
+                prompt = voiceTypingPrompt,
+                launchIntent = { speechIntent -> localVoiceTypingLauncher.launch(speechIntent) },
+                onUnavailable = { localVoiceTypingHint = voiceTypingUnavailableHint },
+            )
         }
     }
     val handleInsertTemplate: (String) -> Unit = { template ->
