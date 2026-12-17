@@ -7,6 +7,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
+import com.mysmsapp.privatesms.core.database.ProviderBackedSimBackfillProjection
+import com.mysmsapp.privatesms.core.database.ProviderBackedSyncKeyProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -160,7 +163,271 @@ class TelephonySyncReconcilerBatchingTest {
             val updatedCount = reconciler.refreshContactDisplayTitlesIfNeeded()
             assertEquals(150, updatedCount)
             assertEquals(0, countingDao.perRowTitleAndFtsCalls.get())
+            assertEquals(0, countingDao.getMessagesByStateCalls.get())
+            assertEquals(1, countingDao.getProviderBackedDisplayTitlesPageCalls.get())
             assertEquals(2, transactionCount.get())
+        }
+
+    @Test
+    fun `cold start ensureBaselineHydrated pages sync keys with zero getMessagesByState calls`() =
+        runTest {
+            val existingCount = TelephonySyncReconciler.PROJECTION_PAGE_SIZE + 25
+            for (i in 1..existingCount) {
+                val smsId = provider.seedSms(address = "+91985555000${i % 5}", body = "Pre-existing #$i", subId = 1)
+                countingDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 700L + (i % 5),
+                        address = "+91985555000${i % 5}",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = smsId,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = clock + i,
+                        isRead = true,
+                        displayTitle = "+91985555000${i % 5}",
+                        previewSummary = "Pre-existing #$i",
+                        createdAtMillis = clock,
+                        updatedAtMillis = clock,
+                        subscriptionId = 1,
+                        simSlot = 1,
+                    ),
+                )
+            }
+            val newSmsId = provider.seedSms(address = "+919855559999", body = "Brand new after cold start", subId = 1)
+
+            val freshReconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    activeSimProvider = countingSimProvider(AtomicInteger(0)),
+                    clockMillis = { clock },
+                )
+            countingDao.resetCounters()
+
+            val report = freshReconciler.reconcileWithProvider()
+
+            assertEquals(1, report.importedProviderMessages)
+            assertEquals(0, countingDao.getMessagesByStateCalls.get())
+            assertEquals(0, countingDao.getProviderBackedMessagesByStateCalls.get())
+            assertTrue(
+                "Expected >= 2 sync key pages, got ${countingDao.getProviderBackedSyncKeysPageCalls.get()}",
+                countingDao.getProviderBackedSyncKeysPageCalls.get() >= 2,
+            )
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.SMS, newSmsId) != null)
+        }
+
+    @Test
+    fun `refreshContactDisplayTitlesIfNeeded pages across multiple projection pages with zero getMessagesByState calls`() =
+        runTest {
+            val rowCount = TelephonySyncReconciler.PROJECTION_PAGE_SIZE + 20
+            val contactLookupCalls = AtomicInteger(0)
+            val transactionCount = AtomicInteger(0)
+            var firstId = 0L
+            var lastId = 0L
+            for (i in 1..rowCount) {
+                val insertedId =
+                    countingDao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = 800L + (i % 4),
+                            address = "+91986666000${i % 4}",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = i.toLong(),
+                            storageState = MessageStorageState.PROVIDER_BACKED,
+                            timestampMillis = clock + i,
+                            isRead = true,
+                            displayTitle = "+91986666000${i % 4}",
+                            previewSummary = "Title row $i",
+                            createdAtMillis = clock,
+                            updatedAtMillis = clock,
+                        ),
+                    )
+                if (i == 1) firstId = insertedId
+                if (i == rowCount) lastId = insertedId
+            }
+
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    contactsResolver = countingContactsResolver(contactLookupCalls) { true },
+                    runInTransaction = { block ->
+                        transactionCount.incrementAndGet()
+                        block()
+                    },
+                    clockMillis = { clock },
+                )
+            countingDao.resetCounters()
+
+            val updatedCount = reconciler.refreshContactDisplayTitlesIfNeeded(force = true)
+
+            assertEquals(rowCount, updatedCount)
+            assertEquals(0, countingDao.getMessagesByStateCalls.get())
+            assertEquals(0, countingDao.getProviderBackedMessagesByStateCalls.get())
+            assertTrue(
+                "Expected >= 2 display title pages, got ${countingDao.getProviderBackedDisplayTitlesPageCalls.get()}",
+                countingDao.getProviderBackedDisplayTitlesPageCalls.get() >= 2,
+            )
+            assertEquals(6, transactionCount.get())
+            assertEquals("Named +919866660001", countingDao.getMessageMetaById(firstId)?.displayTitle)
+            assertEquals("Named +919866660000", countingDao.getMessageMetaById(lastId)?.displayTitle)
+        }
+
+    @Test
+    fun `backfillSimMetadataIfNeeded pages missing SIM projections and uses targeted updates without getMessagesByState`() =
+        runTest {
+            val resolvableCount = SimMetadataBackfillHelper.BACKFILL_CHUNK_SIZE + 15
+            val insertedResolvableIds =
+                seedMissingSimSmsRows(
+                    count = resolvableCount,
+                    subId = 1,
+                    threadBase = 900L,
+                    addressPrefix = "+91987777000",
+                    bodyPrefix = "Backfill SMS",
+                )
+            seedMissingSimSmsRows(
+                count = 10,
+                subId = -1,
+                threadBase = 950L,
+                addressPrefix = "+91988888000",
+                bodyPrefix = "Unknown SIM",
+                timestampOffset = 10_000L,
+            )
+
+            val simCalls = AtomicInteger(0)
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    activeSimProvider = countingSimProvider(simCalls),
+                    clockMillis = { clock },
+                )
+            countingDao.resetCounters()
+
+            val updatedCount = reconciler.backfillSimMetadataIfNeeded()
+
+            assertEquals(resolvableCount, updatedCount)
+            assertEquals(0, countingDao.getMessagesByStateCalls.get())
+            assertEquals(0, countingDao.getProviderBackedMessagesByStateCalls.get())
+            assertEquals(0, countingDao.updateMessageMetaCalls.get())
+            assertEquals(resolvableCount, countingDao.updateProviderBackedSimMetadataCalls.get())
+            assertTrue(
+                "Expected >= 2 backfill pages, got ${countingDao.getProviderBackedMissingSimMetadataPageCalls.get()}",
+                countingDao.getProviderBackedMissingSimMetadataPageCalls.get() >= 2,
+            )
+            assertEquals(1, simCalls.get())
+            assertEquals(1, countingDao.getMessageMetaById(insertedResolvableIds.first())?.simSlot)
+            assertEquals(1, countingDao.getMessageMetaById(insertedResolvableIds.last())?.simSlot)
+
+            // Second pass terminates cleanly over the remaining unresolvable rows with zero updates
+            countingDao.resetCounters()
+            assertEquals(0, reconciler.backfillSimMetadataIfNeeded())
+            assertEquals(0, countingDao.getMessagesByStateCalls.get())
+            assertEquals(1, countingDao.getProviderBackedMissingSimMetadataPageCalls.get())
+        }
+
+    @Suppress("LongParameterList")
+    private suspend fun seedMissingSimSmsRows(
+        count: Int,
+        subId: Int,
+        threadBase: Long,
+        addressPrefix: String,
+        bodyPrefix: String,
+        timestampOffset: Long = 0L,
+    ): List<Long> =
+        (1..count).map { i ->
+            val address = "$addressPrefix${i % 5}"
+            val smsId = provider.seedSms(address = address, body = "$bodyPrefix #$i", subId = subId)
+            countingDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = threadBase + (i % 5),
+                    address = address,
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = smsId,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = clock + timestampOffset + i,
+                    isRead = true,
+                    displayTitle = address,
+                    previewSummary = "$bodyPrefix #$i",
+                    createdAtMillis = clock,
+                    updatedAtMillis = clock,
+                    subscriptionId = null,
+                    simSlot = null,
+                ),
+            )
+        }
+
+    @Test
+    fun `paged sync, title refresh, and SIM backfill terminate cleanly on non-advancing cursor`() =
+        runTest {
+            val syncPageCalls = AtomicInteger(0)
+            val titlePageCalls = AtomicInteger(0)
+            val simPageCalls = AtomicInteger(0)
+            val nonAdvancingDao =
+                object : VaultTrashDao by countingDao {
+                    override suspend fun getProviderBackedSyncKeysPage(
+                        afterMessageMetaId: Long,
+                        limit: Int,
+                    ): List<ProviderBackedSyncKeyProjection> {
+                        syncPageCalls.incrementAndGet()
+                        return List(limit) {
+                            ProviderBackedSyncKeyProjection(
+                                messageMetaId = afterMessageMetaId,
+                                protocol = MessageProtocol.SMS,
+                                providerMessageId = 1L,
+                            )
+                        }
+                    }
+
+                    override suspend fun getProviderBackedDisplayTitlesPage(
+                        afterMessageMetaId: Long,
+                        limit: Int,
+                    ): List<ProviderBackedDisplayTitleProjection> {
+                        titlePageCalls.incrementAndGet()
+                        return List(limit) {
+                            ProviderBackedDisplayTitleProjection(
+                                messageMetaId = afterMessageMetaId,
+                                threadId = 1L,
+                                protocol = MessageProtocol.SMS,
+                                address = "+919800000001",
+                                displayTitle = "+919800000001",
+                            )
+                        }
+                    }
+
+                    override suspend fun getProviderBackedMissingSimMetadataPage(
+                        afterMessageMetaId: Long,
+                        limit: Int,
+                    ): List<ProviderBackedSimBackfillProjection> {
+                        simPageCalls.incrementAndGet()
+                        return List(limit) {
+                            ProviderBackedSimBackfillProjection(
+                                messageMetaId = afterMessageMetaId,
+                                protocol = MessageProtocol.SMS,
+                                providerMessageId = 1L,
+                                subscriptionId = null,
+                                simSlot = null,
+                            )
+                        }
+                    }
+                }
+
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = nonAdvancingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+
+            reconciler.reconcileWithProvider()
+            reconciler.refreshContactDisplayTitlesIfNeeded(force = true)
+            reconciler.backfillSimMetadataIfNeeded()
+
+            assertEquals(1, syncPageCalls.get())
+            assertEquals(1, titlePageCalls.get())
+            assertEquals(1, simPageCalls.get())
         }
 
     private suspend fun seedHiddenRows(count: Int) {
@@ -258,14 +525,26 @@ class TelephonySyncReconcilerBatchingTest {
         private val delegate: VaultTrashDao,
     ) : VaultTrashDao by delegate {
         val getMessagesByStateCalls = AtomicInteger(0)
+        val getProviderBackedMessagesByStateCalls = AtomicInteger(0)
         val getHiddenMessageMetasPageCalls = AtomicInteger(0)
+        val getProviderBackedSyncKeysPageCalls = AtomicInteger(0)
+        val getProviderBackedDisplayTitlesPageCalls = AtomicInteger(0)
+        val getProviderBackedMissingSimMetadataPageCalls = AtomicInteger(0)
+        val updateProviderBackedSimMetadataCalls = AtomicInteger(0)
+        val updateMessageMetaCalls = AtomicInteger(0)
         val deleteMessageMetaByIdCalls = AtomicInteger(0)
         val deleteMessageMetasByIdsCalls = AtomicInteger(0)
         val perRowTitleAndFtsCalls = AtomicInteger(0)
 
         fun resetCounters() {
             getMessagesByStateCalls.set(0)
+            getProviderBackedMessagesByStateCalls.set(0)
             getHiddenMessageMetasPageCalls.set(0)
+            getProviderBackedSyncKeysPageCalls.set(0)
+            getProviderBackedDisplayTitlesPageCalls.set(0)
+            getProviderBackedMissingSimMetadataPageCalls.set(0)
+            updateProviderBackedSimMetadataCalls.set(0)
+            updateMessageMetaCalls.set(0)
             deleteMessageMetaByIdCalls.set(0)
             deleteMessageMetasByIdsCalls.set(0)
             perRowTitleAndFtsCalls.set(0)
@@ -273,6 +552,9 @@ class TelephonySyncReconcilerBatchingTest {
 
         override suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity> {
             getMessagesByStateCalls.incrementAndGet()
+            if (state == MessageStorageState.PROVIDER_BACKED) {
+                getProviderBackedMessagesByStateCalls.incrementAndGet()
+            }
             return delegate.getMessagesByState(state)
         }
 
@@ -282,6 +564,50 @@ class TelephonySyncReconcilerBatchingTest {
         ): List<MessageMetaEntity> {
             getHiddenMessageMetasPageCalls.incrementAndGet()
             return delegate.getHiddenMessageMetasPage(afterMessageMetaId, limit)
+        }
+
+        override suspend fun getProviderBackedSyncKeysPage(
+            afterMessageMetaId: Long,
+            limit: Int,
+        ): List<ProviderBackedSyncKeyProjection> {
+            getProviderBackedSyncKeysPageCalls.incrementAndGet()
+            return delegate.getProviderBackedSyncKeysPage(afterMessageMetaId, limit)
+        }
+
+        override suspend fun getProviderBackedDisplayTitlesPage(
+            afterMessageMetaId: Long,
+            limit: Int,
+        ): List<ProviderBackedDisplayTitleProjection> {
+            getProviderBackedDisplayTitlesPageCalls.incrementAndGet()
+            return delegate.getProviderBackedDisplayTitlesPage(afterMessageMetaId, limit)
+        }
+
+        override suspend fun getProviderBackedMissingSimMetadataPage(
+            afterMessageMetaId: Long,
+            limit: Int,
+        ): List<ProviderBackedSimBackfillProjection> {
+            getProviderBackedMissingSimMetadataPageCalls.incrementAndGet()
+            return delegate.getProviderBackedMissingSimMetadataPage(afterMessageMetaId, limit)
+        }
+
+        override suspend fun updateProviderBackedSimMetadata(
+            messageMetaId: Long,
+            subscriptionId: Int?,
+            simSlot: Int?,
+            updatedAtMillis: Long,
+        ): Int {
+            updateProviderBackedSimMetadataCalls.incrementAndGet()
+            return delegate.updateProviderBackedSimMetadata(
+                messageMetaId = messageMetaId,
+                subscriptionId = subscriptionId,
+                simSlot = simSlot,
+                updatedAtMillis = updatedAtMillis,
+            )
+        }
+
+        override suspend fun updateMessageMeta(entity: MessageMetaEntity) {
+            updateMessageMetaCalls.incrementAndGet()
+            delegate.updateMessageMeta(entity)
         }
 
         override suspend fun deleteMessageMetaById(messageMetaId: Long) {
