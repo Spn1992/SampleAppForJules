@@ -55,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -87,6 +89,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 object OffersTestTags {
@@ -124,6 +128,11 @@ fun OffersRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onRefreshClock()
+        onPauseOrDispose { }
+    }
+
     OffersScreen(
         state = state,
         onBackClick = onBackClick,
@@ -135,9 +144,11 @@ fun OffersRoute(
         onMarkAsActive = viewModel::markAsActive,
         onDismissOffer = viewModel::dismissOffer,
         onOpenSourceSms = onOpenSourceSms,
-        onDismissError = viewModel::clearError,
-        onRetryError = viewModel::retryLastFailedMutation,
         modifier = modifier,
+        events = viewModel.events,
+        onUndoStatusChange = viewModel::undoStatusChange,
+        onDismissError = viewModel::clearError,
+        onRetryError = viewModel::retryError,
     )
 }
 
@@ -154,16 +165,18 @@ fun OffersScreen(
     onDismissOffer: (String) -> Unit,
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
     modifier: Modifier = Modifier,
+    events: Flow<OffersUiEvent> = emptyFlow(),
+    onUndoStatusChange: (offerId: String, previousStatus: String) -> Unit = { _, _ -> },
     onDismissError: () -> Unit = {},
     onRetryError: () -> Unit = {},
 ) {
     val resources = LocalResources.current
     val dismissedSnackbarMessage = stringResource(R.string.offers_dismissed_snackbar)
-    val dismissedUndoLabel = stringResource(R.string.offers_dismissed_undo)
+    val markedUsedSnackbarMessage = stringResource(R.string.offers_marked_used_snackbar)
+    val undoLabel = stringResource(R.string.offers_dismissed_undo)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val latestMarkAsUsed by rememberUpdatedState(onMarkAsUsed)
-    val latestMarkAsActive by rememberUpdatedState(onMarkAsActive)
+    val latestUndoStatusChange by rememberUpdatedState(onUndoStatusChange)
     var activeSnackbarJob by remember { mutableStateOf<Job?>(null) }
 
     val triggerCopyWithConfirmation: (String) -> Unit = { code ->
@@ -178,25 +191,32 @@ fun OffersScreen(
             }
     }
 
-    val triggerDismissUndoSnackbar: (String, Boolean) -> Unit = { offerId, wasUsed ->
-        activeSnackbarJob?.cancel()
-        snackbarHostState.currentSnackbarData?.dismiss()
-        activeSnackbarJob =
-            scope.launch {
-                val result =
-                    snackbarHostState.showSnackbar(
-                        message = dismissedSnackbarMessage,
-                        actionLabel = dismissedUndoLabel,
-                        duration = SnackbarDuration.Long,
-                    )
-                if (result == SnackbarResult.ActionPerformed) {
-                    if (wasUsed) {
-                        latestMarkAsUsed(offerId)
-                    } else {
-                        latestMarkAsActive(offerId)
-                    }
+    LaunchedEffect(events) {
+        events.collect { event ->
+            when (event) {
+                is OffersUiEvent.ShowStatusUndoSnackbar -> {
+                    val message =
+                        when (event.action) {
+                            UndoableOfferAction.MARKED_USED -> markedUsedSnackbarMessage
+                            UndoableOfferAction.DISMISSED -> dismissedSnackbarMessage
+                        }
+                    activeSnackbarJob?.cancel()
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    activeSnackbarJob =
+                        scope.launch {
+                            val result =
+                                snackbarHostState.showSnackbar(
+                                    message = message,
+                                    actionLabel = undoLabel,
+                                    duration = SnackbarDuration.Long,
+                                )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                latestUndoStatusChange(event.offerId, event.previousStatus)
+                            }
+                        }
                 }
             }
+        }
     }
 
     Scaffold(
@@ -232,7 +252,7 @@ fun OffersScreen(
             if (!state.errorMessage.isNullOrBlank()) {
                 OffersErrorBanner(
                     message = state.errorMessage,
-                    canRetry = state.canRetryLastMutation,
+                    canRetry = state.canRetryError,
                     onRetry = onRetryError,
                     onDismiss = onDismissError,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -246,6 +266,10 @@ fun OffersScreen(
                         message = stringResource(R.string.offers_loading),
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+
+                state.hasLoadError -> {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
 
                 state.expiringTonightFeatured == null && state.visibleOffers.isEmpty() -> {
@@ -295,10 +319,8 @@ fun OffersScreen(
             },
             onDismissOffer = {
                 val dismissedOfferId = selectedOffer.offerId
-                val wasUsed = selectedOffer.isUsed
                 onSelectOffer(null)
                 onDismissOffer(dismissedOfferId)
-                triggerDismissUndoSnackbar(dismissedOfferId, wasUsed)
             },
         )
     }
