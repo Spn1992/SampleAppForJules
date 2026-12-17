@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x scripts/ci/install_security_scanners.sh
-          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only gitleaks
           "$RUNNER_TEMP/security-bin/gitleaks" git --log-opts="HEAD" --verbose --redact .
 
       - name: Self-test CI security scanner installer script
@@ -171,7 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x scripts/ci/install_security_scanners.sh
-          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin"
+          ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only osv-scanner
 
       - name: Run release Android Lint, Detekt, Spotless, license reports, CycloneDX SBOM generation, and CVE scan (osv-scanner)
         run: |
