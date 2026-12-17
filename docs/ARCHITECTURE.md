@@ -1,7 +1,7 @@
 # Architecture Specification (`docs/ARCHITECTURE.md`)
 
 ## 1. Architectural Overview
-`MySMSApp` (`com.mysmsapp.privatesms`) follows **Clean Architecture** combined with **MVVM / Unidirectional Data Flow (UDF)** across **27 Gradle modules** managed by composite `build-logic` convention plugins and a single version catalog (`gradle/libs.versions.toml`).
+`MySMSApp` (`com.mysmsapp.privatesms`) follows **Clean Architecture** combined with **MVVM / Unidirectional Data Flow (UDF)** across **25 active Gradle modules** managed by composite `build-logic` convention plugins and a single version catalog (`gradle/libs.versions.toml`).
 
 ### Guiding Priorities (in strict order)
 `Data Safety → Privacy → Security → Correctness → Reliability → Maintainability → Features → Speed of Development`
@@ -13,7 +13,7 @@
 
 ---
 
-## 2. Module Graph (27 Modules)
+## 2. Module Graph (25 Active Modules)
 
 ```mermaid
 graph TD
@@ -36,9 +36,8 @@ graph TD
         F_LCK[":feature:applock"]
     end
 
-    subgraph Intelligence["On-Device Intelligence Layer (4 modules)"]
+    subgraph Intelligence["On-Device Intelligence Layer (3 modules)"]
         I_RUL[":intelligence:rules"]
-        I_CLS[":intelligence:classifier"]
         I_EXT[":intelligence:extractors"]
         I_SCM[":intelligence:scam"]
     end
@@ -78,7 +77,7 @@ graph TD
 |---|---|---|
 | **Application (`:app`)** | `:app` | Hilt root graph (`@HiltAndroidApp`), `MainActivity` host, hardened `AndroidManifest.xml`, Default SMS components (`SMS_DELIVER`, `WAP_PUSH_DELIVER`, `RESPOND_VIA_MESSAGE`, `SENDTO`), R8 rules, flavor assembly (`standard` vs `offline`). |
 | **Domain (`:domain`)** | `:domain` | Pure Kotlin JVM module (`privatesms.jvm.library`). Repository interfaces and business use cases with zero Android framework imports. |
-| **Intelligence (`:intelligence:*`)** | `rules`, `classifier`, `extractors`, `scam` | Deterministic JSON rule packs, TRAI `-P/-S/-T/-G` header parser, OTP/finance/reminder/offer extractors, phishing heuristics, and optional Phase 7 offline LiteRT classifier. Strictly offline. |
+| **Intelligence (`:intelligence:*`)** | `rules`, `extractors`, `scam` | Deterministic JSON rule packs, TRAI `-P/-S/-T/-G` header parser, OTP/finance/reminder/offer extractors, phishing heuristics, and deferred Phase 7 optional offline LiteRT classifier scope. Strictly offline. |
 | **Feature (`:feature:*`)** | 13 vertical slices | Compose screens, `ViewModel` state holders (`StateFlow<UiState>`), user intent handlers, and typed Navigation Compose destinations. Only `:feature:backup` (`standard` flavor) may import an HTTP client. |
 | **Core (`:core:*`)** | 8 foundational libraries | Shared immutable models (`:core:model`), dispatchers (`:core:common`), SQLCipher Room DB (`:core:database`), Keystore/Tink crypto (`:core:security`), Telephony provider sync & `VaultTrashStateMachine` (`:core:telephony`), Notification privacy filter (`:core:notifications`), Material 3 theme (`:core:designsystem`), and redacting logger (`:core:logging`). |
 
@@ -119,7 +118,7 @@ stateDiagram-v2
 
 1. **Foundation (`:core:model`, `:core:common`, `:core:logging`, `:core:security`, `:core:database`, `:core:designsystem`, `:domain`)** → prerequisite for all runtime features.
 2. **Default SMS Core (`:core:telephony`, `:core:notifications`, `:feature:onboarding`, `:feature:inbox`, `:feature:conversation`, `:feature:compose`)** → requires Foundation; establishes `RoleManager.ROLE_SMS`, `SMS_DELIVER`, `WAP_PUSH_DELIVER`, `RESPOND_VIA_MESSAGE`, dual-SIM sending, Vault/Trash ownership state machine, and tombstone-aware Telephony `ContentObserver` reconciliation.
-3. **Organisation & Intelligence (`:intelligence:rules`, `:intelligence:classifier`, `:intelligence:scam`, `:intelligence:extractors`, `:feature:blocking`, `:feature:search`)** → requires Default SMS Core + SQLCipher FTS tables.
+3. **Organisation & Intelligence (`:intelligence:rules`, `:intelligence:scam`, `:intelligence:extractors`, `:feature:blocking`, `:feature:search`)** → requires Default SMS Core + SQLCipher FTS tables *(optional offline LiteRT classifier deferred to Phase 7)*.
 4. **Productivity (`:feature:reminders`, `:feature:finance`, `:feature:offers`, `:feature:scheduler`)** → requires `:intelligence:extractors` + WorkManager / `AlarmManager` (with inexact fallback).
 5. **Security Gates & E2E Backup (`:feature:applock`, `:feature:backup`, `:feature:settings`)** → requires `:core:security` (Tink + Argon2id/PBKDF2) + `:core:database` export/merge pipelines.
 

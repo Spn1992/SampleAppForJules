@@ -46,7 +46,7 @@ class ArchitectureBootstrapVerificationTest {
     }
 
     @Test
-    fun `settings gradle registers all 26 active modules`() {
+    fun `settings gradle registers all 25 active modules`() {
         val settingsContent = File(repoRoot, "settings.gradle.kts").readText()
         val expectedModules =
             listOf(
@@ -61,7 +61,6 @@ class ArchitectureBootstrapVerificationTest {
                 ":core:logging",
                 ":domain",
                 ":intelligence:rules",
-                ":intelligence:classifier",
                 ":intelligence:extractors",
                 ":intelligence:scam",
                 ":feature:onboarding",
@@ -77,7 +76,7 @@ class ArchitectureBootstrapVerificationTest {
                 ":feature:settings",
                 ":feature:applock",
             )
-        assertEquals(26, expectedModules.size)
+        assertEquals(25, expectedModules.size)
         expectedModules.forEach { modulePath ->
             assertTrue(settingsContent.contains("\"$modulePath\""), "Missing module $modulePath in settings.gradle.kts")
             val moduleDir = File(repoRoot, modulePath.removePrefix(":").replace(":", "/"))

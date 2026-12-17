@@ -3,7 +3,7 @@
 Privacy-first, offline-first Smart SMS/MMS Android application designed as a long-term replacement for Microsoft SMS Organizer.
 
 ## Highlights
-- **27-Module Clean Architecture & Flavor Isolation (`standard` vs `offline`):** Built with Kotlin `2.1.20`, Jetpack Compose (Material 3), Hilt, Room + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`, 16 KB ELF aligned), and Tink `StreamingAead` + Argon2id E2E backup cryptography.
+- **25-Module Clean Architecture & Flavor Isolation (`standard` vs `offline`):** Built with Kotlin `2.1.20`, Jetpack Compose (Material 3), Hilt, Room + SQLCipher (`net.zetetic:sqlcipher-android` `4.17.0`, 16 KB ELF aligned), and Tink `StreamingAead` + Argon2id E2E backup cryptography.
 - **Guided Android 13–15 Sideload Onboarding (`:feature:onboarding`):** Automatically detects `PACKAGE_SOURCE_LOCAL_FILE` and `PACKAGE_SOURCE_DOWNLOADED_FILE` via `PackageManager.getInstallSourceInfo()`, triggers an initial `RoleManager.ROLE_SMS` prompt to unlock Android's hidden `Allow restricted settings` option (`ECM_STATE_GUARDED_AND_ACKNOWLEDGED`), deep-links to `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` with visual instructions for Pixel, Samsung, Xiaomi, OnePlus, and Vivo, and auto-resumes via `LifecycleResumeEffect`.
 - **Explicit Storage Ownership State Machine (`:core:model`, `:core:database`, `:core:telephony`):**
   - `PROVIDER_BACKED`: Active inbox messages whose source of truth remains Android's `TelephonyProvider` (`content://sms` and `content://mms`).
@@ -30,12 +30,12 @@ All branding and SDK coordinates are centralized in [`gradle.properties`](gradle
 | `standard` | `com.mysmsapp.privatesms` | `INTERNET` + `ACCESS_NETWORK_STATE` (contributed **exclusively** by `:feature:backup`) | Local SAF + optional E2E-encrypted Google Drive `appDataFolder` |
 | `offline` | `com.mysmsapp.privatesms.offline` | **Zero** (`INTERNET` & `ACCESS_NETWORK_STATE` stripped via manifest merger and verified statically) | Local SAF file backup only |
 
-## Module Layout (27 Gradle Modules)
+## Module Layout (25 Active Gradle Modules)
 - **Application**: `:app`
 - **Domain**: `:domain`
 - **Core (8)**: `:core:model`, `:core:common`, `:core:database` (Room + SQLCipher), `:core:telephony` (`InstallSourceDetector`, `SmsRoleController`, `TelephonyAccessGuard`, `MmsTimestampMapper`), `:core:security` (Keystore AES-256-GCM wrapping, non-biometric master key, Tink + Argon2id backup envelope), `:core:notifications`, `:core:designsystem` (`MySmsTheme`, `RestrictedSettingsUnlockGuide`), `:core:logging`
-- **Intelligence (4)**: `:intelligence:rules`, `:intelligence:classifier`, `:intelligence:extractors`, `:intelligence:scam`
-- **Feature (13)**: `:feature:onboarding`, `:feature:inbox`, `:feature:conversation`, `:feature:compose`, `:feature:reminders`, `:feature:finance`, `:feature:offers`, `:feature:search`, `:feature:scheduler`, `:feature:blocking`, `:feature:backup`, `:feature:settings`, `:feature:applock`
+- **Intelligence (3)**: `:intelligence:rules`, `:intelligence:extractors`, `:intelligence:scam` *(optional offline LiteRT classifier deferred to Phase 7)*
+- **Feature (12)**: `:feature:onboarding`, `:feature:inbox`, `:feature:compose`, `:feature:reminders`, `:feature:finance`, `:feature:offers`, `:feature:search`, `:feature:scheduler`, `:feature:blocking`, `:feature:backup`, `:feature:settings`, `:feature:applock`
 
 ## Build & Verification Commands
 ```bash

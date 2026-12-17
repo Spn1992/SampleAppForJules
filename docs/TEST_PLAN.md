@@ -5,9 +5,9 @@
 ## 1. Automated Test Pyramid
 
 ### 1.1 Unit, Robolectric, Compose UI & Architecture Tests — `./gradlew test`
-- **Active & Passing Across All 27 Modules**:
+- **Active & Passing Across All 25 Active Modules**:
   - **`:app` (`ArchitectureBootstrapVerificationTest`, `SecurityAndManifestGuardrailsTest`, `PrivacySearchNotificationAndArchitectureTest`)**:
-    - Verifies `SPEC.md` zero-bracket Section 0, lowercase `applicationId = com.mysmsapp.privatesms`, all 27 modules, all 18 Phase 1 docs, non-backup HTTP-client/permission isolation, `offline` merged manifest zero-`INTERNET` guarantee, Default SMS manifest receivers/services, and exclusion of `VAULT_OWNED` / `TRASH_OWNED` items from FTS search and notifications.
+    - Verifies `SPEC.md` zero-bracket Section 0, lowercase `applicationId = com.mysmsapp.privatesms`, all 25 active modules, all 18 Phase 1 docs, non-backup HTTP-client/permission isolation, `offline` merged manifest zero-`INTERNET` guarantee, Default SMS manifest receivers/services, and exclusion of `VAULT_OWNED` / `TRASH_OWNED` items from FTS search and notifications.
   - **`:core:security` (`KeystoreKeyPolicyTest`, `SecurityKeyPolicyAndCryptoTest`, `BackupEnvelopeSecurityTest`)**:
     - Verifies Android Keystore `KeyGenParameterSpec` enforces `userAuthenticationRequired = false` and `invalidatedByBiometricEnrollment = false`.
     - Verifies Tink `StreamingAead` (`AES256_GCM_HKDF_1MB`) streaming encrypt/decrypt round-trip, tampered-byte detection, AAD mismatch rejection, and `IOException` cleanup when `FileDescriptor.sync()` fails.
