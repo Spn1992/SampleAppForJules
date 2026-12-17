@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.mysmsapp.privatesms.core.model.RestoreSummary
+import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
@@ -10,7 +11,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
-internal fun formatRestoreCompletedStatus(summary: RestoreSummary): String {
+internal fun formatRestoreCompletedStatus(
+    summary: RestoreSummary,
+    organizationCounts: RestoredOrganizationCounts = RestoredOrganizationCounts(),
+): String {
     val parts = mutableListOf("Restored ${summary.messagesInserted} messages (${summary.duplicatesSkipped} duplicates skipped)")
     if (summary.mmsMessagesInserted > 0) parts.add("${summary.mmsMessagesInserted} MMS")
     if (summary.attachmentsRestored > 0) {
@@ -19,6 +23,7 @@ internal fun formatRestoreCompletedStatus(summary: RestoreSummary): String {
     }
     if (summary.vaultItemsRestored > 0) parts.add("${summary.vaultItemsRestored} Vault")
     if (summary.trashItemsRestored > 0) parts.add("${summary.trashItemsRestored} Trash")
+    formatOrganizationCountsDetail(organizationCounts)?.let { parts.add(it) }
     if (summary.missingAttachments > 0) {
         parts.add("Warning: ${summary.missingAttachments} media attachment(s) missing (copy blobs/ folder alongside .psmsbak)")
     }
@@ -26,6 +31,18 @@ internal fun formatRestoreCompletedStatus(summary: RestoreSummary): String {
         parts.add(summary.warnings.joinToString("; "))
     }
     return parts.joinToString(" · ")
+}
+
+internal fun formatOrganizationCountsDetail(counts: RestoredOrganizationCounts?): String? {
+    if (counts == null || counts.totalItems <= 0) return null
+    val orgParts = mutableListOf<String>()
+    if (counts.customFoldersRestored > 0) orgParts.add("${counts.customFoldersRestored} folders")
+    if (counts.blockRulesRestored > 0) orgParts.add("${counts.blockRulesRestored} block rules")
+    if (counts.starredMessagesRestored > 0) orgParts.add("${counts.starredMessagesRestored} starred")
+    if (counts.singleMessageOverridesRestored > 0) orgParts.add("${counts.singleMessageOverridesRestored} overrides")
+    if (counts.threadTriageStatesRestored > 0) orgParts.add("${counts.threadTriageStatesRestored} thread states")
+    if (counts.settingsRestored > 0) orgParts.add("${counts.settingsRestored} settings")
+    return orgParts.takeIf { it.isNotEmpty() }?.joinToString(", ")
 }
 
 internal suspend fun resolveEffectiveBlobTreeUri(

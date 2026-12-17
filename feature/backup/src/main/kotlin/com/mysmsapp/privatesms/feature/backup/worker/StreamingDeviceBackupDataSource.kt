@@ -25,18 +25,27 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
+import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
+import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
+import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
+import com.mysmsapp.privatesms.feature.backup.toScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentLinkedQueue
 
+@Suppress("TooManyFunctions")
 internal class StreamingDeviceBackupDataSource(
     private val context: Context,
     private val database: PrivateSmsDatabase,
@@ -45,11 +54,27 @@ internal class StreamingDeviceBackupDataSource(
     override val createdAtEpochMs: Long,
 ) : StreamingBackupDataSource {
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
+    private val currentBatchSmsCustomFolders = HashMap<Long, String>()
     private val hiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> by lazy {
         loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE)
     }
 
+    override val settings: Map<String, String> by lazy {
+        runBlocking {
+            val dao = database.appMetadataDao()
+            val collected = LinkedHashMap<String, String>()
+            for (key in BackupSettingsAllowlist.ALLOWED_KEYS) {
+                val value = dao.getByKey(key)?.metadataValue
+                if (value != null) {
+                    collected[key] = value
+                }
+            }
+            BackupSettingsAllowlist.filterAllowed(collected)
+        }
+    }
+
     override fun close() {
+        currentBatchSmsCustomFolders.clear()
         while (true) {
             val resource = openResources.poll() ?: break
             runCatching { resource.close() }
@@ -61,8 +86,10 @@ internal class StreamingDeviceBackupDataSource(
         return stream
             .asSequence()
             .chunked(SMS_AUDIT_BATCH_SIZE)
-            .flatMap { batch -> enrichSmsBatchWithAudits(database, batch) }
+            .flatMap { batch -> enrichSmsBatchWithAudits(database, batch, currentBatchSmsCustomFolders) }
     }
+
+    override fun smsCustomFolderName(providerMessageId: Long): String? = currentBatchSmsCustomFolders[providerMessageId]
 
     override fun mmsMessages(): Sequence<MmsMessageBackupSource> {
         val gateway = providerGateway ?: return emptySequence()
@@ -75,6 +102,75 @@ internal class StreamingDeviceBackupDataSource(
     override fun senderRules(): Sequence<SenderRuleRecord> =
         runBlocking {
             database.scopedMoveRuleDao().getAllRules().map { it.toSenderRuleRecord() }
+        }.asSequence()
+
+    override fun scopedSenderRules(): Sequence<ScopedSenderRuleBackupRecord> =
+        runBlocking {
+            database.scopedMoveRuleDao().getAllRules().map { it.toScopedSenderRuleBackupRecord() }
+        }.asSequence()
+
+    override fun blockRules(): Sequence<BlockRuleBackupRecord> =
+        runBlocking {
+            database.blockRuleDao().getAllRules().map { entity ->
+                BlockRuleBackupRecord(
+                    ruleId = entity.ruleId,
+                    ruleType = entity.ruleType,
+                    pattern = entity.pattern,
+                    normalizedPattern = entity.normalizedPattern,
+                    createdAtEpochMillis = entity.createdAtEpochMillis,
+                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                )
+            }
+        }.asSequence()
+
+    override fun customFolders(): Sequence<CustomFolderBackupRecord> =
+        runBlocking {
+            database.customFolderDao().getAllFolders().map { entity ->
+                CustomFolderBackupRecord(
+                    folderId = entity.folderId,
+                    displayName = entity.displayName,
+                    normalizedName = entity.normalizedName,
+                    createdAtEpochMillis = entity.createdAtEpochMillis,
+                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                )
+            }
+        }.asSequence()
+
+    override fun starredMessages(): Sequence<StarredMessageBackupRecord> =
+        runBlocking {
+            database.starredMessageDao().getStarredMessageIds().map { messageId ->
+                StarredMessageBackupRecord(
+                    messageId = messageId,
+                    starredAtEpochMillis = createdAtEpochMs,
+                )
+            }
+        }.asSequence()
+
+    override fun singleMessageOverrides(): Sequence<SingleMessageOverrideBackupRecord> =
+        runBlocking {
+            database.singleMessageOverrideDao().getAllOverrides().map { entity ->
+                SingleMessageOverrideBackupRecord(
+                    messageId = entity.messageId,
+                    targetCategory = entity.targetCategory,
+                    customFolderName = entity.customFolderName,
+                    updatedAtEpochMs = entity.updatedAtEpochMs,
+                )
+            }
+        }.asSequence()
+
+    override fun threadTriageStates(): Sequence<ThreadTriageStateBackupRecord> =
+        runBlocking {
+            database.threadTriageStateDao().getAll().map { entity ->
+                ThreadTriageStateBackupRecord(
+                    threadKey = entity.threadKey,
+                    isPinned = entity.isPinned,
+                    pinnedAtMillis = entity.pinnedAtMillis,
+                    isStarred = entity.isStarred,
+                    isArchived = entity.isArchived,
+                    isMuted = entity.isMuted,
+                    updatedAtMillis = entity.updatedAtMillis,
+                )
+            }
         }.asSequence()
 
     override fun reminders(): Sequence<ReminderRecord> =
@@ -172,7 +268,9 @@ private fun loadHiddenMetasPartitioned(
 private fun enrichSmsBatchWithAudits(
     database: PrivateSmsDatabase,
     batch: List<SmsMessageRecord>,
+    currentBatchCustomFolders: MutableMap<Long, String>,
 ): Sequence<SmsMessageRecord> {
+    currentBatchCustomFolders.clear()
     val messageIds = batch.mapNotNull { it.providerMessageId?.toString() }.distinct()
     val auditsByMessageId =
         if (messageIds.isEmpty()) {
@@ -186,8 +284,13 @@ private fun enrichSmsBatchWithAudits(
             }
         }
     return batch.asSequence().map { record ->
-        val audit = record.providerMessageId?.let { auditsByMessageId[it.toString()] }
+        val providerId = record.providerMessageId
+        val audit = providerId?.let { auditsByMessageId[it.toString()] }
         if (audit != null) {
+            val customFolder = audit.customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+            if (customFolder != null) {
+                currentBatchCustomFolders[providerId] = customFolder
+            }
             val parsedLabels =
                 audit.labelsCsv
                     .split(",")
