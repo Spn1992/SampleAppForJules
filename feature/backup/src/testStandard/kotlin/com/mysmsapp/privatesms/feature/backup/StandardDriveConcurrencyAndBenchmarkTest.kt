@@ -20,6 +20,13 @@ import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -32,6 +39,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -41,7 +49,9 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -116,7 +126,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                     }
                 }
 
-            val client = createDriveClient()
+            val client = createDriveClient(server)
 
             // 1. Listing populates SHA -> fileId index for (DRIVE_FILE_VISIBLE, token A).
             val shas = client.listRemoteBlobs("token-a", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
@@ -298,7 +308,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                     }
                 }
 
-            val sequentialClient = createDriveClient(maxConcurrentDeletes = 1)
+            val sequentialClient = createDriveClient(server, maxConcurrentDeletes = 1)
             val seqStartNs = System.nanoTime()
             val seqPruned =
                 sequentialClient.pruneUnreferencedBlobs(
@@ -311,7 +321,8 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             assertEquals(1, maxInFlightDeletes.get())
 
             maxInFlightDeletes.set(0)
-            val concurrentClient = createDriveClient(maxConcurrentDeletes = OkHttpGoogleDriveSyncClient.DEFAULT_MAX_CONCURRENT_REQUESTS)
+            val concurrentClient =
+                createDriveClient(server, maxConcurrentDeletes = OkHttpGoogleDriveSyncClient.DEFAULT_MAX_CONCURRENT_REQUESTS)
             val concStartNs = System.nanoTime()
             val concPruned =
                 concurrentClient.pruneUnreferencedBlobs(
@@ -327,7 +338,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
 
             // Also verify rotateRemoteArchives runs with bounded concurrency and returns exact count.
             maxInFlightDeletes.set(0)
-            val dummyArchive = createMinimalEncryptedArchive("rotate-pass".toCharArray())
+            val dummyArchive = createMinimalEncryptedArchive("rotate-pass".toCharArray(), testArgon2Config)
             val uploadOutcome =
                 concurrentClient.uploadEncryptedArchiveStream(
                     accessToken = "token-3",
@@ -356,6 +367,165 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                 failResponse = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) },
                 retryOnConnectionFailure = false,
             )
+        }
+
+    @Test
+    fun concurrentInitialBlobUploads_whenFoldersDoNotExist_createSingleRootAndSingleBlobsFolder() =
+        runBlocking {
+            val rootFolderExists = AtomicBoolean(false)
+            val blobsFolderExists = AtomicBoolean(false)
+            val rootFolderCreateCount = AtomicInteger(0)
+            val blobsFolderCreateCount = AtomicInteger(0)
+            val blobUploadCount = AtomicInteger(0)
+
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        val method = request.method.orEmpty()
+                        return when {
+                            method == "POST" && path.startsWith("/upload/drive/v3/files") -> {
+                                val num = blobUploadCount.incrementAndGet()
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"id":"uploaded_blob_$num","name":"blob_$num.psmsblob"}""")
+                            }
+                            method == "POST" && path.startsWith("/drive/v3/files") -> {
+                                val bodyText = request.body.readUtf8()
+                                Thread.sleep(50L)
+                                if (bodyText.contains(DriveSyncClient.BLOBS_SUBFOLDER_NAME)) {
+                                    val count = blobsFolderCreateCount.incrementAndGet()
+                                    blobsFolderExists.set(true)
+                                    MockResponse()
+                                        .setResponseCode(200)
+                                        .setBody("""{"id":"created_blobs_$count","name":"${DriveSyncClient.BLOBS_SUBFOLDER_NAME}"}""")
+                                } else {
+                                    val count = rootFolderCreateCount.incrementAndGet()
+                                    rootFolderExists.set(true)
+                                    MockResponse()
+                                        .setResponseCode(200)
+                                        .setBody("""{"id":"created_root_$count","name":"${DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME}"}""")
+                                }
+                            }
+                            method == "GET" && path.contains("created_root_") -> {
+                                if (blobsFolderExists.get()) {
+                                    MockResponse()
+                                        .setResponseCode(200)
+                                        .setBody(
+                                            """{"files":[{"id":"created_blobs_1","name":"${DriveSyncClient.BLOBS_SUBFOLDER_NAME}"}]}""",
+                                        )
+                                } else {
+                                    MockResponse().setResponseCode(200).setBody("""{"files":[]}""")
+                                }
+                            }
+                            method == "GET" && path.startsWith("/drive/v3/files") -> {
+                                if (rootFolderExists.get()) {
+                                    MockResponse()
+                                        .setResponseCode(200)
+                                        .setBody(
+                                            """{"files":[{"id":"created_root_1","name":"${DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME}"}]}""",
+                                        )
+                                } else {
+                                    MockResponse().setResponseCode(200).setBody("""{"files":[]}""")
+                                }
+                            }
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                }
+
+            val client = createDriveClient(server)
+            val payload = "initial-concurrent-blob".toByteArray()
+            val outcomes =
+                coroutineScope {
+                    (1..6)
+                        .map { idx ->
+                            async(Dispatchers.IO) {
+                                client.uploadEncryptedBlobStream(
+                                    accessToken = "init-token",
+                                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                                    sha256Hex = "%064x".format(idx),
+                                    encryptedSizeBytes = payload.size.toLong(),
+                                    openBlobStream = { ByteArrayInputStream(payload) },
+                                )
+                            }
+                        }.awaitAll()
+                }
+
+            assertEquals(6, outcomes.size)
+            outcomes.forEach { outcome ->
+                val success = outcome as DriveUploadOutcome.Success
+                assertEquals("created_blobs_1", success.folderId)
+            }
+            assertEquals("Expected at most one root folder creation", 1, rootFolderCreateCount.get())
+            assertEquals("Expected at most one blobs/ subfolder creation", 1, blobsFolderCreateCount.get())
+            assertEquals(6, blobUploadCount.get())
+        }
+
+    @Test
+    fun uploadEncryptedBlobStream_whenCoroutineCancelledInFlight_propagatesCancellationException() =
+        runBlocking {
+            val uploadStarted = CountDownLatch(1)
+            val releaseServer = CountDownLatch(1)
+
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            path.startsWith("/upload/drive/v3/files") -> {
+                                uploadStarted.countDown()
+                                releaseServer.await(5, TimeUnit.SECONDS)
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"id":"late_blob","name":"late.psmsblob"}""")
+                            }
+                            path.contains("root_cancel_dir") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files":[{"id":"blobs_cancel_dir","name":"${DriveSyncClient.BLOBS_SUBFOLDER_NAME}"}]}""")
+                            else ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody(
+                                        """{"files":[{"id":"root_cancel_dir","name":"${DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME}"}]}""",
+                                    )
+                        }
+                    }
+                }
+
+            val client = createDriveClient(server, retryOnConnectionFailure = false)
+            val payload = "cancellable-blob-payload".toByteArray()
+            val outcomeRef = AtomicReference<DriveUploadOutcome?>(null)
+            val caughtCancellation = AtomicBoolean(false)
+
+            try {
+                val job =
+                    launch(Dispatchers.IO) {
+                        try {
+                            val outcome =
+                                client.uploadEncryptedBlobStream(
+                                    accessToken = "cancel-token",
+                                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                                    sha256Hex = "%064x".format(42),
+                                    encryptedSizeBytes = payload.size.toLong(),
+                                    openBlobStream = { ByteArrayInputStream(payload) },
+                                )
+                            outcomeRef.set(outcome)
+                        } catch (ce: CancellationException) {
+                            caughtCancellation.set(true)
+                            throw ce
+                        }
+                    }
+
+                assertTrue("Expected in-flight upload request to reach MockWebServer", uploadStarted.await(5, TimeUnit.SECONDS))
+                job.cancelAndJoin()
+            } finally {
+                releaseServer.countDown()
+            }
+
+            assertTrue("Expected CancellationException to propagate out of uploadEncryptedBlobStream", caughtCancellation.get())
+            assertNull("Cancelled upload must not be converted into DriveUploadOutcome.Failure", outcomeRef.get())
         }
 
     private suspend fun verifyFailFastOnBlobError(
@@ -530,7 +700,7 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             BackupOrchestrator(
                 configRepository = repo,
                 safStorage = safStorage,
-                driveSyncClient = createDriveClient(logger = logger, retryOnConnectionFailure = retryOnConnectionFailure),
+                driveSyncClient = createDriveClient(server, logger = logger, retryOnConnectionFailure = retryOnConnectionFailure),
                 logger = logger,
                 argon2Config = testArgon2Config,
                 dispatcherProvider = DefaultDispatcherProvider(),
@@ -538,42 +708,46 @@ class StandardDriveConcurrencyAndBenchmarkTest {
             )
         return orchestrator.runBackupNow(1_765_000_000_000L)
     }
+}
 
-    private fun createMinimalEncryptedArchive(passphrase: CharArray): ByteArray {
-        val out = ByteArrayOutputStream()
-        val store =
-            SafDocumentBackupStore(
-                outputOpener = {
-                    out.reset()
-                    out
-                },
-                inputOpener = { ByteArrayInputStream(out.toByteArray()) },
-            )
-        val backupId = UUID.randomUUID()
-        StreamingBackupEngine(allowCloudBackup = true).createAndVerifyBackup(
-            destinationStore = store,
-            passphrase = passphrase.copyOf(),
-            recoveryKey = RecoveryKey.generate(),
-            argon2Config = testArgon2Config,
-            backupId = backupId,
-            createdAtEpochMillis = 1_765_000_000_000L,
-        ) { plaintextOut ->
-            val writer = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
-            writer.writeRecord(NdjsonArchiveRecord.Header(backupId = backupId.toString(), createdAtEpochMs = 1_765_000_000_000L))
-            writer.flush()
-        }
-        return out.toByteArray()
-    }
+private fun createDriveClient(
+    server: MockWebServer,
+    logger: PrivacySafeLogger = PrivacySafeLogger(),
+    maxConcurrentDeletes: Int = OkHttpGoogleDriveSyncClient.DEFAULT_MAX_CONCURRENT_REQUESTS,
+    retryOnConnectionFailure: Boolean = true,
+): OkHttpGoogleDriveSyncClient =
+    OkHttpGoogleDriveSyncClient(
+        logger = logger,
+        baseApiUrl = server.url("").toString().trimEnd('/'),
+        httpClient = OkHttpClient.Builder().retryOnConnectionFailure(retryOnConnectionFailure).build(),
+        maxConcurrentDeletes = maxConcurrentDeletes,
+    )
 
-    private fun createDriveClient(
-        logger: PrivacySafeLogger = PrivacySafeLogger(),
-        maxConcurrentDeletes: Int = OkHttpGoogleDriveSyncClient.DEFAULT_MAX_CONCURRENT_REQUESTS,
-        retryOnConnectionFailure: Boolean = true,
-    ): OkHttpGoogleDriveSyncClient =
-        OkHttpGoogleDriveSyncClient(
-            logger = logger,
-            baseApiUrl = server.url("").toString().trimEnd('/'),
-            httpClient = OkHttpClient.Builder().retryOnConnectionFailure(retryOnConnectionFailure).build(),
-            maxConcurrentDeletes = maxConcurrentDeletes,
+private fun createMinimalEncryptedArchive(
+    passphrase: CharArray,
+    argon2Config: Argon2idConfig,
+): ByteArray {
+    val out = ByteArrayOutputStream()
+    val store =
+        SafDocumentBackupStore(
+            outputOpener = {
+                out.reset()
+                out
+            },
+            inputOpener = { ByteArrayInputStream(out.toByteArray()) },
         )
+    val backupId = UUID.randomUUID()
+    StreamingBackupEngine(allowCloudBackup = true).createAndVerifyBackup(
+        destinationStore = store,
+        passphrase = passphrase.copyOf(),
+        recoveryKey = RecoveryKey.generate(),
+        argon2Config = argon2Config,
+        backupId = backupId,
+        createdAtEpochMillis = 1_765_000_000_000L,
+    ) { plaintextOut ->
+        val writer = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
+        writer.writeRecord(NdjsonArchiveRecord.Header(backupId = backupId.toString(), createdAtEpochMs = 1_765_000_000_000L))
+        writer.flush()
+    }
+    return out.toByteArray()
 }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -81,6 +82,7 @@ class OkHttpGoogleDriveSyncClient(
     }
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val folderResolutionLock = Any()
     private val rootFolderCache = ConcurrentHashMap<FolderCacheKey, String>()
     private val subfolderCache = ConcurrentHashMap<SubfolderCacheKey, String>()
     private val blobFileIdCache = ConcurrentHashMap<FolderCacheKey, ConcurrentHashMap<String, String>>()
@@ -864,9 +866,12 @@ class OkHttpGoogleDriveSyncClient(
             DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> {
                 val key = FolderCacheKey(scopeMode, tokenFingerprint(accessToken))
                 rootFolderCache[key]?.let { return FolderResolution.Ok(it) }
-                getOrCreateVisibleBackupFolder(accessToken, createIfMissing).also { res ->
-                    if (res is FolderResolution.Ok) {
-                        cacheEntry(rootFolderCache, key, res.folderId)
+                synchronized(folderResolutionLock) {
+                    rootFolderCache[key]?.let { return FolderResolution.Ok(it) }
+                    getOrCreateVisibleBackupFolder(accessToken, createIfMissing).also { res ->
+                        if (res is FolderResolution.Ok) {
+                            cacheEntry(rootFolderCache, key, res.folderId)
+                        }
                     }
                 }
             }
@@ -946,9 +951,24 @@ class OkHttpGoogleDriveSyncClient(
         val cacheKey = SubfolderCacheKey(scopeMode, tokenFingerprint(accessToken), parentFolderId, folderName)
         subfolderCache[cacheKey]?.let { return FolderResolution.Ok(it) }
 
-        val space = driveSpaceFor(scopeMode)
+        return synchronized(folderResolutionLock) {
+            subfolderCache[cacheKey]?.let { return FolderResolution.Ok(it) }
+            queryOrCreateSubfolder(
+                accessToken = accessToken,
+                cacheKey = cacheKey,
+                createIfMissing = createIfMissing,
+            )
+        }
+    }
+
+    private fun queryOrCreateSubfolder(
+        accessToken: String,
+        cacheKey: SubfolderCacheKey,
+        createIfMissing: Boolean,
+    ): FolderResolution {
+        val space = driveSpaceFor(cacheKey.scopeMode)
         val query =
-            "name = '$folderName' and '$parentFolderId' in parents and " +
+            "name = '${cacheKey.folderName}' and '${cacheKey.parentFolderId}' in parents and " +
                 "mimeType = '$FOLDER_MIME_TYPE' and trashed = false"
         val listUrl =
             "$baseApiUrl/drive/v3/files"
@@ -984,9 +1004,9 @@ class OkHttpGoogleDriveSyncClient(
 
         val createMeta =
             DriveCreateFileMetadata(
-                name = folderName,
+                name = cacheKey.folderName,
                 mimeType = FOLDER_MIME_TYPE,
-                parents = listOf(parentFolderId),
+                parents = listOf(cacheKey.parentFolderId),
             )
         val createReq =
             Request
@@ -1149,6 +1169,7 @@ class OkHttpGoogleDriveSyncClient(
     }
 
     private suspend fun executeCancellable(request: Request): okhttp3.Response {
+        currentCoroutineContext().ensureActive()
         val call = httpClient.newCall(request)
         val cancelHandle =
             currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
@@ -1158,6 +1179,9 @@ class OkHttpGoogleDriveSyncClient(
             }
         return try {
             call.execute()
+        } catch (io: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw io
         } finally {
             cancelHandle?.dispose()
         }

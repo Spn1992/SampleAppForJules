@@ -71,7 +71,9 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 import kotlin.time.Duration.Companion.minutes
 
@@ -857,8 +859,8 @@ class SidecarBlobStreamingAcceptanceTest {
     private class RecordingDriveSyncClient(
         override val isSupportedInFlavor: Boolean = true,
     ) : DriveSyncClient {
-        val remoteBlobs = LinkedHashSet<String>()
-        val uploadedArchives = ArrayList<String>()
+        val remoteBlobs: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        val uploadedArchives: MutableList<String> = Collections.synchronizedList(ArrayList())
 
         override suspend fun uploadEncryptedArchiveStream(
             accessToken: String,
