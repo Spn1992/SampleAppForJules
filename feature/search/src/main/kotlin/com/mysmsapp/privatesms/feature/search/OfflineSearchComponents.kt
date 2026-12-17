@@ -586,18 +586,3 @@ internal val SmsCategory.badgeLabelRes: Int
             SmsCategory.GENERAL -> R.string.offline_search_category_general
             SmsCategory.CUSTOM_FOLDER -> R.string.offline_search_category_custom
         }
-
-internal fun categoryBadgeLabel(category: SmsCategory): String =
-    when (category) {
-        SmsCategory.TRANSACTIONS -> "Transactions"
-        SmsCategory.PROMOTIONS -> "Promotions"
-        SmsCategory.PERSONAL -> "Personal"
-        SmsCategory.SPAM -> "Spam"
-        SmsCategory.GENERAL -> "General"
-        SmsCategory.CUSTOM_FOLDER -> "Custom"
-    }
-
-internal fun buildMatchSummaryText(resultCount: Int): String {
-    val noun = if (resultCount == 1) "match" else "matches"
-    return "Showing $resultCount $noun across full inbox history"
-}

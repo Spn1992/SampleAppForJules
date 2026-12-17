@@ -1,0 +1,192 @@
+package com.mysmsapp.privatesms.feature.blocking
+
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+
+internal data class QuarantinedScanConfig(
+    val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    val maxMessagesToScan: Int = QuarantinedRuleMatchCache.DEFAULT_MAX_MESSAGES_TO_SCAN,
+    val maxQuarantinedResults: Int = QuarantinedRuleMatchCache.DEFAULT_MAX_QUARANTINED_RESULTS,
+)
+
+/**
+ * Bounded, rule-versioned cache for evaluating block rules against stored SMS metadata.
+ *
+ * Designed to be confined to a single background coroutine/dispatcher (via `flowOn`):
+ * - Bounds the scan to at most [maxMessagesToScan] messages and [maxQuarantinedResults] matches.
+ * - Short-circuits rule matching when there are no active rules.
+ * - Memoizes per-message matches (and per-sender matches when no keyword rules exist) across
+ *   emissions with unchanged rules, pruning stale entries outside the active scan window.
+ */
+internal class QuarantinedRuleMatchCache(
+    private val maxMessagesToScan: Int = DEFAULT_MAX_MESSAGES_TO_SCAN,
+    private val maxQuarantinedResults: Int = DEFAULT_MAX_QUARANTINED_RESULTS,
+) {
+    init {
+        require(maxMessagesToScan > 0) { "maxMessagesToScan must be positive" }
+        require(maxQuarantinedResults > 0) { "maxQuarantinedResults must be positive" }
+    }
+
+    private data class RuleSignature(
+        val ruleId: String,
+        val ruleType: String,
+        val pattern: String,
+        val normalizedPattern: String,
+    )
+
+    private data class MessageMatchKey(
+        val smsId: String,
+        val senderAddress: String,
+        val previewBody: String,
+    )
+
+    private data class CachedRuleMatch(
+        val matchedRule: BlockRuleEntity?,
+    )
+
+    private var cachedRuleSignatures: List<RuleSignature>? = null
+    private var hasKeywordRules: Boolean = false
+    private val messageMatchCache = HashMap<MessageMatchKey, CachedRuleMatch>()
+    private val senderMatchCache = HashMap<String, CachedRuleMatch>()
+
+    fun evaluate(
+        messages: List<SmsMessageMetaEntity>,
+        rules: List<BlockRuleEntity>,
+        matcher: BlockRuleMatcher,
+    ): List<QuarantinedMessageItem> {
+        syncRuleVersion(rules)
+
+        val scanWindow =
+            if (messages.size > maxMessagesToScan) {
+                messages.subList(0, maxMessagesToScan)
+            } else {
+                messages
+            }
+
+        val results = ArrayList<QuarantinedMessageItem>(minOf(scanWindow.size, maxQuarantinedResults))
+        val activeMessageKeys = HashSet<MessageMatchKey>(scanWindow.size)
+
+        for (message in scanWindow) {
+            val matchedRule =
+                if (rules.isEmpty()) {
+                    null
+                } else {
+                    val key =
+                        MessageMatchKey(
+                            smsId = message.smsId,
+                            senderAddress = message.senderAddress,
+                            previewBody = message.previewBody,
+                        )
+                    activeMessageKeys.add(key)
+                    resolveMatchedRule(key, message, rules, matcher)
+                }
+
+            val reason = buildReason(matchedRule, message) ?: continue
+            results.add(
+                QuarantinedMessageItem(
+                    smsId = message.smsId,
+                    senderAddress = message.senderAddress,
+                    body = message.previewBody,
+                    timestampEpochMillis = message.timestampEpochMillis,
+                    reason = reason,
+                ),
+            )
+            if (results.size >= maxQuarantinedResults) {
+                break
+            }
+        }
+
+        pruneStaleCacheEntries(activeMessageKeys)
+        results.sortByDescending { it.timestampEpochMillis }
+        return results
+    }
+
+    private fun syncRuleVersion(rules: List<BlockRuleEntity>) {
+        val signatures =
+            rules.map { rule ->
+                RuleSignature(
+                    ruleId = rule.ruleId,
+                    ruleType = rule.ruleType,
+                    pattern = rule.pattern,
+                    normalizedPattern = rule.normalizedPattern,
+                )
+            }
+        if (signatures != cachedRuleSignatures) {
+            cachedRuleSignatures = signatures
+            hasKeywordRules = rules.any { it.ruleType == BlockRuleType.KEYWORD.name }
+            messageMatchCache.clear()
+            senderMatchCache.clear()
+        }
+    }
+
+    private fun resolveMatchedRule(
+        key: MessageMatchKey,
+        message: SmsMessageMetaEntity,
+        rules: List<BlockRuleEntity>,
+        matcher: BlockRuleMatcher,
+    ): BlockRuleEntity? {
+        messageMatchCache[key]?.let { return it.matchedRule }
+
+        if (!hasKeywordRules) {
+            senderMatchCache[message.senderAddress]?.let { cached ->
+                messageMatchCache[key] = cached
+                return cached.matchedRule
+            }
+        }
+
+        val matched =
+            matcher.findMatchingRule(
+                rules = rules,
+                senderAddress = message.senderAddress,
+                messageBody = message.previewBody,
+            )
+        val cached = CachedRuleMatch(matched)
+        messageMatchCache[key] = cached
+        if (!hasKeywordRules) {
+            senderMatchCache[message.senderAddress] = cached
+        }
+        return matched
+    }
+
+    private fun buildReason(
+        matchedRule: BlockRuleEntity?,
+        message: SmsMessageMetaEntity,
+    ): QuarantineReason? =
+        when {
+            matchedRule != null -> {
+                val parsedType =
+                    runCatching { BlockRuleType.valueOf(matchedRule.ruleType) }
+                        .getOrDefault(BlockRuleType.SENDER)
+                QuarantineReason.BlockedRule(
+                    ruleId = matchedRule.ruleId,
+                    ruleType = parsedType,
+                    pattern = matchedRule.pattern,
+                )
+            }
+
+            message.category.equals(SmsCategory.SPAM.name, ignoreCase = true) -> {
+                QuarantineReason.Spam
+            }
+
+            else -> null
+        }
+
+    private fun pruneStaleCacheEntries(activeMessageKeys: Set<MessageMatchKey>) {
+        if (messageMatchCache.size > maxMessagesToScan) {
+            messageMatchCache.keys.retainAll(activeMessageKeys)
+        }
+        if (senderMatchCache.size > maxMessagesToScan) {
+            senderMatchCache.clear()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_MESSAGES_TO_SCAN = 500
+        const val DEFAULT_MAX_QUARANTINED_RESULTS = 200
+    }
+}

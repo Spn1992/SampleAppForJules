@@ -173,17 +173,17 @@ class WaveQ3SpamAndBlockedFolderTest {
 
                 viewModel.restoreQuarantinedMessage(populated.messages[1])
 
-                val afterRestore =
+                val afterRestoreState =
                     withTimeout(5_000L) {
-                        viewModel.uiState
-                            .first { state ->
-                                val q = state.quarantinedState as? QuarantinedContentState.Populated
-                                q != null && q.messages.size == 1
-                            }.quarantinedState as QuarantinedContentState.Populated
+                        viewModel.uiState.first { state ->
+                            val q = state.quarantinedState as? QuarantinedContentState.Populated
+                            q != null && q.messages.size == 1 && state.statusBannerMessage != null
+                        }
                     }
+                val afterRestore = afterRestoreState.quarantinedState as QuarantinedContentState.Populated
                 assertEquals(listOf("sms-spam"), afterRestore.messages.map { it.smsId })
-                assertEquals("Message restored to inbox.", viewModel.uiState.value.statusBannerMessage)
-                assertFalse(viewModel.uiState.value.statusBannerIsError)
+                assertEquals("Message restored to inbox.", afterRestoreState.statusBannerMessage)
+                assertFalse(afterRestoreState.statusBannerIsError)
                 assertEquals(
                     SmsCategory.PERSONAL.name,
                     database
@@ -231,16 +231,18 @@ class WaveQ3SpamAndBlockedFolderTest {
 
                 viewModel.deleteQuarantinedMessage(spamMessage)
 
-                val afterDelete =
+                val afterDeleteState =
                     withTimeout(5_000L) {
-                        viewModel.uiState
-                            .first { state ->
-                                val q = state.quarantinedState as? QuarantinedContentState.Populated
-                                q != null && q.messages.none { it.smsId == "sms-spam" }
-                            }.quarantinedState as QuarantinedContentState.Populated
+                        viewModel.uiState.first { state ->
+                            val q = state.quarantinedState as? QuarantinedContentState.Populated
+                            q != null &&
+                                q.messages.none { it.smsId == "sms-spam" } &&
+                                state.statusBannerMessage != null
+                        }
                     }
+                val afterDelete = afterDeleteState.quarantinedState as QuarantinedContentState.Populated
                 assertEquals(listOf("sms-blocked"), afterDelete.messages.map { it.smsId })
-                assertEquals("Quarantined message deleted.", viewModel.uiState.value.statusBannerMessage)
+                assertEquals("Quarantined message deleted.", afterDeleteState.statusBannerMessage)
                 assertNull(database.passbookDao().getSmsById("sms-spam"))
             } finally {
                 Dispatchers.resetMain()

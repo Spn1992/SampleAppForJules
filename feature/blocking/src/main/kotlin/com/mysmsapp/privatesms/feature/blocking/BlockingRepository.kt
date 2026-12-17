@@ -20,7 +20,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.util.Locale
 import java.util.UUID
@@ -94,7 +98,7 @@ class BlockingRepository private constructor(
     private val singleMessageOverrideDao: SingleMessageOverrideDao?,
     private val blockRuleMatcher: BlockRuleMatcher,
     private val appMetadataDao: AppMetadataDao?,
-    @Suppress("UNUSED_PARAMETER") internalMarker: Boolean,
+    private val scanConfig: QuarantinedScanConfig,
 ) {
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
 
@@ -111,7 +115,7 @@ class BlockingRepository private constructor(
         singleMessageOverrideDao = singleMessageOverrideDao,
         blockRuleMatcher = blockRuleMatcher,
         appMetadataDao = appMetadataDao,
-        internalMarker = true,
+        scanConfig = QuarantinedScanConfig(),
     )
 
     constructor(
@@ -125,7 +129,22 @@ class BlockingRepository private constructor(
         singleMessageOverrideDao = singleMessageOverrideDao,
         blockRuleMatcher = blockRuleMatcher,
         appMetadataDao = null,
-        internalMarker = true,
+        scanConfig = QuarantinedScanConfig(),
+    )
+
+    internal constructor(
+        blockRuleDao: BlockRuleDao,
+        passbookDao: PassbookDao,
+        singleMessageOverrideDao: SingleMessageOverrideDao?,
+        blockRuleMatcher: BlockRuleMatcher,
+        scanConfig: QuarantinedScanConfig,
+    ) : this(
+        blockRuleDao = blockRuleDao,
+        passbookDao = passbookDao,
+        singleMessageOverrideDao = singleMessageOverrideDao,
+        blockRuleMatcher = blockRuleMatcher,
+        appMetadataDao = null,
+        scanConfig = scanConfig,
     )
 
     constructor(
@@ -136,7 +155,7 @@ class BlockingRepository private constructor(
         singleMessageOverrideDao = null,
         blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
         appMetadataDao = null,
-        internalMarker = true,
+        scanConfig = QuarantinedScanConfig(),
     )
 
     fun observeQuarantineUnknownSenders(): Flow<Boolean> =
@@ -163,54 +182,33 @@ class BlockingRepository private constructor(
     }
 
     fun observeRules(): Flow<List<BlockRuleItem>> =
-        blockRuleDao.observeAllRules().map { entities ->
-            entities.mapNotNull { entity -> entity.toDomainOrNull() }
-        }
+        blockRuleDao
+            .observeAllRules()
+            .map { entities ->
+                entities.mapNotNull { entity -> entity.toDomainOrNull() }
+            }.flowOn(scanConfig.computeDispatcher)
 
     fun observeQuarantinedMessages(): Flow<List<QuarantinedMessageItem>> {
         val messageDao = passbookDao ?: return flowOf(emptyList())
-        return combine(
-            messageDao.observeAllMessages(),
-            blockRuleDao.observeAllRules(),
-        ) { messages, rules ->
-            messages
-                .mapNotNull { message ->
-                    val matchedRule =
-                        blockRuleMatcher.findMatchingRule(
-                            rules = rules,
-                            senderAddress = message.senderAddress,
-                            messageBody = message.previewBody,
-                        )
-                    val reason =
-                        when {
-                            matchedRule != null -> {
-                                val parsedType =
-                                    runCatching { BlockRuleType.valueOf(matchedRule.ruleType) }
-                                        .getOrDefault(BlockRuleType.SENDER)
-                                QuarantineReason.BlockedRule(
-                                    ruleId = matchedRule.ruleId,
-                                    ruleType = parsedType,
-                                    pattern = matchedRule.pattern,
-                                )
-                            }
-
-                            message.category.equals(SmsCategory.SPAM.name, ignoreCase = true) -> {
-                                QuarantineReason.Spam
-                            }
-
-                            else -> null
-                        }
-                    reason?.let {
-                        QuarantinedMessageItem(
-                            smsId = message.smsId,
-                            senderAddress = message.senderAddress,
-                            body = message.previewBody,
-                            timestampEpochMillis = message.timestampEpochMillis,
-                            reason = it,
-                        )
-                    }
-                }.sortedByDescending { it.timestampEpochMillis }
-        }
+        return flow {
+            val matchCache =
+                QuarantinedRuleMatchCache(
+                    maxMessagesToScan = scanConfig.maxMessagesToScan,
+                    maxQuarantinedResults = scanConfig.maxQuarantinedResults,
+                )
+            emitAll(
+                combine(
+                    messageDao.observeAllMessages().conflate(),
+                    blockRuleDao.observeAllRules().conflate(),
+                ) { messages, rules ->
+                    matchCache.evaluate(
+                        messages = messages,
+                        rules = rules,
+                        matcher = blockRuleMatcher,
+                    )
+                },
+            )
+        }.flowOn(scanConfig.computeDispatcher)
     }
 
     suspend fun restoreQuarantinedMessage(
