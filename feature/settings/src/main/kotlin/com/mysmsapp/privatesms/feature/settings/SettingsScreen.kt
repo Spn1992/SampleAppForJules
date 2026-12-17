@@ -84,6 +84,7 @@ import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
+import com.mysmsapp.privatesms.core.model.PackageSourceKind
 
 object SettingsTestTags {
     const val LOST_ROLE_BANNER = "lost_default_sms_banner"
@@ -180,16 +181,14 @@ fun LostDefaultSmsBanner(
                     modifier = Modifier.size(22.dp),
                 )
                 Text(
-                    text = "$appName is no longer your default SMS app",
+                    text = stringResource(R.string.settings_lost_default_sms_title, appName),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
 
             Text(
-                text =
-                    "SMS reading, receiving, and background sorting are paused to protect your privacy " +
-                        "and obey Android policy. Existing saved rules and local categories remain intact.",
+                text = stringResource(R.string.settings_lost_default_sms_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
@@ -209,7 +208,7 @@ fun LostDefaultSmsBanner(
                     ),
             ) {
                 Text(
-                    text = "Restore Default SMS Access",
+                    text = stringResource(R.string.settings_lost_default_sms_restore_cta),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -416,13 +415,13 @@ fun SettingsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Go back",
+                                contentDescription = stringResource(R.string.vault_bin_nav_back),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                     Text(
-                        text = "Settings & Permissions",
+                        text = stringResource(R.string.settings_screen_title),
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -493,7 +492,7 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                         ) {
                             Text(
-                                text = "Open App Info",
+                                text = stringResource(R.string.settings_restricted_open_app_info_cta),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -514,7 +513,7 @@ fun SettingsScreen(
                             shape = CircleShape,
                         ) {
                             Text(
-                                text = "I enabled it, try again",
+                                text = stringResource(R.string.settings_restricted_retry_cta),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -537,26 +536,26 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "Inbox Swipe Gestures",
+                        text = stringResource(R.string.settings_swipe_gestures_title),
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Customize left and right thread swipe actions. Changes apply to your inbox immediately.",
+                        text = stringResource(R.string.settings_swipe_gestures_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
                     SwipeActionSelectorRow(
-                        title = "Swipe left",
+                        title = stringResource(R.string.settings_swipe_left_title),
                         selectedAction = uiState.leftSwipeAction,
                         onSelectAction = onSelectLeftSwipeAction,
                         tagForAction = SettingsTestTags::leftSwipeOption,
                     )
 
                     SwipeActionSelectorRow(
-                        title = "Swipe right",
+                        title = stringResource(R.string.settings_swipe_right_title),
                         selectedAction = uiState.rightSwipeAction,
                         onSelectAction = onSelectRightSwipeAction,
                         tagForAction = SettingsTestTags::rightSwipeOption,
@@ -631,13 +630,13 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "App Lock",
+                            text = stringResource(R.string.settings_app_lock_title),
                             modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Require biometric or Vault PIN verification on launch and automatically lock when leaving the app.",
+                            text = stringResource(R.string.settings_app_lock_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -656,7 +655,7 @@ fun SettingsScreen(
                                 ),
                         ) {
                             Text(
-                                text = "Configure App Lock",
+                                text = stringResource(R.string.settings_app_lock_cta),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -675,14 +674,13 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "Private Vault & 30-Day Recycle Bin",
+                            text = stringResource(R.string.settings_vault_bin_card_title),
+                            modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text =
-                                "Manage encrypted Private Conversations, review 30-day Recycle Bin items, " +
-                                    "or restore hidden messages before switching default SMS apps.",
+                            text = stringResource(R.string.settings_vault_bin_card_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -701,7 +699,7 @@ fun SettingsScreen(
                                 ),
                         ) {
                             Text(
-                                text = "Open Vault & Recycle Bin",
+                                text = stringResource(R.string.settings_vault_bin_card_cta),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -731,7 +729,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "Install & Privacy Summary",
+                        text = stringResource(R.string.settings_summary_title),
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -747,17 +745,38 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Package: ${uiState.packageName}",
+                        text = stringResource(R.string.settings_summary_package_format, uiState.packageName),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val installSourceLabel =
+                        when (uiState.installSource.sourceKind) {
+                            PackageSourceKind.STORE -> stringResource(R.string.settings_install_source_store)
+                            PackageSourceKind.DOWNLOADED_FILE -> stringResource(R.string.settings_install_source_downloaded)
+                            PackageSourceKind.LOCAL_FILE -> stringResource(R.string.settings_install_source_local)
+                            PackageSourceKind.LEGACY_PRE_API_33 -> stringResource(R.string.settings_install_source_legacy)
+                            PackageSourceKind.OTHER -> stringResource(R.string.settings_install_source_other)
+                            PackageSourceKind.UNSPECIFIED -> stringResource(R.string.settings_install_source_unspecified)
+                            PackageSourceKind.UNKNOWN -> stringResource(R.string.settings_install_source_unknown)
+                        }
                     Text(
-                        text = "Install source: ${uiState.installSource.sourceKind.name} (API ${uiState.installSource.sdkInt})",
+                        text =
+                            stringResource(
+                                R.string.settings_summary_install_source_format,
+                                installSourceLabel,
+                                uiState.installSource.sdkInt,
+                            ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val notificationsStatusLabel =
+                        if (uiState.isNotificationsGranted) {
+                            stringResource(R.string.settings_notifications_permission_granted)
+                        } else {
+                            stringResource(R.string.settings_notifications_permission_not_granted)
+                        }
                     Text(
-                        text = "Notifications permission: ${if (uiState.isNotificationsGranted) "Granted" else "Not granted"}",
+                        text = stringResource(R.string.settings_summary_notifications_format, notificationsStatusLabel),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -820,13 +839,13 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "Encrypted Backup & Restore",
+                            text = stringResource(R.string.settings_backup_card_title),
                             modifier = Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Manage persistent SAF backup folders, recovery keys, and `.psmsbak` archive restore.",
+                            text = stringResource(R.string.settings_backup_card_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -845,7 +864,7 @@ fun SettingsScreen(
                                 ),
                         ) {
                             Text(
-                                text = "Backup & Restore",
+                                text = stringResource(R.string.settings_backup_card_cta),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -873,21 +892,22 @@ private fun SwipeActionSelectorRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             InboxSwipeAction.entries.forEach { action ->
                 val isSelected = action == selectedAction
                 Surface(
-                    onClick = { onSelectAction(action) },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag(tagForAction(action))
-                            .semantics {
-                                role = Role.RadioButton
-                                selected = isSelected
-                            },
+                            .clip(CircleShape)
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                onClick = { onSelectAction(action) },
+                            ).testTag(tagForAction(action)),
                     shape = CircleShape,
                     color =
                         if (isSelected) {
@@ -1134,9 +1154,9 @@ private fun SettingsDefaultSmsRoleCard(
                 Text(
                     text =
                         if (uiState.isSmsRoleHeld) {
-                            "Default SMS app: Active"
+                            stringResource(R.string.settings_default_sms_active_title)
                         } else {
-                            "Default SMS app: Inactive (Paused)"
+                            stringResource(R.string.settings_default_sms_inactive_title)
                         },
                     style = MaterialTheme.typography.titleMedium,
                     color =
@@ -1151,10 +1171,9 @@ private fun SettingsDefaultSmsRoleCard(
             Text(
                 text =
                     if (uiState.isSmsRoleHeld) {
-                        "${uiState.appName} holds RoleManager.ROLE_SMS and classifies messages offline."
+                        stringResource(R.string.settings_default_sms_active_body, uiState.appName)
                     } else {
-                        "When another messaging app becomes default, ${uiState.appName} immediately " +
-                            "stops reading SMS until you restore default SMS access."
+                        stringResource(R.string.settings_default_sms_inactive_body, uiState.appName)
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color =
@@ -1181,7 +1200,7 @@ private fun SettingsDefaultSmsRoleCard(
                         ),
                 ) {
                     Text(
-                        text = "Restore Default SMS",
+                        text = stringResource(R.string.settings_default_sms_restore_cta),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

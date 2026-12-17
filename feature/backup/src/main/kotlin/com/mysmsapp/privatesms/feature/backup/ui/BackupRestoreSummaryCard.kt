@@ -18,11 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.model.RestoreSummary
+import com.mysmsapp.privatesms.feature.backup.R
 
 @Composable
 internal fun RestoreSummaryCard(
@@ -30,19 +33,28 @@ internal fun RestoreSummaryCard(
     modifier: Modifier = Modifier,
 ) {
     val mediaLabel =
-        if (summary.attachmentsRestored == 1) "1 media attachment" else "${summary.attachmentsRestored} media attachments"
+        pluralStringResource(
+            R.plurals.backup_restore_summary_media_attachments,
+            summary.attachmentsRestored,
+            summary.attachmentsRestored,
+        )
+    val smsPart = stringResource(R.string.backup_restore_summary_sms, summary.messagesInserted)
+    val mmsPart = stringResource(R.string.backup_restore_summary_mms, summary.mmsMessagesInserted)
+    val vaultPart = stringResource(R.string.backup_restore_summary_vault, summary.vaultItemsRestored)
+    val trashPart = stringResource(R.string.backup_restore_summary_trash, summary.trashItemsRestored)
     val primarySummaryText =
         buildString {
-            append("Restored ${summary.messagesInserted} SMS")
+            append(smsPart)
             if (summary.mmsMessagesInserted > 0 || summary.attachmentsRestored > 0) {
-                append(", ${summary.mmsMessagesInserted} MMS")
-                append(", $mediaLabel")
+                append(mmsPart)
+                append(", ")
+                append(mediaLabel)
             }
             if (summary.vaultItemsRestored > 0) {
-                append(" · ${summary.vaultItemsRestored} Vault")
+                append(vaultPart)
             }
             if (summary.trashItemsRestored > 0) {
-                append(" · ${summary.trashItemsRestored} Trash")
+                append(trashPart)
             }
         }
     val hasWarnings = summary.missingAttachments > 0 || summary.warnings.isNotEmpty()
@@ -79,7 +91,11 @@ internal fun RestoreSummaryCard(
                     )
                     if (summary.duplicatesSkipped > 0) {
                         Text(
-                            text = "${summary.duplicatesSkipped} duplicate messages skipped",
+                            text =
+                                stringResource(
+                                    R.string.backup_restore_summary_duplicates_skipped,
+                                    summary.duplicatesSkipped,
+                                ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                         )
@@ -102,11 +118,11 @@ internal fun RestoreSummaryCard(
                     ) {
                         if (summary.missingAttachments > 0) {
                             val missingLabel =
-                                if (summary.missingAttachments == 1) {
-                                    "1 attachment missing from blobs/ folder"
-                                } else {
-                                    "${summary.missingAttachments} attachments missing from blobs/ folder"
-                                }
+                                pluralStringResource(
+                                    R.plurals.backup_restore_summary_missing_attachments,
+                                    summary.missingAttachments,
+                                    summary.missingAttachments,
+                                )
                             RestoreSummaryWarningRow(text = missingLabel)
                         }
                         summary.warnings.forEach { warning ->

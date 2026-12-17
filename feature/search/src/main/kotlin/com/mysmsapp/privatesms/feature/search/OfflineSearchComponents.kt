@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -55,11 +56,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val SEARCH_SAME_DAY_TIME_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("h:mm a", Locale.US)
-private val SEARCH_DATE_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d", Locale.US)
-
 @Composable
 internal fun OfflineSearchHeader() {
     val colors = MaterialTheme.colorScheme
@@ -69,7 +65,7 @@ internal fun OfflineSearchHeader() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Offline Search",
+            text = stringResource(R.string.offline_search_title),
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
             color = colors.onSurface,
             modifier = Modifier.semantics { heading() },
@@ -92,7 +88,7 @@ internal fun OfflineSearchHeader() {
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "Local",
+                    text = stringResource(R.string.offline_search_local_badge),
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -138,7 +134,7 @@ internal fun OfflineSearchFilterRow(
                     modifier = Modifier.size(16.dp),
                 )
             },
-            label = { Text("Starred") },
+            label = { Text(stringResource(R.string.offline_search_filter_starred)) },
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
@@ -146,19 +142,19 @@ internal fun OfflineSearchFilterRow(
         )
         CategoryFilterChip(
             selected = filters.category == SmsCategory.TRANSACTIONS,
-            label = "Transactions",
+            label = stringResource(R.string.offline_search_filter_transactions),
             testTag = "search_filter_transactions",
             onClick = { onToggleCategoryFilter(SmsCategory.TRANSACTIONS) },
         )
         CategoryFilterChip(
             selected = filters.category == SmsCategory.PROMOTIONS,
-            label = "Promotions",
+            label = stringResource(R.string.offline_search_filter_promotions),
             testTag = "search_filter_promotions",
             onClick = { onToggleCategoryFilter(SmsCategory.PROMOTIONS) },
         )
         CategoryFilterChip(
             selected = filters.category == SmsCategory.PERSONAL,
-            label = "Personal",
+            label = stringResource(R.string.offline_search_filter_personal),
             testTag = "search_filter_personal",
             onClick = { onToggleCategoryFilter(SmsCategory.PERSONAL) },
         )
@@ -172,7 +168,7 @@ internal fun OfflineSearchFilterRow(
                     modifier = Modifier.size(16.dp),
                 )
             },
-            label = { Text("Unread") },
+            label = { Text(stringResource(R.string.offline_search_filter_unread)) },
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
@@ -188,7 +184,7 @@ internal fun OfflineSearchFilterRow(
                     modifier = Modifier.size(16.dp),
                 )
             },
-            label = { Text("Links") },
+            label = { Text(stringResource(R.string.offline_search_filter_links)) },
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
@@ -224,9 +220,9 @@ internal fun OfflineSearchFilterRow(
                 Text(
                     text =
                         if (filters.contactFilter.isNotBlank()) {
-                            "Sender: ${filters.contactFilter.trim()}"
+                            stringResource(R.string.offline_search_filter_sender_value, filters.contactFilter.trim())
                         } else {
-                            "Sender"
+                            stringResource(R.string.offline_search_filter_sender)
                         },
                 )
             },
@@ -284,7 +280,7 @@ internal fun OfflineSearchFilterRow(
                     modifier = Modifier.size(16.dp),
                 )
             },
-            label = { Text("Attachments") },
+            label = { Text(stringResource(R.string.offline_search_filter_attachments)) },
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
@@ -300,7 +296,7 @@ internal fun OfflineSearchFilterRow(
                     modifier = Modifier.size(16.dp),
                 )
             },
-            label = { Text("Amounts") },
+            label = { Text(stringResource(R.string.offline_search_filter_amounts)) },
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
@@ -314,7 +310,7 @@ internal fun OfflineSearchFilterRow(
                         .heightIn(min = 48.dp)
                         .testTag("search_clear_filters_button"),
             ) {
-                Text("Reset")
+                Text(stringResource(R.string.offline_search_filter_reset))
             }
         }
     }
@@ -331,7 +327,8 @@ internal fun OfflineSearchContactFilterField(
         onValueChange = onContactFilterChange,
         singleLine = true,
         shape = RoundedCornerShape(16.dp),
-        placeholder = { Text("Filter by sender name or number…") },
+        label = { Text(stringResource(R.string.offline_search_contact_filter_label)) },
+        placeholder = { Text(stringResource(R.string.offline_search_contact_filter_placeholder)) },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Outlined.Person,
@@ -351,7 +348,7 @@ internal fun OfflineSearchContactFilterField(
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = "Clear sender filter",
+                    contentDescription = stringResource(R.string.offline_search_contact_filter_clear_cd),
                 )
             }
         },
@@ -485,7 +482,7 @@ internal fun OfflineSearchResultCard(
                 ) {
                     item.simSlot?.let { slot ->
                         SearchMetadataBadge(
-                            label = "SIM $slot",
+                            label = stringResource(R.string.offline_search_sim_badge, slot),
                             containerColor = colors.surface,
                             contentColor = colors.onSurfaceVariant,
                             borderColor = colors.outlineVariant,
@@ -494,7 +491,7 @@ internal fun OfflineSearchResultCard(
                     }
                     category?.let { cat ->
                         SearchMetadataBadge(
-                            label = categoryBadgeLabel(cat),
+                            label = stringResource(cat.badgeLabelRes),
                             containerColor = colors.secondaryContainer,
                             contentColor = colors.onSecondaryContainer,
                             borderColor = null,
@@ -544,7 +541,8 @@ internal fun buildHighlightedPreview(
     if (tokens.isEmpty() || text.isEmpty()) {
         return AnnotatedString(text)
     }
-    val lowerText = text.lowercase(Locale.US)
+    val locale = Locale.getDefault()
+    val lowerText = text.lowercase(locale)
     val style =
         SpanStyle(
             background = highlightBg,
@@ -554,7 +552,7 @@ internal fun buildHighlightedPreview(
     return buildAnnotatedString {
         append(text)
         for (token in tokens) {
-            val lowerToken = token.lowercase(Locale.US)
+            val lowerToken = token.lowercase(locale)
             var startIndex = lowerText.indexOf(lowerToken)
             while (startIndex >= 0) {
                 val endIndex = (startIndex + lowerToken.length).coerceAtMost(text.length)
@@ -569,18 +567,25 @@ internal fun formatSearchTimestamp(
     timestampMillis: Long,
     nowMillis: Long = System.currentTimeMillis(),
     zoneId: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
 ): String {
     if (timestampMillis <= 0L) return ""
     val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
     val messageTime = Instant.ofEpochMilli(timestampMillis).atZone(zoneId)
-    val formatter =
-        if (nowDate == messageTime.toLocalDate()) {
-            SEARCH_SAME_DAY_TIME_FORMATTER
-        } else {
-            SEARCH_DATE_FORMATTER
-        }
-    return messageTime.format(formatter)
+    val pattern = if (nowDate == messageTime.toLocalDate()) "h:mm a" else "MMM d"
+    return messageTime.format(DateTimeFormatter.ofPattern(pattern, locale))
 }
+
+internal val SmsCategory.badgeLabelRes: Int
+    get() =
+        when (this) {
+            SmsCategory.TRANSACTIONS -> R.string.offline_search_category_transactions
+            SmsCategory.PROMOTIONS -> R.string.offline_search_category_promotions
+            SmsCategory.PERSONAL -> R.string.offline_search_category_personal
+            SmsCategory.SPAM -> R.string.offline_search_category_spam
+            SmsCategory.GENERAL -> R.string.offline_search_category_general
+            SmsCategory.CUSTOM_FOLDER -> R.string.offline_search_category_custom
+        }
 
 internal fun categoryBadgeLabel(category: SmsCategory): String =
     when (category) {

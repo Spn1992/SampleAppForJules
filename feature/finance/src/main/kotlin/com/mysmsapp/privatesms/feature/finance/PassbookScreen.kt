@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -356,7 +357,7 @@ private fun PassbookHeader(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.LocalOffer,
-                            contentDescription = "Open Offers",
+                            contentDescription = stringResource(R.string.passbook_open_offers_cd),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp),
                         )
@@ -366,15 +367,15 @@ private fun PassbookHeader(
             val isLockActive = isLocked || isLockEnabled
             val lockContentDescription =
                 when {
-                    isLocked -> "Passbook locked. Authenticate to unlock."
-                    isLockEnabled -> "Finance PIN and Biometric lock active. Tap to disable."
-                    else -> "Enable Finance Passbook lock"
+                    isLocked -> stringResource(R.string.passbook_lock_cd_locked)
+                    isLockEnabled -> stringResource(R.string.passbook_lock_cd_enabled)
+                    else -> stringResource(R.string.passbook_lock_cd_disabled)
                 }
             val lockStateDescription =
                 when {
-                    isLocked -> "Locked"
-                    isLockEnabled -> "Unlocked, lock enabled"
-                    else -> "Unlocked"
+                    isLocked -> stringResource(R.string.passbook_lock_state_locked)
+                    isLockEnabled -> stringResource(R.string.passbook_lock_state_enabled)
+                    else -> stringResource(R.string.passbook_lock_state_unlocked)
                 }
             IconButton(
                 onClick = onHeaderLockClick,
@@ -405,7 +406,7 @@ private fun PassbookHeader(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isLockActive) Icons.Filled.Lock else Icons.Outlined.LockOpen,
-                            contentDescription = lockContentDescription,
+                            contentDescription = null,
                             tint =
                                 if (isLockActive) {
                                     MaterialTheme.colorScheme.onPrimary
@@ -433,7 +434,12 @@ private fun PassbookHeader(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (hideBalances) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                            contentDescription = if (hideBalances) "Show balances" else "Hide balances",
+                            contentDescription =
+                                if (hideBalances) {
+                                    stringResource(R.string.passbook_show_balances_cd)
+                                } else {
+                                    stringResource(R.string.passbook_hide_balances_cd)
+                                },
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
@@ -467,7 +473,7 @@ private fun FinanceLockActiveBanner(modifier: Modifier = Modifier) {
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                text = "Finance lock active · Biometrics or PIN on exit",
+                text = stringResource(R.string.passbook_lock_active_banner),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -515,14 +521,14 @@ private fun LockedPassbookCard(
             Spacer(modifier = Modifier.height(4.dp))
 
             SectionHeader(
-                title = "Passbook Locked",
+                title = stringResource(R.string.passbook_locked_title),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
 
             Text(
-                text = "Balances and transactions stay encrypted on-device with SQLCipher. Authenticate to view your passbook.",
+                text = stringResource(R.string.passbook_locked_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -569,7 +575,7 @@ private fun LockedPassbookCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Unlock with Biometrics",
+                        text = stringResource(R.string.passbook_unlock_biometrics),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -590,7 +596,7 @@ private fun LockedPassbookCard(
                             .testTag("passbook_unlock_pin_btn"),
                 ) {
                     Text(
-                        text = "Use Finance PIN",
+                        text = stringResource(R.string.passbook_unlock_pin),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -599,7 +605,7 @@ private fun LockedPassbookCard(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = "Auto-locks when you leave the app · Screenshots blocked",
+                text = stringResource(R.string.passbook_locked_footer),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 textAlign = TextAlign.Center,
@@ -618,9 +624,9 @@ private fun NetSpendMonthHeaderRow(
 ) {
     val netSpendTitle =
         if (monthLabel.isBlank()) {
-            "Net Spend"
+            stringResource(R.string.passbook_net_spend_title)
         } else {
-            "Net Spend · ${monthLabel.trim()}"
+            stringResource(R.string.passbook_net_spend_month_title, monthLabel.trim())
         }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -648,7 +654,7 @@ private fun NetSpendMonthHeaderRow(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ChevronLeft,
-                        contentDescription = "Previous month",
+                        contentDescription = stringResource(R.string.passbook_prev_month_cd),
                     )
                 }
                 IconButton(
@@ -661,7 +667,7 @@ private fun NetSpendMonthHeaderRow(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = "Next month",
+                        contentDescription = stringResource(R.string.passbook_next_month_cd),
                     )
                 }
             }
@@ -669,6 +675,7 @@ private fun NetSpendMonthHeaderRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Suppress("LongMethod")
 @Composable
 private fun NetSpendHeroCard(
@@ -710,10 +717,12 @@ private fun NetSpendHeroCard(
                 modifier = Modifier.testTag("net_spend_value"),
             )
             Text(
-                text = "Excludes ${InrCurrencyFormatter.formatMaskedOrValue(
-                    excludedTransfersPaise,
-                    hideBalances,
-                )} internal transfers & ${InrCurrencyFormatter.formatMaskedOrValue(excludedMandateCapsPaise, hideBalances)} mandate caps",
+                text =
+                    stringResource(
+                        R.string.passbook_net_spend_excludes,
+                        InrCurrencyFormatter.formatMaskedOrValue(excludedTransfersPaise, hideBalances),
+                        InrCurrencyFormatter.formatMaskedOrValue(excludedMandateCapsPaise, hideBalances),
+                    ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -766,9 +775,10 @@ private fun NetSpendHeroCard(
                         }
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     buckets.forEach { bucket ->
                         val dotColor =
@@ -837,24 +847,26 @@ private fun UpcomingAutoPayBanner(
                     modifier = Modifier.size(18.dp),
                 )
                 SectionHeader(
-                    title = "Upcoming AutoPay · 24h RBI Notice",
+                    title = stringResource(R.string.passbook_upcoming_autopay_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
 
+            val inspectMandateLabel = stringResource(R.string.passbook_mandate_inspect_action)
+            val defaultMandateRef = stringResource(R.string.passbook_mandate_default_ref)
             displayedNotices.forEach { notice ->
                 val scheduledText =
                     notice.scheduledDebitEpochMillis
                         ?.let { SmsDateFormatter.formatDayMonth(it) }
                         ?: SmsDateFormatter.formatDayMonth(notice.occurredAtEpochMillis)
                 val shortBank = notice.institution.substringBefore(" Bank")
-                val umnLabel = notice.umnOrMandateRef?.substringBefore("@") ?: "e-Mandate"
+                val umnLabel = notice.umnOrMandateRef?.substringBefore("@") ?: defaultMandateRef
                 val statusDetail =
                     if (notice.mandateStatus == MandateLifecycleStatus.OPEN) {
-                        "Will be debited $scheduledText · Mandate $umnLabel · Not in spend"
+                        stringResource(R.string.passbook_mandate_open_detail, scheduledText, umnLabel)
                     } else {
-                        "Scheduled $scheduledText · Mandate $umnLabel · Opted-out (48h expired) · Not in spend"
+                        stringResource(R.string.passbook_mandate_expired_detail, scheduledText, umnLabel)
                     }
 
                 Row(
@@ -863,7 +875,7 @@ private fun UpcomingAutoPayBanner(
                             .fillMaxWidth()
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = "Inspect upcoming AutoPay mandate",
+                                onClickLabel = inspectMandateLabel,
                                 onClick = { onRowClick(notice) },
                             ).testTag("mandate_row_${notice.sourceSmsId}"),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -908,13 +920,14 @@ internal fun ActivityTransactionRow(
     val isExpense = txn.countsTowardMonthlySpend
     val amountColor = if (isExpense) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
 
+    val inspectTxnLabel = stringResource(R.string.passbook_txn_inspect_action)
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = "Inspect transaction details",
+                    onClickLabel = inspectTxnLabel,
                     onClick = onClick,
                 ).padding(horizontal = 16.dp, vertical = 12.dp)
                 .testTag("txn_row_${txn.sourceSmsId}"),
@@ -940,28 +953,28 @@ internal fun ActivityTransactionRow(
                 when {
                     txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
                         StateBadgePill(
-                            text = "Internal Transfer",
+                            text = stringResource(R.string.passbook_badge_internal_transfer),
                             backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
                             textColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
                         StateBadgePill(
-                            text = "RuPay Credit UPI",
+                            text = stringResource(R.string.passbook_badge_rupay_credit_upi),
                             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                             textColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                     txn.isAutoPayMatched -> {
                         StateBadgePill(
-                            text = "AutoPay Matched",
+                            text = stringResource(R.string.passbook_badge_autopay_matched),
                             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                             textColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                     txn.state == FinancialTransactionState.MANDATE_REGISTRATION -> {
                         StateBadgePill(
-                            text = "Mandate Cap",
+                            text = stringResource(R.string.passbook_badge_mandate_cap),
                             backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
                             textColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -970,7 +983,7 @@ internal fun ActivityTransactionRow(
 
                 if (txn.userOverridden) {
                     StateBadgePill(
-                        text = "Edited",
+                        text = stringResource(R.string.passbook_badge_edited),
                         backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
                         textColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
@@ -991,7 +1004,10 @@ internal fun ActivityTransactionRow(
         Text(
             text =
                 if (txn.state == FinancialTransactionState.MANDATE_REGISTRATION) {
-                    "Cap ${InrCurrencyFormatter.formatMaskedOrValue(txn.amountPaise, hideBalances)}"
+                    stringResource(
+                        R.string.passbook_cap_amount,
+                        InrCurrencyFormatter.formatMaskedOrValue(txn.amountPaise, hideBalances),
+                    )
                 } else {
                     InrCurrencyFormatter.formatMaskedOrValue(
                         paise = txn.amountPaise,
@@ -1060,7 +1076,7 @@ private fun TransactionDetailOverlay(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     SectionHeader(
-                        title = "Transaction & Ledger State",
+                        title = stringResource(R.string.passbook_detail_title),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -1072,10 +1088,13 @@ private fun TransactionDetailOverlay(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
-                        contentDescription = "Close detail sheet",
+                        contentDescription = stringResource(R.string.passbook_detail_close_cd),
                     )
                 }
             }
@@ -1092,7 +1111,7 @@ private fun TransactionDetailOverlay(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         SectionHeader(
-                            title = "Source SMS (${sourceSms.smsId} · ${sourceSms.senderAddress})",
+                            title = stringResource(R.string.passbook_detail_source_sms_header, sourceSms.senderAddress),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -1111,7 +1130,7 @@ private fun TransactionDetailOverlay(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open in All Messages")
+                            Text(stringResource(R.string.passbook_detail_open_all_messages))
                         }
                     }
                 }
@@ -1121,7 +1140,7 @@ private fun TransactionDetailOverlay(
             OutlinedTextField(
                 value = merchantInput,
                 onValueChange = { merchantInput = it },
-                label = { Text("Merchant / Payee Link") },
+                label = { Text(stringResource(R.string.passbook_detail_merchant_label)) },
                 singleLine = true,
                 modifier =
                     Modifier
@@ -1130,7 +1149,7 @@ private fun TransactionDetailOverlay(
             )
 
             SectionHeader(
-                title = "Reclassify Ledger State (updates Net Spend & Chart)",
+                title = stringResource(R.string.passbook_detail_reclassify_header),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

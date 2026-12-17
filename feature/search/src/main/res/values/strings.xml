@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_search_title">Offline Search</string>
+    <string name="offline_search_local_badge">Local</string>
+    <string name="offline_search_input_label">Search inbox</string>
+    <string name="offline_search_input_placeholder">Search inbox messages offline…</string>
+    <string name="offline_search_loading_cd">Searching inbox messages</string>
+    <string name="offline_search_clear_cd">Clear search query</string>
+    <string name="offline_search_retry_cta">Retry</string>
+    <string name="offline_search_empty_results_title">No matching messages</string>
+    <string name="offline_search_empty_results_body">No matching inbox messages found.</string>
+    <string name="offline_search_empty_results_clear_filters">Clear filters</string>
+    <string name="offline_search_empty_recent_title">Search privately on device</string>
+    <string name="offline_search_empty_recent_body">Search inbox messages offline. Locked Vault and Trash messages are strictly excluded.</string>
+    <string name="offline_search_recent_header">Recent searches (encrypted on device)</string>
+    <string name="offline_search_recent_clear_all">Clear all</string>
+    <string name="offline_search_delete_recent_cd">Delete recent search %1$s</string>
+    <string name="offline_search_filter_starred">Starred</string>
+    <string name="offline_search_filter_transactions">Transactions</string>
+    <string name="offline_search_filter_promotions">Promotions</string>
+    <string name="offline_search_filter_personal">Personal</string>
+    <string name="offline_search_filter_unread">Unread</string>
+    <string name="offline_search_filter_links">Links</string>
+    <string name="offline_search_filter_sender">Sender</string>
+    <string name="offline_search_filter_sender_value">Sender: %1$s</string>
+    <string name="offline_search_filter_attachments">Attachments</string>
+    <string name="offline_search_filter_amounts">Amounts</string>
+    <string name="offline_search_filter_reset">Reset</string>
+    <string name="offline_search_contact_filter_label">Sender filter</string>
+    <string name="offline_search_contact_filter_placeholder">Filter by sender name or number…</string>
+    <string name="offline_search_contact_filter_clear_cd">Clear sender filter</string>
+    <string name="offline_search_sim_badge">SIM %1$d</string>
+    <string name="offline_search_category_transactions">Transactions</string>
+    <string name="offline_search_category_promotions">Promotions</string>
+    <string name="offline_search_category_personal">Personal</string>
+    <string name="offline_search_category_spam">Spam</string>
+    <string name="offline_search_category_general">General</string>
+    <string name="offline_search_category_custom">Custom</string>
+    <plurals name="offline_search_match_summary">
+        <item quantity="one">Showing %1$d match across full inbox history</item>
+        <item quantity="other">Showing %1$d matches across full inbox history</item>
+    </plurals>
+</resources>

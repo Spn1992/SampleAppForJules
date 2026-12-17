@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -55,14 +56,14 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val DRIVE_ARCHIVE_TIMESTAMP_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMM d, hh:mm a", Locale.US)
+private const val DRIVE_ARCHIVE_TIMESTAMP_PATTERN = "MMM d, hh:mm a"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,7 +138,7 @@ internal fun DriveRestorePickerBottomSheet(
                             .testTag("drive_restore_continue_btn"),
                 ) {
                     Text(
-                        text = "Continue to unlock",
+                        text = stringResource(R.string.backup_drive_restore_continue),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -151,7 +152,7 @@ internal fun DriveRestorePickerBottomSheet(
                             .testTag("drive_restore_local_instead_btn"),
                 ) {
                     Text(
-                        text = "Restore from local file instead",
+                        text = stringResource(R.string.backup_drive_restore_local_instead),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -165,12 +166,12 @@ internal fun DriveRestorePickerBottomSheet(
 private fun DriveRestorePickerHeader() {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SectionHeader(
-            title = "Restore from Google Drive",
+            title = stringResource(R.string.backup_restore_from_drive),
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "Select an encrypted backup to unlock and restore SMS and MMS media",
+            text = stringResource(R.string.backup_drive_restore_subtitle),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -188,14 +189,14 @@ private fun DriveRestorePickerLoadingState() {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         AccessibleProgressIndicator(
-            contentDescription = "Loading encrypted backups from Google Drive",
+            contentDescription = stringResource(R.string.backup_drive_restore_loading_cd),
             variant = AccessibleProgressIndicatorVariant.Linear,
             modifier = Modifier.fillMaxWidth(),
             color = LocalPrivateSmsExtendedColors.current.accentForeground,
             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         )
         Text(
-            text = "Loading encrypted backups from Google Drive...",
+            text = stringResource(R.string.backup_drive_restore_loading),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -232,7 +233,7 @@ private fun DriveRestorePickerErrorState(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(text = "Retry", style = MaterialTheme.typography.labelLarge)
+                Text(text = stringResource(R.string.backup_status_retry), style = MaterialTheme.typography.labelLarge)
             }
         },
     )
@@ -241,7 +242,7 @@ private fun DriveRestorePickerErrorState(
 @Composable
 private fun DriveRestorePickerEmptyState(onRetry: () -> Unit) {
     AccessibleStatusBanner(
-        message = "No encrypted .psmsbak backups found in Google Drive.",
+        message = stringResource(R.string.backup_drive_restore_empty),
         severity = AccessibleStatusBannerSeverity.Info,
         leadingIcon = Icons.Outlined.CloudOff,
         modifier = Modifier.testTag("drive_restore_empty_box"),
@@ -253,7 +254,7 @@ private fun DriveRestorePickerEmptyState(onRetry: () -> Unit) {
                         .heightIn(min = 48.dp)
                         .testTag("drive_restore_refresh_empty_btn"),
             ) {
-                Text("Refresh")
+                Text(stringResource(R.string.backup_drive_restore_refresh))
             }
         },
     )
@@ -357,7 +358,7 @@ private fun DriveRemoteArchiveRow(
                             shape = CircleShape,
                         ) {
                             Text(
-                                text = "Latest",
+                                text = stringResource(R.string.backup_drive_restore_latest),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -380,18 +381,20 @@ private fun DriveRemoteArchiveRow(
 internal fun formatDriveArchiveMetadata(
     archive: DriveRemoteArchive,
     zoneId: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
 ): String {
     val parts = mutableListOf<String>()
     archive.createdTimeEpochMs?.let { epochMs ->
+        val formatter = DateTimeFormatter.ofPattern(DRIVE_ARCHIVE_TIMESTAMP_PATTERN, locale)
         parts.add(
             Instant
                 .ofEpochMilli(epochMs)
                 .atZone(zoneId)
-                .format(DRIVE_ARCHIVE_TIMESTAMP_FORMATTER),
+                .format(formatter),
         )
     }
     archive.sizeBytes?.let { bytes ->
-        parts.add(formatDriveArchiveSize(bytes))
+        parts.add(formatDriveArchiveSize(bytes, locale))
     }
     val scopeLabel =
         when (archive.scopeMode) {
@@ -402,11 +405,14 @@ internal fun formatDriveArchiveMetadata(
     return parts.joinToString(" · ")
 }
 
-private fun formatDriveArchiveSize(sizeBytes: Long): String {
+private fun formatDriveArchiveSize(
+    sizeBytes: Long,
+    locale: Locale = Locale.getDefault(),
+): String {
     val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
     return if (sizeMb >= 0.1) {
-        String.format(Locale.US, "%.1f MB", sizeMb)
+        String.format(locale, "%.1f MB", sizeMb)
     } else {
-        String.format(Locale.US, "%.1f KB", sizeBytes.toDouble() / 1024.0)
+        String.format(locale, "%.1f KB", sizeBytes.toDouble() / 1024.0)
     }
 }

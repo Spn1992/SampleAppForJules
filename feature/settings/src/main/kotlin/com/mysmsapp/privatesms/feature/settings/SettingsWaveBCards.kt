@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -64,6 +65,7 @@ import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
+import com.mysmsapp.privatesms.core.model.RuleScope
 
 private val DEFAULT_TAB_OPTIONS =
     listOf(
@@ -445,7 +447,7 @@ internal fun SettingsNotificationsCard(
                                 .fillMaxWidth()
                                 .heightIn(min = 52.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = { onOpenChannelSettings(channel.channelId) })
+                                .clickable(role = Role.Button, onClick = { onOpenChannelSettings(channel.channelId) })
                                 .padding(horizontal = 4.dp, vertical = 6.dp)
                                 .testTag(SettingsTestTags.notificationChannelRow(channel.channelId))
                                 .semantics { contentDescription = "$openCd. Status: ${channel.statusLabel}" },
@@ -705,9 +707,14 @@ internal fun SettingsSmartSortingCard(
                                 )
                                 Text(
                                     text =
-                                        rule.scope.name
-                                            .lowercase()
-                                            .replace('_', ' '),
+                                        when (rule.scope) {
+                                            RuleScope.SIMILAR_MESSAGES ->
+                                                stringResource(R.string.settings_rule_scope_similar)
+                                            RuleScope.ALL_NON_OTP ->
+                                                stringResource(R.string.settings_rule_scope_all_non_otp)
+                                            RuleScope.JUST_THIS_MESSAGE ->
+                                                stringResource(R.string.settings_rule_scope_just_this)
+                                        },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -831,13 +838,20 @@ internal fun SettingsSmartSortingCard(
             onDismissRequest = { renamingFolder = null },
             title = { Text(text = stringResource(R.string.settings_smart_sorting_rename_dialog_title)) },
             text = {
-                PrivateSmsLabeledTextField(
-                    value = renameInput,
-                    onValueChange = { renameInput = it },
-                    label = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(
+                    modifier =
+                        Modifier
+                            .verticalScroll(rememberScrollState())
+                            .imePadding(),
+                ) {
+                    PrivateSmsLabeledTextField(
+                        value = renameInput,
+                        onValueChange = { renameInput = it },
+                        label = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(

@@ -10,14 +10,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,10 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -129,6 +138,7 @@ fun OfflineSearchTab(
         modifier =
             modifier
                 .fillMaxSize()
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -143,7 +153,7 @@ fun OfflineSearchTab(
 
         if (isLoading) {
             AccessibleProgressIndicator(
-                contentDescription = "Searching inbox messages",
+                contentDescription = stringResource(R.string.offline_search_loading_cd),
                 variant = AccessibleProgressIndicatorVariant.Linear,
                 modifier =
                     Modifier
@@ -201,16 +211,51 @@ fun OfflineSearchTab(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .semantics(mergeDescendants = true) {
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 24.dp, horizontal = 16.dp)
+                        .semantics(mergeDescendants = !filters.hasActiveFilters) {
                             liveRegion = LiveRegionMode.Polite
                         }.testTag("offline_search_empty_results"),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "No matching inbox messages found.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SearchOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.offline_search_empty_results_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = stringResource(R.string.offline_search_empty_results_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (filters.hasActiveFilters) {
+                        TextButton(
+                            onClick = {
+                                showContactFilterField = false
+                                onClearFilters()
+                            },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("offline_search_empty_clear_filters"),
+                        ) {
+                            Text(stringResource(R.string.offline_search_empty_results_clear_filters))
+                        }
+                    }
+                }
             }
         } else {
             OfflineSearchResultsList(
@@ -242,11 +287,11 @@ private fun OfflineSearchInputField(
     PrivateSmsSearchField(
         value = query,
         onValueChange = onQueryChange,
-        label = "Search inbox",
-        placeholder = "Search inbox messages offline…",
+        label = stringResource(R.string.offline_search_input_label),
+        placeholder = stringResource(R.string.offline_search_input_placeholder),
         isLoading = isLoading,
-        loadingContentDescription = "Searching inbox messages",
-        clearButtonContentDescription = "Clear search query",
+        loadingContentDescription = stringResource(R.string.offline_search_loading_cd),
+        clearButtonContentDescription = stringResource(R.string.offline_search_clear_cd),
         clearButtonTestTag = "offline_search_clear_button",
         onClear = onClearQuery,
         shape = RoundedCornerShape(24.dp),
@@ -274,7 +319,7 @@ private fun OfflineSearchErrorBanner(
                         .heightIn(min = 48.dp)
                         .testTag("offline_search_retry_button"),
             ) {
-                Text("Retry")
+                Text(stringResource(R.string.offline_search_retry_cta))
             }
         },
     )
@@ -291,14 +336,37 @@ private fun OfflineSearchRecentSection(
     val colors = MaterialTheme.colorScheme
     if (recentQueries.isEmpty()) {
         Box(
-            modifier = modifier.fillMaxWidth(),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 24.dp, horizontal = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "Search inbox messages offline. Locked Vault and Trash messages are strictly excluded.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(36.dp),
+                )
+                Text(
+                    text = stringResource(R.string.offline_search_empty_recent_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = stringResource(R.string.offline_search_empty_recent_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         return
     }
@@ -313,7 +381,7 @@ private fun OfflineSearchRecentSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Recent searches (encrypted on device)",
+                text = stringResource(R.string.offline_search_recent_header),
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurfaceVariant,
             )
@@ -324,7 +392,7 @@ private fun OfflineSearchRecentSection(
                         .heightIn(min = 48.dp)
                         .testTag("clear_all_recent_searches"),
             ) {
-                Text("Clear all")
+                Text(stringResource(R.string.offline_search_recent_clear_all))
             }
         }
         LazyColumn(
@@ -340,35 +408,41 @@ private fun OfflineSearchRecentSection(
                     color = colors.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable(role = Role.Button) { onSelectRecentQuery(recent) }
-                            .testTag("recent_search_item_$idx"),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                .padding(end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.History,
-                            contentDescription = null,
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = recent,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Row(
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) { onSelectRecentQuery(recent) }
+                                    .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+                                    .testTag("recent_search_item_$idx"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.History,
+                                contentDescription = null,
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = recent,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         IconButton(
                             onClick = { onDeleteRecentQuery(recent) },
                             modifier =
@@ -378,7 +452,7 @@ private fun OfflineSearchRecentSection(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Delete recent search $recent",
+                                contentDescription = stringResource(R.string.offline_search_delete_recent_cd, recent),
                                 tint = colors.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -403,7 +477,7 @@ private fun OfflineSearchResultsList(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = buildMatchSummaryText(results.size),
+            text = pluralStringResource(R.plurals.offline_search_match_summary, results.size, results.size),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("offline_search_match_summary"),

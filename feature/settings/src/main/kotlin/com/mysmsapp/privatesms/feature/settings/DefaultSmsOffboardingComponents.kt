@@ -22,8 +22,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -111,25 +113,31 @@ internal fun OffboardingInventorySummaryCard(inventory: VaultTrashInventory) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val vaultThreadsLabel =
-                if (inventory.vaultConversationCount == 1) {
-                    "1 Private Vault thread"
-                } else {
-                    "${inventory.vaultConversationCount} Private Vault threads"
-                }
+                pluralStringResource(
+                    R.plurals.offboarding_vault_threads_count,
+                    inventory.vaultConversationCount,
+                    inventory.vaultConversationCount,
+                )
             val mmsPhotosLabel =
-                if (inventory.vaultMmsPhotoCount == 1) {
-                    "1 MMS photo"
-                } else {
-                    "${inventory.vaultMmsPhotoCount} MMS photos"
-                }
+                pluralStringResource(
+                    R.plurals.offboarding_mms_photos_count,
+                    inventory.vaultMmsPhotoCount,
+                    inventory.vaultMmsPhotoCount,
+                )
             val binMsgsLabel =
-                if (inventory.recycleBinMessageCount == 1) {
-                    "1 Recycle Bin message"
-                } else {
-                    "${inventory.recycleBinMessageCount} Recycle Bin messages"
-                }
+                pluralStringResource(
+                    R.plurals.offboarding_recycle_bin_messages_count,
+                    inventory.recycleBinMessageCount,
+                    inventory.recycleBinMessageCount,
+                )
             Text(
-                text = "Hidden inventory: $vaultThreadsLabel ($mmsPhotosLabel) · $binMsgsLabel",
+                text =
+                    stringResource(
+                        R.string.offboarding_inventory_summary_format,
+                        vaultThreadsLabel,
+                        mmsPhotosLabel,
+                        binMsgsLabel,
+                    ),
                 style = MaterialTheme.typography.labelLarge,
                 color = extended.onSecondaryFixed,
             )
@@ -377,9 +385,9 @@ private fun OffboardingHiddenThreadRow(
     val extended = LocalPrivateSmsExtendedColors.current
     val badgeText =
         if (thread.storageState == MessageStorageState.VAULT_OWNED) {
-            "Private Vault"
+            stringResource(R.string.private_vault_title)
         } else {
-            "Recycle Bin"
+            stringResource(R.string.recycle_bin_title)
         }
     val visibleTitle =
         if (isLockedVaultRow) {
@@ -387,8 +395,18 @@ private fun OffboardingHiddenThreadRow(
         } else {
             thread.displayTitle
         }
-    val msgLabel = if (thread.messageCount == 1) "1 message" else "${thread.messageCount} messages"
-    val attLabel = if (thread.mmsAttachmentCount == 1) "1 attachment" else "${thread.mmsAttachmentCount} attachments"
+    val msgLabel =
+        pluralStringResource(
+            R.plurals.offboarding_thread_messages_count,
+            thread.messageCount,
+            thread.messageCount,
+        )
+    val attLabel =
+        pluralStringResource(
+            R.plurals.offboarding_thread_attachments_count,
+            thread.mmsAttachmentCount,
+            thread.mmsAttachmentCount,
+        )
     val subtitle = "$badgeText · $msgLabel · $attLabel"
     val rowTag = "offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"
     if (isLockedVaultRow) {
@@ -399,7 +417,7 @@ private fun OffboardingHiddenThreadRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggle)
+                    .clickable(role = Role.Button, onClick = onToggle)
                     .testTag(rowTag),
         ) {
             Row(
