@@ -63,6 +63,7 @@ fun AccessibleStatePlaceholder(
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null,
     actionTestTag: String? = null,
+    titleIsHeading: Boolean = false,
     actionContent: (@Composable () -> Unit)? = null,
 ) {
     val hasDefaultAction = !actionLabel.isNullOrBlank() && onActionClick != null
@@ -122,7 +123,12 @@ fun AccessibleStatePlaceholder(
                             style = MaterialTheme.typography.titleMedium,
                             color = contentColor,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.semantics { heading() },
+                            modifier =
+                                if (titleIsHeading) {
+                                    Modifier.semantics { heading() }
+                                } else {
+                                    Modifier
+                                },
                         )
                     }
 

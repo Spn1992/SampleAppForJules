@@ -201,7 +201,7 @@ class AccessibleProgressAndStatePlaceholderTest {
     }
 
     @Test
-    fun `AccessibleStatePlaceholder Empty kind exposes Polite liveRegion and heading title`() {
+    fun `AccessibleStatePlaceholder Empty kind exposes Polite liveRegion and optional heading title`() {
         var actionClicks = 0
 
         composeRule.setContent {
@@ -209,6 +209,7 @@ class AccessibleProgressAndStatePlaceholderTest {
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Empty,
                     title = "No archived conversations",
+                    titleIsHeading = true,
                     message = "Archived threads appear here.",
                     actionLabel = "Go to inbox",
                     onActionClick = { actionClicks += 1 },
@@ -236,6 +237,31 @@ class AccessibleProgressAndStatePlaceholderTest {
             .performClick()
 
         assertEquals(1, actionClicks)
+    }
+
+    @Test
+    fun `AccessibleStatePlaceholder omits heading semantics on title by default`() {
+        composeRule.setContent {
+            MySmsTheme {
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Empty,
+                    title = "No upcoming reminders",
+                    message = "Reminders appear here when scheduled.",
+                    modifier = Modifier.testTag("default_empty_placeholder"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("default_empty_placeholder")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithText("No upcoming reminders")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }
 
     @Test
