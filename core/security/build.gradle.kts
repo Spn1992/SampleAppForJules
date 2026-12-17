@@ -22,8 +22,6 @@ android {
 
 dependencies {
     api(project(":core:model"))
-    implementation(project(":core:common"))
-    implementation(project(":core:logging"))
     api(libs.google.tink.android)
     implementation(libs.argon2kt)
     implementation(libs.bouncycastle.bcprov)
@@ -33,6 +31,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.serialization.json)
 
+    testImplementation(project(":core:logging"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.robolectric)
 }

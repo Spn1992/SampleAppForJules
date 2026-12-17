@@ -14,7 +14,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":domain"))
     api(project(":core:model"))
     api(project(":core:common"))
     implementation(project(":core:logging"))
