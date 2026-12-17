@@ -25,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -53,31 +55,29 @@ internal fun ComposeScreenDialogs(
         AlertDialog(
             onDismissRequest = onDismissContactsPermissionRationale,
             modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
-            title = { Text("Access contacts to find recipients") },
+            title = { Text(stringResource(R.string.compose_contacts_rationale_title)) },
             text = {
-                Text(
-                    "Allow contacts access so MySMSApp can suggest saved contacts as you type and " +
-                        "resolve names and photos in your inbox. You can still enter phone numbers manually if you decline.",
-                )
+                Text(stringResource(R.string.compose_contacts_rationale_body))
             },
             confirmButton = {
                 TextButton(onClick = onConfirmContactsPermissionRequest) {
-                    Text("Allow")
+                    Text(stringResource(R.string.compose_contacts_rationale_allow))
                 }
             },
             dismissButton = {
                 TextButton(onClick = onDismissContactsPermissionRationale) {
-                    Text("Not now")
+                    Text(stringResource(R.string.compose_contacts_rationale_not_now))
                 }
             },
         )
     }
     if (uiState.multiNumberContactChoices.isNotEmpty()) {
         val contactName = uiState.multiNumberContactChoices.first().displayName
+        val fallbackTitle = stringResource(R.string.compose_choose_phone_number_title)
         AlertDialog(
             onDismissRequest = onDismissMultiNumberContactDialog,
             modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
-            title = { Text(contactName.ifBlank { "Choose phone number" }) },
+            title = { Text(contactName.ifBlank { fallbackTitle }) },
             text = {
                 Column(
                     modifier =
@@ -93,7 +93,7 @@ internal fun ComposeScreenDialogs(
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clickable { onSelectMultiNumberContact(choice) }
+                                    .clickable(role = Role.Button) { onSelectMultiNumberContact(choice) }
                                     .testTag("compose_multi_number_option_$index"),
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -122,7 +122,7 @@ internal fun ComposeScreenDialogs(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = onDismissMultiNumberContactDialog) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.compose_cancel_action))
                 }
             },
         )
@@ -156,12 +156,19 @@ internal fun ComposeTopBar(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = stringResource(R.string.compose_back_cd),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
-                text = if (isEditingScheduledSms) "Edit scheduled SMS" else "New message",
+                text =
+                    stringResource(
+                        if (isEditingScheduledSms) {
+                            R.string.compose_edit_scheduled_sms_title
+                        } else {
+                            R.string.compose_new_message_title
+                        },
+                    ),
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,

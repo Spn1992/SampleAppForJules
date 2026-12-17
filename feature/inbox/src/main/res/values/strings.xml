@@ -10,4 +10,10 @@
     <string name="role_banner_switch_guard_action">Prepare switch</string>
     <string name="role_banner_switch_guard_expand_cd">Show switch details</string>
     <string name="role_banner_switch_guard_collapse_cd">Hide switch details</string>
+    <string name="all_messages_title">All Messages (%1$d)</string>
+    <string name="all_messages_subtitle">Every text message on this device, safely preserved</string>
+    <string name="all_messages_empty_title">No matching messages yet</string>
+    <string name="all_messages_empty_body">Text messages saved on this device will appear here automatically.</string>
+    <string name="all_messages_open_conversation_action">Open %1$s conversation</string>
+    <string name="all_messages_linked_message_badge">Linked message</string>
 </resources>

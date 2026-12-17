@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.scheduler
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.mysmsapp.privatesms.core.common.ScheduleTimeFormatter
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
@@ -26,6 +25,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
@@ -111,7 +114,7 @@ class SchedulerViewModel
                     }.getOrNull()
                 transientStatusMessage.value =
                     if (updated != null) {
-                        "Updated scheduled SMS for ${ScheduleTimeFormatter.formatDateTime(scheduledForEpochMillis)}."
+                        "Updated scheduled SMS for ${formatScheduledDateTime(scheduledForEpochMillis)}."
                     } else {
                         "Unable to update scheduled SMS."
                     }
@@ -174,7 +177,7 @@ class SchedulerViewModel
                     ScheduledMessageState.NEEDS_ATTENTION,
                     ScheduledMessageState.FAILED,
                     -> {
-                        val formattedTime = ScheduleTimeFormatter.formatDateTime(bundle.message.scheduledForEpochMillis)
+                        val formattedTime = formatScheduledDateTime(bundle.message.scheduledForEpochMillis)
                         needsAttention +=
                             NeedsAttentionMessageCardMapper.map(
                                 input =
@@ -195,8 +198,8 @@ class SchedulerViewModel
                                                 )
                                             },
                                     ),
-                                formatDateTime = ScheduleTimeFormatter::formatDateTime,
-                                formatTimeOnly = ScheduleTimeFormatter::formatTimeOnly,
+                                formatDateTime = ::formatScheduledDateTime,
+                                formatTimeOnly = ::formatScheduledTimeOnly,
                                 fallbackOnBlankFailureReason = true,
                             )
                         editableMeta[bundle.message.scheduleUuid] =
@@ -223,7 +226,7 @@ class SchedulerViewModel
                     ScheduledMessageState.SCHEDULED,
                     ScheduledMessageState.SENDING,
                     -> {
-                        val formattedTime = ScheduleTimeFormatter.formatDateTime(bundle.message.scheduledForEpochMillis)
+                        val formattedTime = formatScheduledDateTime(bundle.message.scheduledForEpochMillis)
                         val timingLabel =
                             if (state == ScheduledMessageState.SENDING) {
                                 "$formattedTime · Sending to cellular radio"
@@ -269,7 +272,7 @@ class SchedulerViewModel
                                 scheduleUuid = bundle.message.scheduleUuid,
                                 recipientTitle = recipientTitle,
                                 timingSubtitle =
-                                    "${ScheduleTimeFormatter.formatDateTime(bundle.message.updatedAtEpochMillis)} · " +
+                                    "${formatScheduledDateTime(bundle.message.updatedAtEpochMillis)} · " +
                                         "Sent ($totalParts SMS ${if (totalParts == 1) "part" else "parts"})",
                                 simBadgeLabel = bundle.message.simLabel,
                                 isEditable = false,
@@ -307,3 +310,23 @@ class SchedulerViewModel
             return freshName ?: storedDisplayName.ifBlank { recipientAddress }
         }
     }
+
+internal fun formatScheduledTimeOnly(
+    epochMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(zoneId)
+        .format(DateTimeFormatter.ofPattern("h:mm a", locale))
+
+internal fun formatScheduledDateTime(
+    epochMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(zoneId)
+        .format(DateTimeFormatter.ofPattern("MMM d, h:mm a", locale))
