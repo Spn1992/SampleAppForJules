@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.scheduler
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
@@ -11,6 +13,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessage
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartStatusInput
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
@@ -23,12 +26,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 @HiltViewModel
@@ -40,8 +45,10 @@ class SchedulerViewModel
         private val radioDispatcher: ScheduledSmsRadioDispatcher,
         private val exactAlarmCapability: ExactAlarmCapability,
         private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+        private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     ) : ViewModel() {
         private val transientStatusMessage = MutableStateFlow<String?>(null)
+        private val contactDisplayNameCache = SchedulerContactDisplayNameCache(MAX_CONTACT_CACHE_SIZE)
 
         val uiState: StateFlow<SchedulerUiState> =
             combine(
@@ -56,17 +63,19 @@ class SchedulerViewModel
                     armedDirectBootCount = armedCount,
                     statusMessage = statusMsg,
                 )
-            }.stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000),
-                initialValue =
-                    SchedulerUiState(
-                        isLoading = true,
-                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
-                    ),
-            )
+            }.flowOn(dispatcherProvider.io)
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5_000),
+                    initialValue =
+                        SchedulerUiState(
+                            isLoading = true,
+                            canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
+                        ),
+                )
 
         fun onForegroundResume() {
+            contactDisplayNameCache.clear()
             viewModelScope.launch {
                 coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
             }
@@ -151,6 +160,7 @@ class SchedulerViewModel
             val sent = mutableListOf<ScheduledQueueItemUiModel>()
             val editableMeta = LinkedHashMap<String, EditableScheduledMessageMeta>()
             val editableDetails = LinkedHashMap<String, ScheduledMessageActionSheetTarget>()
+            val emissionContactCache = HashMap<String, String>()
 
             for (bundle in allMessages) {
                 val state =
@@ -162,6 +172,7 @@ class SchedulerViewModel
                     resolveRecipientDisplayName(
                         recipientAddress = bundle.message.recipientAddress,
                         storedDisplayName = bundle.message.recipientDisplayName,
+                        emissionCache = emissionContactCache,
                     )
                 val sentPartCount =
                     orderedParts.count {
@@ -298,18 +309,100 @@ class SchedulerViewModel
         private fun resolveRecipientDisplayName(
             recipientAddress: String,
             storedDisplayName: String,
+            emissionCache: MutableMap<String, String>,
         ): String {
+            val fallbackName = storedDisplayName.ifBlank { recipientAddress }
+            if (!contactsResolver.hasReadContactsPermission()) {
+                contactDisplayNameCache.clear()
+                return fallbackName
+            }
+            val key = recipientAddress.trim()
+            if (key.isEmpty()) {
+                return fallbackName
+            }
+            val generationBeforeLookup = contactDisplayNameCache.syncGeneration(contactsResolver)
+            val cached = emissionCache[key] ?: contactDisplayNameCache.get(key)
             val freshName =
-                runCatching {
-                    contactsResolver
-                        .lookupByPhoneNumber(recipientAddress)
-                        ?.displayName
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                }.getOrNull()
-            return freshName ?: storedDisplayName.ifBlank { recipientAddress }
+                if (cached != null) {
+                    emissionCache.putIfAbsent(key, cached)
+                    cached.ifEmpty { null }
+                } else {
+                    val lookupResult =
+                        runCatching {
+                            contactsResolver
+                                .lookupByPhoneNumber(key)
+                                ?.displayName
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                        }
+                    if (!contactsResolver.hasReadContactsPermission()) {
+                        contactDisplayNameCache.clear()
+                        return fallbackName
+                    }
+                    val resolved = lookupResult.getOrNull().orEmpty()
+                    emissionCache[key] = resolved
+                    if (lookupResult.isSuccess) {
+                        contactDisplayNameCache.putIfGenerationUnchanged(
+                            key = key,
+                            value = resolved,
+                            contactsResolver = contactsResolver,
+                            expectedGeneration = generationBeforeLookup,
+                        )
+                    }
+                    resolved.ifEmpty { null }
+                }
+            return freshName ?: fallbackName
+        }
+
+        private companion object {
+            private const val MAX_CONTACT_CACHE_SIZE = 256
         }
     }
+
+private class SchedulerContactDisplayNameCache(
+    private val maxEntries: Int,
+) {
+    private val lastObservedGeneration = AtomicLong(Long.MIN_VALUE)
+    private val entries =
+        object : LinkedHashMap<String, String>(maxEntries, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > maxEntries
+        }
+
+    fun syncGeneration(contactsResolver: ContactsResolver): Long? {
+        val currentGeneration = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: return null
+        if (lastObservedGeneration.getAndSet(currentGeneration) != currentGeneration) {
+            clear()
+        }
+        return currentGeneration
+    }
+
+    fun get(key: String): String? = synchronized(entries) { entries[key] }
+
+    fun putIfGenerationUnchanged(
+        key: String,
+        value: String,
+        contactsResolver: ContactsResolver,
+        expectedGeneration: Long?,
+    ) {
+        val currentGeneration = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration
+        if (expectedGeneration != null && currentGeneration != expectedGeneration) {
+            if (currentGeneration != null) {
+                lastObservedGeneration.set(currentGeneration)
+            }
+            clear()
+            return
+        }
+        synchronized(entries) {
+            entries[key] = value
+        }
+    }
+
+    fun clear() {
+        synchronized(entries) {
+            entries.clear()
+        }
+    }
+}
 
 internal fun formatScheduledTimeOnly(
     epochMillis: Long,
