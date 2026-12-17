@@ -19,12 +19,16 @@ internal object NotificationChannelSupport {
                 } else {
                     NotificationManager.IMPORTANCE_HIGH
                 }
+            val channelName = spec.displayNameResId?.let(context::getString) ?: spec.displayName
             val channel =
                 NotificationChannel(
                     spec.channelId,
-                    spec.displayName,
+                    channelName,
                     importance,
                 ).apply {
+                    spec.descriptionResId?.let(context::getString)?.let { channelDescription ->
+                        description = channelDescription
+                    }
                     if (spec.silentByDefault) {
                         setSound(null, null)
                         enableVibration(false)

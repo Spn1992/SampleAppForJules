@@ -72,13 +72,17 @@ class ScheduleNotificationHelper private constructor(
         val (title, body) =
             when (entry.itemType) {
                 DirectBootItemType.TRAVEL_REMINDER ->
-                    "Travel reminder active" to "Unlock your phone to view trip details."
+                    context.getString(R.string.notification_direct_boot_travel_title) to
+                        context.getString(R.string.notification_direct_boot_travel_body)
                 DirectBootItemType.BILL_REMINDER ->
-                    "Bill reminder due" to "Unlock your phone to view payment reminder details."
+                    context.getString(R.string.notification_direct_boot_bill_title) to
+                        context.getString(R.string.notification_direct_boot_bill_body)
                 DirectBootItemType.CUSTOM_REMINDER ->
-                    "Reminder due" to "Unlock your phone to view your private reminder."
+                    context.getString(R.string.notification_direct_boot_custom_title) to
+                        context.getString(R.string.notification_direct_boot_custom_body)
                 DirectBootItemType.SCHEDULED_SMS ->
-                    "Scheduled SMS ready" to "Unlock your phone to send your queued message."
+                    context.getString(R.string.notification_direct_boot_scheduled_sms_title) to
+                        context.getString(R.string.notification_direct_boot_scheduled_sms_body)
             }
 
         val notificationId =
@@ -144,8 +148,13 @@ class ScheduleNotificationHelper private constructor(
             )
 
         val isLocked = isWholeAppLocked
-        val redactedTitle = if (reminderType == ReminderType.BILL) "Bill reminder" else "Upcoming reminder"
-        val redactedBody = "Unlock to view reminder details."
+        val redactedTitle =
+            if (reminderType == ReminderType.BILL) {
+                context.getString(R.string.notification_redacted_bill_reminder_title)
+            } else {
+                context.getString(R.string.notification_redacted_upcoming_reminder_title)
+            }
+        val redactedBody = context.getString(R.string.notification_redacted_reminder_body)
         val redactedPublicVersion =
             NotificationCompat
                 .Builder(context, channelId)
@@ -176,7 +185,7 @@ class ScheduleNotificationHelper private constructor(
                         addAction(
                             buildBroadcastAction(
                                 action = NotificationActionContract.ACTION_SNOOZE_REMINDER,
-                                label = "Snooze",
+                                label = context.getString(R.string.notification_action_snooze),
                                 iconRes = android.R.drawable.ic_popup_reminder,
                                 notificationId = notificationId,
                                 salt = ACTION_SALT_SNOOZE_REMINDER,
@@ -187,7 +196,7 @@ class ScheduleNotificationHelper private constructor(
                         addAction(
                             buildBroadcastAction(
                                 action = NotificationActionContract.ACTION_MARK_REMINDER_DONE,
-                                label = "Mark done",
+                                label = context.getString(R.string.notification_action_mark_done),
                                 iconRes = android.R.drawable.ic_menu_agenda,
                                 notificationId = notificationId,
                                 salt = ACTION_SALT_MARK_REMINDER_DONE,
@@ -219,8 +228,13 @@ class ScheduleNotificationHelper private constructor(
                 itemType = DirectBootItemType.SCHEDULED_SMS,
                 scheduleUuid = scheduleUuid,
             )
-        val outcomeTitle = if (succeeded) "Scheduled message sent" else "Scheduled message needs attention"
-        val redactedBody = "Unlock to inspect scheduled message status."
+        val outcomeTitle =
+            if (succeeded) {
+                context.getString(R.string.notification_scheduled_sent_title)
+            } else {
+                context.getString(R.string.notification_scheduled_attention_title)
+            }
+        val redactedBody = context.getString(R.string.notification_redacted_scheduled_body)
         val publicFallback =
             NotificationCompat
                 .Builder(context, channelId)
@@ -248,7 +262,7 @@ class ScheduleNotificationHelper private constructor(
                         addAction(
                             buildBroadcastAction(
                                 action = NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS,
-                                label = "Retry",
+                                label = context.getString(R.string.notification_action_retry),
                                 iconRes = android.R.drawable.ic_popup_sync,
                                 notificationId = notificationId,
                                 salt = ACTION_SALT_RETRY_SCHEDULED_SMS,

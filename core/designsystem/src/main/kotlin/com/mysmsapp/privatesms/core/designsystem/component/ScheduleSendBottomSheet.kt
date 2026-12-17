@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.R
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -86,11 +88,8 @@ data class ScheduleSendSheetTestTags(
 }
 
 object ScheduleSendTimeCalculator {
-    private val displayDateTimeFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a", Locale.US)
-
-    private val timeOnlyFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+    private const val DISPLAY_DATE_TIME_PATTERN = "EEE, MMM d · h:mm a"
+    private const val TIME_ONLY_PATTERN = "h:mm a"
 
     @Suppress("LongParameterList")
     fun computePresetEpochMillis(
@@ -164,12 +163,20 @@ object ScheduleSendTimeCalculator {
     fun formatDateTime(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(displayDateTimeFormatter)
+    ): String =
+        Instant
+            .ofEpochMilli(epochMillis)
+            .atZone(zoneId)
+            .format(DateTimeFormatter.ofPattern(DISPLAY_DATE_TIME_PATTERN, Locale.getDefault()))
 
     fun formatTimeOnly(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): String = Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(timeOnlyFormatter)
+    ): String =
+        Instant
+            .ofEpochMilli(epochMillis)
+            .atZone(zoneId)
+            .format(DateTimeFormatter.ofPattern(TIME_ONLY_PATTERN, Locale.getDefault()))
 }
 
 /**
@@ -190,12 +197,12 @@ fun ScheduleSendBottomSheet(
     onConfirmClick: () -> Unit,
     onCancelClick: () -> Unit,
     modifier: Modifier = Modifier,
-    title: String = "Schedule send",
-    laterTodayLabel: String = "Later today",
-    laterTodayTimeText: String = "6:00 PM",
-    tomorrowMorningLabel: String = "Tomorrow morning",
-    tomorrowMorningTimeText: String = "8:00 AM",
-    confirmButtonText: String = "Schedule SMS",
+    title: String = stringResource(R.string.schedule_send_title),
+    laterTodayLabel: String = stringResource(R.string.schedule_send_preset_later_today),
+    laterTodayTimeText: String = stringResource(R.string.schedule_send_preset_later_today_time),
+    tomorrowMorningLabel: String = stringResource(R.string.schedule_send_preset_tomorrow_morning),
+    tomorrowMorningTimeText: String = stringResource(R.string.schedule_send_preset_tomorrow_morning_time),
+    confirmButtonText: String = stringResource(R.string.schedule_send_confirm_default),
     validationError: String? = null,
     confirmEnabled: Boolean = true,
     editableBodyText: String? = null,
@@ -266,7 +273,7 @@ fun ScheduleSendBottomSheet(
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
                                 .testTag(testTags.bodyInput),
-                        label = { Text("Message text") },
+                        label = { Text(stringResource(R.string.schedule_send_message_text_label)) },
                         maxLines = 3,
                         shape = RoundedCornerShape(12.dp),
                     )
@@ -319,7 +326,7 @@ fun ScheduleSendBottomSheet(
                         }
                     ScheduleSendPresetRow(
                         icon = Icons.Outlined.CalendarToday,
-                        label = "Pick date & time",
+                        label = stringResource(R.string.schedule_send_pick_date_time),
                         trailingTime = customSummary,
                         selected = selectedPreset == ScheduleSendPreset.CUSTOM,
                         showChevron = selectedPreset != ScheduleSendPreset.CUSTOM,
@@ -329,6 +336,10 @@ fun ScheduleSendBottomSheet(
                 }
 
                 if (selectedPreset == ScheduleSendPreset.CUSTOM) {
+                    val minusDayCd = stringResource(R.string.schedule_send_subtract_day_cd)
+                    val plusDayCd = stringResource(R.string.schedule_send_add_day_cd)
+                    val minus15MinCd = stringResource(R.string.schedule_send_subtract_15_min_cd)
+                    val plusHourCd = stringResource(R.string.schedule_send_add_hour_cd)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -340,10 +351,13 @@ fun ScheduleSendBottomSheet(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag(testTags.customMinusDay)
-                                    .semantics { contentDescription = "Subtract one day" },
+                                    .semantics { contentDescription = minusDayCd },
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("-1 Day", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = stringResource(R.string.schedule_send_subtract_day_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                         OutlinedButton(
                             onClick = { onAdjustCustomSchedule(1L, 0L) },
@@ -352,10 +366,13 @@ fun ScheduleSendBottomSheet(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag(testTags.customPlusDay)
-                                    .semantics { contentDescription = "Add one day" },
+                                    .semantics { contentDescription = plusDayCd },
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("+1 Day", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = stringResource(R.string.schedule_send_add_day_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                         OutlinedButton(
                             onClick = { onAdjustCustomSchedule(0L, -15L) },
@@ -364,10 +381,13 @@ fun ScheduleSendBottomSheet(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag(testTags.customMinus15Min)
-                                    .semantics { contentDescription = "Subtract fifteen minutes" },
+                                    .semantics { contentDescription = minus15MinCd },
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("-15m", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = stringResource(R.string.schedule_send_subtract_15_min_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                         OutlinedButton(
                             onClick = { onAdjustCustomSchedule(0L, 60L) },
@@ -376,10 +396,13 @@ fun ScheduleSendBottomSheet(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag(testTags.customPlusHour)
-                                    .semantics { contentDescription = "Add one hour" },
+                                    .semantics { contentDescription = plusHourCd },
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("+1 Hr", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = stringResource(R.string.schedule_send_add_hour_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
                 }
@@ -434,9 +457,9 @@ fun ScheduleSendBottomSheet(
                     Text(
                         text =
                             if (canScheduleExactAlarms) {
-                                "Exact timing enabled · Works after reboot"
+                                stringResource(R.string.schedule_send_exact_timing_enabled)
                             } else {
-                                "Approximate timing (±10 min) · Exact alarm permission is off"
+                                stringResource(R.string.schedule_send_approximate_timing_notice)
                             },
                         style = MaterialTheme.typography.labelSmall,
                         color =
@@ -473,6 +496,7 @@ fun ScheduleSendBottomSheet(
                         )
                     }
 
+                    val cancelSchedulingCd = stringResource(R.string.schedule_send_cancel_cd)
                     TextButton(
                         onClick = onCancelClick,
                         modifier =
@@ -480,11 +504,11 @@ fun ScheduleSendBottomSheet(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag(testTags.cancelButton)
-                                .semantics { contentDescription = "Cancel scheduling" },
+                                .semantics { contentDescription = cancelSchedulingCd },
                         shape = CircleShape,
                     ) {
                         Text(
-                            text = "Cancel",
+                            text = stringResource(R.string.schedule_send_cancel_label),
                             style = MaterialTheme.typography.labelLarge,
                             color = colors.primary,
                         )
@@ -512,12 +536,12 @@ fun ScheduleSendModalBottomSheet(
     onConfirmClick: () -> Unit,
     onCancelClick: () -> Unit,
     modifier: Modifier = Modifier,
-    title: String = "Schedule send",
-    laterTodayLabel: String = "Later today",
-    laterTodayTimeText: String = "6:00 PM",
-    tomorrowMorningLabel: String = "Tomorrow morning",
-    tomorrowMorningTimeText: String = "8:00 AM",
-    confirmButtonText: String = "Schedule SMS",
+    title: String = stringResource(R.string.schedule_send_title),
+    laterTodayLabel: String = stringResource(R.string.schedule_send_preset_later_today),
+    laterTodayTimeText: String = stringResource(R.string.schedule_send_preset_later_today_time),
+    tomorrowMorningLabel: String = stringResource(R.string.schedule_send_preset_tomorrow_morning),
+    tomorrowMorningTimeText: String = stringResource(R.string.schedule_send_preset_tomorrow_morning_time),
+    confirmButtonText: String = stringResource(R.string.schedule_send_confirm_default),
     validationError: String? = null,
     confirmEnabled: Boolean = true,
     editableBodyText: String? = null,
@@ -581,6 +605,7 @@ private fun ScheduleSendPresetRow(
             colors.surfaceContainerLowest
         }
     val iconTint = if (selected) colors.primary else colors.onSurfaceVariant
+    val selectedSuffix = stringResource(R.string.schedule_send_preset_selected_suffix)
     val description =
         buildString {
             append(label)
@@ -589,7 +614,7 @@ private fun ScheduleSendPresetRow(
                 append(trailingTime)
             }
             if (selected) {
-                append(", selected")
+                append(selectedSuffix)
             }
         }
 
