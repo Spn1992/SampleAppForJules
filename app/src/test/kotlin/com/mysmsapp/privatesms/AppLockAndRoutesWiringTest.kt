@@ -152,21 +152,7 @@ class AppLockAndRoutesWiringTest {
                 setAppLockEnabled(true)
                 lockSession()
             }
-        val fakeBiometric =
-            object : VaultBiometricAuthenticator {
-                override fun checkAvailability(
-                    context: Context,
-                    allowDeviceCredentialFallback: Boolean,
-                ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
-
-                override fun authenticate(
-                    activity: Activity,
-                    request: VaultBiometricPromptRequest,
-                    onResult: (VaultBiometricAuthResult) -> Unit,
-                ) {
-                    onResult(VaultBiometricAuthResult.Succeeded)
-                }
-            }
+        val fakeBiometric = noOpAvailableBiometricAuthenticator()
 
         composeRule.setContent {
             MySmsTheme {
