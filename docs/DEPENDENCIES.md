@@ -16,12 +16,12 @@ Per `SPEC.md` Section 3 and Section 15:
 | `app.cash.licensee` | `1.14.1` | Build plugin (`:app`) | Apache-2.0 | Cash App dependency licence validator & JSON inventory generator | Build-time only; rejects GPL-3.0 / AGPL-3.0 and generates `artifacts.json` + CycloneDX 1.5 SBOMs for `osv-scanner`. |
 | `org.jetbrains.kotlin:*` + Compose Compiler | `2.1.21` | Build & Runtime | Apache-2.0 | Official JetBrains Kotlin K2 stable toolchain | Memory-safe JVM/Android stdlib including `@JvmInline value class` (`EpochMillis`, `RestoreFingerprint`). |
 | `com.google.devtools.ksp:symbol-processing-gradle-plugin` | `2.1.21-2.0.2` | Build plugin | Apache-2.0 | Official Google/JetBrains Kotlin Symbol Processing | Build-time codegen for Hilt & Room. |
-| `org.jetbrains.kotlinx:kotlinx-coroutines-core` / `-android` | `1.10.2` | Runtime | Apache-2.0 | Official JetBrains structured concurrency | Zero network permissions. |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-core` / `-android` | `1.11.0` | Runtime | Apache-2.0 | Official JetBrains structured concurrency | Zero network permissions. |
 | `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.7.3` | Runtime (`:core:model`, `:core:security`, `:intelligence:rules`, `:feature:backup`) | Apache-2.0 | Official JetBrains Kotlin Serialization | Type-safe JSON serialization for `.psmsbak` headers/payloads and offline DLT & content-intent rule packs (`in_sms_rules_v1.json`). |
 | `androidx.core:core-ktx` | `1.16.0` | Runtime | Apache-2.0 | Official AndroidX Core (`compileSdk 35` compatible) | Provides `RoleManager` / `ClipDescription` compat helpers. |
 | `androidx.activity:activity-compose` | `1.10.1` | Runtime (`:app`, `:feature:onboarding`, `:feature:settings`, `:feature:backup`) | Apache-2.0 | Official AndroidX Activity Compose integration | Edge-to-edge & `rememberLauncherForActivityResult` (`OpenDocumentTree`, `OpenDocument`) contracts. |
 | `androidx.documentfile:documentfile` | `1.1.0` | Runtime (`:feature:backup`) | Apache-2.0 | Official AndroidX DocumentFile | Persistent SAF (`DocumentFile`) tree traversal and `.psmsbak` archive rotation. |
-| `androidx.work:work-runtime-ktx` | `2.9.1` | Runtime (`:core:telephony`, `:feature:backup`) | Apache-2.0 | Official AndroidX WorkManager | Offline-safe orphaned MMS staged-PDU pruning (`MmsStagedFilePruneWorker`), inexact alarm fallback jobs (`ScheduleFallbackWorker`), and unattended scheduled SAF backups (`NetworkType.NOT_REQUIRED`; `ACCESS_NETWORK_STATE` and `INTERNET` stripped in `offline` flavor and `SystemForegroundService` stripped in `:app`). |
+| `androidx.work:work-runtime-ktx` | `2.12.0` | Runtime (`:core:telephony`, `:feature:backup`) | Apache-2.0 | Official AndroidX WorkManager | Offline-safe orphaned MMS staged-PDU pruning (`MmsStagedFilePruneWorker`), inexact alarm fallback jobs (`ScheduleFallbackWorker`), and unattended scheduled SAF backups (`NetworkType.NOT_REQUIRED`; `ACCESS_NETWORK_STATE` and `INTERNET` stripped in `offline` flavor and `SystemForegroundService` stripped in `:app`). |
 | `androidx.lifecycle:lifecycle-runtime-*` / `-viewmodel-*` | `2.9.0` | Runtime | Apache-2.0 | Official AndroidX Lifecycle & UDF state collection | Lifecycle-aware `LifecycleResumeEffect` & `collectAsStateWithLifecycle`. |
 | `androidx.navigation:navigation-compose` | `2.9.8` | Runtime | Apache-2.0 | Official AndroidX Compose Navigation | Local Onboarding / Inbox / Settings / Vault screen routing only. |
 | `androidx.datastore:datastore-preferences` | `1.1.1` | Runtime (`:core:telephony`) | Apache-2.0 | Official AndroidX Preferences DataStore | Local onboarding completion state persistence (`OnboardingStateStore`). |
@@ -35,7 +35,7 @@ Per `SPEC.md` Section 3 and Section 15:
 | `com.lambdapioneer.argon2kt:argon2kt` | `1.6.0` | Runtime (`:core:security`) & `:verifyNative16KbAlignment` | MIT | Android JNI wrapper around PHC reference `libargon2` (Argon2id v1.3); ships `0x4000` (16 KB) aligned `PT_LOAD` segments across all ABIs | Slot 1 memory-hard passphrase KEK derivation (`m = 64 MiB, t = 3, p = 2`). |
 | `org.bouncycastle:bcprov-jdk18on` | `1.87` | Runtime (`:core:security`) | MIT-style (Bouncy Castle License) | Pure-JVM cryptographic provider | Pure-JVM `Argon2BytesGenerator` (RFC 9106 Argon2id v1.3) fallback when Android JNI `libargon2jni.so` is unavailable. |
 | `androidx.biometric:biometric` | `1.1.0` | Runtime (`:core:security`) | Apache-2.0 | Official AndroidX BiometricPrompt integration | Biometric prompt authentication for Private Vault session gate (never bound to DB/Tink encryption keys). |
-| `com.google.ai.edge.litert:litert` | `2.4.1` | Pinned in catalog & `:verifyNative16KbAlignment` (for `:intelligence:classifier`) | Apache-2.0 | Official Google on-device offline LiteRT (formerly TensorFlow Lite) runtime | Replaces older unaligned `tensorflow-lite` artifacts with `0x4000` (16 KB) aligned `libLiteRt.so`. |
+| `com.google.ai.edge.litert:litert` | `2.4.2` | Pinned in catalog & `:verifyNative16KbAlignment` (for `:intelligence:classifier`) | Apache-2.0 | Official Google on-device offline LiteRT (formerly TensorFlow Lite) runtime | Replaces older unaligned `tensorflow-lite` artifacts with `0x4000` (16 KB) aligned `libLiteRt.so`. |
 | `com.squareup.okhttp3:okhttp` | `4.12.0` | **`standardImplementation` in `:feature:backup` ONLY** | Apache-2.0 | Actively maintained Square TLS HTTP client | **Strictly isolated**: `verifyNetworkIsolation` fails build if referenced outside `:feature:backup` or in `offline` flavor; configured with `ConnectionSpec.MODERN_TLS` only. |
 | `com.google.android.gms:play-services-auth` | `21.3.0` | **`standardImplementation` in `:feature:backup` ONLY** | Android Software Development Kit License | Official Google Identity `AuthorizationClient` OAuth 2.0 client | **Strictly isolated**: `standard` flavor only for optional Google Drive (`drive.file` / `drive.appdata`) OAuth consent; excluded from `offline` flavor. |
 | `javax.inject:javax.inject` | `1` | Runtime (`:domain`, `:core:model`) | Apache-2.0 | Standard JSR-330 `@Inject` annotations | Zero transitive dependencies for pure-JVM modules. |
@@ -48,17 +48,17 @@ Per `SPEC.md` Section 3 and Section 15:
 |---|---|---|---|---|
 | `org.junit.jupiter:junit-jupiter-*` & `junit-platform-launcher` | `6.1.3` / `6.1.3` | `testImplementation` / `testRuntimeOnly` | EPL-2.0 | JUnit 6 unit, security, & parameterised testing across all 27 modules (`test` scope only, never packaged in APK). |
 | `junit:junit` & `org.junit.vintage:junit-vintage-engine` | `4.13.2` / `6.1.3` | `testImplementation` / `testRuntimeOnly` | EPL-1.0 / EPL-2.0 | Executes JUnit 4 & `@RunWith(RobolectricTestRunner::class)` tests alongside JUnit 6 on JUnit Platform. |
-| `org.robolectric:robolectric` | `4.14.1` | `testImplementation` | MIT / Apache-2.0 | Multi-API (28, 33, 34, 35) Android framework, `Telephony.Mms` provider, SAF, & native-graphics Compose UI testing. |
+| `org.robolectric:robolectric` | `4.18.1` | `testImplementation` | MIT / Apache-2.0 | Multi-API (28, 33, 34, 35) Android framework, `Telephony.Mms` provider, SAF, & native-graphics Compose UI testing. |
 | `io.github.takahirom.roborazzi:roborazzi*` | `1.39.0` | `testImplementation` (`:feature:inbox`, `:feature:finance`, `:feature:settings`) | Apache-2.0 | Deterministic headless native-graphics visual screenshot verification for Compose UI. |
 | `org.json:json` | `20240303` | `testImplementation` (`:intelligence:extractors`) | JSON (MIT-compatible) | Parses synthetic JSON golden Indian SMS benchmark suites in unit tests. |
 | `androidx.compose.ui:ui-test-junit4` / `ui-test-manifest` | `2026.06.01` (BOM) | `testImplementation` / `androidTestImplementation` | Apache-2.0 | Compose UI semantics, touch-target (`>= 48.dp`), and screenshot verification tests. |
 | `androidx.test:core-ktx` / `ext:junit-ktx` / `runner` | `1.6.1` / `1.2.1` / `1.6.2` | `testImplementation` / `androidTestImplementation` | Apache-2.0 | AndroidX test application context and instrumentation runner. |
-| `androidx.test.uiautomator:uiautomator` | `2.3.0` | `androidTestImplementation` | Apache-2.0 | End-to-end emulator instrumentation testing for Android 13–15 restricted settings (`RestrictedSettingsInstrumentationTest`). |
-| `androidx.work:work-testing` | `2.9.1` | `testImplementation` (`:core:telephony`, `:feature:backup`) | Apache-2.0 | Deterministic `WorkManager` testing across schedule fallback jobs and 14+ simulated offline backup days. |
+| `androidx.test.uiautomator:uiautomator` | `2.4.1` | `androidTestImplementation` | Apache-2.0 | End-to-end emulator instrumentation testing for Android 13–15 restricted settings (`RestrictedSettingsInstrumentationTest`). |
+| `androidx.work:work-testing` | `2.12.0` | `testImplementation` (`:core:telephony`, `:feature:backup`) | Apache-2.0 | Deterministic `WorkManager` testing across schedule fallback jobs and 14+ simulated offline backup days. |
 | `com.squareup.okhttp3:mockwebserver` | `4.12.0` | `testImplementation` (`:feature:backup`) | Apache-2.0 | Local loopback HTTP server testing `drive.file` upload & OAuth error handling. |
-| `io.mockk:mockk` | `1.14.2` | `testImplementation` | Apache-2.0 | Kotlin-idiomatic mocking in unit tests. |
+| `io.mockk:mockk` | `1.14.13` | `testImplementation` | Apache-2.0 | Kotlin-idiomatic mocking in unit tests. |
 | `app.cash.turbine:turbine` | `1.2.1` | `testImplementation` | Apache-2.0 | Deterministic `Flow` testing. |
-| `org.jetbrains.kotlinx:kotlinx-coroutines-test` | `1.10.2` | `testImplementation` | Apache-2.0 | Virtual-time `runTest` dispatcher testing. |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-test` | `1.11.0` | `testImplementation` | Apache-2.0 | Virtual-time `runTest` dispatcher testing. |
 | `androidx.room:room-testing` | `2.8.5` | `testImplementation` | Apache-2.0 | Room `MigrationTestHelper` verification. |
 
 ---
@@ -83,9 +83,9 @@ Root `build.gradle.kts` registers the **`verifyNative16KbAlignment`** task and h
 | `sqlcipher-android-4.17.0.aar` | `arm64-v8a` | `libsqlcipher.so` | `0x4000` (`16,384` B) | Compliant |
 | `sqlcipher-android-4.17.0.aar` | `x86_64` | `libsqlcipher.so` | `0x4000` (`16,384` B) | Compliant |
 | `sqlcipher-android-4.17.0.aar` | `armeabi-v7a`, `x86` | `libsqlcipher.so` | `0x4000` (`16,384` B) | Compliant |
-| `litert-2.4.1.aar` | `arm64-v8a` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
-| `litert-2.4.1.aar` | `x86_64` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
-| `litert-2.4.1.aar` | `armeabi-v7a` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
+| `litert-2.4.2.aar` | `arm64-v8a` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
+| `litert-2.4.2.aar` | `x86_64` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
+| `litert-2.4.2.aar` | `armeabi-v7a` | `libLiteRt.so` | `0x4000` (`16,384` B) | Compliant |
 
 ---
 

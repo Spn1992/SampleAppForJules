@@ -96,6 +96,8 @@ class SmsRolePlatformHelperTest {
 
         // Role available but revoked -> both return false
         shadowRoleManager.removeHeldRole(RoleManager.ROLE_SMS)
+        // Robolectric 4.18.1 clears default-application role availability when removing the sole holder.
+        shadowRoleManager.addAvailableRole(RoleManager.ROLE_SMS)
         assertTrue(androidController.isSmsRoleAvailable())
         assertFalse(androidController.isSmsRoleHeld())
         assertFalse(defaultController.refreshRoleState().isDefaultSmsApp)
