@@ -1,0 +1,335 @@
+package com.mysmsapp.privatesms.feature.reminders
+
+import android.app.Application
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
+import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
+import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
+import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.inject.Provider
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class RemindersContactIpcOffloadTest {
+    private val mainExecutor = Executors.newSingleThreadExecutor { Thread(it, MAIN_THREAD_NAME) }
+    private val ioExecutor = Executors.newSingleThreadExecutor { Thread(it, IO_THREAD_NAME) }
+    private val mainDispatcher = mainExecutor.asCoroutineDispatcher()
+    private val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+    private val testDispatcherProvider =
+        object : DispatcherProvider {
+            override val io: CoroutineDispatcher = ioDispatcher
+            override val default: CoroutineDispatcher = ioDispatcher
+            override val main: CoroutineDispatcher = mainDispatcher
+        }
+
+    private lateinit var dbFile: File
+    private lateinit var database: PrivateSmsDatabase
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(mainDispatcher)
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        dbFile = File(context.cacheDir, "reminders_contact_ipc_offload.db").apply { delete() }
+        database =
+            Room
+                .databaseBuilder(context, PrivateSmsDatabase::class.java, dbFile.absolutePath)
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .allowMainThreadQueries()
+                .build()
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+        mainExecutor.shutdown()
+        ioExecutor.shutdown()
+        mainExecutor.awaitTermination(5, TimeUnit.SECONDS)
+        ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
+        mainExecutor.shutdownNow()
+        ioExecutor.shutdownNow()
+        database.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `uiState resolves contacts off main thread and deduplicates across attention rows and emissions`() {
+        val now = System.currentTimeMillis()
+        val repeatedAddress = "+919820144120"
+        val unknownAddress = "+919900112233"
+        val nonAttentionAddress = "+918800112233"
+        val contactsMap = ConcurrentHashMap<String, String>().apply { put(repeatedAddress, "Priya Sharma") }
+        val resolver = RecordingContactsResolver(contactsMap)
+
+        runBlocking {
+            val dao = database.scheduledMessageLedgerDao()
+            dao.upsertMessage(createMessage("uuid-1", repeatedAddress, "Stored 1", ScheduledMessageState.NEEDS_ATTENTION, now))
+            dao.upsertMessage(createMessage("uuid-2", repeatedAddress, "Stored 2", ScheduledMessageState.FAILED, now))
+            dao.upsertMessage(createMessage("uuid-3", unknownAddress, "Fallback Contact", ScheduledMessageState.NEEDS_ATTENTION, now))
+            dao.upsertMessage(createMessage("uuid-4", nonAttentionAddress, "Scheduled Only", ScheduledMessageState.SCHEDULED, now))
+        }
+
+        val viewModel = createViewModel(resolver)
+        val collectorScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        val latestState = MutableStateFlow(viewModel.uiState.value)
+        val job = collectorScope.launch { viewModel.uiState.collect { latestState.value = it } }
+
+        try {
+            waitForCondition { !latestState.value.isLoading && latestState.value.needsAttentionMessages.size == 3 }
+
+            val attention = latestState.value.needsAttentionMessages
+            assertEquals(listOf("Priya Sharma", "Priya Sharma"), attention.filter { it.scheduleUuid != "uuid-3" }.map { it.recipientTitle })
+            assertEquals("Fallback Contact", attention.single { it.scheduleUuid == "uuid-3" }.recipientTitle)
+            assertTrue("Expected contact lookups to occur", resolver.observedThreads.isNotEmpty())
+            assertTrue(
+                "Contact IPC must run on $IO_THREAD_NAME and never $MAIN_THREAD_NAME; saw ${resolver.observedThreads}",
+                resolver.observedThreads.all { it.startsWith(IO_THREAD_NAME) && !it.startsWith(MAIN_THREAD_NAME) },
+            )
+            assertEquals(1, resolver.lookupCount(repeatedAddress))
+            assertEquals(1, resolver.lookupCount(unknownAddress))
+            assertEquals(0, resolver.lookupCount(nonAttentionAddress))
+
+            // Trigger another emission via reminder creation without changing attention message recipients.
+            viewModel.onCreateReminder(
+                title = "Pay broadband bill",
+                reminderType = ReminderType.BILL,
+                triggerEpochMillis = now + 7_200_000L,
+            )
+            waitForCondition { latestState.value.activeReminders.size == 1 }
+
+            assertEquals("Subsequent emission must reuse cached contact", 1, resolver.lookupCount(repeatedAddress))
+            assertEquals("Subsequent emission must reuse negative cache", 1, resolver.lookupCount(unknownAddress))
+        } finally {
+            job.cancel()
+            collectorScope.cancel()
+        }
+    }
+
+    private fun createMessage(
+        uuid: String,
+        address: String,
+        storedName: String,
+        state: ScheduledMessageState,
+        now: Long,
+    ): ScheduledMessageEntity =
+        ScheduledMessageEntity(
+            scheduleUuid = uuid,
+            conversationId = 1L,
+            recipientAddress = address,
+            recipientDisplayName = storedName,
+            bodyText = "Attention test message",
+            scheduledForEpochMillis = now + 3_600_000L,
+            exactAlarmGranted = true,
+            state = state.name,
+            attemptCount = 1,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+
+    private fun createViewModel(contactsResolver: ContactsResolver): RemindersViewModel {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val indexStore =
+            DirectBootTriggerIndexStore(
+                context = context,
+                wrappingKeyProvider =
+                    object : DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                    },
+            )
+        val exactAlarmCapability =
+            object : ExactAlarmCapability {
+                override fun canScheduleExactAlarms(): Boolean = true
+
+                override fun createRequestExactAlarmIntent(): Intent = Intent()
+            }
+        lateinit var coordinator: DirectBootScheduleCoordinator
+        val radioDispatcher =
+            ScheduledSmsRadioDispatcher(
+                context = context,
+                ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+                directBootIndexStore = indexStore,
+                notificationHelper = ScheduleNotificationHelper(context),
+                exactAlarmCapability = exactAlarmCapability,
+                smsRadioTransport = noOpTransport(),
+                providerStore = TelephonySmsProviderStore(context, noOpInboxSorter()),
+                smsRoleController = grantedRoleController(context),
+                coordinatorProvider = Provider { coordinator },
+                ioDispatcher = ioDispatcher,
+            )
+        coordinator =
+            DirectBootScheduleCoordinator(
+                context = context,
+                directBootIndexStore = indexStore,
+                notificationHelper = ScheduleNotificationHelper(context),
+                exactAlarmCapability = exactAlarmCapability,
+                userUnlockedChecker =
+                    object : UserUnlockedChecker {
+                        override fun isUserUnlocked(): Boolean = true
+                    },
+                fallbackWorkScheduler =
+                    object : FallbackWorkScheduler {
+                        override fun scheduleInexactFallbackWork(
+                            uniqueKey: String,
+                            delayMillis: Long,
+                        ) = Unit
+
+                        override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+                    },
+                reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
+                ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+                radioDispatcherProvider = Provider { radioDispatcher },
+                ioDispatcher = ioDispatcher,
+            )
+        return RemindersViewModel(
+            reminderDao = database.reminderScheduleDao(),
+            ledgerDao = database.scheduledMessageLedgerDao(),
+            passbookDao = database.passbookDao(),
+            coordinator = coordinator,
+            radioDispatcher = radioDispatcher,
+            exactAlarmCapability = exactAlarmCapability,
+            financeAuthSessionManager = FinanceAuthSessionManager(),
+            contactsResolver = contactsResolver,
+            dispatcherProvider = testDispatcherProvider,
+        )
+    }
+
+    private fun noOpInboxSorter(): BackgroundInboxSorter =
+        object : BackgroundInboxSorter {
+            override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+
+            override fun syncAuthorizationState() = Unit
+
+            override fun startInitialSortIfAuthorized() = Unit
+
+            override fun refreshInboxIfAuthorized() = Unit
+        }
+
+    private fun grantedRoleController(context: Application): SmsRoleController =
+        object : SmsRoleController {
+            override val packageName: String = context.packageName
+            override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+            override fun isSmsRoleAvailable(): Boolean = true
+
+            override fun isSmsRoleHeld(): Boolean = true
+
+            override fun isNotificationsPermissionGranted(): Boolean = true
+
+            override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+            override fun createAppInfoSettingsIntent(): Intent = Intent()
+        }
+
+    private fun noOpTransport(): SmsRadioTransport =
+        object : SmsRadioTransport {
+            override fun sendSinglePart(
+                subId: Int?,
+                recipientAddress: String,
+                text: String,
+                sentIntent: PendingIntent,
+            ) = Unit
+
+            override fun sendMultipart(
+                subId: Int?,
+                recipientAddress: String,
+                parts: List<String>,
+                sentIntents: List<PendingIntent>,
+            ) = Unit
+        }
+
+    private fun waitForCondition(predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 15_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return
+            Thread.sleep(20)
+        }
+        assertTrue("Condition was not met within timeout", predicate())
+    }
+
+    private class RecordingContactsResolver(
+        private val namesByNumber: Map<String, String>,
+    ) : ContactsResolver {
+        val observedThreads = CopyOnWriteArrayList<String>()
+        private val countsByNumber = ConcurrentHashMap<String, AtomicInteger>()
+
+        override fun hasReadContactsPermission(): Boolean = true
+
+        override fun lookupByPhoneNumber(address: String): ContactSummary? {
+            observedThreads.add(Thread.currentThread().name)
+            countsByNumber.computeIfAbsent(address) { AtomicInteger(0) }.incrementAndGet()
+            val name = namesByNumber[address] ?: return null
+            return ContactSummary(displayName = name, phoneNumber = address)
+        }
+
+        override fun searchContacts(
+            query: String,
+            limit: Int,
+        ): List<ContactSummary> = emptyList()
+
+        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+
+        fun lookupCount(address: String): Int = countsByNumber[address]?.get() ?: 0
+    }
+
+    companion object {
+        private const val MAIN_THREAD_NAME = "test-rem-contact-main"
+        private const val IO_THREAD_NAME = "test-rem-contact-io"
+    }
+}

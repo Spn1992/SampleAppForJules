@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.scheduler
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
@@ -23,12 +25,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 @HiltViewModel
@@ -40,8 +44,10 @@ class SchedulerViewModel
         private val radioDispatcher: ScheduledSmsRadioDispatcher,
         private val exactAlarmCapability: ExactAlarmCapability,
         private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+        private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     ) : ViewModel() {
         private val transientStatusMessage = MutableStateFlow<String?>(null)
+        private val contactDisplayNameCache = ConcurrentHashMap<String, String>()
 
         val uiState: StateFlow<SchedulerUiState> =
             combine(
@@ -56,17 +62,19 @@ class SchedulerViewModel
                     armedDirectBootCount = armedCount,
                     statusMessage = statusMsg,
                 )
-            }.stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000),
-                initialValue =
-                    SchedulerUiState(
-                        isLoading = true,
-                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
-                    ),
-            )
+            }.flowOn(dispatcherProvider.io)
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5_000),
+                    initialValue =
+                        SchedulerUiState(
+                            isLoading = true,
+                            canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
+                        ),
+                )
 
         fun onForegroundResume() {
+            contactDisplayNameCache.clear()
             viewModelScope.launch {
                 coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
             }
@@ -151,6 +159,7 @@ class SchedulerViewModel
             val sent = mutableListOf<ScheduledQueueItemUiModel>()
             val editableMeta = LinkedHashMap<String, EditableScheduledMessageMeta>()
             val editableDetails = LinkedHashMap<String, ScheduledMessageActionSheetTarget>()
+            val emissionContactCache = HashMap<String, String>()
 
             for (bundle in allMessages) {
                 val state =
@@ -162,6 +171,7 @@ class SchedulerViewModel
                     resolveRecipientDisplayName(
                         recipientAddress = bundle.message.recipientAddress,
                         storedDisplayName = bundle.message.recipientDisplayName,
+                        emissionCache = emissionContactCache,
                     )
                 val sentPartCount =
                     orderedParts.count {
@@ -298,16 +308,41 @@ class SchedulerViewModel
         private fun resolveRecipientDisplayName(
             recipientAddress: String,
             storedDisplayName: String,
+            emissionCache: MutableMap<String, String>,
         ): String {
+            val key = recipientAddress.trim()
+            if (key.isEmpty()) {
+                return storedDisplayName.ifBlank { recipientAddress }
+            }
+            val cached = emissionCache[key] ?: contactDisplayNameCache[key]
             val freshName =
-                runCatching {
-                    contactsResolver
-                        .lookupByPhoneNumber(recipientAddress)
-                        ?.displayName
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                }.getOrNull()
+                if (cached != null) {
+                    emissionCache.putIfAbsent(key, cached)
+                    cached.ifEmpty { null }
+                } else {
+                    val lookupResult =
+                        runCatching {
+                            contactsResolver
+                                .lookupByPhoneNumber(key)
+                                ?.displayName
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                        }
+                    val resolved = lookupResult.getOrNull().orEmpty()
+                    emissionCache[key] = resolved
+                    if (lookupResult.isSuccess) {
+                        if (contactDisplayNameCache.size >= MAX_CONTACT_CACHE_SIZE) {
+                            contactDisplayNameCache.clear()
+                        }
+                        contactDisplayNameCache[key] = resolved
+                    }
+                    resolved.ifEmpty { null }
+                }
             return freshName ?: storedDisplayName.ifBlank { recipientAddress }
+        }
+
+        private companion object {
+            private const val MAX_CONTACT_CACHE_SIZE = 256
         }
     }
 

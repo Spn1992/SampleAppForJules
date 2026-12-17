@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.reminders
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
@@ -28,12 +30,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 @HiltViewModel
@@ -49,7 +53,10 @@ class RemindersViewModel
         private val exactAlarmCapability: ExactAlarmCapability,
         private val financeAuthSessionManager: FinanceAuthSessionManager,
         private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+        private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     ) : ViewModel() {
+        private val contactDisplayNameCache = ConcurrentHashMap<String, String>()
+
         private data class RemindersGateState(
             val canScheduleExactAlarms: Boolean,
             val armedDirectBootCount: Int,
@@ -94,19 +101,22 @@ class RemindersViewModel
                     canScheduleExactAlarms = gateState.canScheduleExactAlarms,
                     armedDirectBootCount = gateState.armedDirectBootCount,
                     contactsResolver = contactsResolver,
+                    contactDisplayNameCache = contactDisplayNameCache,
                 ).copy(isFinanceLocked = gateState.isFinanceLocked)
-            }.stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000),
-                initialValue =
-                    RemindersUiState(
-                        isLoading = true,
-                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
-                        isFinanceLocked = financeAuthSessionManager.isCurrentlyLocked(),
-                    ),
-            )
+            }.flowOn(dispatcherProvider.io)
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5_000),
+                    initialValue =
+                        RemindersUiState(
+                            isLoading = true,
+                            canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
+                            isFinanceLocked = financeAuthSessionManager.isCurrentlyLocked(),
+                        ),
+                )
 
         fun onForegroundResume() {
+            contactDisplayNameCache.clear()
             viewModelScope.launch {
                 coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
             }
@@ -216,6 +226,7 @@ private fun buildRemindersUiState(
     canScheduleExactAlarms: Boolean,
     armedDirectBootCount: Int,
     contactsResolver: ContactsResolver,
+    contactDisplayNameCache: ConcurrentHashMap<String, String>,
 ): RemindersUiState {
     val suggestedCards =
         reminders
@@ -233,7 +244,7 @@ private fun buildRemindersUiState(
             .sortedByDescending { it.reminder.updatedAtEpochMillis }
             .map { bundle -> mapCompletedReminderCard(bundle) }
 
-    val attentionSms = mapNeedsAttentionMessages(messages, contactsResolver)
+    val attentionSms = mapNeedsAttentionMessages(messages, contactsResolver, contactDisplayNameCache)
 
     return RemindersUiState(
         isLoading = false,
@@ -251,43 +262,85 @@ private fun buildRemindersUiState(
 private fun mapNeedsAttentionMessages(
     messages: List<ScheduledMessageWithParts>,
     contactsResolver: ContactsResolver,
-) = messages
-    .filter {
-        it.message.state == ScheduledMessageState.NEEDS_ATTENTION.name ||
-            it.message.state == ScheduledMessageState.FAILED.name
-    }.map { bundle ->
-        val resolvedDisplayName =
-            runCatching {
-                contactsResolver
-                    .lookupByPhoneNumber(bundle.message.recipientAddress)
-                    ?.displayName
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-            }.getOrNull() ?: bundle.message.recipientDisplayName
-        NeedsAttentionMessageCardMapper.map(
-            input =
-                NeedsAttentionMessageInput(
-                    scheduleUuid = bundle.message.scheduleUuid,
-                    recipientDisplayName = resolvedDisplayName,
+    contactDisplayNameCache: ConcurrentHashMap<String, String>,
+) = run {
+    val emissionContactCache = HashMap<String, String>()
+    messages
+        .filter {
+            it.message.state == ScheduledMessageState.NEEDS_ATTENTION.name ||
+                it.message.state == ScheduledMessageState.FAILED.name
+        }.map { bundle ->
+            val resolvedDisplayName =
+                resolveCachedRecipientDisplayName(
                     recipientAddress = bundle.message.recipientAddress,
-                    simLabel = bundle.message.simLabel,
-                    scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
-                    isUnicode = SmsSegmentSplitter.isUnicodeUcs2(bundle.message.bodyText),
-                    parts =
-                        bundle.orderedParts.map { part ->
-                            ScheduledMessagePartStatusInput(
-                                partIndex = part.partIndex,
-                                stateName = part.state,
-                                completedAtEpochMillis = part.completedAtEpochMillis,
-                                failureReason = part.failureReason,
-                            )
-                        },
-                ),
-            formatDateTime = ::formatReminderDateTime,
-            formatTimeOnly = ::formatReminderTimeOnly,
-            fallbackOnBlankFailureReason = false,
-        )
-    }
+                    storedDisplayName = bundle.message.recipientDisplayName,
+                    contactsResolver = contactsResolver,
+                    contactDisplayNameCache = contactDisplayNameCache,
+                    emissionCache = emissionContactCache,
+                )
+            NeedsAttentionMessageCardMapper.map(
+                input =
+                    NeedsAttentionMessageInput(
+                        scheduleUuid = bundle.message.scheduleUuid,
+                        recipientDisplayName = resolvedDisplayName,
+                        recipientAddress = bundle.message.recipientAddress,
+                        simLabel = bundle.message.simLabel,
+                        scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                        isUnicode = SmsSegmentSplitter.isUnicodeUcs2(bundle.message.bodyText),
+                        parts =
+                            bundle.orderedParts.map { part ->
+                                ScheduledMessagePartStatusInput(
+                                    partIndex = part.partIndex,
+                                    stateName = part.state,
+                                    completedAtEpochMillis = part.completedAtEpochMillis,
+                                    failureReason = part.failureReason,
+                                )
+                            },
+                    ),
+                formatDateTime = ::formatReminderDateTime,
+                formatTimeOnly = ::formatReminderTimeOnly,
+                fallbackOnBlankFailureReason = false,
+            )
+        }
+}
+
+private const val MAX_REMINDERS_CONTACT_CACHE_SIZE = 256
+
+private fun resolveCachedRecipientDisplayName(
+    recipientAddress: String,
+    storedDisplayName: String,
+    contactsResolver: ContactsResolver,
+    contactDisplayNameCache: ConcurrentHashMap<String, String>,
+    emissionCache: MutableMap<String, String>,
+): String {
+    val key = recipientAddress.trim()
+    if (key.isEmpty()) return storedDisplayName
+    val cached = emissionCache[key] ?: contactDisplayNameCache[key]
+    val freshName =
+        if (cached != null) {
+            emissionCache.putIfAbsent(key, cached)
+            cached.ifEmpty { null }
+        } else {
+            val lookupResult =
+                runCatching {
+                    contactsResolver
+                        .lookupByPhoneNumber(key)
+                        ?.displayName
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                }
+            val resolved = lookupResult.getOrNull().orEmpty()
+            emissionCache[key] = resolved
+            if (lookupResult.isSuccess) {
+                if (contactDisplayNameCache.size >= MAX_REMINDERS_CONTACT_CACHE_SIZE) {
+                    contactDisplayNameCache.clear()
+                }
+                contactDisplayNameCache[key] = resolved
+            }
+            resolved.ifEmpty { null }
+        }
+    return freshName ?: storedDisplayName
+}
 
 private fun FinanceAuthSessionManager.isCurrentlyLocked(): Boolean {
     val hydrated = isAuthStateHydrated.value
