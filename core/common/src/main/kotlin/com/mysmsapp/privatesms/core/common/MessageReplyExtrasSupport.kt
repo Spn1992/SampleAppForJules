@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.telephony.SubscriptionManager
+import kotlinx.coroutines.CancellationException
 
 data class SignatureSettings(
     val isEnabled: Boolean = true,
@@ -54,16 +55,12 @@ object SmsSignatureResolver {
         readMetadata: suspend (String) -> String?,
     ): SignatureSettings {
         val enabled =
-            runCatching {
-                readMetadata(KEY_SIGNATURE_ENABLED)
-            }.getOrNull()
+            readMetadataOrNull(KEY_SIGNATURE_ENABLED, readMetadata)
                 ?.trim()
                 ?.let { !it.equals("false", ignoreCase = true) }
                 ?: true
         val globalSignature =
-            runCatching {
-                readMetadata(KEY_GLOBAL_SIGNATURE)
-            }.getOrNull()
+            readMetadataOrNull(KEY_GLOBAL_SIGNATURE, readMetadata)
                 ?.trim()
                 .orEmpty()
         val perSimSignatures = loadPerSimSignatures(subscriptionIds, readMetadata)
@@ -84,14 +81,22 @@ object SmsSignatureResolver {
             .distinct()
             .mapNotNull { subId ->
                 val sig =
-                    runCatching {
-                        readMetadata(simSignatureKey(subId))
-                    }.getOrNull()
+                    readMetadataOrNull(simSignatureKey(subId), readMetadata)
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
                 sig?.let { subId to it }
             }.toMap()
     }
+
+    private suspend fun readMetadataOrNull(
+        key: String,
+        readMetadata: suspend (String) -> String?,
+    ): String? =
+        runCatching {
+            readMetadata(key)
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrNull()
 }
 
 object QuickReplyDefaults {

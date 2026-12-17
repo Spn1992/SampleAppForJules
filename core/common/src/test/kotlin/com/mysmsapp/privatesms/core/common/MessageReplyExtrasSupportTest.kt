@@ -6,10 +6,12 @@ import android.speech.RecognizerIntent
 import android.telephony.SubscriptionManager
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -93,6 +95,46 @@ class MessageReplyExtrasSupportTest {
             assertEquals("", fallbackSettings.globalSignature)
             assertTrue(fallbackSettings.perSimSignatures.isEmpty())
         }
+
+    @Test
+    fun `loadSignatureSettings and loadPerSimSignatures propagate CancellationException`() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                SmsSignatureResolver.loadSignatureSettings(
+                    subscriptionIds = listOf(1),
+                    readMetadata = { key ->
+                        if (key == SmsSignatureResolver.KEY_SIGNATURE_ENABLED) {
+                            throw CancellationException("cancelled enabled read")
+                        }
+                        null
+                    },
+                )
+            }
+        }
+
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                SmsSignatureResolver.loadSignatureSettings(
+                    subscriptionIds = listOf(1),
+                    readMetadata = { key ->
+                        if (key == SmsSignatureResolver.KEY_GLOBAL_SIGNATURE) {
+                            throw CancellationException("cancelled global read")
+                        }
+                        null
+                    },
+                )
+            }
+        }
+
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                SmsSignatureResolver.loadPerSimSignatures(
+                    subscriptionIds = listOf(1),
+                    readMetadata = { throw CancellationException("cancelled sim read") },
+                )
+            }
+        }
+    }
 
     @Test
     fun `QuickReplyDefaults inserts templates with expected spacing`() {
