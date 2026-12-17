@@ -25,6 +25,11 @@ class WholeAppFlagSecurePreferencesStore
                 entity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED
             }
 
+        fun observeExplicitWholeAppFlagSecureEnabled(): Flow<Boolean?> =
+            appMetadataDao.observeByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED).map { entity ->
+                entity?.metadataValue?.toBooleanStrictOrNull()
+            }
+
         suspend fun isWholeAppFlagSecureEnabled(): Boolean =
             appMetadataDao
                 .getByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED)

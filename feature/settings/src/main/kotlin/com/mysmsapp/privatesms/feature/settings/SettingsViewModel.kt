@@ -26,6 +26,8 @@ import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
@@ -33,6 +35,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsUiState(
@@ -75,6 +79,12 @@ data class SettingsUiState(
     val isRootWarningDismissed: Boolean = false,
     val storageBreakdown: LocalStorageBreakdown = LocalStorageBreakdown(),
     val dbMaintenanceResult: DbMaintenanceResult = DbMaintenanceResult(),
+    val databaseEncryptionState: DatabaseEncryptionUiState = DatabaseEncryptionUiState(),
+    val otpClipboardAutoClearSeconds: Int = OtpClipboardAutoClearPreferencesStore.DEFAULT_DELAY_SECONDS,
+    val isSmsSignatureEnabled: Boolean = true,
+    val globalSmsSignature: String = "",
+    val activeSims: List<ActiveSimSlot> = emptyList(),
+    val perSimSignatures: Map<Int, String> = emptyMap(),
 )
 
 sealed interface SettingsEffect {
@@ -124,6 +134,10 @@ class SettingsViewModel private constructor(
     private val wholeAppFlagSecurePreferencesStore: WholeAppFlagSecurePreferencesStore? = null,
     private val localRootTamperChecker: LocalRootTamperChecker? = null,
     private val dataMaintenanceGateway: SettingsDataMaintenanceGateway? = null,
+    private val databaseEncryptionGateway: SettingsDatabaseEncryptionGateway? = null,
+    private val otpClipboardAutoClearPreferencesStore: OtpClipboardAutoClearPreferencesStore? = null,
+    private val smsSignaturePreferencesStore: SmsSignaturePreferencesStore? = null,
+    private val activeSimProvider: ActiveSimProvider? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -145,6 +159,10 @@ class SettingsViewModel private constructor(
         wholeAppFlagSecurePreferencesStore: WholeAppFlagSecurePreferencesStore,
         localRootTamperChecker: LocalRootTamperChecker,
         dataMaintenanceGateway: SettingsDataMaintenanceGateway,
+        databaseEncryptionGateway: SettingsDatabaseEncryptionGateway,
+        otpClipboardAutoClearPreferencesStore: OtpClipboardAutoClearPreferencesStore,
+        smsSignaturePreferencesStore: SmsSignaturePreferencesStore,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -166,6 +184,10 @@ class SettingsViewModel private constructor(
         wholeAppFlagSecurePreferencesStore = wholeAppFlagSecurePreferencesStore,
         localRootTamperChecker = localRootTamperChecker,
         dataMaintenanceGateway = dataMaintenanceGateway,
+        databaseEncryptionGateway = databaseEncryptionGateway,
+        otpClipboardAutoClearPreferencesStore = otpClipboardAutoClearPreferencesStore,
+        smsSignaturePreferencesStore = smsSignaturePreferencesStore,
+        activeSimProvider = activeSimProvider,
     )
 
     constructor(
@@ -241,6 +263,10 @@ class SettingsViewModel private constructor(
         wholeAppFlagSecurePreferencesStore: WholeAppFlagSecurePreferencesStore? = null,
         localRootTamperChecker: LocalRootTamperChecker? = null,
         dataMaintenanceGateway: SettingsDataMaintenanceGateway? = null,
+        databaseEncryptionGateway: SettingsDatabaseEncryptionGateway? = null,
+        otpClipboardAutoClearPreferencesStore: OtpClipboardAutoClearPreferencesStore? = null,
+        smsSignaturePreferencesStore: SmsSignaturePreferencesStore? = null,
+        activeSimProvider: ActiveSimProvider? = null,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -265,6 +291,10 @@ class SettingsViewModel private constructor(
         wholeAppFlagSecurePreferencesStore = wholeAppFlagSecurePreferencesStore,
         localRootTamperChecker = localRootTamperChecker,
         dataMaintenanceGateway = dataMaintenanceGateway,
+        databaseEncryptionGateway = databaseEncryptionGateway,
+        otpClipboardAutoClearPreferencesStore = otpClipboardAutoClearPreferencesStore,
+        smsSignaturePreferencesStore = smsSignaturePreferencesStore,
+        activeSimProvider = activeSimProvider,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -361,6 +391,19 @@ class SettingsViewModel private constructor(
         }
         if (dataMaintenanceGateway != null) {
             onRefreshStorageUsage()
+        }
+        if (databaseEncryptionGateway != null) {
+            onRefreshDatabaseEncryptionStatus()
+        }
+        if (otpClipboardAutoClearPreferencesStore != null) {
+            viewModelScope.launch {
+                otpClipboardAutoClearPreferencesStore.observeDelaySeconds().collect { seconds ->
+                    _uiState.update { it.copy(otpClipboardAutoClearSeconds = seconds) }
+                }
+            }
+        }
+        if (smsSignaturePreferencesStore != null || activeSimProvider != null) {
+            refreshSmsSignatureSettings()
         }
         if (scopedMoveRuleDao != null) {
             viewModelScope.launch {
@@ -742,6 +785,222 @@ class SettingsViewModel private constructor(
                 current.copy(
                     storageBreakdown = updatedStorage ?: current.storageBreakdown,
                     statusAnnouncement = message,
+                )
+            }
+        }
+    }
+
+    fun onRefreshDatabaseEncryptionStatus() {
+        val gateway = databaseEncryptionGateway ?: return
+        viewModelScope.launch {
+            val status =
+                runCatching { gateway.inspectStatus() }.getOrElse {
+                    DatabaseEncryptionUiState(
+                        statusLabel = "Unable to inspect database key status.",
+                        operationStatus = DatabaseKeyOperationStatus.ERROR,
+                        operationMessage = "Could not inspect Android Keystore key status.",
+                    )
+                }
+            _uiState.update { current ->
+                current.copy(
+                    databaseEncryptionState =
+                        status.copy(
+                            operationStatus = current.databaseEncryptionState.operationStatus,
+                            operationMessage =
+                                status.operationMessage.ifBlank {
+                                    current.databaseEncryptionState.operationMessage
+                                },
+                        ),
+                )
+            }
+        }
+    }
+
+    fun onRotateWrappingKeyClicked() {
+        val gateway = databaseEncryptionGateway ?: return
+        if (!_uiState.value.databaseEncryptionState.canRotateOrRekey) return
+        _uiState.update { current ->
+            current.copy(
+                databaseEncryptionState =
+                    current.databaseEncryptionState.copy(
+                        operationStatus = DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY,
+                        operationMessage = "Rotating Android Keystore wrapping key…",
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            val outcome =
+                runCatching { gateway.rotateWrappingKey() }.getOrElse {
+                    DatabaseEncryptionOperationOutcome(
+                        success = false,
+                        message = "Wrapping key rotation failed unexpectedly.",
+                    )
+                }
+            val refreshed = runCatching { gateway.inspectStatus() }.getOrNull()
+            _uiState.update { current ->
+                val base = refreshed ?: current.databaseEncryptionState
+                current.copy(
+                    databaseEncryptionState =
+                        base.copy(
+                            operationStatus =
+                                if (outcome.success) {
+                                    DatabaseKeyOperationStatus.SUCCESS
+                                } else {
+                                    DatabaseKeyOperationStatus.ERROR
+                                },
+                            operationMessage = outcome.message,
+                        ),
+                    statusAnnouncement = outcome.message,
+                )
+            }
+        }
+    }
+
+    fun onRekeySqlCipherDatabaseClicked() {
+        val gateway = databaseEncryptionGateway ?: return
+        if (!_uiState.value.databaseEncryptionState.canRotateOrRekey) return
+        _uiState.update { current ->
+            current.copy(
+                databaseEncryptionState =
+                    current.databaseEncryptionState.copy(
+                        operationStatus = DatabaseKeyOperationStatus.REKEYING_DATABASE,
+                        operationMessage = "Re-keying SQLCipher database with a fresh 256-bit key…",
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            val outcome =
+                runCatching { gateway.rekeyDatabase() }.getOrElse {
+                    DatabaseEncryptionOperationOutcome(
+                        success = false,
+                        message = "SQLCipher database re-key failed unexpectedly.",
+                    )
+                }
+            val refreshed = runCatching { gateway.inspectStatus() }.getOrNull()
+            _uiState.update { current ->
+                val base = refreshed ?: current.databaseEncryptionState
+                current.copy(
+                    databaseEncryptionState =
+                        base.copy(
+                            operationStatus =
+                                if (outcome.success) {
+                                    DatabaseKeyOperationStatus.SUCCESS
+                                } else {
+                                    DatabaseKeyOperationStatus.ERROR
+                                },
+                            operationMessage = outcome.message,
+                        ),
+                    statusAnnouncement = outcome.message,
+                )
+            }
+        }
+    }
+
+    fun onSelectOtpClipboardAutoClearSeconds(seconds: Int) {
+        val sanitized = OtpClipboardAutoClearPreferencesStore.normalizeDelaySeconds(seconds)
+        val label = OtpClipboardAutoClearPreferencesStore.formatDelayLabel(sanitized)
+        _uiState.update {
+            it.copy(
+                otpClipboardAutoClearSeconds = sanitized,
+                statusAnnouncement =
+                    if (sanitized <= 0) {
+                        "OTP clipboard auto-clear disabled."
+                    } else {
+                        "OTP clipboard auto-clear set to $label."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            otpClipboardAutoClearPreferencesStore?.setDelaySeconds(sanitized)
+        }
+    }
+
+    fun onToggleSmsSignatureEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                isSmsSignatureEnabled = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "SMS signatures enabled."
+                    } else {
+                        "SMS signatures disabled."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            smsSignaturePreferencesStore?.setSignatureEnabled(enabled)
+        }
+    }
+
+    fun onSaveGlobalSmsSignature(signature: String) {
+        val cleaned = signature.trim()
+        _uiState.update {
+            it.copy(
+                globalSmsSignature = cleaned,
+                statusAnnouncement =
+                    if (cleaned.isEmpty()) {
+                        "Global SMS signature cleared."
+                    } else {
+                        "Global SMS signature saved."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            smsSignaturePreferencesStore?.setGlobalSignature(cleaned)
+        }
+    }
+
+    fun onSavePerSimSmsSignature(
+        subscriptionId: Int,
+        signature: String,
+    ) {
+        val cleaned = signature.trim()
+        _uiState.update { current ->
+            val updatedMap =
+                if (cleaned.isEmpty()) {
+                    current.perSimSignatures - subscriptionId
+                } else {
+                    current.perSimSignatures + (subscriptionId to cleaned)
+                }
+            val simLabel =
+                current.activeSims.firstOrNull { it.subscriptionId == subscriptionId }?.chipLabel ?: "SIM"
+            current.copy(
+                perSimSignatures = updatedMap,
+                statusAnnouncement =
+                    if (cleaned.isEmpty()) {
+                        "$simLabel signature cleared."
+                    } else {
+                        "$simLabel signature saved."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            smsSignaturePreferencesStore?.setPerSimSignature(subscriptionId, cleaned)
+        }
+    }
+
+    private fun refreshSmsSignatureSettings() {
+        viewModelScope.launch {
+            val sims =
+                if (activeSimProvider != null) {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            activeSimProvider.getActiveSims()
+                        }
+                    }.getOrDefault(emptyList())
+                } else {
+                    _uiState.value.activeSims
+                }
+            val loaded =
+                smsSignaturePreferencesStore?.loadSettings(
+                    subscriptionIds = sims.map { it.subscriptionId },
+                )
+            _uiState.update { current ->
+                current.copy(
+                    activeSims = sims,
+                    isSmsSignatureEnabled = loaded?.isEnabled ?: current.isSmsSignatureEnabled,
+                    globalSmsSignature = loaded?.globalSignature ?: current.globalSmsSignature,
+                    perSimSignatures = loaded?.perSimSignatures ?: current.perSimSignatures,
                 )
             }
         }

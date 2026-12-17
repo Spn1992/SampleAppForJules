@@ -131,6 +131,8 @@ import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
+import com.mysmsapp.privatesms.core.database.DatabaseRecoveryController
 import com.mysmsapp.privatesms.core.database.DefaultInboxTabPreferencesStore
 import com.mysmsapp.privatesms.core.database.LegacyDatabaseImporter
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -224,10 +226,12 @@ import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
 import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
 import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
+import com.mysmsapp.privatesms.feature.settings.OtpClipboardAutoClearPreferencesStore
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
 import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
 import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
+import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesStore
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Deferred
@@ -455,6 +459,15 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var otpExpiryPreferencesStore: OtpExpiryPreferencesStore
 
+    @Inject
+    lateinit var databaseRecoveryController: DatabaseRecoveryController
+
+    @Inject
+    lateinit var wholeAppFlagSecurePreferencesStore: Lazy<WholeAppFlagSecurePreferencesStore>
+
+    @Inject
+    lateinit var otpClipboardAutoClearPreferencesStore: Lazy<OtpClipboardAutoClearPreferencesStore>
+
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
     private val resumeSyncCoordinator = ResumeSyncCoordinator(RESUME_RECONCILE_MIN_INTERVAL_MS)
 
@@ -560,6 +573,9 @@ class MainActivity : FragmentActivity() {
                 val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
                 val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
                 val wholeAppFlagSecureEnabled by securityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
+                val otpClipboardAutoClearSeconds by securityPreferencesStore.otpClipboardAutoClearSeconds.collectAsStateWithLifecycle()
+                val databaseRecoveryState by databaseRecoveryController.recoveryState.collectAsStateWithLifecycle()
+                var dismissedKeyRecoveryForSession by rememberSaveable { mutableStateOf(false) }
                 val otpExpiryMinutes by otpExpiryPreferencesStore.expiryMinutes.collectAsStateWithLifecycle()
                 val deviceIntegrityAssessment by
                     produceState(initialValue = DeviceIntegrityAssessment()) {
@@ -608,8 +624,58 @@ class MainActivity : FragmentActivity() {
                 FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockRequired)
                 FlagSecureScreenEffect(enabled = wholeAppFlagSecureEnabled)
 
-                // Hold NavHost creation until OnboardingCompletionState leaves Loading and auth state hydrates
-                if (onboardingState == OnboardingCompletionState.Loading || !isAuthStateHydrated) {
+                // Reconcile explicit SQLCipher-persisted security settings into AppSecurityPreferencesStore
+                // once cold-start onboarding/auth hydration completes so Settings and MainActivity stay unified.
+                LaunchedEffect(onboardingState, isAuthStateHydrated, securityPreferencesStore) {
+                    if (onboardingState != OnboardingCompletionState.Loading && isAuthStateHydrated) {
+                        launch(Dispatchers.IO) {
+                            runCatching {
+                                wholeAppFlagSecurePreferencesStore
+                                    .get()
+                                    .observeExplicitWholeAppFlagSecureEnabled()
+                                    .collect { explicitEnabled ->
+                                        if (explicitEnabled != null) {
+                                            securityPreferencesStore.setWholeAppFlagSecureEnabled(explicitEnabled)
+                                        }
+                                    }
+                            }
+                        }
+                        launch(Dispatchers.IO) {
+                            runCatching {
+                                otpClipboardAutoClearPreferencesStore
+                                    .get()
+                                    .observeExplicitDelaySeconds()
+                                    .collect { explicitDelay ->
+                                        if (explicitDelay != null) {
+                                            securityPreferencesStore.setOtpClipboardAutoClearSeconds(explicitDelay)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+
+                // Surface explicit user-confirmed SQLCipher key-unwrap recovery before normal workspace UI.
+                val shouldShowDatabaseRecovery =
+                    databaseRecoveryState is DatabaseKeyRecoveryState.ResetCompleted ||
+                        (databaseRecoveryState is DatabaseKeyRecoveryState.KeyUnwrapFailed && !dismissedKeyRecoveryForSession)
+                if (shouldShowDatabaseRecovery) {
+                    DatabaseRecoveryOverlay(
+                        recoveryState = databaseRecoveryState,
+                        onConfirmReset = { databaseRecoveryController.resetCorruptedAppDatabase() },
+                        onContinueTemporarySession = { dismissedKeyRecoveryForSession = true },
+                        onRestartApp = {
+                            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+                            if (launchIntent != null) {
+                                launchIntent.addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                                )
+                                startActivity(launchIntent)
+                            }
+                            finishAffinity()
+                        },
+                    )
+                } else if (onboardingState == OnboardingCompletionState.Loading || !isAuthStateHydrated) {
                     AccessibleStatePlaceholder(
                         kind = AccessibleStatePlaceholderKind.Loading,
                         message = stringResource(R.string.app_loading_state_message),
@@ -1277,6 +1343,7 @@ class MainActivity : FragmentActivity() {
                                             SensitiveClipboardCopier.copyOtp(
                                                 context = this@MainActivity,
                                                 otpCode = otpItem.code,
+                                                autoClearDelaySeconds = otpClipboardAutoClearSeconds,
                                             )
                                             showInboxStatus(getString(R.string.inbox_feedback_code_copied))
                                         },
@@ -1887,6 +1954,7 @@ class MainActivity : FragmentActivity() {
                                             SensitiveClipboardCopier.copyOtp(
                                                 context = this@MainActivity,
                                                 otpCode = otpCode,
+                                                autoClearDelaySeconds = otpClipboardAutoClearSeconds,
                                             )
                                             conversationViewModel.dismissSheet()
                                             conversationViewModel.showActionFeedback(
@@ -2037,6 +2105,7 @@ class MainActivity : FragmentActivity() {
                                                 launchSingleTop = true
                                             }
                                         },
+                                        onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled,
                                     )
                                 }
 
@@ -2088,6 +2157,12 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
                                         onOpenAppLockClick = { navController.navigate(AppRoutes.APP_LOCK) },
+                                        onWholeAppFlagSecureChanged = { enabled ->
+                                            securityPreferencesStore.setWholeAppFlagSecureEnabled(enabled)
+                                        },
+                                        onOtpClipboardAutoClearSecondsChanged = { seconds ->
+                                            securityPreferencesStore.setOtpClipboardAutoClearSeconds(seconds)
+                                        },
                                     )
                                 }
 
