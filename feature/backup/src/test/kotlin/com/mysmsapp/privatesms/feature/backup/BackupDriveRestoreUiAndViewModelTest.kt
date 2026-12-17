@@ -116,7 +116,7 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.onNodeWithTag("drive_restore_continue_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("drive_restore_local_instead_btn").assertIsDisplayed()
 
-        val pickerScreenshot = File("/tmp/backup_drive_restore_picker.png")
+        val pickerScreenshot = tempFolder.newFile("backup_drive_restore_picker.png")
         saveAllRootViewsScreenshot(pickerScreenshot)
         assertTrue("Drive restore picker screenshot must be non-empty", pickerScreenshot.length() > 1024)
 

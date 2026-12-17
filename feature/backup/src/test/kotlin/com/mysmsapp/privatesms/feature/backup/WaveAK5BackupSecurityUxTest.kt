@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -87,6 +89,8 @@ import java.io.InputStream
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -259,20 +263,19 @@ class WaveAK5BackupSecurityUxTest {
         composeRule.onNodeWithTag("recovery_key_pin_gate_overlay").assertIsDisplayed()
 
         // Enter Vault PIN -> because Finance Lock is enabled, must prompt for Finance Passbook PIN next
-        "1357".forEach { digit ->
-            composeRule.onNodeWithTag("vault_pin_key_$digit").performClick()
+        enterPinAndSubmit("1357")
+        waitUntilMainIdle {
+            composeRule
+                .onAllNodesWithText("Enter your Finance Passbook PIN to continue.")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         }
-        composeRule.onNodeWithTag("vault_pin_submit_btn").performClick()
-        composeRule.waitForIdle()
         assertFalse(viewModel.uiState.value.showPlaintextExportDialog)
         composeRule.onNodeWithText("Enter your Finance Passbook PIN to continue.").assertIsDisplayed()
 
         // Enter Finance PIN -> opens Plaintext Export dialog and keeps Finance session locked
-        "2468".forEach { digit ->
-            composeRule.onNodeWithTag("vault_pin_key_$digit").performClick()
-        }
-        composeRule.onNodeWithTag("vault_pin_submit_btn").performClick()
-        composeRule.waitForIdle()
+        enterPinAndSubmit("2468")
+        waitUntilMainIdle { viewModel.uiState.value.showPlaintextExportDialog }
 
         assertTrue(viewModel.uiState.value.showPlaintextExportDialog)
         assertFalse(
@@ -285,10 +288,25 @@ class WaveAK5BackupSecurityUxTest {
             .assertIsToggleable()
     }
 
+    private fun enterPinAndSubmit(pin: String) {
+        pin.forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performClick()
+    }
+
+    private fun waitUntilMainIdle(condition: () -> Boolean) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            condition()
+        }
+        composeRule.waitForIdle()
+    }
+
     @Test
     fun driveDeleteSingleAndAll_failClosedWithoutAuth_andRouteRequiresAuthBeforeDeleting() {
-        val deletedFileIds = mutableListOf<String>()
-        var deleteAllCalled = false
+        val deletedFileIds = CopyOnWriteArrayList<String>()
+        val deleteAllCalled = AtomicBoolean(false)
         val recordingDriveClient =
             object : DriveSyncClient {
                 override val isSupportedInFlavor: Boolean = true
@@ -315,7 +333,7 @@ class WaveAK5BackupSecurityUxTest {
                     accessToken: String,
                     scopeMode: DriveSyncScopeMode,
                 ): DriveDeleteAllOutcome {
-                    deleteAllCalled = true
+                    deleteAllCalled.set(true)
                     return DriveDeleteAllOutcome.Success(deletedArchiveCount = 2, deletedBlobCount = 1)
                 }
             }
@@ -334,7 +352,7 @@ class WaveAK5BackupSecurityUxTest {
         viewModel.onDeleteDriveArchive(archive)
         viewModel.onConfirmDeleteAllDriveBackups()
         assertTrue("Unauthenticated single delete must not call DriveSyncClient", deletedFileIds.isEmpty())
-        assertFalse("Unauthenticated delete-all must not call DriveSyncClient", deleteAllCalled)
+        assertFalse("Unauthenticated delete-all must not call DriveSyncClient", deleteAllCalled.get())
 
         // Route with cancelled biometric must NOT delete all
         val biometric = FakeBiometricAuthenticator(VaultBiometricAuthResult.Cancelled)
@@ -355,15 +373,15 @@ class WaveAK5BackupSecurityUxTest {
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_DIALOG).assertIsDisplayed()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_BTN).performClick()
         composeRule.waitForIdle()
-        assertFalse("Cancelled auth must not delete all cloud backups", deleteAllCalled)
+        assertFalse("Cancelled auth must not delete all cloud backups", deleteAllCalled.get())
 
         // Now allow biometric success and confirm again -> deletion runs
         biometric.nextResult = VaultBiometricAuthResult.Succeeded
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_BTN).performClick()
-        composeRule.waitForIdle()
-        assertTrue("Authenticated delete-all must invoke DriveSyncClient", deleteAllCalled)
+        waitUntilMainIdle { deleteAllCalled.get() }
+        assertTrue("Authenticated delete-all must invoke DriveSyncClient", deleteAllCalled.get())
     }
 
     @Test
@@ -502,7 +520,7 @@ class WaveAK5BackupSecurityUxTest {
             .performScrollTo()
             .assertIsToggleable()
 
-        val screenshot = File("/tmp/backup_settings_wave_ak5_font200.png")
+        val screenshot = tempFolder.newFile("backup_settings_wave_ak5_font200.png")
         saveRootScreenshot(screenshot)
         assertTrue("200% font-scale screenshot must be non-empty", screenshot.length() > 1024)
     }
