@@ -4,6 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,15 +40,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -65,6 +75,20 @@ object ScheduledMessageActionSheetTestTags {
     const val CANCEL_CONFIRM_DIALOG = "scheduled_cancel_confirm_dialog"
     const val CANCEL_CONFIRM_BUTTON = "scheduled_cancel_confirm_button"
     const val CANCEL_DISMISS_BUTTON = "scheduled_cancel_dismiss_button"
+    const val BODY_LOCKED_BANNER = "scheduled_action_sheet_body_locked_banner"
+    const val SIM_SELECTOR_ROW = "scheduled_action_sheet_sim_selector_row"
+    const val TIME_PREVIEW = "scheduled_action_sheet_time_preview"
+    const val PAST_TIME_ERROR = "scheduled_action_sheet_past_time_error"
+    const val ADJUST_MINUS_1D = "scheduled_action_sheet_adjust_minus_1d"
+    const val ADJUST_PLUS_1D = "scheduled_action_sheet_adjust_plus_1d"
+    const val ADJUST_MINUS_1H = "scheduled_action_sheet_adjust_minus_1h"
+    const val ADJUST_PLUS_1H = "scheduled_action_sheet_adjust_plus_1h"
+    const val ADJUST_MINUS_15M = "scheduled_action_sheet_adjust_minus_15m"
+    const val ADJUST_PLUS_15M = "scheduled_action_sheet_adjust_plus_15m"
+    const val ADJUST_MINUS_1M = "scheduled_action_sheet_adjust_minus_1m"
+    const val ADJUST_PLUS_1M = "scheduled_action_sheet_adjust_plus_1m"
+
+    fun simChip(subId: Int?): String = if (subId == null) "scheduled_action_sheet_sim_default" else "scheduled_action_sheet_sim_$subId"
 }
 
 data class ScheduledMessageActionSheetTarget(
@@ -74,6 +98,8 @@ data class ScheduledMessageActionSheetTarget(
     val bodyText: String = "",
     val scheduledForEpochMillis: Long = 0L,
     val sentPartCount: Int = 0,
+    val subId: Int? = null,
+    val simLabel: String? = null,
 )
 
 private enum class ActionSheetMode {
@@ -86,6 +112,7 @@ private enum class ReschedulePreset {
     PLUS_15_MIN,
     PLUS_1_HOUR,
     TOMORROW_MORNING,
+    CUSTOM,
 }
 
 private const val FIFTEEN_MINUTES_MILLIS = 15L * 60L * 1_000L
@@ -96,6 +123,7 @@ private const val ONE_HOUR_MILLIS = 60L * 60L * 1_000L
  * matching approved Stitch mockup `0c27aba3f1de4cde903bbe187e7b63d4`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("CyclomaticComplexMethod")
 @Composable
 fun ScheduledMessageActionSheet(
     target: ScheduledMessageActionSheetTarget,
@@ -105,16 +133,48 @@ fun ScheduledMessageActionSheet(
     onSaveEdit: ((scheduleUuid: String, bodyText: String, scheduledForEpochMillis: Long) -> Unit)? = null,
     clockMillis: () -> Long = { System.currentTimeMillis() },
     modifier: Modifier = Modifier,
+    availableSims: List<ActiveSimSlot> = emptyList(),
+    openDirectlyInEditMode: Boolean = false,
+    onSaveEditWithDetails: (
+        (
+            scheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+        ) -> Unit
+    )? = null,
 ) {
-    var mode by remember(target.scheduleUuid) { mutableStateOf(ActionSheetMode.ACTIONS) }
+    val isBodyLocked = target.sentPartCount > 0
+    val canEditInline = onSaveEditWithDetails != null || onSaveEdit != null
+    var mode by remember(target.scheduleUuid, openDirectlyInEditMode) {
+        mutableStateOf(if (openDirectlyInEditMode) ActionSheetMode.EDIT else ActionSheetMode.ACTIONS)
+    }
     var showCancelConfirmDialog by remember(target.scheduleUuid) { mutableStateOf(false) }
     var draftBody by remember(target.scheduleUuid, target.bodyText) { mutableStateOf(target.bodyText) }
     var selectedPreset by remember(target.scheduleUuid) { mutableStateOf(ReschedulePreset.KEEP_CURRENT) }
+    var customEpochMillis by remember(target.scheduleUuid, target.scheduledForEpochMillis) {
+        mutableStateOf<Long?>(null)
+    }
+    var selectedSubId by remember(target.scheduleUuid, target.subId) { mutableStateOf(target.subId) }
+    var simSelectionChanged by remember(target.scheduleUuid) { mutableStateOf(false) }
+    var showPastTimeError by remember(target.scheduleUuid) { mutableStateOf(false) }
+
+    val nowEpochMillis = clockMillis()
+    val effectiveEpochMillis =
+        resolveRescheduleEpochMillis(
+            preset = selectedPreset,
+            currentScheduledEpochMillis = target.scheduledForEpochMillis,
+            customEpochMillis = customEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+        )
+    val isFutureTime = effectiveEpochMillis > nowEpochMillis
 
     MySmsModalBottomSheet(
         onDismissRequest = {
             if (!showCancelConfirmDialog) {
-                if (mode == ActionSheetMode.EDIT) {
+                if (mode == ActionSheetMode.EDIT && !openDirectlyInEditMode) {
                     mode = ActionSheetMode.ACTIONS
                 } else {
                     onDismiss()
@@ -139,7 +199,7 @@ fun ScheduledMessageActionSheet(
                 ActionSheetMainContent(
                     target = target,
                     onEditClick = {
-                        if (onSaveEdit != null) {
+                        if (canEditInline) {
                             mode = ActionSheetMode.EDIT
                         } else {
                             onEditInComposer?.invoke(target.scheduleUuid)
@@ -154,23 +214,91 @@ fun ScheduledMessageActionSheet(
             } else {
                 ActionSheetEditContent(
                     target = target,
+                    isBodyLocked = isBodyLocked,
                     draftBody = draftBody,
-                    onDraftBodyChange = { draftBody = it },
-                    selectedPreset = selectedPreset,
-                    onSelectPreset = { selectedPreset = it },
-                    onBack = { mode = ActionSheetMode.ACTIONS },
-                    onSave = {
-                        val trimmed = draftBody.trim()
-                        if (trimmed.isNotEmpty()) {
-                            val updatedEpochMillis =
-                                resolveRescheduleEpochMillis(
-                                    preset = selectedPreset,
-                                    currentScheduledEpochMillis = target.scheduledForEpochMillis,
-                                    nowEpochMillis = clockMillis(),
-                                )
-                            onSaveEdit?.invoke(target.scheduleUuid, trimmed, updatedEpochMillis)
-                            onDismiss()
+                    onDraftBodyChange = {
+                        if (!isBodyLocked) {
+                            draftBody = it
                         }
+                    },
+                    selectedPreset = selectedPreset,
+                    effectiveEpochMillis = effectiveEpochMillis,
+                    isPastTimeError = !isFutureTime || showPastTimeError,
+                    availableSims = availableSims,
+                    selectedSubId = selectedSubId,
+                    onSelectSim = { nextSubId ->
+                        selectedSubId = nextSubId
+                        simSelectionChanged = true
+                    },
+                    onSelectPreset = { preset ->
+                        selectedPreset = preset
+                        customEpochMillis = null
+                        showPastTimeError = false
+                    },
+                    onAdjustTime = { deltaDays, deltaMinutes ->
+                        val liveNow = clockMillis()
+                        val base =
+                            resolveRescheduleEpochMillis(
+                                preset = selectedPreset,
+                                currentScheduledEpochMillis = target.scheduledForEpochMillis,
+                                customEpochMillis = customEpochMillis,
+                                nowEpochMillis = liveNow,
+                            )
+                        val adjusted =
+                            ScheduleSendTimeCalculator.adjustCustomEpochMillis(
+                                baseEpochMillis = base,
+                                deltaDays = deltaDays,
+                                deltaMinutes = deltaMinutes,
+                            )
+                        selectedPreset = ReschedulePreset.CUSTOM
+                        customEpochMillis = adjusted
+                        showPastTimeError = adjusted <= liveNow
+                    },
+                    onBack = {
+                        if (openDirectlyInEditMode) {
+                            onDismiss()
+                        } else {
+                            mode = ActionSheetMode.ACTIONS
+                        }
+                    },
+                    onSave = {
+                        val liveNow = clockMillis()
+                        val updatedEpochMillis =
+                            resolveRescheduleEpochMillis(
+                                preset = selectedPreset,
+                                currentScheduledEpochMillis = target.scheduledForEpochMillis,
+                                customEpochMillis = customEpochMillis,
+                                nowEpochMillis = liveNow,
+                            )
+                        if (updatedEpochMillis <= liveNow) {
+                            showPastTimeError = true
+                            return@ActionSheetEditContent
+                        }
+                        val trimmed = draftBody.trim()
+                        if (!isBodyLocked && trimmed.isEmpty()) {
+                            return@ActionSheetEditContent
+                        }
+                        val selectedSimLabel =
+                            selectedSubId?.let { id ->
+                                availableSims.firstOrNull { it.subscriptionId == id }?.chipLabel ?: target.simLabel
+                            }
+                        if (onSaveEditWithDetails != null) {
+                            onSaveEditWithDetails(
+                                target.scheduleUuid,
+                                if (isBodyLocked) null else trimmed,
+                                updatedEpochMillis,
+                                selectedSubId,
+                                simSelectionChanged,
+                                selectedSimLabel,
+                            )
+                        } else {
+                            onSaveEdit?.invoke(
+                                target.scheduleUuid,
+                                if (isBodyLocked) target.bodyText else trimmed,
+                                updatedEpochMillis,
+                            )
+                        }
+                        onDismiss()
                     },
                 )
             }
@@ -356,13 +484,24 @@ private fun ActionSheetMainContent(
 @Composable
 private fun ActionSheetEditContent(
     target: ScheduledMessageActionSheetTarget,
+    isBodyLocked: Boolean,
     draftBody: String,
     onDraftBodyChange: (String) -> Unit,
     selectedPreset: ReschedulePreset,
+    effectiveEpochMillis: Long,
+    isPastTimeError: Boolean,
+    availableSims: List<ActiveSimSlot>,
+    selectedSubId: Int?,
+    onSelectSim: (Int?) -> Unit,
     onSelectPreset: (ReschedulePreset) -> Unit,
+    onAdjustTime: (deltaDays: Long, deltaMinutes: Long) -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit,
 ) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val locale = LocalLocale.current.platformLocale
+    val formattedPreview = formatScheduledDateTime(effectiveEpochMillis, locale = locale)
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -384,28 +523,42 @@ private fun ActionSheetEditContent(
             )
         }
 
-        if (target.sentPartCount > 0) {
+        if (isBodyLocked) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(ScheduledMessageActionSheetTestTags.BODY_LOCKED_BANNER),
             ) {
-                Text(
-                    text =
-                        stringResource(
-                            R.string.scheduler_sheet_edit_partial_warning,
-                            target.sentPartCount,
-                        ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                Column(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.scheduler_sheet_edit_partial_warning,
+                                target.sentPartCount,
+                            ),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        text = stringResource(R.string.scheduler_edit_body_locked_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
             }
         }
 
         OutlinedTextField(
             value = draftBody,
             onValueChange = onDraftBodyChange,
+            enabled = !isBodyLocked,
+            readOnly = isBodyLocked,
             label = { Text(stringResource(R.string.scheduler_sheet_edit_body_label)) },
             minLines = 2,
             maxLines = 4,
@@ -415,67 +568,40 @@ private fun ActionSheetEditContent(
                     .testTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD),
         )
 
+        if (availableSims.isNotEmpty()) {
+            SimSelectorSection(
+                availableSims = availableSims,
+                selectedSubId = selectedSubId,
+                onSelectSim = onSelectSim,
+            )
+        }
+
         Text(
             text = stringResource(R.string.scheduler_sheet_edit_reschedule_label),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterChip(
-                selected = selectedPreset == ReschedulePreset.KEEP_CURRENT,
-                onClick = { onSelectPreset(ReschedulePreset.KEEP_CURRENT) },
-                label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_keep)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.PRESET_KEEP),
-            )
-            FilterChip(
-                selected = selectedPreset == ReschedulePreset.PLUS_15_MIN,
-                onClick = { onSelectPreset(ReschedulePreset.PLUS_15_MIN) },
-                label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_15m)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M),
-            )
-            FilterChip(
-                selected = selectedPreset == ReschedulePreset.PLUS_1_HOUR,
-                onClick = { onSelectPreset(ReschedulePreset.PLUS_1_HOUR) },
-                label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_1h)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H),
-            )
-            FilterChip(
-                selected = selectedPreset == ReschedulePreset.TOMORROW_MORNING,
-                onClick = { onSelectPreset(ReschedulePreset.TOMORROW_MORNING) },
-                label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_tomorrow)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.PRESET_TOMORROW),
-            )
-        }
+        ReschedulePresetAndMinuteControls(
+            selectedPreset = selectedPreset,
+            formattedPreview = formattedPreview,
+            isPastTimeError = isPastTimeError,
+            onSelectPreset = onSelectPreset,
+            onAdjustTime = onAdjustTime,
+        )
 
-        Row(
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
                 onClick = onBack,
                 shape = CircleShape,
+                border = BorderStroke(1.dp, extendedColors.controlBorder),
                 modifier =
                     Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON),
             ) {
@@ -483,16 +609,15 @@ private fun ActionSheetEditContent(
             }
             Button(
                 onClick = onSave,
-                enabled = draftBody.isNotBlank(),
+                enabled = (isBodyLocked || draftBody.isNotBlank()) && !isPastTimeError,
                 shape = CircleShape,
                 colors =
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                 modifier =
                     Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON),
             ) {
@@ -502,9 +627,234 @@ private fun ActionSheetEditContent(
     }
 }
 
+@Composable
+private fun SimSelectorSection(
+    availableSims: List<ActiveSimSlot>,
+    selectedSubId: Int?,
+    onSelectSim: (Int?) -> Unit,
+) {
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.scheduler_sheet_edit_sim_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag(ScheduledMessageActionSheetTestTags.SIM_SELECTOR_ROW),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = selectedSubId == null,
+                onClick = { onSelectSim(null) },
+                label = { Text(stringResource(R.string.scheduler_edit_default_sim)) },
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selectedSubId == null,
+                        borderColor = controlBorder,
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.simChip(null)),
+            )
+            availableSims.forEach { slot ->
+                val isSelected = selectedSubId == slot.subscriptionId
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelectSim(slot.subscriptionId) },
+                    label = { Text(slot.chipLabel) },
+                    border =
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = controlBorder,
+                        ),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ScheduledMessageActionSheetTestTags.simChip(slot.subscriptionId)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReschedulePresetAndMinuteControls(
+    selectedPreset: ReschedulePreset,
+    formattedPreview: String,
+    isPastTimeError: Boolean,
+    onSelectPreset: (ReschedulePreset) -> Unit,
+    onAdjustTime: (deltaDays: Long, deltaMinutes: Long) -> Unit,
+) {
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = selectedPreset == ReschedulePreset.KEEP_CURRENT,
+            onClick = { onSelectPreset(ReschedulePreset.KEEP_CURRENT) },
+            label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_keep)) },
+            border =
+                FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selectedPreset == ReschedulePreset.KEEP_CURRENT,
+                    borderColor = controlBorder,
+                ),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_KEEP),
+        )
+        FilterChip(
+            selected = selectedPreset == ReschedulePreset.PLUS_15_MIN,
+            onClick = { onSelectPreset(ReschedulePreset.PLUS_15_MIN) },
+            label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_15m)) },
+            border =
+                FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selectedPreset == ReschedulePreset.PLUS_15_MIN,
+                    borderColor = controlBorder,
+                ),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M),
+        )
+        FilterChip(
+            selected = selectedPreset == ReschedulePreset.PLUS_1_HOUR,
+            onClick = { onSelectPreset(ReschedulePreset.PLUS_1_HOUR) },
+            label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_1h)) },
+            border =
+                FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selectedPreset == ReschedulePreset.PLUS_1_HOUR,
+                    borderColor = controlBorder,
+                ),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H),
+        )
+        FilterChip(
+            selected = selectedPreset == ReschedulePreset.TOMORROW_MORNING,
+            onClick = { onSelectPreset(ReschedulePreset.TOMORROW_MORNING) },
+            label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_tomorrow)) },
+            border =
+                FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selectedPreset == ReschedulePreset.TOMORROW_MORNING,
+                    borderColor = controlBorder,
+                ),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_TOMORROW),
+        )
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        TimeAdjustButton(
+            label = stringResource(R.string.scheduler_sheet_adjust_minus_1d),
+            testTag = ScheduledMessageActionSheetTestTags.ADJUST_MINUS_1D,
+            onClick = { onAdjustTime(-1L, 0L) },
+        )
+        TimeAdjustButton(
+            label = stringResource(R.string.scheduler_sheet_adjust_plus_1d),
+            testTag = ScheduledMessageActionSheetTestTags.ADJUST_PLUS_1D,
+            onClick = { onAdjustTime(1L, 0L) },
+        )
+        TimeAdjustButton(
+            label = stringResource(R.string.scheduler_sheet_adjust_minus_1h),
+            testTag = ScheduledMessageActionSheetTestTags.ADJUST_MINUS_1H,
+            onClick = { onAdjustTime(0L, -60L) },
+        )
+        TimeAdjustButton(
+            label = stringResource(R.string.scheduler_sheet_adjust_plus_1h),
+            testTag = ScheduledMessageActionSheetTestTags.ADJUST_PLUS_1H,
+            onClick = { onAdjustTime(0L, 60L) },
+        )
+        TimeAdjustButton(
+            label = stringResource(R.string.scheduler_sheet_adjust_minus_15m),
+            testTag = ScheduledMessageActionSheetTestTags.ADJUST_MINUS_15M,
+            onClick = { onAdjustTime(0L, -15L) },
+        )
+        TimeAdjustButton(
+            label = stringResource(R.string.scheduler_sheet_adjust_plus_15m),
+            testTag = ScheduledMessageActionSheetTestTags.ADJUST_PLUS_15M,
+            onClick = { onAdjustTime(0L, 15L) },
+        )
+        TimeAdjustButton(
+            label = stringResource(R.string.scheduler_sheet_adjust_minus_1m),
+            testTag = ScheduledMessageActionSheetTestTags.ADJUST_MINUS_1M,
+            onClick = { onAdjustTime(0L, -1L) },
+        )
+        TimeAdjustButton(
+            label = stringResource(R.string.scheduler_sheet_adjust_plus_1m),
+            testTag = ScheduledMessageActionSheetTestTags.ADJUST_PLUS_1M,
+            onClick = { onAdjustTime(0L, 1L) },
+        )
+    }
+
+    Text(
+        text = stringResource(R.string.scheduler_sheet_edit_time_preview_format, formattedPreview),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.testTag(ScheduledMessageActionSheetTestTags.TIME_PREVIEW),
+    )
+
+    if (isPastTimeError) {
+        Text(
+            text = stringResource(R.string.scheduler_edit_future_time_error),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Assertive }
+                    .testTag(ScheduledMessageActionSheetTestTags.PAST_TIME_ERROR),
+        )
+    }
+}
+
+@Composable
+private fun TimeAdjustButton(
+    label: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .testTag(testTag),
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
 private fun resolveRescheduleEpochMillis(
     preset: ReschedulePreset,
     currentScheduledEpochMillis: Long,
+    customEpochMillis: Long?,
     nowEpochMillis: Long,
 ): Long =
     when (preset) {
@@ -530,4 +880,6 @@ private fun resolveRescheduleEpochMillis(
                 .toInstant()
                 .toEpochMilli()
         }
+        ReschedulePreset.CUSTOM ->
+            customEpochMillis ?: (nowEpochMillis + FIFTEEN_MINUTES_MILLIS)
     }

@@ -62,6 +62,28 @@ class SmartAssistActionHelperTest {
     }
 
     @Test
+    fun `routes Air India Express flights to Air India Express portal instead of IRCTC`() {
+        val actions =
+            SmartAssistActionHelper.deriveActions(
+                reminderType = ReminderType.TRAVEL,
+                title = "Air India Express IX-1234 · BLR to COK",
+                providerName = "Air India Express",
+                referenceCode = "PNR AB12CD",
+            )
+        assertEquals(listOf("Flight Status", "Web Check-in", "Book Cab"), actions.map { it.label })
+        assertEquals(SmartAssistActionHelper.URL_AIR_INDIA_EXPRESS_FLIGHT_STATUS, actions[0].url)
+        assertEquals(SmartAssistActionHelper.URL_AIR_INDIA_EXPRESS_WEB_CHECKIN, actions[1].url)
+        assertTrue(actions.none { it.url == SmartAssistActionHelper.URL_IRCTC_PNR_STATUS })
+        assertTrue(
+            SmartAssistActionHelper.isFlightReminder(
+                title = "Air India Express IX-1234 · BLR to COK",
+                providerName = "Air India Express",
+                referenceCode = "PNR AB12CD",
+            ),
+        )
+    }
+
+    @Test
     fun `creates plain-text Share Bill chooser intent with biller, amount, and due date`() {
         val shareText =
             SmartAssistActionHelper.formatShareBillText(

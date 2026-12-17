@@ -183,7 +183,7 @@ fun OnboardingScreen(
         -> {
             RestrictedSettingsUnlockScreen(
                 appName = uiState.appName,
-                stepLabel = uiState.stepLabel,
+                stepLabel = localizedStepLabel(uiState),
                 phase = uiState.unlockChecklistPhase,
                 selectedOemSkin = uiState.selectedOemSkin,
                 isOemGuideExpanded = uiState.isOemGuideExpanded,
@@ -230,7 +230,7 @@ private fun RoleExplanationScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = uiState.stepLabel,
+                stepLabel = localizedStepLabel(uiState),
                 onBackClick = null,
             )
         },
@@ -337,6 +337,18 @@ private fun RoleExplanationScreen(
 }
 
 @Composable
+private fun localizedStepLabel(uiState: OnboardingUiState): String =
+    if (uiState.step == OnboardingStep.CONTACTS) {
+        stringResource(R.string.onboarding_step_optional_contacts)
+    } else {
+        stringResource(
+            R.string.onboarding_step_label_format,
+            uiState.stepNumber,
+            uiState.totalSteps,
+        )
+    }
+
+@Composable
 private fun NotificationsStepScreen(
     uiState: OnboardingUiState,
     onPrimaryClick: () -> Unit,
@@ -348,7 +360,7 @@ private fun NotificationsStepScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = uiState.stepLabel,
+                stepLabel = localizedStepLabel(uiState),
                 onBackClick = null,
             )
         },
@@ -462,7 +474,7 @@ private fun ContactsStepScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = uiState.stepLabel,
+                stepLabel = localizedStepLabel(uiState),
                 onBackClick = null,
             )
         },

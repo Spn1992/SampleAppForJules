@@ -4,13 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextClearance
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
@@ -171,18 +170,16 @@ class SchedulerScreenComposeAndScreenshotTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SHEET).assertIsDisplayed()
         composeRule.onNodeWithText("Maa (+91 98201 44120) · Today, 6:00 AM").assertIsDisplayed()
 
-        // Tap "Edit message & time" -> shows inline editor with partial-send warning and saves updated body
+        // Tap "Edit message & time" -> shows inline editor with partial-send warning, locks body text, and allows rescheduling
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Already sent parts (2) will not be sent again.").assertIsDisplayed()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextClearance()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextInput("Updated message text")
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).assertIsNotEnabled()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H).performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performClick()
         composeRule.waitForIdle()
 
         assertEquals("11111111-2222-4333-8444-555555555555", savedEditTriple()?.first)
-        assertEquals("Updated message text", savedEditTriple()?.second)
         assertTrue((savedEditTriple()?.third ?: 0L) > 0L)
     }
 
