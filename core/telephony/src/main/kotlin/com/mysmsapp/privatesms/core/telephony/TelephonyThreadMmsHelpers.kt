@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.core.telephony
 
+import android.content.ContentResolver
 import android.database.Cursor
+import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
@@ -28,6 +30,70 @@ internal class BatchAddrAccumulators(
     val fromById: MutableMap<Long, String> = HashMap(initialCapacity)
     val recipientsById: MutableMap<Long, MutableList<String>> = HashMap(initialCapacity)
     val fallbackById: MutableMap<Long, String> = HashMap(initialCapacity)
+}
+
+internal class MmsBatchQuerySpec(
+    val uri: Uri,
+    val msgIdColumn: String,
+    val projection: Array<String>,
+    val requiredColumns: List<String>,
+    val sortOrder: String? = null,
+    val chunkSize: Int = MMS_MAX_IN_CLAUSE_CHUNK_SIZE,
+) {
+    fun <T> queryWithFallback(
+        contentResolver: ContentResolver,
+        mmsIds: Collection<Long>,
+        readChunk: (cursor: Cursor, chunk: List<Long>, idSet: Set<Long>, resolved: MutableMap<Long, T>) -> Boolean,
+        fallbackForMessage: (mmsId: Long) -> T,
+    ): Map<Long, T> {
+        val distinctIds = mmsIds.distinct()
+        if (distinctIds.isEmpty()) return emptyMap()
+
+        val resolved = HashMap<Long, T>(distinctIds.size)
+        var collectionSupported = true
+
+        for (chunk in distinctIds.chunked(chunkSize)) {
+            if (collectionSupported && tryQueryChunk(contentResolver, chunk, resolved, readChunk)) {
+                continue
+            }
+            collectionSupported = false
+            for (mmsId in chunk) {
+                resolved[mmsId] = fallbackForMessage(mmsId)
+            }
+        }
+        return resolved
+    }
+
+    private fun <T> tryQueryChunk(
+        contentResolver: ContentResolver,
+        chunk: List<Long>,
+        resolved: MutableMap<Long, T>,
+        readChunk: (cursor: Cursor, chunk: List<Long>, idSet: Set<Long>, resolved: MutableMap<Long, T>) -> Boolean,
+    ): Boolean {
+        val idSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "$msgIdColumn IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+
+        return try {
+            var chunkSucceeded = false
+            contentResolver
+                .query(
+                    uri,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    sortOrder,
+                )?.use { cursor ->
+                    if (requiredColumns.all { cursor.getColumnIndex(it) >= 0 }) {
+                        chunkSucceeded = readChunk(cursor, chunk, idSet, resolved)
+                    }
+                }
+            chunkSucceeded
+        } catch (_: Exception) {
+            false
+        }
+    }
 }
 
 internal const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
