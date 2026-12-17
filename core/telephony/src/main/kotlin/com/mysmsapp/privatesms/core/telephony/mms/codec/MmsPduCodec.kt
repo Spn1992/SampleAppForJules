@@ -127,6 +127,12 @@ object MmsPduCodec {
         pdu.subject?.takeIf { it.text.isNotEmpty() }?.let {
             writeHeaderEncodedText(writer, Wap209Headers.SUBJECT, it)
         }
+        pdu.dateEpochSeconds?.takeIf { it > 0L }?.let {
+            writeHeaderLongInt(writer, Wap209Headers.DATE, it)
+        }
+        pdu.messageId?.takeIf { it.isNotBlank() }?.let {
+            writeHeaderText(writer, Wap209Headers.MESSAGE_ID, it)
+        }
         writeHeaderOctet(writer, Wap209Headers.MESSAGE_CLASS, pdu.messageClass.wireOctet)
         writeHeaderLongInt(writer, Wap209Headers.MESSAGE_SIZE, pdu.messageSizeBytes)
         writeTimeTokenHeader(
@@ -523,6 +529,8 @@ object MmsPduCodec {
             contentLocation = location,
             deliveryReport = acc.deliveryReport,
             carrierExtensionHeaders = acc.carrierExtensions.toMap(),
+            messageId = acc.messageId,
+            dateEpochSeconds = acc.dateEpochSeconds,
         )
     }
 

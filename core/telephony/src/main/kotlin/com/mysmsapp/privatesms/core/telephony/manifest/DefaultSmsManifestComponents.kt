@@ -37,24 +37,33 @@ import kotlinx.coroutines.launch
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface TelephonyManifestEntryPoint {
-    fun accessGuard(): TelephonyAccessGuard
+    fun accessGuard(): dagger.Lazy<TelephonyAccessGuard>
 
-    fun inboundSmsPersistenceHandler(): InboundSmsPersistenceHandler
+    fun inboundSmsPersistenceHandler(): dagger.Lazy<InboundSmsPersistenceHandler>
 
-    fun inboundMmsPersistenceHandler(): InboundMmsPersistenceHandler
+    fun inboundMmsPersistenceHandler(): dagger.Lazy<InboundMmsPersistenceHandler>
 
-    fun outboundSmsCustodyHandler(): OutboundSmsCustodyHandler
+    fun outboundSmsCustodyHandler(): dagger.Lazy<OutboundSmsCustodyHandler>
 
-    fun mmsTransportCoordinator(): MmsTransportCoordinator
+    fun mmsTransportCoordinator(): dagger.Lazy<MmsTransportCoordinator>
 }
 
-internal data class ResolvedTelephonyCustodyDependencies(
-    val accessGuard: TelephonyAccessGuard,
-    val inboundSmsHandler: InboundSmsPersistenceHandler,
-    val inboundMmsHandler: InboundMmsPersistenceHandler,
-    val outboundSmsHandler: OutboundSmsCustodyHandler,
-    val mmsTransportCoordinator: MmsTransportCoordinator? = null,
-)
+internal class ResolvedTelephonyCustodyDependencies(
+    accessGuardProvider: () -> TelephonyAccessGuard,
+    inboundSmsHandlerProvider: () -> InboundSmsPersistenceHandler,
+    inboundMmsHandlerProvider: () -> InboundMmsPersistenceHandler,
+    outboundSmsHandlerProvider: () -> OutboundSmsCustodyHandler,
+    mmsTransportCoordinatorProvider: () -> MmsTransportCoordinator? = { null },
+) {
+    val accessGuard: TelephonyAccessGuard by lazy(LazyThreadSafetyMode.SYNCHRONIZED, accessGuardProvider)
+    val inboundSmsHandler: InboundSmsPersistenceHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED, inboundSmsHandlerProvider)
+    val inboundMmsHandler: InboundMmsPersistenceHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED, inboundMmsHandlerProvider)
+    val outboundSmsHandler: OutboundSmsCustodyHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED, outboundSmsHandlerProvider)
+    val mmsTransportCoordinator: MmsTransportCoordinator? by lazy(
+        LazyThreadSafetyMode.SYNCHRONIZED,
+        mmsTransportCoordinatorProvider,
+    )
+}
 
 internal object TelephonyCustodyDependencyResolver {
     fun resolve(context: Context): ResolvedTelephonyCustodyDependencies {
@@ -66,43 +75,46 @@ internal object TelephonyCustodyDependencyResolver {
                     TelephonyManifestEntryPoint::class.java,
                 )
             return ResolvedTelephonyCustodyDependencies(
-                accessGuard = ep.accessGuard(),
-                inboundSmsHandler = ep.inboundSmsPersistenceHandler(),
-                inboundMmsHandler = ep.inboundMmsPersistenceHandler(),
-                outboundSmsHandler = ep.outboundSmsCustodyHandler(),
-                mmsTransportCoordinator = ep.mmsTransportCoordinator(),
+                accessGuardProvider = { ep.accessGuard().get() },
+                inboundSmsHandlerProvider = { ep.inboundSmsPersistenceHandler().get() },
+                inboundMmsHandlerProvider = { ep.inboundMmsPersistenceHandler().get() },
+                outboundSmsHandlerProvider = { ep.outboundSmsCustodyHandler().get() },
+                mmsTransportCoordinatorProvider = { ep.mmsTransportCoordinator().get() },
             )
         }
-        val fallback = TelephonyReceiverFallbackFactory.create(appContext)
-        val mobileDataChecker = SystemMobileDataAvailabilityChecker(appContext)
+        val fallback = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TelephonyReceiverFallbackFactory.create(appContext) }
+        val mobileDataChecker = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { SystemMobileDataAvailabilityChecker(appContext) }
         return ResolvedTelephonyCustodyDependencies(
-            accessGuard = fallback.accessGuard,
-            inboundSmsHandler =
+            accessGuardProvider = { fallback.value.accessGuard },
+            inboundSmsHandlerProvider = {
                 InboundSmsPersistenceHandler(
                     context = appContext,
-                    notificationDispatcher = fallback.notificationDispatcher,
-                    backgroundInboxSorter = fallback.backgroundInboxSorter,
-                ),
-            inboundMmsHandler =
+                    notificationDispatcher = fallback.value.notificationDispatcher,
+                    backgroundInboxSorter = fallback.value.backgroundInboxSorter,
+                )
+            },
+            inboundMmsHandlerProvider = {
                 InboundMmsPersistenceHandler(
                     context = appContext,
-                    smsTransportGateway = fallback.smsTransportGateway,
-                    mobileDataChecker = mobileDataChecker,
-                    notificationDispatcher = fallback.notificationDispatcher,
-                    backgroundInboxSorter = fallback.backgroundInboxSorter,
-                ),
-            outboundSmsHandler =
+                    smsTransportGateway = fallback.value.smsTransportGateway,
+                    mobileDataChecker = mobileDataChecker.value,
+                    notificationDispatcher = fallback.value.notificationDispatcher,
+                    backgroundInboxSorter = fallback.value.backgroundInboxSorter,
+                )
+            },
+            outboundSmsHandlerProvider = {
                 OutboundSmsCustodyHandler(
                     context = appContext,
-                    smsTransportGateway = fallback.smsTransportGateway,
-                    notificationDispatcher = fallback.notificationDispatcher,
+                    smsTransportGateway = fallback.value.smsTransportGateway,
+                    notificationDispatcher = fallback.value.notificationDispatcher,
                     providerStore =
                         TelephonySmsProviderStore(
                             context = appContext,
-                            backgroundInboxSorter = fallback.backgroundInboxSorter,
+                            backgroundInboxSorter = fallback.value.backgroundInboxSorter,
                         ),
-                    smsRoleController = fallback.smsRoleController,
-                ),
+                    smsRoleController = fallback.value.smsRoleController,
+                )
+            },
         )
     }
 }
@@ -136,7 +148,8 @@ class SmsDeliverReceiver(
         asyncDispatcher = Dispatchers.IO,
     )
 
-    private val receiverScope = CoroutineScope(SupervisorJob() + asyncDispatcher)
+    private val receiverScope =
+        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
 
     @Volatile
     internal var lastAsyncJob: Job? = null
@@ -148,17 +161,6 @@ class SmsDeliverReceiver(
     ) {
         if (intent?.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
 
-        val resolved =
-            if (accessGuardOverride != null && persistenceHandlerOverride != null) {
-                null
-            } else {
-                TelephonyCustodyDependencyResolver.resolve(context)
-            }
-        val guard = accessGuardOverride ?: resolved!!.accessGuard
-        if (!guard.canAcceptInboundCustody()) {
-            return
-        }
-
         val messages =
             Telephony.Sms.Intents
                 .getMessagesFromIntent(intent)
@@ -168,12 +170,23 @@ class SmsDeliverReceiver(
         if (messages.isEmpty()) return
 
         val subId = SubscriptionIdExtractor.extractSubId(intent)
-        val handler = persistenceHandlerOverride ?: resolved!!.inboundSmsHandler
+        val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
+                    val resolved =
+                        if (accessGuardOverride != null && persistenceHandlerOverride != null) {
+                            null
+                        } else {
+                            TelephonyCustodyDependencyResolver.resolve(appContext)
+                        }
+                    val guard = accessGuardOverride ?: resolved!!.accessGuard
+                    if (!guard.canAcceptInboundCustody()) {
+                        return@launch
+                    }
+                    val handler = persistenceHandlerOverride ?: resolved!!.inboundSmsHandler
                     handler.persistInboundSms(
                         messages = messages,
                         subId = subId,
@@ -206,7 +219,8 @@ class WapPushDeliverReceiver(
     var accessGuard: TelephonyAccessGuard? = null
     var mmsTransportCoordinator: MmsTransportCoordinator? = null
 
-    private val receiverScope = CoroutineScope(SupervisorJob() + asyncDispatcher)
+    private val receiverScope =
+        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
 
     @Volatile
     internal var lastAsyncJob: Job? = null
@@ -240,49 +254,41 @@ class WapPushDeliverReceiver(
             return
         }
 
-        val resolved =
-            if ((accessGuard != null || accessGuardOverride != null) && persistenceHandlerOverride != null) {
-                null
-            } else {
-                TelephonyCustodyDependencyResolver.resolve(context)
-            }
-        val guard = accessGuard ?: accessGuardOverride ?: resolved!!.accessGuard
-        if (!guard.canAcceptInboundCustody()) {
-            return
-        }
-
-        val resolvedCoordinator =
-            if (persistenceHandlerOverride == null) {
-                resolved?.mmsTransportCoordinator
-            } else {
-                null
-            }
-        if (resolvedCoordinator != null) {
-            val pendingResult = goAsync()
-            lastAsyncJob =
-                receiverScope.launch {
-                    try {
-                        resolvedCoordinator.handleInboundWapPush(
-                            rawPduBytes = pduBytes,
-                            subscriptionId = subId,
-                        )
-                    } finally {
-                        pendingResult?.finish()
-                    }
-                }
-            return
-        }
-
-        val handler = persistenceHandlerOverride ?: resolved!!.inboundMmsHandler
+        val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
-                    handler.persistAndDownloadInboundMms(
-                        wapPushPduBytes = pduBytes,
-                        subId = subId,
-                    )
+                    val resolved =
+                        if ((accessGuard != null || accessGuardOverride != null) && persistenceHandlerOverride != null) {
+                            null
+                        } else {
+                            TelephonyCustodyDependencyResolver.resolve(appContext)
+                        }
+                    val guard = accessGuard ?: accessGuardOverride ?: resolved!!.accessGuard
+                    if (!guard.canAcceptInboundCustody()) {
+                        return@launch
+                    }
+
+                    val resolvedCoordinator =
+                        if (persistenceHandlerOverride == null) {
+                            resolved?.mmsTransportCoordinator
+                        } else {
+                            null
+                        }
+                    if (resolvedCoordinator != null) {
+                        resolvedCoordinator.handleInboundWapPush(
+                            rawPduBytes = pduBytes,
+                            subscriptionId = subId,
+                        )
+                    } else {
+                        val handler = persistenceHandlerOverride ?: resolved!!.inboundMmsHandler
+                        handler.persistAndDownloadInboundMms(
+                            wapPushPduBytes = pduBytes,
+                            subId = subId,
+                        )
+                    }
                 } finally {
                     pendingResult?.finish()
                 }
@@ -449,26 +455,27 @@ class QuickReplySendStatusReceiver(
         intent: Intent?,
     ) {
         if (intent == null) return
-        val resolved =
-            if (accessGuardOverride != null && outboundHandlerOverride != null) {
-                null
-            } else {
-                TelephonyCustodyDependencyResolver.resolve(context)
-            }
-        val guard = accessGuardOverride ?: resolved!!.accessGuard
-        if (!guard.canAcceptInboundCustody()) return
-
-        val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
         val smsUri = intent.data
         val recipient = intent.getStringExtra(EXTRA_RECIPIENT).orEmpty()
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
         val totalParts = intent.getIntExtra(EXTRA_TOTAL_PARTS, 1)
         val capturedResultCode = resultCode
+        val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
+                    val resolved =
+                        if (accessGuardOverride != null && outboundHandlerOverride != null) {
+                            null
+                        } else {
+                            TelephonyCustodyDependencyResolver.resolve(appContext)
+                        }
+                    val guard = accessGuardOverride ?: resolved!!.accessGuard
+                    if (!guard.canAcceptInboundCustody()) return@launch
+
+                    val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
                     handler.onSendStatusResult(
                         smsUri = smsUri,
                         recipient = recipient,
@@ -583,26 +590,27 @@ class SmsDeliveryStatusReceiver(
         val partIndex = runCatching { intent.getIntExtra(EXTRA_PART_INDEX, 0) }.getOrDefault(0)
         if (totalParts < 1 || partIndex < 0 || partIndex >= totalParts) return
 
-        val resolved =
-            if (accessGuardOverride != null && outboundHandlerOverride != null) {
-                null
-            } else {
-                TelephonyCustodyDependencyResolver.resolve(context)
-            }
-        val guard = accessGuardOverride ?: resolved!!.accessGuard
-        if (!guard.canAcceptInboundCustody()) return
-
-        val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
         val providerDeliveryStatus =
             SmsDeliveryStatusMapper.resolveProviderDeliveryStatus(
                 intent = intent,
                 resultCode = resultCode,
             )
+        val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
+                    val resolved =
+                        if (accessGuardOverride != null && outboundHandlerOverride != null) {
+                            null
+                        } else {
+                            TelephonyCustodyDependencyResolver.resolve(appContext)
+                        }
+                    val guard = accessGuardOverride ?: resolved!!.accessGuard
+                    if (!guard.canAcceptInboundCustody()) return@launch
+
+                    val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
                     handler.onDeliveryStatusResult(
                         smsUri = smsUri,
                         partIndex = partIndex,

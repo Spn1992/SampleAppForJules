@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.net.Uri
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
@@ -73,6 +74,12 @@ data class ProviderMessageMetadata(
     val subId: Int = -1,
 )
 
+data class ProviderSyncDelta(
+    val newRows: List<ProviderMessageMetadata>,
+    val totalProviderRowCount: Int? = null,
+    val hasMore: Boolean = false,
+)
+
 data class InsertedProviderMessage(
     val providerId: Long,
     val threadId: Long,
@@ -118,6 +125,46 @@ interface TelephonyProviderGateway {
                 subId = mms.pdu.subId,
             )
         }
+
+    fun querySmsSyncDelta(
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta {
+        val all = listSmsMetadata()
+        val newer = all.filter { it.providerId > afterProviderId }.sortedBy { it.providerId }
+        val page = newer.take(limit)
+        return ProviderSyncDelta(
+            newRows = page,
+            totalProviderRowCount = all.size,
+            hasMore = newer.size > limit,
+        )
+    }
+
+    fun queryMmsSyncDelta(
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta {
+        val all = listMmsMetadata()
+        val newer = all.filter { it.providerId > afterProviderId }.sortedBy { it.providerId }
+        val page = newer.take(limit)
+        return ProviderSyncDelta(
+            newRows = page,
+            totalProviderRowCount = all.size,
+            hasMore = newer.size > limit,
+        )
+    }
+
+    fun listSmsMetadataByIds(providerSmsIds: Collection<Long>): List<ProviderMessageMetadata> {
+        val idSet = providerSmsIds.toHashSet()
+        if (idSet.isEmpty()) return emptyList()
+        return listSmsMetadata().filter { it.providerId in idSet }
+    }
+
+    fun listMmsMetadataByIds(providerPduIds: Collection<Long>): List<ProviderMessageMetadata> {
+        val idSet = providerPduIds.toHashSet()
+        if (idSet.isEmpty()) return emptyList()
+        return listMmsMetadata().filter { it.providerId in idSet }
+    }
 
     fun readSmsEnvelopesByIds(providerSmsIds: Collection<Long>): List<SmsEnvelope> = providerSmsIds.mapNotNull { readSmsEnvelope(it) }
 
@@ -234,6 +281,22 @@ class AndroidTelephonyProviderGateway(
             }
         return results
     }
+
+    override fun querySmsSyncDelta(
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta = ProviderMetadataQueries.querySmsDelta(resolver, afterProviderId, limit)
+
+    override fun queryMmsSyncDelta(
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta = ProviderMetadataQueries.queryMmsDelta(resolver, afterProviderId, limit)
+
+    override fun listSmsMetadataByIds(providerSmsIds: Collection<Long>): List<ProviderMessageMetadata> =
+        ProviderMetadataQueries.querySmsByIds(resolver, providerSmsIds)
+
+    override fun listMmsMetadataByIds(providerPduIds: Collection<Long>): List<ProviderMessageMetadata> =
+        ProviderMetadataQueries.queryMmsByIds(resolver, providerPduIds)
 
     override fun readSmsEnvelopesByIds(providerSmsIds: Collection<Long>): List<SmsEnvelope> {
         val distinctIds = providerSmsIds.distinct()
@@ -743,7 +806,7 @@ class AndroidTelephonyProviderGateway(
         const val MAX_IN_CLAUSE_CHUNK_SIZE = 500
         const val MMS_STREAM_PREFETCH_BATCH_SIZE = 100
 
-        private val SMS_METADATA_PROJECTION =
+        internal val SMS_METADATA_PROJECTION =
             arrayOf(
                 Telephony.Sms._ID,
                 Telephony.Sms.DATE,
@@ -752,7 +815,7 @@ class AndroidTelephonyProviderGateway(
                 Telephony.Sms.SUBSCRIPTION_ID,
             )
 
-        private val MMS_METADATA_PROJECTION =
+        internal val MMS_METADATA_PROJECTION =
             arrayOf(
                 Telephony.Mms._ID,
                 Telephony.Mms.DATE,
@@ -1067,3 +1130,123 @@ private fun Cursor.getLongOrDefault(
     col: String,
     default: Long,
 ): Long = getNullableLong(col) ?: default
+
+private object ProviderMetadataQueries {
+    private data class Spec(
+        val uri: Uri,
+        val projection: Array<String>,
+        val idColumn: String,
+        val rowMapper: (Cursor, Long) -> ProviderMessageMetadata,
+    )
+
+    private val smsSpec =
+        Spec(
+            uri = Telephony.Sms.CONTENT_URI,
+            projection = AndroidTelephonyProviderGateway.SMS_METADATA_PROJECTION,
+            idColumn = Telephony.Sms._ID,
+            rowMapper = { cursor, id -> cursor.toSmsProviderMetadata(id) },
+        )
+
+    private val mmsSpec =
+        Spec(
+            uri = Telephony.Mms.CONTENT_URI,
+            projection = AndroidTelephonyProviderGateway.MMS_METADATA_PROJECTION,
+            idColumn = Telephony.Mms._ID,
+            rowMapper = { cursor, id -> cursor.toMmsProviderMetadata(id) },
+        )
+
+    fun querySmsDelta(
+        resolver: ContentResolver,
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta = queryDelta(resolver, smsSpec, afterProviderId, limit)
+
+    fun queryMmsDelta(
+        resolver: ContentResolver,
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta = queryDelta(resolver, mmsSpec, afterProviderId, limit)
+
+    fun querySmsByIds(
+        resolver: ContentResolver,
+        ids: Collection<Long>,
+    ): List<ProviderMessageMetadata> = queryByIds(resolver, smsSpec, ids)
+
+    fun queryMmsByIds(
+        resolver: ContentResolver,
+        ids: Collection<Long>,
+    ): List<ProviderMessageMetadata> = queryByIds(resolver, mmsSpec, ids)
+
+    private fun queryDelta(
+        resolver: ContentResolver,
+        spec: Spec,
+        afterProviderId: Long,
+        limit: Int,
+    ): ProviderSyncDelta {
+        val cap = limit.coerceAtMost(AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE)
+        val results = ArrayList<ProviderMessageMetadata>(cap)
+        resolver
+            .query(
+                spec.uri,
+                spec.projection,
+                "${spec.idColumn} > ?",
+                arrayOf(afterProviderId.toString()),
+                "${spec.idColumn} ASC LIMIT $limit",
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLongOrDefault(spec.idColumn, -1L)
+                    if (id > afterProviderId) results += spec.rowMapper(cursor, id)
+                }
+            }
+        return ProviderSyncDelta(newRows = results, totalProviderRowCount = null, hasMore = results.size >= limit)
+    }
+
+    private fun queryByIds(
+        resolver: ContentResolver,
+        spec: Spec,
+        ids: Collection<Long>,
+    ): List<ProviderMessageMetadata> {
+        val distinctIds = ids.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        val results = ArrayList<ProviderMessageMetadata>(distinctIds.size)
+        for (chunk in distinctIds.chunked(AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE)) {
+            appendChunk(resolver, spec, chunk, results)
+        }
+        return results
+    }
+
+    private fun appendChunk(
+        resolver: ContentResolver,
+        spec: Spec,
+        chunk: List<Long>,
+        results: MutableList<ProviderMessageMetadata>,
+    ) {
+        val chunkSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        resolver.query(spec.uri, spec.projection, "${spec.idColumn} IN ($placeholders)", selectionArgs, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getLongOrDefault(spec.idColumn, -1L)
+                if (id in chunkSet) results += spec.rowMapper(cursor, id)
+            }
+        }
+    }
+
+    private fun Cursor.toSmsProviderMetadata(id: Long): ProviderMessageMetadata =
+        ProviderMessageMetadata(
+            providerId = id,
+            dateEpochMillis = readSmsDate().value,
+            isRead = getIntOrDefault(Telephony.Sms.READ, 0) != 0,
+            status = getNullableInt(Telephony.Sms.STATUS),
+            subId = getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1),
+        )
+
+    private fun Cursor.toMmsProviderMetadata(id: Long): ProviderMessageMetadata =
+        ProviderMessageMetadata(
+            providerId = id,
+            dateEpochMillis = readMmsDate().value,
+            isRead = getIntOrDefault(Telephony.Mms.READ, 0) != 0,
+            status = getNullableInt(Telephony.Mms.STATUS),
+            subId = getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
+        )
+}

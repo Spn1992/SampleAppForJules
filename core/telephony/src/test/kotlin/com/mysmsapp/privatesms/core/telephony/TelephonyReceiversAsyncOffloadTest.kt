@@ -241,7 +241,7 @@ class TelephonyReceiversAsyncOffloadTest {
         }
 
     @Test
-    fun `QuickReplySendStatusReceiver finishes PendingResult on exception and skips goAsync when unauthorized`() =
+    fun `QuickReplySendStatusReceiver finishes PendingResult on exception and offloads unauthorized guard check`() =
         runBlocking {
             val handler = createOutboundSmsHandler(notifications = NoOpNotificationDispatcher(throwOnNotify = true))
 
@@ -253,8 +253,9 @@ class TelephonyReceiversAsyncOffloadTest {
             val blockedPending = createPendingResult(Activity.RESULT_OK)
             attachPendingResult(unauthorizedReceiver, blockedPending)
             unauthorizedReceiver.onReceive(context, Intent().setData(Uri.parse("content://sms/16")))
-            assertNull(unauthorizedReceiver.lastAsyncJob)
-            assertFalse(isPendingResultFinished(blockedPending))
+            unauthorizedReceiver.lastAsyncJob!!.join()
+            assertTrue("PendingResult.finish() must be called when unauthorized", isPendingResultFinished(blockedPending))
+            assertNull("Unauthorized receiver must not write to SMS provider", smsProvider.lastUpdatedValues.get())
 
             val authorizedReceiver =
                 QuickReplySendStatusReceiver(

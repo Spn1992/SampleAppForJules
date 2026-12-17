@@ -7,13 +7,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.UserManager
 import android.provider.Settings
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
+import androidx.core.app.PendingIntentCompat
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
@@ -725,17 +725,14 @@ class InboundMmsPersistenceHandler private constructor(
                 putExtra(MmsDownloadResultReceiver.EXTRA_MMS_ID, mmsId)
                 putExtra(MmsDownloadResultReceiver.EXTRA_STAGING_URI, stagingUri.toString())
             }
-        val mutableFlag =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
-            } else {
-                0
-            }
-        return PendingIntent.getBroadcast(
-            context,
-            (mmsId.hashCode() and 0x7FFFFFFF),
-            explicitIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+        return requireNotNull(
+            PendingIntentCompat.getBroadcast(
+                context,
+                (mmsId.hashCode() and 0x7FFFFFFF),
+                explicitIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT,
+                true,
+            ),
         )
     }
 }
@@ -1081,19 +1078,6 @@ class OutboundSmsCustodyHandler(
         }
     }
 
-    internal fun markDispatchedSmsFailed(
-        smsUri: Uri?,
-        recipient: String = "",
-    ) {
-        onSendStatusResult(
-            smsUri = smsUri,
-            recipient = recipient,
-            partIndex = 0,
-            totalParts = 1,
-            resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
-        )
-    }
-
     internal fun onDeliveryStatusResult(
         smsUri: Uri?,
         partIndex: Int,
@@ -1186,17 +1170,14 @@ class OutboundSmsCustodyHandler(
                 putExtra(QuickReplySendStatusReceiver.EXTRA_PART_INDEX, partIndex)
                 putExtra(QuickReplySendStatusReceiver.EXTRA_TOTAL_PARTS, totalParts)
             }
-        val mutableFlag =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
-            } else {
-                0
-            }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            explicitIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+        return requireNotNull(
+            PendingIntentCompat.getBroadcast(
+                context,
+                requestCode,
+                explicitIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT,
+                true,
+            ),
         )
     }
 
@@ -1213,17 +1194,14 @@ class OutboundSmsCustodyHandler(
                 putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, partIndex)
                 putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, totalParts)
             }
-        val mutableFlag =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
-            } else {
-                0
-            }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            explicitIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+        return requireNotNull(
+            PendingIntentCompat.getBroadcast(
+                context,
+                requestCode,
+                explicitIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT,
+                true,
+            ),
         )
     }
 
