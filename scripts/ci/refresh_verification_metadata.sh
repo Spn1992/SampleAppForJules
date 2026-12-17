@@ -50,7 +50,7 @@ done
 cd "${REPO_ROOT}"
 
 run_refresh() {
-  ./gradlew --write-verification-metadata sha256 "$@" ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
+  ./gradlew --refresh-dependencies --write-verification-metadata sha256 "$@" ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
 }
 
 # 1. Included build-logic + build & isolation configurations
@@ -69,6 +69,7 @@ run_refresh :app:assembleStandardRelease
 run_refresh :app:assembleOfflineRelease
 
 # 3. Unit test and Roborazzi configurations
+run_refresh :build-logic:convention:check
 run_refresh \
   test \
   :feature:inbox:verifyRoborazziDebug \
