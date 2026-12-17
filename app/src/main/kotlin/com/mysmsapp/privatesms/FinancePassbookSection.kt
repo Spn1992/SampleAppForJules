@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -14,6 +15,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -44,18 +47,64 @@ internal enum class PassbookAuthMode {
     UNLOCK,
     DISABLE_LOCK,
     RECOVER_PIN,
+    ;
+
+    fun applyPinUnlock(passbookViewModel: PassbookViewModel) {
+        when (this) {
+            DISABLE_LOCK -> passbookViewModel.setFinanceLockEnabled(enabled = false)
+            ENABLE_LOCK ->
+                passbookViewModel.setFinanceLockEnabled(
+                    enabled = true,
+                    unlockCurrentSession = true,
+                )
+            UNLOCK,
+            RECOVER_PIN,
+            -> Unit
+        }
+    }
 }
 
-private val FinancePinSheetStrings =
-    SharedVaultPinSheetStrings(
-        titleEnter = "Enter Finance PIN",
-        titleCreate = "Create Finance PIN",
-        titleConfirm = "Confirm Finance PIN",
-        subtitleCreate = "Choose a 4 to 8 digit PIN dedicated to Finance Passbook.",
-        subtitleConfirm = "Re-enter your new Finance PIN to confirm.",
-        submitSave = "Save Finance PIN",
-        forgotPinCta = "Forgot Finance PIN? Verify with device lock",
-    )
+internal data class PassbookBiometricMessages(
+    val recoverCancelled: String = "Device lock verification cancelled. Try again.",
+    val disableCancelledPin: String =
+        "Biometric verification cancelled. Enter your Finance PIN to disable Passbook lock.",
+    val cancelledFallback: String = "Biometric verification cancelled. Try again or use your Finance PIN.",
+    val recoverUnavailable: String = "Device lock unavailable on this device.",
+    val unavailablePin: String = "Biometrics unavailable. Enter your Finance PIN.",
+    val unavailable: String = "Biometrics unavailable on this device.",
+    val enableFailed: String = "Biometrics failed. Set a Finance PIN instead.",
+    val recoverFailed: String = "Device lock verification failed. Try again.",
+    val disableFailedPin: String =
+        "Biometric verification failed. Enter your Finance PIN to disable Passbook lock.",
+    val failedFallback: String = "Biometric verification failed. Try again or use your Finance PIN.",
+) {
+    companion object {
+        fun from(context: Context): PassbookBiometricMessages =
+            PassbookBiometricMessages(
+                recoverCancelled = context.getString(R.string.finance_auth_recover_cancelled),
+                disableCancelledPin = context.getString(R.string.finance_auth_disable_cancelled_pin),
+                cancelledFallback = context.getString(R.string.finance_auth_cancelled_fallback),
+                recoverUnavailable = context.getString(R.string.finance_auth_recover_unavailable),
+                unavailablePin = context.getString(R.string.finance_auth_unavailable_pin),
+                unavailable = context.getString(R.string.finance_auth_unavailable),
+                enableFailed = context.getString(R.string.finance_auth_enable_failed),
+                recoverFailed = context.getString(R.string.finance_auth_recover_failed),
+                disableFailedPin = context.getString(R.string.finance_auth_disable_failed_pin),
+                failedFallback = context.getString(R.string.finance_auth_failed_fallback),
+            )
+
+        fun pinSheetStrings(context: Context): SharedVaultPinSheetStrings =
+            SharedVaultPinSheetStrings(
+                titleEnter = context.getString(R.string.finance_pin_title_enter),
+                titleCreate = context.getString(R.string.finance_pin_title_create),
+                titleConfirm = context.getString(R.string.finance_pin_title_confirm),
+                subtitleCreate = context.getString(R.string.finance_pin_subtitle_create),
+                subtitleConfirm = context.getString(R.string.finance_pin_subtitle_confirm),
+                submitSave = context.getString(R.string.finance_pin_submit_save),
+                forgotPinCta = context.getString(R.string.finance_pin_forgot_cta),
+            )
+    }
+}
 
 internal data class PassbookBiometricOutcome(
     val biometricSucceeded: Boolean = false,
@@ -68,17 +117,19 @@ internal fun resolvePassbookBiometricOutcome(
     mode: PassbookAuthMode,
     result: VaultBiometricAuthResult,
     isPinConfigured: Boolean,
+    messages: PassbookBiometricMessages = PassbookBiometricMessages(),
 ): PassbookBiometricOutcome =
     when (result) {
         VaultBiometricAuthResult.Succeeded -> PassbookBiometricOutcome(biometricSucceeded = true)
-        VaultBiometricAuthResult.Cancelled -> resolveCancelledOutcome(mode, isPinConfigured)
-        VaultBiometricAuthResult.Unavailable -> resolveUnavailableOutcome(mode, isPinConfigured)
-        is VaultBiometricAuthResult.Failed -> resolveFailedOutcome(mode, isPinConfigured)
+        VaultBiometricAuthResult.Cancelled -> resolveCancelledOutcome(mode, isPinConfigured, messages)
+        VaultBiometricAuthResult.Unavailable -> resolveUnavailableOutcome(mode, isPinConfigured, messages)
+        is VaultBiometricAuthResult.Failed -> resolveFailedOutcome(mode, isPinConfigured, messages)
     }
 
 private fun resolveCancelledOutcome(
     mode: PassbookAuthMode,
     isPinConfigured: Boolean,
+    messages: PassbookBiometricMessages,
 ): PassbookBiometricOutcome =
     when (mode) {
         PassbookAuthMode.ENABLE_LOCK ->
@@ -87,28 +138,29 @@ private fun resolveCancelledOutcome(
             )
         PassbookAuthMode.RECOVER_PIN ->
             PassbookBiometricOutcome(
-                pinError = "Device lock verification cancelled. Try again.",
+                pinError = messages.recoverCancelled,
             )
         PassbookAuthMode.DISABLE_LOCK ->
             if (isPinConfigured) {
                 PassbookBiometricOutcome(
                     openPinSheetMode = mode,
-                    pinError = "Biometric verification cancelled. Enter your Finance PIN to disable Passbook lock.",
+                    pinError = messages.disableCancelledPin,
                 )
             } else {
                 PassbookBiometricOutcome(
-                    authFeedback = "Biometric verification cancelled. Try again or use your Finance PIN.",
+                    authFeedback = messages.cancelledFallback,
                 )
             }
         PassbookAuthMode.UNLOCK ->
             PassbookBiometricOutcome(
-                authFeedback = "Biometric verification cancelled. Try again or use your Finance PIN.",
+                authFeedback = messages.cancelledFallback,
             )
     }
 
 private fun resolveUnavailableOutcome(
     mode: PassbookAuthMode,
     isPinConfigured: Boolean,
+    messages: PassbookBiometricMessages,
 ): PassbookBiometricOutcome =
     when (mode) {
         PassbookAuthMode.ENABLE_LOCK ->
@@ -117,7 +169,7 @@ private fun resolveUnavailableOutcome(
             )
         PassbookAuthMode.RECOVER_PIN ->
             PassbookBiometricOutcome(
-                pinError = "Device lock unavailable on this device.",
+                pinError = messages.recoverUnavailable,
             )
         PassbookAuthMode.UNLOCK,
         PassbookAuthMode.DISABLE_LOCK,
@@ -125,11 +177,11 @@ private fun resolveUnavailableOutcome(
             if (isPinConfigured) {
                 PassbookBiometricOutcome(
                     openPinSheetMode = mode,
-                    pinError = "Biometrics unavailable. Enter your Finance PIN.",
+                    pinError = messages.unavailablePin,
                 )
             } else {
                 PassbookBiometricOutcome(
-                    authFeedback = "Biometrics unavailable on this device.",
+                    authFeedback = messages.unavailable,
                 )
             }
     }
@@ -137,59 +189,66 @@ private fun resolveUnavailableOutcome(
 private fun resolveFailedOutcome(
     mode: PassbookAuthMode,
     isPinConfigured: Boolean,
+    messages: PassbookBiometricMessages,
 ): PassbookBiometricOutcome =
     when (mode) {
         PassbookAuthMode.ENABLE_LOCK ->
             PassbookBiometricOutcome(
                 openPinSheetMode = PassbookAuthMode.ENABLE_LOCK,
-                pinError = "Biometrics failed. Set a Finance PIN instead.",
+                pinError = messages.enableFailed,
             )
         PassbookAuthMode.RECOVER_PIN ->
             PassbookBiometricOutcome(
-                pinError = "Device lock verification failed. Try again.",
+                pinError = messages.recoverFailed,
             )
         PassbookAuthMode.DISABLE_LOCK ->
             if (isPinConfigured) {
                 PassbookBiometricOutcome(
                     openPinSheetMode = mode,
-                    pinError = "Biometric verification failed. Enter your Finance PIN to disable Passbook lock.",
+                    pinError = messages.disableFailedPin,
                 )
             } else {
                 PassbookBiometricOutcome(
-                    authFeedback = "Biometric verification failed. Try again or use your Finance PIN.",
+                    authFeedback = messages.failedFallback,
                 )
             }
         PassbookAuthMode.UNLOCK ->
             PassbookBiometricOutcome(
-                authFeedback = "Biometric verification failed. Try again or use your Finance PIN.",
+                authFeedback = messages.failedFallback,
             )
     }
 
 private fun passbookBiometricPromptRequest(
+    context: Context,
     mode: PassbookAuthMode,
     isFinancePinConfigured: Boolean,
 ): VaultBiometricPromptRequest {
     val title =
         when (mode) {
-            PassbookAuthMode.ENABLE_LOCK -> "Enable Finance Passbook Lock"
-            PassbookAuthMode.UNLOCK -> "Unlock Finance Passbook"
-            PassbookAuthMode.DISABLE_LOCK -> "Disable Finance Passbook Lock"
-            PassbookAuthMode.RECOVER_PIN -> "Reset Finance PIN"
+            PassbookAuthMode.ENABLE_LOCK -> context.getString(R.string.finance_biometric_title_enable)
+            PassbookAuthMode.UNLOCK -> context.getString(R.string.finance_biometric_title_unlock)
+            PassbookAuthMode.DISABLE_LOCK -> context.getString(R.string.finance_biometric_title_disable)
+            PassbookAuthMode.RECOVER_PIN -> context.getString(R.string.finance_biometric_title_recover)
         }
     val subtitle =
         when (mode) {
-            PassbookAuthMode.ENABLE_LOCK -> "Confirm biometrics or set a Finance PIN to protect balances"
-            PassbookAuthMode.UNLOCK -> "Verify your identity to view balances and transactions"
-            PassbookAuthMode.DISABLE_LOCK -> "Verify your identity to turn off Passbook lock"
-            PassbookAuthMode.RECOVER_PIN -> "Verify your device screen lock to set a new Finance PIN"
+            PassbookAuthMode.ENABLE_LOCK -> context.getString(R.string.finance_biometric_subtitle_enable)
+            PassbookAuthMode.UNLOCK -> context.getString(R.string.finance_biometric_subtitle_unlock)
+            PassbookAuthMode.DISABLE_LOCK -> context.getString(R.string.finance_biometric_subtitle_disable)
+            PassbookAuthMode.RECOVER_PIN -> context.getString(R.string.finance_biometric_subtitle_recover)
         }
     val negativeButtonText =
         when (mode) {
-            PassbookAuthMode.ENABLE_LOCK -> "Set Finance PIN"
-            PassbookAuthMode.RECOVER_PIN -> "Cancel"
+            PassbookAuthMode.ENABLE_LOCK -> context.getString(R.string.finance_biometric_negative_set_pin)
+            PassbookAuthMode.RECOVER_PIN -> context.getString(R.string.action_cancel)
             PassbookAuthMode.UNLOCK,
             PassbookAuthMode.DISABLE_LOCK,
-            -> if (isFinancePinConfigured) "Use Finance PIN" else "Cancel"
+            ->
+                if (isFinancePinConfigured) {
+                    context.getString(R.string.finance_biometric_negative_use_pin)
+                } else {
+                    context.getString(R.string.action_cancel)
+                }
         }
     return VaultBiometricPromptRequest(
         title = title,
@@ -238,11 +297,18 @@ internal fun FinancePassbookSection(
     )
 
     fun launchPassbookBiometric(mode: PassbookAuthMode) {
+        val biometricMessages = PassbookBiometricMessages.from(activity)
         vaultBiometricAuthenticator.authenticate(
             activity = activity,
-            request = passbookBiometricPromptRequest(mode, isFinancePinConfigured),
+            request = passbookBiometricPromptRequest(activity, mode, isFinancePinConfigured),
             onResult = { result ->
-                val outcome = resolvePassbookBiometricOutcome(mode, result, isFinancePinConfigured)
+                val outcome =
+                    resolvePassbookBiometricOutcome(
+                        mode = mode,
+                        result = result,
+                        isPinConfigured = isFinancePinConfigured,
+                        messages = biometricMessages,
+                    )
                 applyPassbookBiometricOutcome(
                     mode = mode,
                     outcome = outcome,
@@ -441,6 +507,11 @@ internal fun PassbookPinGateOverlay(
     onPinError: (String) -> Unit,
     onThrottleUpdated: (Long) -> Unit,
 ) {
+    val context = LocalContext.current
+    val pinSheetStrings = remember(context) { PassbookBiometricMessages.pinSheetStrings(context) }
+    val pinVerifyErrorMessage = stringResource(R.string.finance_pin_verify_error)
+    val pinIncorrectMessage = stringResource(R.string.finance_pin_incorrect)
+    val pinDeviceLockRequiredMessage = stringResource(R.string.finance_pin_verify_device_lock_required)
     val isCreateFinancePinMode =
         activeMode == PassbookAuthMode.RECOVER_PIN ||
             (activeMode == PassbookAuthMode.ENABLE_LOCK && !isFinancePinConfigured)
@@ -476,27 +547,20 @@ internal fun PassbookPinGateOverlay(
                     onVerifyingChanged(true)
                     authScope.launch {
                         try {
-                            val matched =
+                            val result =
                                 withContext(Dispatchers.Default) {
-                                    financeAuthSessionManager.unlockWithPin(pin)
+                                    runCatching { financeAuthSessionManager.unlockWithPin(pin) }
                                 }
-                            if (matched) {
-                                when (activeMode) {
-                                    PassbookAuthMode.DISABLE_LOCK ->
-                                        passbookViewModel.setFinanceLockEnabled(enabled = false)
-                                    PassbookAuthMode.ENABLE_LOCK ->
-                                        passbookViewModel.setFinanceLockEnabled(
-                                            enabled = true,
-                                            unlockCurrentSession = true,
-                                        )
-                                    PassbookAuthMode.UNLOCK,
-                                    PassbookAuthMode.RECOVER_PIN,
-                                    -> Unit
+                            when {
+                                result.isFailure -> onPinError(pinVerifyErrorMessage)
+                                result.getOrDefault(false) -> {
+                                    activeMode.applyPinUnlock(passbookViewModel)
+                                    onAuthSucceeded()
                                 }
-                                onAuthSucceeded()
-                            } else {
-                                onThrottleUpdated(remainingThrottleSeconds(financeAuthSessionManager))
-                                onPinError("Incorrect Finance PIN. Try again.")
+                                else -> {
+                                    onThrottleUpdated(remainingThrottleSeconds(financeAuthSessionManager))
+                                    onPinError(pinIncorrectMessage)
+                                }
                             }
                         } finally {
                             SecretMemory.zeroize(pin)
@@ -522,7 +586,7 @@ internal fun PassbookPinGateOverlay(
                                 }
                                 onAuthSucceeded()
                             } else {
-                                onPinError("Verify device lock before setting a new Finance PIN.")
+                                onPinError(pinDeviceLockRequiredMessage)
                             }
                         } finally {
                             SecretMemory.zeroize(pin)
@@ -531,7 +595,7 @@ internal fun PassbookPinGateOverlay(
                     }
                 }
             },
-            strings = FinancePinSheetStrings,
+            strings = pinSheetStrings,
             handleBackPress = false,
         )
     }

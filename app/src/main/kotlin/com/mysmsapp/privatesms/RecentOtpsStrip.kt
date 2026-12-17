@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -107,14 +108,15 @@ fun deriveRecentOtpItems(
         }.toList()
 }
 
+@Composable
 private fun formatOtpAgeLabel(
     receivedEpochMs: Long,
     nowEpochMs: Long,
 ): String {
     val elapsedMinutes = ((nowEpochMs - receivedEpochMs).coerceAtLeast(0L)) / 60_000L
     return when {
-        elapsedMinutes <= 0L -> "Just now"
-        else -> "${elapsedMinutes}m ago"
+        elapsedMinutes <= 0L -> stringResource(R.string.recent_otps_just_now)
+        else -> stringResource(R.string.recent_otps_minutes_ago, elapsedMinutes)
     }
 }
 
@@ -185,7 +187,7 @@ internal fun RecentOtpsStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Recent OTPs",
+                text = stringResource(R.string.recent_otps_header),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier =
@@ -198,7 +200,7 @@ internal fun RecentOtpsStrip(
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
             ) {
                 Text(
-                    text = "Last 10 min",
+                    text = stringResource(R.string.recent_otps_window_label),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -231,13 +233,15 @@ private fun RecentOtpCard(
     onCopyClick: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
+    val senderDescription = stringResource(R.string.recent_otps_sender_cd, item.senderTitle)
+    val copyDescription = stringResource(R.string.recent_otps_copy_cd, item.senderTitle)
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
         border = BorderStroke(1.dp, extended.controlBorder),
         modifier =
             Modifier
-                .widthIn(min = 216.dp, max = 264.dp)
+                .widthIn(min = 216.dp, max = 320.dp)
                 .testTag(RecentOtpsTestTags.card(item.threadKey)),
     ) {
         Column(
@@ -259,7 +263,7 @@ private fun RecentOtpCard(
                         Modifier
                             .weight(1f)
                             .clearAndSetSemantics {
-                                contentDescription = "OTP from ${item.senderTitle}"
+                                contentDescription = senderDescription
                             },
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -285,6 +289,8 @@ private fun RecentOtpCard(
                         ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Button(
@@ -300,7 +306,7 @@ private fun RecentOtpCard(
                         Modifier
                             .heightIn(min = 48.dp)
                             .semantics {
-                                contentDescription = "Copy verification code from ${item.senderTitle}"
+                                contentDescription = copyDescription
                             }.testTag(RecentOtpsTestTags.copyButton(item.threadKey)),
                 ) {
                     Icon(
@@ -310,8 +316,9 @@ private fun RecentOtpCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Copy",
+                        text = stringResource(R.string.action_copy),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
                     )
                 }
             }

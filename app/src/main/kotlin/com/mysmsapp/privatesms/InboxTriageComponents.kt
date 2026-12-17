@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,13 +11,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.Check
@@ -49,13 +54,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -84,22 +91,31 @@ internal fun InboxUnreadFilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val labelText = if (unreadCount > 0) "Unread ($unreadCount)" else "Unread"
+    val labelText =
+        if (unreadCount > 0) {
+            stringResource(R.string.inbox_unread_filter_label_count, unreadCount)
+        } else {
+            stringResource(R.string.inbox_unread_filter_label)
+        }
+    val accessibilityDescription =
+        if (isActive) {
+            stringResource(R.string.inbox_unread_filter_active_cd, unreadCount)
+        } else {
+            stringResource(R.string.inbox_unread_filter_inactive_cd, unreadCount)
+        }
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
-        onClick = onClick,
         modifier =
             modifier
                 .heightIn(min = 48.dp)
-                .semantics {
-                    role = Role.Checkbox
+                .clip(CircleShape)
+                .toggleable(
+                    value = isActive,
+                    role = Role.Checkbox,
+                    onValueChange = { onClick() },
+                ).semantics {
                     selected = isActive
-                    contentDescription =
-                        if (isActive) {
-                            "Unread filter active, $unreadCount unread conversations"
-                        } else {
-                            "Filter to unread conversations, $unreadCount unread"
-                        }
+                    contentDescription = accessibilityDescription
                 },
         shape = CircleShape,
         color =
@@ -153,7 +169,18 @@ internal fun InboxNumericUnreadBadge(
     unreadCount: Int,
     modifier: Modifier = Modifier,
 ) {
-    val badgeText = formatUnreadBadgeCount(unreadCount)
+    val badgeText =
+        if (unreadCount > 99) {
+            stringResource(R.string.inbox_unread_badge_overflow)
+        } else {
+            formatUnreadBadgeCount(unreadCount)
+        }
+    val badgeDescription =
+        pluralStringResource(
+            R.plurals.inbox_unread_messages_cd,
+            unreadCount,
+            unreadCount,
+        )
     Box(
         modifier =
             modifier
@@ -164,12 +191,7 @@ internal fun InboxNumericUnreadBadge(
                     shape = CircleShape,
                 ).padding(horizontal = 6.dp, vertical = 2.dp)
                 .semantics {
-                    contentDescription =
-                        if (unreadCount == 1) {
-                            "1 unread message"
-                        } else {
-                            "$unreadCount unread messages"
-                        }
+                    contentDescription = badgeDescription
                 },
         contentAlignment = Alignment.Center,
     ) {
@@ -181,6 +203,22 @@ internal fun InboxNumericUnreadBadge(
         )
     }
 }
+
+@Composable
+internal fun localizedSwipeActionLabelForThread(
+    action: InboxSwipeAction,
+    thread: InboxThreadSummary,
+): String =
+    when (action) {
+        InboxSwipeAction.MARK_READ_UNREAD ->
+            stringResource(if (thread.isUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread)
+        InboxSwipeAction.ARCHIVE ->
+            stringResource(if (thread.isArchived) R.string.inbox_action_unarchive else R.string.inbox_action_archive)
+        InboxSwipeAction.MOVE_TO -> stringResource(R.string.inbox_action_move_to)
+        InboxSwipeAction.STAR ->
+            stringResource(if (thread.isStarred) R.string.inbox_action_unstar else R.string.inbox_action_star)
+        InboxSwipeAction.MOVE_TO_TRASH -> stringResource(R.string.inbox_action_move_to_trash)
+    }
 
 internal fun swipeActionLabelForThread(
     action: InboxSwipeAction,
@@ -208,18 +246,6 @@ private fun swipeActionIconForThread(
             if (thread.isStarred) Icons.Outlined.StarOutline else Icons.Filled.Star
         InboxSwipeAction.MOVE_TO_TRASH -> Icons.Outlined.Delete
     }
-
-@Composable
-private fun swipeActionColors(action: InboxSwipeAction): Pair<Color, Color> {
-    val scheme = MaterialTheme.colorScheme
-    return when (action) {
-        InboxSwipeAction.MARK_READ_UNREAD -> scheme.primaryContainer to scheme.onPrimaryContainer
-        InboxSwipeAction.ARCHIVE -> scheme.secondaryContainer to scheme.onSecondaryContainer
-        InboxSwipeAction.MOVE_TO -> scheme.primary to scheme.onPrimary
-        InboxSwipeAction.STAR -> Color(0xFF744800) to Color.White
-        InboxSwipeAction.MOVE_TO_TRASH -> scheme.errorContainer to scheme.onErrorContainer
-    }
-}
 
 /**
  * Material 3 swipe container wrapping each `InboxThreadRow` in `LazyColumn`.
@@ -298,7 +324,15 @@ private fun InboxSwipeActionBackground(
             SwipeToDismissBoxValue.StartToEnd -> rightSwipeAction
             SwipeToDismissBoxValue.Settled -> null
         } ?: return
-    val (bgColor, fgColor) = swipeActionColors(activeAction)
+    val scheme = MaterialTheme.colorScheme
+    val (bgColor, fgColor) =
+        when (activeAction) {
+            InboxSwipeAction.MARK_READ_UNREAD -> scheme.primaryContainer to scheme.onPrimaryContainer
+            InboxSwipeAction.ARCHIVE -> scheme.secondaryContainer to scheme.onSecondaryContainer
+            InboxSwipeAction.MOVE_TO -> scheme.primary to scheme.onPrimary
+            InboxSwipeAction.STAR -> Color(0xFF744800) to Color.White
+            InboxSwipeAction.MOVE_TO_TRASH -> scheme.errorContainer to scheme.onErrorContainer
+        }
     val alignment =
         if (direction == SwipeToDismissBoxValue.EndToStart) {
             Alignment.CenterEnd
@@ -324,7 +358,7 @@ private fun InboxSwipeActionBackground(
                 modifier = Modifier.size(22.dp),
             )
             Text(
-                text = swipeActionLabelForThread(activeAction, thread),
+                text = localizedSwipeActionLabelForThread(activeAction, thread),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = fgColor,
                 maxLines = 1,
@@ -361,7 +395,11 @@ internal fun InboxMoveToBottomSheet(
         if (targetThreads.size == 1) {
             targetThreads.first().displayTitle
         } else {
-            "${targetThreads.size} conversations"
+            pluralStringResource(
+                R.plurals.inbox_move_to_conversations_count,
+                targetThreads.size,
+                targetThreads.size,
+            )
         }
 
     val extended = LocalPrivateSmsExtendedColors.current
@@ -373,35 +411,38 @@ internal fun InboxMoveToBottomSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 8.dp)
                     .testTag(InboxTestTags.MOVE_TO_SHEET),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Move $targetLabel",
+                text = stringResource(R.string.inbox_move_to_title, targetLabel),
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text =
-                    "Choose a destination tab and rule scope. " +
-                        "Moving never deletes SMS and every message stays reachable in All Messages.",
+                text = stringResource(R.string.inbox_move_to_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = extended.subtleText,
             )
 
             Text(
-                text = "Destination category",
+                text = stringResource(R.string.inbox_move_to_destination_label),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
@@ -411,16 +452,16 @@ internal fun InboxMoveToBottomSheet(
                 ).forEach { category ->
                     val isSelected = selectedCategory == category
                     Surface(
-                        onClick = { selectedCategory = category },
                         modifier =
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .testTag(InboxTestTags.moveToCategoryOption(category))
-                                .semantics {
-                                    role = Role.RadioButton
-                                    selected = isSelected
-                                },
+                                .clip(RoundedCornerShape(12.dp))
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { selectedCategory = category },
+                                ).testTag(InboxTestTags.moveToCategoryOption(category)),
                         shape = RoundedCornerShape(12.dp),
                         color =
                             if (isSelected) {
@@ -451,7 +492,7 @@ internal fun InboxMoveToBottomSheet(
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
                                     },
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -460,26 +501,34 @@ internal fun InboxMoveToBottomSheet(
             }
 
             Text(
-                text = "Rule scope",
+                text = stringResource(R.string.inbox_move_to_scope_label),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            MoveToScopeOptionCard(
-                title = "Similar messages from this sender",
-                subtitle = "Matches this sender's template and intent without affecting OTPs or unrelated alerts.",
-                selected = selectedScope == RuleScope.SIMILAR_MESSAGES,
-                onClick = { selectedScope = RuleScope.SIMILAR_MESSAGES },
-                modifier = Modifier.testTag(InboxTestTags.MOVE_TO_SCOPE_SIMILAR),
-            )
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MoveToScopeOptionCard(
+                    title = stringResource(R.string.inbox_move_to_scope_similar_title),
+                    subtitle = stringResource(R.string.inbox_move_to_scope_similar_subtitle),
+                    selected = selectedScope == RuleScope.SIMILAR_MESSAGES,
+                    onClick = { selectedScope = RuleScope.SIMILAR_MESSAGES },
+                    modifier = Modifier.testTag(InboxTestTags.MOVE_TO_SCOPE_SIMILAR),
+                )
 
-            MoveToScopeOptionCard(
-                title = "All non-OTP messages from this sender",
-                subtitle = "Routes future non-OTP messages from this sender while keeping bank OTPs protected.",
-                selected = selectedScope == RuleScope.ALL_NON_OTP,
-                onClick = { selectedScope = RuleScope.ALL_NON_OTP },
-                modifier = Modifier.testTag(InboxTestTags.MOVE_TO_SCOPE_ALL_NON_OTP),
-            )
+                MoveToScopeOptionCard(
+                    title = stringResource(R.string.inbox_move_to_scope_all_title),
+                    subtitle = stringResource(R.string.inbox_move_to_scope_all_subtitle),
+                    selected = selectedScope == RuleScope.ALL_NON_OTP,
+                    onClick = { selectedScope = RuleScope.ALL_NON_OTP },
+                    modifier = Modifier.testTag(InboxTestTags.MOVE_TO_SCOPE_ALL_NON_OTP),
+                )
+            }
 
             Row(
                 modifier =
@@ -496,7 +545,10 @@ internal fun InboxMoveToBottomSheet(
                             .heightIn(min = 48.dp)
                             .testTag(InboxTestTags.MOVE_TO_CANCEL_BUTTON),
                 ) {
-                    Text("Cancel")
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        maxLines = 2,
+                    )
                 }
                 Button(
                     onClick = { onConfirmMove(selectedCategory, selectedScope) },
@@ -513,8 +565,9 @@ internal fun InboxMoveToBottomSheet(
                         ),
                 ) {
                     Text(
-                        text = "Move & save rule",
+                        text = stringResource(R.string.inbox_move_to_confirm),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 2,
                     )
                 }
             }
@@ -537,10 +590,12 @@ private fun MoveToScopeOptionCard(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(
+                .clip(RoundedCornerShape(12.dp))
+                .selectable(
+                    selected = selected,
                     role = Role.RadioButton,
                     onClick = onClick,
-                ).semantics { this.selected = selected },
+                ),
         shape = RoundedCornerShape(12.dp),
         color =
             if (selected) {
