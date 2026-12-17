@@ -1,10 +1,8 @@
 package com.mysmsapp.privatesms
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -14,17 +12,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -426,8 +423,9 @@ private fun applyPassbookBiometricOutcome(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PassbookPinGateOverlay(
+internal fun PassbookPinGateOverlay(
     activeMode: PassbookAuthMode,
     isFinancePinConfigured: Boolean,
     passbookThrottleSeconds: Long,
@@ -447,27 +445,28 @@ private fun PassbookPinGateOverlay(
         activeMode == PassbookAuthMode.RECOVER_PIN ||
             (activeMode == PassbookAuthMode.ENABLE_LOCK && !isFinancePinConfigured)
     FlagSecureScreenEffect(enabled = true)
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                }.testTag("passbook_vault_pin_gate_overlay"),
-        contentAlignment = Alignment.BottomCenter,
+    MySmsModalBottomSheet(
+        onDismissRequest = {
+            if (!isVerifyingPassbookPin) {
+                onDismiss()
+            }
+        },
+        allowScrimDismiss = !isVerifyingPassbookPin,
+        testTag = "passbook_vault_pin_gate_overlay",
+        containerColor = Color.Transparent,
+        dragHandle = null,
+        securePolicy = SecureFlagPolicy.SecureOn,
     ) {
         SharedVaultPinSheet(
             isPinConfigured = !isCreateFinancePinMode,
             remainingThrottleSeconds = if (isCreateFinancePinMode) 0L else passbookThrottleSeconds,
             errorMessage = passbookPinError,
             isBusy = isVerifyingPassbookPin,
-            onClose = onDismiss,
+            onClose = {
+                if (!isVerifyingPassbookPin) {
+                    onDismiss()
+                }
+            },
             onRequestBiometricUnlock = { onLaunchBiometric(activeMode) },
             onRequestDeviceLockRecovery = { onLaunchBiometric(PassbookAuthMode.RECOVER_PIN) },
             onSubmitPinForUnlock = { pin ->
@@ -533,7 +532,7 @@ private fun PassbookPinGateOverlay(
                 }
             },
             strings = FinancePinSheetStrings,
-            modifier = Modifier.verticalScroll(rememberScrollState()),
+            handleBackPress = false,
         )
     }
 }

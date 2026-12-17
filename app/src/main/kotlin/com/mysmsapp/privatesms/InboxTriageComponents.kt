@@ -34,7 +34,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
@@ -62,6 +61,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -84,6 +85,7 @@ internal fun InboxUnreadFilterChip(
     modifier: Modifier = Modifier,
 ) {
     val labelText = if (unreadCount > 0) "Unread ($unreadCount)" else "Unread"
+    val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         onClick = onClick,
         modifier =
@@ -110,7 +112,7 @@ internal fun InboxUnreadFilterChip(
             if (isActive) {
                 null
             } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                BorderStroke(1.dp, extended.controlBorder)
             },
     ) {
         Row(
@@ -136,7 +138,7 @@ internal fun InboxUnreadFilterChip(
                     if (isActive) {
                         MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        extended.subtleText
                     },
             )
         }
@@ -362,7 +364,8 @@ internal fun InboxMoveToBottomSheet(
             "${targetThreads.size} conversations"
         }
 
-    ModalBottomSheet(
+    val extended = LocalPrivateSmsExtendedColors.current
+    MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
@@ -388,7 +391,7 @@ internal fun InboxMoveToBottomSheet(
                     "Choose a destination tab and rule scope. " +
                         "Moving never deletes SMS and every message stays reachable in All Messages.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = extended.subtleText,
             )
 
             Text(
@@ -429,7 +432,7 @@ internal fun InboxMoveToBottomSheet(
                             if (isSelected) {
                                 null
                             } else {
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                BorderStroke(1.dp, extended.controlBorder)
                             },
                     ) {
                         Box(
@@ -528,6 +531,7 @@ private fun MoveToScopeOptionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         modifier =
             modifier
@@ -551,7 +555,7 @@ private fun MoveToScopeOptionCard(
                     if (selected) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        MaterialTheme.colorScheme.outlineVariant
+                        extended.controlBorder
                     },
             ),
     ) {
@@ -580,7 +584,7 @@ private fun MoveToScopeOptionCard(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = extended.subtleText,
                 )
             }
         }
