@@ -30,6 +30,13 @@ class OtpClipboardAutoClearPreferencesStore
                 entity?.metadataValue?.toIntOrNull()?.let(::normalizeDelaySeconds)
             }
 
+        suspend fun getExplicitDelaySeconds(): Int? =
+            appMetadataDao
+                .getByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                ?.metadataValue
+                ?.toIntOrNull()
+                ?.let(::normalizeDelaySeconds)
+
         suspend fun getDelaySeconds(): Int =
             normalizeDelaySeconds(
                 appMetadataDao

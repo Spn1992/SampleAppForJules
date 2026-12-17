@@ -626,30 +626,23 @@ class MainActivity : FragmentActivity() {
 
                 // Reconcile explicit SQLCipher-persisted security settings into AppSecurityPreferencesStore
                 // once cold-start onboarding/auth hydration completes so Settings and MainActivity stay unified.
+                // SettingsRoute updates AppSecurityPreferencesStore directly on user changes, so a single
+                // sequential one-shot read avoids concurrent DB initialization and extra Room Flow observers
+                // during cold start.
                 LaunchedEffect(onboardingState, isAuthStateHydrated, securityPreferencesStore) {
-                    if (onboardingState != OnboardingCompletionState.Loading && isAuthStateHydrated) {
-                        launch(Dispatchers.IO) {
+                    if (onboardingState == OnboardingCompletionState.Completed && isAuthStateHydrated) {
+                        withContext(Dispatchers.IO) {
                             runCatching {
                                 wholeAppFlagSecurePreferencesStore
                                     .get()
-                                    .observeExplicitWholeAppFlagSecureEnabled()
-                                    .collect { explicitEnabled ->
-                                        if (explicitEnabled != null) {
-                                            securityPreferencesStore.setWholeAppFlagSecureEnabled(explicitEnabled)
-                                        }
-                                    }
+                                    .getExplicitWholeAppFlagSecureEnabled()
+                                    ?.let(securityPreferencesStore::setWholeAppFlagSecureEnabled)
                             }
-                        }
-                        launch(Dispatchers.IO) {
                             runCatching {
                                 otpClipboardAutoClearPreferencesStore
                                     .get()
-                                    .observeExplicitDelaySeconds()
-                                    .collect { explicitDelay ->
-                                        if (explicitDelay != null) {
-                                            securityPreferencesStore.setOtpClipboardAutoClearSeconds(explicitDelay)
-                                        }
-                                    }
+                                    .getExplicitDelaySeconds()
+                                    ?.let(securityPreferencesStore::setOtpClipboardAutoClearSeconds)
                             }
                         }
                     }

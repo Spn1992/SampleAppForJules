@@ -30,6 +30,12 @@ class WholeAppFlagSecurePreferencesStore
                 entity?.metadataValue?.toBooleanStrictOrNull()
             }
 
+        suspend fun getExplicitWholeAppFlagSecureEnabled(): Boolean? =
+            appMetadataDao
+                .getByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED)
+                ?.metadataValue
+                ?.toBooleanStrictOrNull()
+
         suspend fun isWholeAppFlagSecureEnabled(): Boolean =
             appMetadataDao
                 .getByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED)
