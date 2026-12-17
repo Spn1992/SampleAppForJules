@@ -819,19 +819,31 @@ class MainActivity : FragmentActivity() {
 
                                     val starredMessageIndex by produceState(
                                         initialValue = StarredMessageThreadIndex.Empty,
-                                        key1 = threads.size,
                                     ) {
                                         val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
-                                        db.starredMessageDao().observeStarredMessageIds().collect {
-                                            value =
-                                                withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        loadStarredMessageThreadIndex(
-                                                            starredMessageDao = db.starredMessageDao(),
-                                                            boundedMessageQueryDao = db.boundedMessageQueryDao(),
-                                                        )
-                                                    }.getOrDefault(StarredMessageThreadIndex.Empty)
+                                        db.starredMessageDao().observeStarredMessageIds().collect { starredIds ->
+                                            if (starredIds.isEmpty()) {
+                                                withContext(Dispatchers.Main.immediate) {
+                                                    if (value != StarredMessageThreadIndex.Empty) {
+                                                        value = StarredMessageThreadIndex.Empty
+                                                    }
                                                 }
+                                            } else {
+                                                val nextIndex =
+                                                    withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            loadStarredMessageThreadIndex(
+                                                                starredMessageDao = db.starredMessageDao(),
+                                                                boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                                                            )
+                                                        }.getOrDefault(StarredMessageThreadIndex.Empty)
+                                                    }
+                                                withContext(Dispatchers.Main.immediate) {
+                                                    if (nextIndex != value) {
+                                                        value = nextIndex
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
 
