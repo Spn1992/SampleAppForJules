@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.security.DatabaseMasterKeyPolicy
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.security.SecureRandom
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -43,22 +44,38 @@ object SqlCipherHexKeyFormatter {
 }
 
 /**
- * Executes `PRAGMA rekey` on an open SQLCipher database.
+ * Re-keys an open SQLCipher database using the supplied 256-bit key material.
+ *
+ * Security guardrail: NEVER log [newKeyBytes] or embed key material in exception messages.
  */
 fun interface SqlCipherRekeyExecutor {
-    fun executeRekey(rekeyPragmaSql: String)
+    fun executeRekey(newKeyBytes: ByteArray)
 }
 
 /**
- * Production [SqlCipherRekeyExecutor] that runs `PRAGMA rekey` against Room's open
- * [SupportSQLiteDatabase].
+ * Production [SqlCipherRekeyExecutor] that re-keys Room's open SQLCipher [SQLiteDatabase]
+ * via [SQLiteDatabase.changePassword], matching the exact `byte[]` passphrase / PBKDF2 key
+ * derivation used by `SupportOpenHelperFactory(rawKeyBytes)` on open.
  */
 class RoomSqlCipherRekeyExecutor(
     private val databaseProvider: () -> PrivateSmsDatabase,
 ) : SqlCipherRekeyExecutor {
-    override fun executeRekey(rekeyPragmaSql: String) {
+    override fun executeRekey(newKeyBytes: ByteArray) {
+        require(newKeyBytes.size == DatabaseMasterKeyPolicy.RAW_DB_KEY_BYTES) {
+            "SQLCipher database key must be exactly ${DatabaseMasterKeyPolicy.RAW_DB_KEY_BYTES} bytes."
+        }
         val writableDb: SupportSQLiteDatabase = databaseProvider().openHelper.writableDatabase
-        writableDb.execSQL(rekeyPragmaSql)
+        val sqlCipherDb =
+            writableDb as? SQLiteDatabase
+                ?: throw IllegalStateException(
+                    "Cannot rekey database: open helper is not backed by SQLCipher SQLiteDatabase.",
+                )
+        val keyCopy = newKeyBytes.copyOf()
+        runCatching {
+            sqlCipherDb.changePassword(keyCopy)
+        }.onFailure {
+            SecretMemory.zeroize(keyCopy)
+        }.getOrThrow()
     }
 }
 
@@ -94,18 +111,19 @@ sealed interface StagingRecoveryResult {
 }
 
 /**
- * Crash-safe coordinator for on-demand SQLCipher `PRAGMA rekey` and startup orphan-staging
+ * Crash-safe coordinator for on-demand SQLCipher database re-keying and startup orphan-staging
  * recovery.
  *
  * Protocol:
  * 1. Acquire exclusive [rekeyLock].
  * 2. Generate a fresh 256-bit raw key and atomically write + verify a staging envelope
- *    (`sqlcipher_master_key.enc.rekey.staging`) BEFORE executing `PRAGMA rekey`.
- * 3. Execute `PRAGMA rekey = "x'<64-hex>'"` on the open SQLCipher database.
+ *    (`sqlcipher_master_key.enc.rekey.staging`) BEFORE re-keying SQLCipher.
+ * 3. Re-key the open SQLCipher database via [SqlCipherRekeyExecutor] (`SQLiteDatabase.changePassword`),
+ *    which uses the exact same `byte[]` key derivation as `SupportOpenHelperFactory(rawKeyBytes)`.
  *    - On failure, discard the staging envelope and leave the active envelope intact.
  * 4. Atomically promote the verified staging envelope to `sqlcipher_master_key.enc` and
  *    remove the staging file.
- *    - If promotion fails after `PRAGMA rekey` succeeded, preserve the staging file so
+ *    - If promotion fails after re-keying succeeded, preserve the staging file so
  *      [recoverOrphanedStagingEnvelopeIfNeeded] can promote it cleanly on next startup.
  */
 class SqlCipherRekeyCoordinator(
@@ -124,10 +142,18 @@ class SqlCipherRekeyCoordinator(
 
     fun rekeyDatabaseBlocking(): SqlCipherRekeyResult =
         rekeyLock.withLock {
-            if (recoveryController?.isInRecoveryMode == true) {
-                return@withLock SqlCipherRekeyResult.Failed(
-                    message = "Cannot rekey SQLCipher database while in key-unwrap recovery mode.",
-                )
+            when (recoveryController?.recoveryState?.value) {
+                is DatabaseKeyRecoveryState.KeyUnwrapFailed -> {
+                    return@withLock SqlCipherRekeyResult.Failed(
+                        message = "Cannot rekey SQLCipher database while in key-unwrap recovery mode.",
+                    )
+                }
+                is DatabaseKeyRecoveryState.ResetCompleted -> {
+                    return@withLock SqlCipherRekeyResult.Failed(
+                        message = "Cannot rekey SQLCipher database after recovery reset until app restart.",
+                    )
+                }
+                DatabaseKeyRecoveryState.Healthy, null -> Unit
             }
             val freshKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey(secureRandom)
             try {
@@ -164,18 +190,18 @@ class SqlCipherRekeyCoordinator(
             SecretMemory.zeroize(staged.keyBytes)
         }
 
-        val pragmaFailure =
+        val rekeyFailure =
             runCatching {
-                val rekeySql = SqlCipherHexKeyFormatter.buildRekeyPragmaSql(freshKey)
-                rekeyExecutor.executeRekey(rekeySql)
+                rekeyExecutor.executeRekey(freshKey)
             }.exceptionOrNull()
-        if (pragmaFailure != null) {
+        if (rekeyFailure != null) {
             keyProvider.discardStagedDatabaseKey()
-            logger.warn(TAG, "sqlcipher_rekey_pragma_failed_rolled_back")
+            logger.warn(TAG, "sqlcipher_rekey_failed_rolled_back")
+            val exceptionType = rekeyFailure::class.java.simpleName.ifBlank { "Exception" }
             return SqlCipherRekeyResult.Failed(
-                message = pragmaFailure.message ?: "PRAGMA rekey failed; active key envelope preserved.",
+                message = "SQLCipher database rekey failed ($exceptionType); active key envelope preserved.",
                 stagingPreservedForRecovery = false,
-                cause = pragmaFailure,
+                cause = null,
             )
         }
 
