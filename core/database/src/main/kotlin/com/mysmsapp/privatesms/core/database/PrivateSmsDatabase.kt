@@ -17,14 +17,17 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
+import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import com.mysmsapp.privatesms.core.security.DatabaseKeyResult
+import com.mysmsapp.privatesms.core.security.SecretMemory
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.io.File
 import javax.inject.Provider
@@ -1213,37 +1216,76 @@ object DatabaseModule {
             context = context,
             keyProvider = keyProvider,
             recoveryController = recoveryController,
-            encryptedDatabaseBuilder = { rawKeyBytes ->
-                System.loadLibrary("sqlcipher")
-                val sqlCipherFactory = SupportOpenHelperFactory(rawKeyBytes)
-                Room
-                    .databaseBuilder(
-                        context,
-                        PrivateSmsDatabase::class.java,
-                        DatabaseMigrations.DATABASE_NAME,
-                    ).openHelperFactory(sqlCipherFactory)
-                    .addMigrations(*DatabaseMigrations.allMigrations)
-                    .build()
-            },
-            fallbackInMemoryBuilder = {
-                Room
-                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-                    .build()
-            },
+            openHooks =
+                DatabaseOpenHooks(
+                    encryptedDatabaseBuilder = { rawKeyBytes ->
+                        System.loadLibrary("sqlcipher")
+                        val sqlCipherFactory = SupportOpenHelperFactory(rawKeyBytes)
+                        Room
+                            .databaseBuilder(
+                                context,
+                                PrivateSmsDatabase::class.java,
+                                DatabaseMigrations.DATABASE_NAME,
+                            ).openHelperFactory(sqlCipherFactory)
+                            .addMigrations(*DatabaseMigrations.allMigrations)
+                            .build()
+                    },
+                    fallbackInMemoryBuilder = {
+                        Room
+                            .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                            .build()
+                    },
+                    canOpenDatabaseWithKey = { candidateKey ->
+                        canOpenSqlCipherDatabaseWithKey(
+                            dbFile = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME),
+                            candidateKey = candidateKey,
+                        )
+                    },
+                ),
         )
     }
+
+    internal data class DatabaseOpenHooks(
+        val encryptedDatabaseBuilder: (ByteArray) -> PrivateSmsDatabase,
+        val fallbackInMemoryBuilder: () -> PrivateSmsDatabase,
+        val canOpenDatabaseWithKey: (ByteArray) -> Boolean = { false },
+    )
 
     internal fun openOrRecoverPrivateSmsDatabase(
         context: Context,
         keyProvider: DatabaseKeyProvider,
         recoveryController: DatabaseRecoveryController,
-        encryptedDatabaseBuilder: (ByteArray) -> PrivateSmsDatabase,
-        fallbackInMemoryBuilder: () -> PrivateSmsDatabase,
-    ): PrivateSmsDatabase =
-        when (val keyResult = keyProvider.tryGetOrCreateDatabaseKey()) {
+        openHooks: DatabaseOpenHooks,
+    ): PrivateSmsDatabase {
+        if (keyProvider.hasStagedDatabaseKey()) {
+            val dbFile: File = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME)
+            if (!dbFile.exists()) {
+                keyProvider.discardStagedDatabaseKey()
+            } else {
+                val rekeyCoordinator =
+                    SqlCipherRekeyCoordinator(
+                        keyProvider = keyProvider,
+                        rekeyExecutor = SqlCipherRekeyExecutor {},
+                        recoveryController = recoveryController,
+                    )
+                val recoveryResult =
+                    rekeyCoordinator.recoverOrphanedStagingEnvelopeIfNeeded(openHooks.canOpenDatabaseWithKey)
+                if (recoveryResult is StagingRecoveryResult.Unrecoverable) {
+                    val existingDbPreserved = dbFile.exists()
+                    recoveryController.recordKeyUnwrapFailure(
+                        reason = DatabaseKeyFailureReason.KEYSTORE_ERROR,
+                        existingDatabasePreserved = existingDbPreserved,
+                        preservedDatabasePath = dbFile.absolutePath.takeIf { existingDbPreserved },
+                        message = recoveryResult.message,
+                    )
+                    return openHooks.fallbackInMemoryBuilder()
+                }
+            }
+        }
+        return when (val keyResult = keyProvider.tryGetOrCreateDatabaseKey()) {
             is DatabaseKeyResult.Success -> {
                 recoveryController.recordHealthyOpen()
-                encryptedDatabaseBuilder(keyResult.keyBytes)
+                openHooks.encryptedDatabaseBuilder(keyResult.keyBytes)
             }
             is DatabaseKeyResult.Failure -> {
                 val dbFile: File = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME)
@@ -1254,9 +1296,42 @@ object DatabaseModule {
                     preservedDatabasePath = dbFile.absolutePath.takeIf { existingDbPreserved },
                     message = keyResult.message,
                 )
-                fallbackInMemoryBuilder()
+                openHooks.fallbackInMemoryBuilder()
             }
         }
+    }
+
+    private fun canOpenSqlCipherDatabaseWithKey(
+        dbFile: File,
+        candidateKey: ByteArray,
+    ): Boolean {
+        if (!dbFile.exists()) return false
+        val keyCopy = candidateKey.copyOf()
+        return try {
+            System.loadLibrary("sqlcipher")
+            val db =
+                SQLiteDatabase.openDatabase(
+                    dbFile.absolutePath,
+                    keyCopy,
+                    null,
+                    SQLiteDatabase.OPEN_READONLY,
+                    null,
+                    null,
+                )
+            try {
+                db.query("SELECT count(*) FROM sqlite_master").use { cursor ->
+                    cursor.moveToFirst()
+                }
+                true
+            } finally {
+                db.close()
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            SecretMemory.zeroize(keyCopy)
+        }
+    }
 
     @Provides
     fun provideAppMetadataDao(database: PrivateSmsDatabase): AppMetadataDao = database.appMetadataDao()

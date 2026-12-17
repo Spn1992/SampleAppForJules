@@ -328,6 +328,9 @@ class KeystoreDatabaseKeyManager internal constructor(
     private val legacyKeyWrapper: MasterKeyWrapper,
     private val envelopeWriter: (File, ByteArray) -> Unit,
     private val secureRandom: SecureRandom,
+    private val rollbackWriter: (File, ByteArray) -> Unit = { target, bytes ->
+        writeBytesAtomically(target, bytes, syncFd = true)
+    },
 ) : DatabaseKeyProvider {
     internal constructor(
         noBackupDir: File,
@@ -413,6 +416,14 @@ class KeystoreDatabaseKeyManager internal constructor(
 
     override fun rotateWrappingKey(): WrappingKeyRotationResult =
         synchronized(lock) {
+            if (stagingEnvelopeFile.exists()) {
+                return@synchronized WrappingKeyRotationResult.Failed(
+                    reason = DatabaseKeyFailureReason.KEYSTORE_ERROR,
+                    message =
+                        "Cannot rotate wrapping key while a staged rekey envelope is pending. " +
+                            "Complete or recover the staged rekey before rotating the wrapping key.",
+                )
+            }
             if (!envelopeFile.exists()) {
                 return@synchronized WrappingKeyRotationResult.Failed(
                     reason = DatabaseKeyFailureReason.ENVELOPE_CORRUPTED,
@@ -450,6 +461,7 @@ class KeystoreDatabaseKeyManager internal constructor(
                             policy = policy,
                             keyStore = keyStore,
                             envelopeWriter = envelopeWriter,
+                            rollbackWriter = rollbackWriter,
                         ),
                 )
             } finally {
@@ -512,6 +524,7 @@ class KeystoreDatabaseKeyManager internal constructor(
             val backupOriginalBytes = if (envelopeFile.exists()) runCatching { envelopeFile.readBytes() }.getOrNull() else null
             var stagedVersion: Int? = null
             var stagedAlias: String? = null
+            var attemptedActiveWrite = false
             runCatching {
                 val stagedBytes = stagingEnvelopeFile.readBytes()
                 val version = DatabaseMasterKeyPolicy.inspectEnvelopeWrappingKeyVersion(stagedBytes)
@@ -520,6 +533,7 @@ class KeystoreDatabaseKeyManager internal constructor(
                 stagedAlias = alias
                 verifyBytesMatchExpectedKey(stagedBytes, version, expectedRawKey, keyStore)
 
+                attemptedActiveWrite = true
                 envelopeWriter(envelopeFile, stagedBytes)
                 verifyWrittenEnvelopeMatches(envelopeFile, version, expectedRawKey, keyStore)
                 stagingEnvelopeFile.delete()
@@ -531,10 +545,30 @@ class KeystoreDatabaseKeyManager internal constructor(
                     wrappingKeyAlias = alias,
                 )
             }.getOrElse { t ->
-                if (backupOriginalBytes != null) {
-                    runCatching { writeBytesAtomically(envelopeFile, backupOriginalBytes, syncFd = true) }
+                val rollbackFailure =
+                    if (attemptedActiveWrite) {
+                        runCatching {
+                            if (backupOriginalBytes != null) {
+                                rollbackWriter(envelopeFile, backupOriginalBytes)
+                            } else {
+                                envelopeFile.delete()
+                            }
+                        }.exceptionOrNull()
+                    } else {
+                        null
+                    }
+                if (rollbackFailure != null) {
+                    t.addSuppressed(rollbackFailure)
                 }
-                classifyDatabaseKeyThrowable(t, stagedVersion, stagedAlias)
+                val baseFailure = classifyDatabaseKeyThrowable(t, stagedVersion, stagedAlias)
+                if (rollbackFailure != null) {
+                    val rollbackDetail = rollbackFailure.message ?: rollbackFailure::class.java.simpleName
+                    baseFailure.copy(
+                        message = "${baseFailure.message} (rollback write failed: $rollbackDetail)",
+                    )
+                } else {
+                    baseFailure
+                }
             }
         }
 
@@ -562,7 +596,14 @@ class KeystoreDatabaseKeyManager internal constructor(
                 } else {
                     null
                 }
-            val nextVersion = (previousVersion ?: 0) + 1
+            val nextVersion =
+                if (previousVersion == null ||
+                    previousVersion !in DatabaseMasterKeyPolicy.INITIAL_WRAPPING_KEY_VERSION until Int.MAX_VALUE
+                ) {
+                    DatabaseMasterKeyPolicy.INITIAL_WRAPPING_KEY_VERSION
+                } else {
+                    previousVersion + 1
+                }
             val nextPolicy =
                 DatabaseMasterKeyPolicy.policyForWrappingKeyVersion(
                     version = nextVersion,
@@ -572,7 +613,7 @@ class KeystoreDatabaseKeyManager internal constructor(
             val freshKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey(secureRandom)
             try {
                 runCatching {
-                    if (previousVersion == null) {
+                    if (nextVersion == DatabaseMasterKeyPolicy.INITIAL_WRAPPING_KEY_VERSION) {
                         runCatching { keyStore.deleteKey(nextPolicy.keystoreAlias) }
                     }
                     val wrappingKey = keyStore.createKey(nextPolicy)
@@ -584,7 +625,7 @@ class KeystoreDatabaseKeyManager internal constructor(
                         )
                     envelopeWriter(envelopeFile, newEnvelope)
                     verifyWrittenEnvelopeMatches(envelopeFile, nextVersion, freshKey, keyStore)
-                    if (previousVersion != null) {
+                    if (previousVersion != null && previousVersion != nextVersion) {
                         runCatching {
                             keyStore.deleteKey(DatabaseMasterKeyPolicy.wrappingKeyAliasForVersion(previousVersion))
                         }
@@ -623,13 +664,60 @@ class KeystoreDatabaseKeyManager internal constructor(
     }
 }
 
+private data class RotationRollbackState(
+    val nextVersion: Int,
+    val nextPolicy: DatabaseMasterKeyPolicy,
+    val originalEnvelopeBytes: ByteArray,
+    val attemptedEnvelopeWrite: Boolean,
+    val createdNewKey: Boolean,
+)
+
 private data class KeyManagerEnv(
     val noBackupDir: File,
     val envelopeFile: File,
     val policy: DatabaseMasterKeyPolicy,
     val keyStore: DatabaseWrappingKeyStore,
     val envelopeWriter: (File, ByteArray) -> Unit,
-)
+    val rollbackWriter: (File, ByteArray) -> Unit = { target, bytes ->
+        writeBytesAtomically(target, bytes, syncFd = true)
+    },
+) {
+    fun rollbackFailedRotation(
+        cause: Throwable,
+        state: RotationRollbackState,
+    ): WrappingKeyRotationResult.Failed {
+        val rollbackFailure =
+            if (state.attemptedEnvelopeWrite) {
+                runCatching { rollbackWriter(envelopeFile, state.originalEnvelopeBytes) }.exceptionOrNull()
+            } else {
+                null
+            }
+        val originalPreservedOnDisk =
+            rollbackFailure == null ||
+                runCatching {
+                    envelopeFile.exists() && envelopeFile.readBytes().contentEquals(state.originalEnvelopeBytes)
+                }.getOrDefault(false)
+        if (state.createdNewKey && originalPreservedOnDisk) {
+            runCatching { keyStore.deleteKey(state.nextPolicy.keystoreAlias) }
+        }
+        if (rollbackFailure != null) {
+            cause.addSuppressed(rollbackFailure)
+        }
+        val failure = classifyDatabaseKeyThrowable(cause, state.nextVersion, state.nextPolicy.keystoreAlias)
+        val failureMessage =
+            if (rollbackFailure != null) {
+                val rollbackDetail = rollbackFailure.message ?: rollbackFailure::class.java.simpleName
+                "${failure.message} (rollback write failed: $rollbackDetail)"
+            } else {
+                failure.message
+            }
+        return WrappingKeyRotationResult.Failed(
+            reason = failure.reason,
+            message = failureMessage,
+            cause = failure.cause,
+        )
+    }
+}
 
 private fun createOrMigrateInitialEnvelope(
     env: KeyManagerEnv,
@@ -677,6 +765,12 @@ private fun executeWrappingKeyRotation(
     originalEnvelopeBytes: ByteArray,
     env: KeyManagerEnv,
 ): WrappingKeyRotationResult {
+    if (active.wrappingKeyVersion !in DatabaseMasterKeyPolicy.INITIAL_WRAPPING_KEY_VERSION until Int.MAX_VALUE) {
+        return WrappingKeyRotationResult.Failed(
+            reason = DatabaseKeyFailureReason.ENVELOPE_CORRUPTED,
+            message = "Wrapping key version ${active.wrappingKeyVersion} cannot be incremented safely.",
+        )
+    }
     val nextVersion = active.wrappingKeyVersion + 1
     val nextPolicy =
         DatabaseMasterKeyPolicy.policyForWrappingKeyVersion(
@@ -684,7 +778,7 @@ private fun executeWrappingKeyRotation(
             preferStrongBoxWhenAvailable = env.policy.preferStrongBoxWhenAvailable,
         )
     var createdNewKey = false
-    var wroteNewEnvelope = false
+    var attemptedEnvelopeWrite = false
     return runCatching {
         val newWrappingKey = env.keyStore.createKey(nextPolicy)
         createdNewKey = true
@@ -694,8 +788,8 @@ private fun executeWrappingKeyRotation(
                 rawKey = active.keyBytes,
                 wrappingKeyVersion = nextVersion,
             )
+        attemptedEnvelopeWrite = true
         env.envelopeWriter(env.envelopeFile, newEnvelope)
-        wroteNewEnvelope = true
         verifyWrittenEnvelopeMatches(env.envelopeFile, nextVersion, active.keyBytes, env.keyStore)
 
         val previousRetired = runCatching { env.keyStore.deleteKey(active.wrappingKeyAlias) }.getOrDefault(false)
@@ -706,17 +800,16 @@ private fun executeWrappingKeyRotation(
             previousAliasRetired = previousRetired,
         )
     }.getOrElse { t ->
-        if (wroteNewEnvelope) {
-            runCatching { writeBytesAtomically(env.envelopeFile, originalEnvelopeBytes, syncFd = true) }
-        }
-        if (createdNewKey) {
-            runCatching { env.keyStore.deleteKey(nextPolicy.keystoreAlias) }
-        }
-        val failure = classifyDatabaseKeyThrowable(t, nextVersion, nextPolicy.keystoreAlias)
-        WrappingKeyRotationResult.Failed(
-            reason = failure.reason,
-            message = failure.message,
-            cause = failure.cause,
+        env.rollbackFailedRotation(
+            cause = t,
+            state =
+                RotationRollbackState(
+                    nextVersion = nextVersion,
+                    nextPolicy = nextPolicy,
+                    originalEnvelopeBytes = originalEnvelopeBytes,
+                    attemptedEnvelopeWrite = attemptedEnvelopeWrite,
+                    createdNewKey = createdNewKey,
+                ),
         )
     }
 }
