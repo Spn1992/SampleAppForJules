@@ -50,6 +50,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var retentionCleanupWorkerFactory: Lazy<RetentionCleanupWorkerFactory>
 
+    @Inject
+    lateinit var mmsColdStartRecoveryCoordinator: Lazy<MmsColdStartRecoveryCoordinator>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -85,6 +88,11 @@ class PrivateSmsApplication :
                         runCatching {
                             scheduleCoordinator.reconcileAll(ReconcileReason.USER_UNLOCKED)
                         }
+                        if (::mmsColdStartRecoveryCoordinator.isInitialized) {
+                            runCatching {
+                                mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
+                            }
+                        }
                     }
                     val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
                     if (dirsToSweep.isNotEmpty()) {
@@ -118,6 +126,11 @@ class PrivateSmsApplication :
             applicationScope.launch(Dispatchers.IO) {
                 runCatching { TrashPurgeWorker.scheduleDailyPurge(this@PrivateSmsApplication) }
                 runCatching { RetentionCleanupWorker.scheduleDailyCleanup(this@PrivateSmsApplication) }
+                if (::mmsColdStartRecoveryCoordinator.isInitialized) {
+                    runCatching {
+                        mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
+                    }
+                }
             }
         }
         registerUserUnlockedHydrationReceiver()

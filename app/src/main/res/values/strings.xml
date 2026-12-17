@@ -175,10 +175,17 @@
     <!-- Recent OTPs strip -->
     <string name="recent_otps_header">Recent OTPs</string>
     <string name="recent_otps_window_label">Last 10 min</string>
+    <string name="recent_otps_window_minutes">Last %1$d min</string>
+    <string name="recent_otps_window_selector_cd">OTP expiry window: Last %1$d minutes. Tap to change.</string>
+    <string name="recent_otps_window_option_minutes">%1$d min</string>
+    <string name="recent_otps_window_option_cd">Show OTPs as active for %1$d minutes</string>
     <string name="recent_otps_just_now">Just now</string>
     <string name="recent_otps_minutes_ago">%1$dm ago</string>
+    <string name="recent_otps_expired_label">Expired</string>
+    <string name="recent_otps_expired_state_cd">Expired OTP</string>
     <string name="recent_otps_sender_cd">OTP from %1$s</string>
     <string name="recent_otps_copy_cd">Copy verification code from %1$s</string>
+    <string name="recent_otps_expired_copy_cd">Expired verification code from %1$s</string>
 
     <!-- Pre-lock Vault PIN gate -->
     <string name="vault_biometric_title">Unlock Private Vault</string>

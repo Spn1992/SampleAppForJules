@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,16 +32,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
@@ -48,15 +55,23 @@ import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import kotlinx.coroutines.delay
 
 const val RECENT_OTP_WINDOW_MILLIS: Long = 10L * 60L * 1000L
+const val DEFAULT_EXPIRED_OTP_GRACE_MILLIS: Long = 5L * 60L * 1000L
 internal const val RECENT_OTP_REFRESH_INTERVAL_MS: Long = 30_000L
 
 object RecentOtpsTestTags {
     const val STRIP = "inbox_recent_otps_strip"
     const val HEADER = "inbox_recent_otps_header"
+    const val CARDS_ROW = "inbox_recent_otps_cards_row"
+    const val EXPIRY_SELECTOR = "inbox_recent_otps_expiry_selector"
+    const val EXPIRY_OPTIONS_ROW = "inbox_recent_otps_expiry_options_row"
+
+    fun expiryOption(minutes: Int): String = "inbox_recent_otps_expiry_option_${minutes}m"
 
     fun card(threadKey: String): String = "recent_otp_card_$threadKey"
 
     fun copyButton(threadKey: String): String = "recent_otp_copy_btn_$threadKey"
+
+    fun expiredBadge(threadKey: String): String = "recent_otp_expired_badge_$threadKey"
 }
 
 data class RecentOtpItem(
@@ -64,24 +79,31 @@ data class RecentOtpItem(
     val senderTitle: String,
     val code: String,
     val receivedEpochMs: Long,
+    val isExpired: Boolean = false,
 )
 
 /**
- * Derives deduplicated fresh OTP cards in memory from active [InboxThreadSummary] entries
- * received within [windowMillis] (default 10 minutes), sorted newest first.
+ * Derives deduplicated OTP cards in memory from active [InboxThreadSummary] entries
+ * received within [windowMillis] (active) and optionally within an additional
+ * [expiredGraceMillis] window (marked [RecentOtpItem.isExpired] = `true` so they render
+ * muted/greyed before removal). Active OTPs sort before expired OTPs, each newest first.
  */
 fun deriveRecentOtpItems(
     threads: List<InboxThreadSummary>,
     nowEpochMs: Long,
     windowMillis: Long = RECENT_OTP_WINDOW_MILLIS,
+    expiredGraceMillis: Long = 0L,
 ): List<RecentOtpItem> {
+    val effectiveWindowMs = windowMillis.coerceAtLeast(0L)
+    val effectiveGraceMs = expiredGraceMillis.coerceAtLeast(0L)
+    val maxRetentionMs = effectiveWindowMs + effectiveGraceMs
     val seenKeys = mutableSetOf<String>()
     return threads
         .asSequence()
         .filter { !it.isArchived }
         .filter { thread ->
             val ageMs = nowEpochMs - thread.timestampEpochMs
-            ageMs in 0L..windowMillis
+            ageMs in 0L..maxRetentionMs
         }.sortedByDescending { it.timestampEpochMs }
         .mapNotNull { thread ->
             val code =
@@ -95,17 +117,20 @@ fun deriveRecentOtpItems(
             } else {
                 val dedupeKey = "${thread.displayTitle.lowercase()}:$code"
                 if (seenKeys.add(dedupeKey)) {
+                    val ageMs = nowEpochMs - thread.timestampEpochMs
                     RecentOtpItem(
                         threadKey = thread.threadKey,
                         senderTitle = thread.displayTitle,
                         code = code,
                         receivedEpochMs = thread.timestampEpochMs,
+                        isExpired = ageMs > effectiveWindowMs,
                     )
                 } else {
                     null
                 }
             }
-        }.toList()
+        }.sortedWith(compareBy<RecentOtpItem> { it.isExpired }.thenByDescending { it.receivedEpochMs })
+        .toList()
 }
 
 @Composable
@@ -122,39 +147,51 @@ private fun formatOtpAgeLabel(
 
 /**
  * Self-contained Recent OTPs section that scopes the 30-second age refresh ticker locally
- * so parent inbox composables do not recompose on timer ticks, and derives OTP cards once per
- * `(threads, nowEpochMs)` update.
+ * so parent inbox composables do not recompose on timer ticks, and derives active + muted expired
+ * OTP cards once per `(threads, nowEpochMs, expiryMinutes)` update.
  */
 @Composable
 internal fun RecentOtpsSection(
     threads: List<InboxThreadSummary>,
     enabled: Boolean,
     onCopyOtp: (RecentOtpItem) -> Unit,
+    expiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
+    expiredGraceMillis: Long = DEFAULT_EXPIRED_OTP_GRACE_MILLIS,
+    onSelectExpiryMinutes: ((Int) -> Unit)? = null,
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     modifier: Modifier = Modifier,
 ) {
     if (!enabled) return
 
+    val normalizedExpiryMinutes = remember(expiryMinutes) { normalizeOtpExpiryMinutes(expiryMinutes) }
+    val expiryWindowMillis = normalizedExpiryMinutes.toLong() * 60_000L
     var nowEpochMs by remember(threads, nowEpochMsProvider) { mutableStateOf(nowEpochMsProvider()) }
     val items =
-        remember(threads, nowEpochMs) {
-            deriveRecentOtpItems(threads = threads, nowEpochMs = nowEpochMs)
+        remember(threads, nowEpochMs, expiryWindowMillis, expiredGraceMillis) {
+            deriveRecentOtpItems(
+                threads = threads,
+                nowEpochMs = nowEpochMs,
+                windowMillis = expiryWindowMillis,
+                expiredGraceMillis = expiredGraceMillis,
+            )
         }
-    val hasActiveOtps = items.isNotEmpty()
+    val hasVisibleOtps = items.isNotEmpty()
 
-    LaunchedEffect(hasActiveOtps, nowEpochMsProvider) {
-        if (!hasActiveOtps) return@LaunchedEffect
+    LaunchedEffect(hasVisibleOtps, nowEpochMsProvider) {
+        if (!hasVisibleOtps) return@LaunchedEffect
         while (true) {
             delay(RECENT_OTP_REFRESH_INTERVAL_MS)
             nowEpochMs = nowEpochMsProvider()
         }
     }
 
-    if (!hasActiveOtps) return
+    if (!hasVisibleOtps) return
 
     RecentOtpsStrip(
         items = items,
         nowEpochMs = nowEpochMs,
+        expiryMinutes = normalizedExpiryMinutes,
+        onSelectExpiryMinutes = onSelectExpiryMinutes,
         onCopyOtp = onCopyOtp,
         modifier = modifier,
     )
@@ -165,11 +202,14 @@ internal fun RecentOtpsStrip(
     items: List<RecentOtpItem>,
     nowEpochMs: Long,
     onCopyOtp: (RecentOtpItem) -> Unit,
+    expiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
+    onSelectExpiryMinutes: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) return
 
     FlagSecureScreenEffect(enabled = true)
+    var showExpiryOptions by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier =
@@ -195,22 +235,27 @@ internal fun RecentOtpsStrip(
                         .semantics { heading() }
                         .testTag(RecentOtpsTestTags.HEADER),
             )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-            ) {
-                Text(
-                    text = stringResource(R.string.recent_otps_window_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
+            OtpExpiryWindowPill(
+                expiryMinutes = expiryMinutes,
+                interactive = onSelectExpiryMinutes != null,
+                onClick = { showExpiryOptions = !showExpiryOptions },
+            )
+        }
+
+        if (showExpiryOptions && onSelectExpiryMinutes != null) {
+            OtpExpiryOptionsRow(
+                selectedMinutes = expiryMinutes,
+                onSelectMinutes = { chosen ->
+                    onSelectExpiryMinutes(chosen)
+                    showExpiryOptions = false
+                },
+            )
         }
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.testTag(RecentOtpsTestTags.CARDS_ROW),
         ) {
             items(
                 items = items,
@@ -227,22 +272,122 @@ internal fun RecentOtpsStrip(
 }
 
 @Composable
+private fun OtpExpiryWindowPill(
+    expiryMinutes: Int,
+    interactive: Boolean,
+    onClick: () -> Unit,
+) {
+    val pillLabel = stringResource(R.string.recent_otps_window_minutes, expiryMinutes)
+    val selectorCd = stringResource(R.string.recent_otps_window_selector_cd, expiryMinutes)
+    val baseModifier =
+        if (interactive) {
+            Modifier
+                .heightIn(min = 48.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = selectorCd,
+                    onClick = onClick,
+                ).semantics { contentDescription = selectorCd }
+                .testTag(RecentOtpsTestTags.EXPIRY_SELECTOR)
+        } else {
+            Modifier.testTag(RecentOtpsTestTags.EXPIRY_SELECTOR)
+        }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = baseModifier,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+        ) {
+            Text(
+                text = pillLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OtpExpiryOptionsRow(
+    selectedMinutes: Int,
+    onSelectMinutes: (Int) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.testTag(RecentOtpsTestTags.EXPIRY_OPTIONS_ROW),
+    ) {
+        items(SUPPORTED_OTP_EXPIRY_MINUTES, key = { it }) { optionMinutes ->
+            val optionCd = stringResource(R.string.recent_otps_window_option_cd, optionMinutes)
+            FilterChip(
+                selected = optionMinutes == selectedMinutes,
+                onClick = { onSelectMinutes(optionMinutes) },
+                label = {
+                    Text(
+                        text = stringResource(R.string.recent_otps_window_option_minutes, optionMinutes),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = optionCd }
+                        .testTag(RecentOtpsTestTags.expiryOption(optionMinutes)),
+            )
+        }
+    }
+}
+
+@Composable
 private fun RecentOtpCard(
     item: RecentOtpItem,
     ageLabel: String,
     onCopyClick: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
+    val expired = item.isExpired
     val senderDescription = stringResource(R.string.recent_otps_sender_cd, item.senderTitle)
-    val copyDescription = stringResource(R.string.recent_otps_copy_cd, item.senderTitle)
+    val copyDescription =
+        if (expired) {
+            stringResource(R.string.recent_otps_expired_copy_cd, item.senderTitle)
+        } else {
+            stringResource(R.string.recent_otps_copy_cd, item.senderTitle)
+        }
+    val expiredStateCd = stringResource(R.string.recent_otps_expired_state_cd)
+    val cardContainerColor =
+        if (expired) {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        }
+    val cardBorderColor =
+        if (expired) {
+            MaterialTheme.colorScheme.outlineVariant
+        } else {
+            extended.controlBorder
+        }
+    val primaryTextColor =
+        if (expired) {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, extended.controlBorder),
+        color = cardContainerColor,
+        border = BorderStroke(1.dp, cardBorderColor),
         modifier =
             Modifier
                 .widthIn(min = 216.dp, max = 320.dp)
-                .testTag(RecentOtpsTestTags.card(item.threadKey)),
+                .semantics {
+                    if (expired) {
+                        stateDescription = expiredStateCd
+                    }
+                }.testTag(RecentOtpsTestTags.card(item.threadKey)),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -256,7 +401,7 @@ private fun RecentOtpCard(
                 Text(
                     text = item.senderTitle,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = primaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier =
@@ -267,12 +412,28 @@ private fun RecentOtpCard(
                             },
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = ageLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = extended.subtleText,
-                    maxLines = 1,
-                )
+                if (expired) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.testTag(RecentOtpsTestTags.expiredBadge(item.threadKey)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.recent_otps_expired_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = ageLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extended.subtleText,
+                        maxLines = 1,
+                    )
+                }
             }
 
             Row(
@@ -286,8 +447,9 @@ private fun RecentOtpCard(
                         MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
+                            textDecoration = if (expired) TextDecoration.LineThrough else TextDecoration.None,
                         ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = primaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -295,11 +457,14 @@ private fun RecentOtpCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Button(
                     onClick = onCopyClick,
+                    enabled = !expired,
                     shape = CircleShape,
                     colors =
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                         ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier =

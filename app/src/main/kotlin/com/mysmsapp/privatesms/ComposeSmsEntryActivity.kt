@@ -1,30 +1,74 @@
 package com.mysmsapp.privatesms
 
+import android.content.ClipData
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 
 /**
- * Required default-SMS `SEND` / `SENDTO` activity (`SPEC.md` Section 4.1).
+ * Required default-SMS `SEND` / `SENDTO` / `SEND_MULTIPLE` activity (`SPEC.md` Section 4.1).
  *
- * Parses `sms:`, `smsto:`, `mms:`, `mmsto:` URIs plus `Intent.EXTRA_TEXT`, `sms_body`, and URI
- * query `body` parameters, forwarding recipients and message bodies intact to [MainActivity]'s
- * [ComposeDestination] route for explicit user-confirmed sending (never auto-sending).
+ * Parses `sms:`, `smsto:`, `mms:`, `mmsto:` URIs plus `Intent.EXTRA_TEXT`, `sms_body`, URI
+ * query `body` parameters, and shared `content://` attachment URIs (`EXTRA_STREAM` / `clipData`),
+ * forwarding recipients, message bodies, and read-granted attachment URIs intact to
+ * [MainActivity]'s [ComposeDestination] route for explicit user-confirmed sending
+ * (never auto-sending).
  */
 class ComposeSmsEntryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val draft = ComposeSmsUriParser.parseComposeIntent(intent)
+        val attachmentUris = ComposeSmsUriParser.parseComposeAttachmentUris(intent)
+        takePersistableReadGrantsIfOffered(intent, attachmentUris)
+
         val launch =
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
                 putExtra(ComposeDestination.EXTRA_RECIPIENTS, draft.recipients)
                 putExtra(ComposeDestination.EXTRA_BODY, draft.body)
+                if (attachmentUris.isNotEmpty()) {
+                    putStringArrayListExtra(
+                        ComposeDestination.EXTRA_ATTACHMENT_URIS,
+                        ArrayList(attachmentUris),
+                    )
+                    clipData = buildReadGrantClipData(attachmentUris)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
             }
         startActivity(launch)
         finish()
+    }
+
+    private fun takePersistableReadGrantsIfOffered(
+        source: Intent?,
+        attachmentUris: List<String>,
+    ) {
+        if (source == null || attachmentUris.isEmpty()) return
+        val persistableOffered =
+            (source.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 &&
+                (source.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+        if (!persistableOffered) return
+        for (rawUri in attachmentUris) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    Uri.parse(rawUri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+        }
+    }
+
+    private fun buildReadGrantClipData(attachmentUris: List<String>): ClipData? {
+        val parsed = attachmentUris.map { Uri.parse(it) }
+        val first = parsed.firstOrNull() ?: return null
+        val clip = ClipData.newUri(contentResolver, "Shared MMS attachments", first)
+        for (index in 1 until parsed.size) {
+            clip.addItem(ClipData.Item(parsed[index]))
+        }
+        return clip
     }
 }

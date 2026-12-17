@@ -50,4 +50,8 @@ abstract class BootstrapBindingModule {
     @Binds
     @Singleton
     abstract fun bindLocalDeviceIntegrityDetector(impl: AndroidLocalDeviceIntegrityDetector): LocalDeviceIntegrityDetector
+
+    @Binds
+    @Singleton
+    abstract fun bindOtpExpiryPreferencesStore(impl: SharedPreferencesOtpExpiryPreferencesStore): OtpExpiryPreferencesStore
 }
