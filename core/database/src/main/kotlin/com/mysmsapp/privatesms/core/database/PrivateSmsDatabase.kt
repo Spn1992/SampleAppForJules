@@ -60,6 +60,9 @@ interface AppMetadataDao {
     @Upsert
     suspend fun upsert(entity: AppMetadataEntity)
 
+    @Upsert
+    suspend fun upsertAll(entities: List<AppMetadataEntity>)
+
     @Query("DELETE FROM app_metadata WHERE metadata_key = :key")
     suspend fun deleteByKey(key: String)
 }
@@ -1064,6 +1067,40 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v13 -> v14 migration adding 5 targeted Vault/Trash and Offers indexes:
+     * - `message_meta(storage_state, origin_before_trash)`
+     * - `message_meta(storage_state, purge_eligible_at_millis)`
+     * - `vaulted_thread_rule(normalized_address_key)`
+     * - `extracted_offers(expiry_epoch_millis ASC, received_at_epoch_millis DESC)`
+     * - `extracted_offers(received_at_epoch_millis)`
+     */
+    val MIGRATION_13_14: Migration =
+        object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_origin_before_trash` " +
+                        "ON `message_meta` (`storage_state`, `origin_before_trash`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_purge_eligible_at_millis` " +
+                        "ON `message_meta` (`storage_state`, `purge_eligible_at_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_vaulted_thread_rule_normalized_address_key` " +
+                        "ON `vaulted_thread_rule` (`normalized_address_key`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_expiry_epoch_millis_received_at_epoch_millis` " +
+                        "ON `extracted_offers` (`expiry_epoch_millis` ASC, `received_at_epoch_millis` DESC)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_received_at_epoch_millis` " +
+                        "ON `extracted_offers` (`received_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1078,6 +1115,7 @@ object DatabaseMigrations {
             MIGRATION_10_11,
             MIGRATION_11_12,
             MIGRATION_12_13,
+            MIGRATION_13_14,
         )
 }
 
@@ -1112,7 +1150,7 @@ object DatabaseMigrations {
         InboxThreadSummaryEntity::class,
         ExtractedOfferEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

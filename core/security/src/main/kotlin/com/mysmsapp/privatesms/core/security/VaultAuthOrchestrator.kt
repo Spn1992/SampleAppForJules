@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -14,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -209,7 +209,7 @@ fun rememberVaultAuthOrchestrator(
             )
         }
 
-    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
+    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
     LaunchedEffect(throttledUntilMillis, orchestrator) {
         while (orchestrator.refreshThrottleSeconds() > 0L) {
             delay(VaultAuthOrchestrator.THROTTLE_POLL_INTERVAL_MILLIS)

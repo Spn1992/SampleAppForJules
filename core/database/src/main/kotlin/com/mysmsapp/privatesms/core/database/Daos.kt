@@ -9,9 +9,19 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+@Suppress("TooManyFunctions")
 interface ScopedMoveRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRule(entity: ScopedMoveRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRules(entities: List<ScopedMoveRuleEntity>)
+
+    @Transaction
+    suspend fun upsertRulesInTransaction(entities: List<ScopedMoveRuleEntity>) {
+        if (entities.isEmpty()) return
+        upsertRules(entities)
+    }
 
     @Query("SELECT * FROM scoped_move_rules WHERE normalizedSender = :normalizedSender ORDER BY updatedAtEpochMs DESC")
     suspend fun getRulesForSender(normalizedSender: String): List<ScopedMoveRuleEntity>
@@ -55,6 +65,15 @@ interface ScopedMoveRuleDao {
 interface SingleMessageOverrideDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOverride(entity: SingleMessageOverrideEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOverrides(entities: List<SingleMessageOverrideEntity>)
+
+    @Transaction
+    suspend fun upsertOverridesInTransaction(entities: List<SingleMessageOverrideEntity>) {
+        if (entities.isEmpty()) return
+        upsertOverrides(entities)
+    }
 
     @Query("SELECT * FROM single_message_overrides")
     suspend fun getAllOverrides(): List<SingleMessageOverrideEntity>
@@ -110,6 +129,7 @@ interface ClassificationAuditDao {
 }
 
 @Dao
+@Suppress("TooManyFunctions")
 interface PassbookDao {
     @Upsert
     suspend fun upsertSmsMessages(messages: List<SmsMessageMetaEntity>)
@@ -138,6 +158,9 @@ interface PassbookDao {
     @Upsert
     suspend fun upsertUserOverride(override: UserTransactionOverrideEntity)
 
+    @Upsert
+    suspend fun upsertUserOverrides(overrides: List<UserTransactionOverrideEntity>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertUserOverridesIgnore(overrides: List<UserTransactionOverrideEntity>)
 
@@ -147,11 +170,17 @@ interface PassbookDao {
     @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
     fun observeAllMessages(): Flow<List<SmsMessageMetaEntity>>
 
+    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC LIMIT :limit")
+    fun observeRecentMessages(limit: Int = DEFAULT_SEARCH_LIMIT): Flow<List<SmsMessageMetaEntity>>
+
     @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
     suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
 
     @Query("SELECT * FROM sms_message_meta WHERE smsId = :smsId LIMIT 1")
     suspend fun getSmsById(smsId: String): SmsMessageMetaEntity?
+
+    @Query("SELECT * FROM sms_message_meta WHERE smsId = :smsId LIMIT 1")
+    fun observeSmsById(smsId: String): Flow<SmsMessageMetaEntity?>
 
     @Query(
         """
@@ -338,9 +367,25 @@ interface PassbookDao {
            OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
            OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
         ORDER BY timestampEpochMillis DESC
+        LIMIT 200
         """,
     )
     fun searchMessages(query: String): Flow<List<SmsMessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT * FROM sms_message_meta
+        WHERE previewBody LIKE '%' || :query || '%' COLLATE NOCASE
+           OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
+           OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
+        ORDER BY timestampEpochMillis DESC
+        LIMIT :limit
+        """,
+    )
+    fun searchMessages(
+        query: String,
+        limit: Int,
+    ): Flow<List<SmsMessageMetaEntity>>
 
     @Query(
         """
@@ -572,6 +617,7 @@ interface PassbookDao {
     }
 
     companion object {
+        const val DEFAULT_SEARCH_LIMIT = 200
         private const val DELETE_CHUNK_SIZE = 250
 
         private fun sameAccountBusinessFields(
@@ -596,6 +642,9 @@ interface ReminderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(reminders: List<ReminderEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(reminders: List<ReminderEntity>)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(reminder: ReminderEntity)
 
@@ -607,6 +656,7 @@ interface ReminderDao {
 }
 
 @Dao
+@Suppress("TooManyFunctions")
 interface ExtractedOfferDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(offers: List<ExtractedOfferEntity>)
@@ -616,22 +666,98 @@ interface ExtractedOfferDao {
 
     @Query(
         """
-        SELECT * FROM extracted_offers
-        ORDER BY
-            CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
-            expiry_epoch_millis ASC,
-            received_at_epoch_millis DESC
+        SELECT * FROM (
+            SELECT * FROM extracted_offers
+            WHERE expiry_epoch_millis IS NOT NULL
+            ORDER BY expiry_epoch_millis ASC, received_at_epoch_millis DESC
+            LIMIT 500
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT * FROM extracted_offers
+            WHERE expiry_epoch_millis IS NULL
+            ORDER BY received_at_epoch_millis DESC
+            LIMIT 500
+        )
+        LIMIT 500
         """,
     )
     fun observeAllOffers(): Flow<List<ExtractedOfferEntity>>
 
     @Query(
         """
+        SELECT * FROM (
+            SELECT * FROM extracted_offers
+            WHERE expiry_epoch_millis IS NOT NULL
+            ORDER BY expiry_epoch_millis ASC, received_at_epoch_millis DESC
+            LIMIT :limit
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT * FROM extracted_offers
+            WHERE expiry_epoch_millis IS NULL
+            ORDER BY received_at_epoch_millis DESC
+            LIMIT :limit
+        )
+        LIMIT :limit
+        """,
+    )
+    fun observeOffers(limit: Int = DEFAULT_OFFERS_LIMIT): Flow<List<ExtractedOfferEntity>>
+
+    @Query(
+        """
         SELECT * FROM extracted_offers
-        ORDER BY
-            CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
-            expiry_epoch_millis ASC,
-            received_at_epoch_millis DESC
+        WHERE status = :status
+        ORDER BY expiry_epoch_millis ASC
+        LIMIT :limit
+        """,
+    )
+    fun observeOffersByStatus(
+        status: String,
+        limit: Int = DEFAULT_OFFERS_LIMIT,
+    ): Flow<List<ExtractedOfferEntity>>
+
+    @Query(
+        """
+        SELECT * FROM extracted_offers
+        WHERE status = :status
+          AND expiry_epoch_millis IS NOT NULL
+          AND expiry_epoch_millis >= :minExpiryEpochMillis
+        ORDER BY expiry_epoch_millis ASC
+        LIMIT :limit
+        """,
+    )
+    fun observeExpiringOffers(
+        status: String = ExtractedOfferStatus.ACTIVE,
+        minExpiryEpochMillis: Long,
+        limit: Int = DEFAULT_OFFERS_LIMIT,
+    ): Flow<List<ExtractedOfferEntity>>
+
+    @Query(
+        """
+        SELECT * FROM extracted_offers
+        ORDER BY received_at_epoch_millis DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentOffers(limit: Int = DEFAULT_OFFERS_LIMIT): Flow<List<ExtractedOfferEntity>>
+
+    @Query(
+        """
+        SELECT * FROM (
+            SELECT * FROM extracted_offers
+            WHERE expiry_epoch_millis IS NOT NULL
+            ORDER BY expiry_epoch_millis ASC, received_at_epoch_millis DESC
+            LIMIT 500
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT * FROM extracted_offers
+            WHERE expiry_epoch_millis IS NULL
+            ORDER BY received_at_epoch_millis DESC
+            LIMIT 500
+        )
+        LIMIT 500
         """,
     )
     suspend fun getAllOffersSnapshot(): List<ExtractedOfferEntity>
@@ -655,6 +781,26 @@ interface ExtractedOfferDao {
     @Query("DELETE FROM extracted_offers WHERE source_sms_id IN (:smsIds)")
     suspend fun deleteBySourceSmsIds(smsIds: List<String>): Int
 
+    @Transaction
+    suspend fun syncExtractedOffersBatch(
+        ineligibleSourceSmsIds: List<String>,
+        newOffers: List<ExtractedOfferEntity>,
+    ) {
+        if (ineligibleSourceSmsIds.isNotEmpty()) {
+            for (chunk in ineligibleSourceSmsIds.distinct().chunked(DELETE_CHUNK_SIZE)) {
+                deleteBySourceSmsIds(chunk)
+            }
+        }
+        if (newOffers.isNotEmpty()) {
+            insertAllIgnore(newOffers)
+        }
+    }
+
     @Query("SELECT COUNT(*) FROM extracted_offers")
     suspend fun countAll(): Int
+
+    companion object {
+        const val DEFAULT_OFFERS_LIMIT = 500
+        private const val DELETE_CHUNK_SIZE = 250
+    }
 }

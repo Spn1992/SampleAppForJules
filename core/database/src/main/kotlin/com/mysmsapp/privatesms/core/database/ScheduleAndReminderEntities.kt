@@ -224,7 +224,13 @@ interface ReminderScheduleDao {
     suspend fun upsertReminder(reminder: ReminderEntity)
 
     @Upsert
+    suspend fun upsertReminders(reminders: List<ReminderEntity>)
+
+    @Upsert
     suspend fun upsertSchedule(schedule: ReminderScheduleEntity)
+
+    @Upsert
+    suspend fun upsertSchedules(schedules: List<ReminderScheduleEntity>)
 
     @Transaction
     suspend fun upsertReminderWithSchedule(
@@ -241,7 +247,22 @@ interface ReminderScheduleDao {
         schedules: List<ReminderScheduleEntity>,
     ) {
         upsertReminder(reminder)
-        schedules.forEach { upsertSchedule(it) }
+        if (schedules.isNotEmpty()) {
+            upsertSchedules(schedules)
+        }
+    }
+
+    @Transaction
+    suspend fun upsertRemindersWithSchedulesBatch(
+        reminders: List<ReminderEntity>,
+        schedules: List<ReminderScheduleEntity>,
+    ) {
+        if (reminders.isNotEmpty()) {
+            upsertReminders(reminders)
+        }
+        if (schedules.isNotEmpty()) {
+            upsertSchedules(schedules)
+        }
     }
 
     @Query("DELETE FROM reminder_schedules WHERE reminder_id = :reminderId")
@@ -358,12 +379,29 @@ interface ReminderScheduleDao {
 }
 
 @Dao
+@Suppress("TooManyFunctions")
 interface ScheduledMessageLedgerDao {
     @Upsert
     suspend fun upsertMessage(message: ScheduledMessageEntity)
 
     @Upsert
+    suspend fun upsertMessages(messages: List<ScheduledMessageEntity>)
+
+    @Upsert
     suspend fun upsertParts(parts: List<ScheduledMessagePartEntity>)
+
+    @Transaction
+    suspend fun upsertScheduledMessagesWithPartsBatch(
+        messages: List<ScheduledMessageEntity>,
+        parts: List<ScheduledMessagePartEntity>,
+    ) {
+        if (messages.isNotEmpty()) {
+            upsertMessages(messages)
+        }
+        if (parts.isNotEmpty()) {
+            upsertParts(parts)
+        }
+    }
 
     @Query("DELETE FROM scheduled_message_parts WHERE schedule_uuid = :scheduleUuid")
     suspend fun deletePartsForMessage(scheduleUuid: String)

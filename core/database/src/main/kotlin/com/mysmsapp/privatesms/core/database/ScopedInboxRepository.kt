@@ -172,11 +172,11 @@ class ScopedInboxRepository(
             }
         }
 
-        if (ineligibleIds.isNotEmpty()) {
-            database.extractedOfferDao().deleteBySourceSmsIds(ineligibleIds)
-        }
-        if (offerEntities.isNotEmpty()) {
-            database.extractedOfferDao().insertAllIgnore(offerEntities)
+        if (ineligibleIds.isNotEmpty() || offerEntities.isNotEmpty()) {
+            database.extractedOfferDao().syncExtractedOffersBatch(
+                ineligibleSourceSmsIds = ineligibleIds,
+                newOffers = offerEntities,
+            )
         }
     }
 

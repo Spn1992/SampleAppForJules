@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 enum class BlockRuleType(
@@ -93,6 +94,19 @@ interface BlockRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRule(entity: BlockRuleEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRules(entities: List<BlockRuleEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(entities: List<BlockRuleEntity>)
+
+    @Transaction
+    suspend fun upsertRulesInTransaction(entities: List<BlockRuleEntity>) {
+        if (entities.isNotEmpty()) {
+            upsertRules(entities)
+        }
+    }
+
     @Query("DELETE FROM block_rules WHERE rule_id = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
 
@@ -117,6 +131,16 @@ interface CustomFolderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFolder(entity: CustomFolderEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFolders(entities: List<CustomFolderEntity>)
+
+    @Transaction
+    suspend fun upsertFoldersInTransaction(entities: List<CustomFolderEntity>) {
+        if (entities.isNotEmpty()) {
+            upsertFolders(entities)
+        }
+    }
+
     @Query("DELETE FROM custom_folders WHERE folder_id = :folderId")
     suspend fun deleteFolderById(folderId: String)
 }
@@ -131,6 +155,9 @@ interface RecentSearchQueryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQuery(entity: RecentSearchQueryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQueries(entities: List<RecentSearchQueryEntity>)
 
     @Query("DELETE FROM recent_search_queries WHERE normalized_query = :normalizedQuery")
     suspend fun deleteByNormalizedQuery(normalizedQuery: String)
