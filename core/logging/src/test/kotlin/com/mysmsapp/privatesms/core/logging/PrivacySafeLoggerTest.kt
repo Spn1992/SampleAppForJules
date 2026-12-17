@@ -306,6 +306,105 @@ class PrivacySafeLoggerTest {
     }
 
     @Test
+    fun `runtime log ring buffer evicts FIFO redacts sensitive content across all overloads and exports snapshots`() {
+        var nowMs = 1_765_000_000_000L
+        val logger =
+            PrivacySafeLogger(
+                maxClassificationEntries = 3,
+                maxStructuredEntries = 3,
+                maxRuntimeLogEntries = 4,
+                clockMillis = { nowMs++ },
+            )
+
+        logger.info("Tag1", LogEvent.APP_BOOTSTRAP, mapOf("statusCode" to LogAttributeValue.of(200)))
+        logger.warn("Tag2", "Failed SMS from +919876543210 OTP 482910 body=Secret message")
+        logger.error(
+            tag = "Tag3",
+            event = LogEvent.RESTORE_FAILED,
+            throwable = GeneralSecurityException("Secret key 0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ"),
+            attributes = mapOf("otpCode" to LogAttributeValue.of(123456)),
+        )
+        logger.info(
+            event = "sync_done for AX-HDFCBK-S Rs. 5000",
+            attributes = mapOf("smsBody" to "Rs 5000 debited", "insertedCount" to "2"),
+        )
+        logger.error("Tag5", "Final event for 9876543210@ibl", throwableClass = "IOException")
+
+        val entries = logger.runtimeLogEntries()
+        assertEquals(4, entries.size)
+        // First entry (Tag1) evicted FIFO
+        assertEquals(listOf("Tag2", "Tag3", "MySMSApp", "Tag5"), entries.map { it.tag })
+
+        val snapshotLines = logger.exportRedactedLogLines()
+        assertEquals(4, snapshotLines.size)
+        val snapshotText = logger.exportRedactedLogSnapshot()
+        assertEquals(snapshotLines.joinToString("\n"), snapshotText)
+
+        // Verify sensitive data never appears in exported snapshot
+        assertFalse(snapshotText.contains("9876543210"))
+        assertFalse(snapshotText.contains("482910"))
+        assertFalse(snapshotText.contains("Secret message"))
+        assertFalse(snapshotText.contains("0123-4567"))
+        assertFalse(snapshotText.contains("123456"))
+        assertFalse(snapshotText.contains("HDFCBK"))
+        assertFalse(snapshotText.contains("5000"))
+        assertFalse(snapshotText.contains("@ibl"))
+        assertTrue(snapshotText.contains("event=restore_failed"))
+        assertTrue(snapshotText.contains("exception=GeneralSecurityException"))
+        assertTrue(snapshotText.contains("(exception=IOException)"))
+
+        // Verify maxLines slicing returns most recent entries in chronological order
+        val lastTwo = logger.exportRedactedLogLines(maxLines = 2)
+        assertEquals(2, lastTwo.size)
+        assertTrue(lastTwo[0].contains("MySMSApp"))
+        assertTrue(lastTwo[1].contains("Tag5"))
+        assertTrue(logger.exportRedactedLogLines(maxLines = 0).isEmpty())
+
+        logger.clear()
+        assertTrue(logger.runtimeLogEntries().isEmpty())
+        assertEquals("", logger.exportRedactedLogSnapshot())
+    }
+
+    @Test
+    fun `concurrent runtime log writes and snapshot exports stay thread-safe and bounded`() {
+        val capacity = 40
+        val logger = PrivacySafeLogger(maxRuntimeLogEntries = capacity)
+        val threads = 6
+        val perThreadWrites = 150
+        val startLatch = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(threads)
+        try {
+            val tasks =
+                (0 until threads).map { worker ->
+                    Callable {
+                        startLatch.await(5, TimeUnit.SECONDS)
+                        repeat(perThreadWrites) { step ->
+                            logger.info(
+                                tag = "Worker$worker",
+                                event = "step=$step phone=+919876543210 otp=849201",
+                            )
+                            if (step % 20 == 0) {
+                                val exported = logger.exportRedactedLogLines()
+                                assertTrue(exported.size <= capacity)
+                                assertTrue(exported.none { it.contains("9876543210") || it.contains("849201") })
+                            }
+                        }
+                        true
+                    }
+                }
+            startLatch.countDown()
+            val results = executor.invokeAll(tasks).map { it.get(15, TimeUnit.SECONDS) }
+            assertTrue(results.all { it })
+            assertEquals(capacity, logger.runtimeLogEntries().size)
+            val snapshot = logger.exportRedactedLogSnapshot()
+            assertFalse(snapshot.contains("9876543210"))
+            assertFalse(snapshot.contains("849201"))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `fast ASCII sanitizeId and score formatting match expected outputs`() {
         assertEquals("anchor.otp:v1_0-a", ClassificationAuditLogEntry.sanitizeId("anchor.otp:v1_0-a"))
         assertEquals("bad_id_here", ClassificationAuditLogEntry.sanitizeId("bad id/here"))

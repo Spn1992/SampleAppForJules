@@ -8,9 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -34,6 +36,7 @@ import javax.inject.Singleton
  * All notifications set `VISIBILITY_PRIVATE` with an explicit redacted `publicVersion` so lock
  * screens never expose sender headers, phone numbers, message bodies, or OTP values.
  */
+@Suppress("TooManyFunctions")
 interface SmsNotificationDispatcher {
     fun ensureChannelsRegistered()
 
@@ -62,6 +65,26 @@ interface SmsNotificationDispatcher {
         threadId = threadId,
     )
 
+    @Suppress("LongParameterList")
+    fun notifyIncomingSms(
+        messageUri: Uri?,
+        sender: String,
+        body: String,
+        subId: Int = -1,
+        threadId: Long? = null,
+        senderDisplayName: String?,
+        category: SmsCategory? = null,
+        otpMetadata: OtpNotificationMetadata,
+    ) = notifyIncomingSms(
+        messageUri = messageUri,
+        sender = sender,
+        body = body,
+        subId = subId,
+        threadId = threadId,
+        senderDisplayName = senderDisplayName,
+        category = category,
+    )
+
     fun notifyIncomingMms(
         mmsUri: Uri?,
         sender: String?,
@@ -88,6 +111,28 @@ interface SmsNotificationDispatcher {
         retryableDownloadPending = retryableDownloadPending,
         subId = subId,
         threadId = threadId,
+    )
+
+    @Suppress("LongParameterList")
+    fun notifyIncomingMms(
+        mmsUri: Uri?,
+        sender: String?,
+        subject: String?,
+        retryableDownloadPending: Boolean,
+        subId: Int = -1,
+        threadId: Long? = null,
+        senderDisplayName: String?,
+        category: SmsCategory? = null,
+        otpMetadata: OtpNotificationMetadata,
+    ) = notifyIncomingMms(
+        mmsUri = mmsUri,
+        sender = sender,
+        subject = subject,
+        retryableDownloadPending = retryableDownloadPending,
+        subId = subId,
+        threadId = threadId,
+        senderDisplayName = senderDisplayName,
+        category = category,
     )
 
     fun notifyFailedMessage(
@@ -132,16 +177,9 @@ object NotificationChannelRouter {
     const val CHANNEL_PROMOTIONS = "messages_promotions"
     const val CHANNEL_FAILED = "failed_messages"
 
-    private val otpKeywordRegex =
-        Regex(
-            pattern = "\\b(otp|one[-\\s]?time\\s+password|verification\\s+code|login\\s+code|passcode)\\b",
-            option = RegexOption.IGNORE_CASE,
-        )
-    private val otpDigitsRegex = Regex("\\b\\d{4,8}\\b")
+    fun isOtpMessage(body: String): Boolean = OtpCodeExtractor.isOtpMessage(body)
 
-    fun isOtpMessage(body: String): Boolean = otpKeywordRegex.containsMatchIn(body) && otpDigitsRegex.containsMatchIn(body)
-
-    fun extractOtpCode(body: String): String? = if (isOtpMessage(body)) otpDigitsRegex.find(body)?.value else null
+    fun extractOtpCode(body: String): String? = OtpCodeExtractor.extractOtpCode(body)
 
     fun selectIncomingChannelId(
         sender: String?,
@@ -260,6 +298,29 @@ class AndroidSmsNotificationDispatcher private constructor(
         senderDisplayName: String?,
         category: SmsCategory?,
     ) {
+        notifyIncomingSms(
+            messageUri = messageUri,
+            sender = sender,
+            body = body,
+            subId = subId,
+            threadId = threadId,
+            senderDisplayName = senderDisplayName,
+            category = category,
+            otpMetadata = OtpNotificationMetadata(),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    override fun notifyIncomingSms(
+        messageUri: Uri?,
+        sender: String,
+        body: String,
+        subId: Int,
+        threadId: Long?,
+        senderDisplayName: String?,
+        category: SmsCategory?,
+        otpMetadata: OtpNotificationMetadata,
+    ) {
         if (!isIncomingNotificationPermitted(threadId, sender, messageUri, body)) return
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
@@ -283,6 +344,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
         val displayTitle = cleanDisplayName ?: sender.ifBlank { redactedNewMessage }
         val otpCode = NotificationChannelRouter.extractOtpCode(body)
+        val nowEpochMs = System.currentTimeMillis()
 
         val entries =
             recordThreadMessage(
@@ -295,7 +357,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 entry =
                     ThreadMessageEntry(
                         text = body,
-                        timestampMs = System.currentTimeMillis(),
+                        timestampMs = nowEpochMs,
                         senderName = displayTitle,
                     ),
             )
@@ -314,6 +376,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpCode = otpCode,
                 messageUri = messageUri,
                 silentOverride = false,
+                otpMetadata = otpMetadata,
+                receivedAtEpochMs = nowEpochMs,
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -340,6 +404,30 @@ class AndroidSmsNotificationDispatcher private constructor(
         )
     }
 
+    @Suppress("LongParameterList")
+    override fun notifyIncomingMms(
+        mmsUri: Uri?,
+        sender: String?,
+        subject: String?,
+        retryableDownloadPending: Boolean,
+        subId: Int,
+        threadId: Long?,
+        senderDisplayName: String?,
+        category: SmsCategory?,
+    ) {
+        notifyIncomingMms(
+            mmsUri = mmsUri,
+            sender = sender,
+            subject = subject,
+            retryableDownloadPending = retryableDownloadPending,
+            subId = subId,
+            threadId = threadId,
+            senderDisplayName = senderDisplayName,
+            category = category,
+            otpMetadata = OtpNotificationMetadata(),
+        )
+    }
+
     @Suppress("LongMethod", "LongParameterList")
     override fun notifyIncomingMms(
         mmsUri: Uri?,
@@ -350,6 +438,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         senderDisplayName: String?,
         category: SmsCategory?,
+        otpMetadata: OtpNotificationMetadata,
     ) {
         if (!isIncomingNotificationPermitted(threadId, sender, mmsUri, subject)) return
         ensureChannelsRegistered()
@@ -384,6 +473,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 else -> redactedNewMms
             }
         val otpCode = subject?.let(NotificationChannelRouter::extractOtpCode)
+        val nowEpochMs = System.currentTimeMillis()
 
         val entries =
             recordThreadMessage(
@@ -396,7 +486,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 entry =
                     ThreadMessageEntry(
                         text = preview,
-                        timestampMs = System.currentTimeMillis(),
+                        timestampMs = nowEpochMs,
                         senderName = displayTitle,
                     ),
             )
@@ -415,6 +505,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpCode = otpCode,
                 messageUri = mmsUri,
                 silentOverride = false,
+                otpMetadata = otpMetadata,
+                receivedAtEpochMs = nowEpochMs,
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -643,6 +735,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         otpCode: String?,
         messageUri: Uri? = null,
         silentOverride: Boolean,
+        otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
+        receivedAtEpochMs: Long = System.currentTimeMillis(),
     ): Notification {
         val publicRedacted =
             buildRedactedPublicNotification(
@@ -690,12 +784,38 @@ class AndroidSmsNotificationDispatcher private constructor(
         )?.let { builder.setContentIntent(it) }
 
         if (otpCode != null) {
+            val effectiveReceivedAt = otpMetadata.receivedAtEpochMs ?: receivedAtEpochMs
+            val expiresAtEpochMs = otpMetadata.resolveExpiresAtEpochMs(effectiveReceivedAt)
+            val otpExtras =
+                Bundle().apply {
+                    putInt(
+                        NotificationActionContract.EXTRA_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                        otpMetadata.clipboardAutoClearSeconds,
+                    )
+                    putLong(
+                        NotificationActionContract.EXTRA_OTP_RECEIVED_AT_EPOCH_MS,
+                        effectiveReceivedAt,
+                    )
+                    if (expiresAtEpochMs != null) {
+                        putLong(
+                            NotificationActionContract.EXTRA_OTP_EXPIRES_AT_EPOCH_MS,
+                            expiresAtEpochMs,
+                        )
+                    }
+                }
+            builder.addExtras(otpExtras)
+            if (otpMetadata.otpExpiryDurationMillis > 0L) {
+                builder.setTimeoutAfter(otpMetadata.otpExpiryDurationMillis)
+            }
             builder.addAction(
                 buildCopyOtpAction(
                     notificationId = notificationId,
                     otpCode = otpCode,
                     sender = sender,
                     threadId = threadId,
+                    clipboardAutoClearSeconds = otpMetadata.clipboardAutoClearSeconds,
+                    receivedAtEpochMs = effectiveReceivedAt,
+                    expiresAtEpochMs = expiresAtEpochMs,
                 ),
             )
             builder.addAction(
@@ -705,6 +825,9 @@ class AndroidSmsNotificationDispatcher private constructor(
                     sender = sender,
                     threadId = threadId,
                     messageUri = messageUri,
+                    clipboardAutoClearSeconds = otpMetadata.clipboardAutoClearSeconds,
+                    receivedAtEpochMs = effectiveReceivedAt,
+                    expiresAtEpochMs = expiresAtEpochMs,
                 ),
             )
         } else if (channelId != NotificationChannelRouter.CHANNEL_OTP && sender.isNotBlank()) {
@@ -854,11 +977,15 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    @Suppress("LongParameterList")
     private fun buildCopyOtpAction(
         notificationId: Int,
         otpCode: String,
         sender: String,
         threadId: Long?,
+        clipboardAutoClearSeconds: Int = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+        receivedAtEpochMs: Long? = null,
+        expiresAtEpochMs: Long? = null,
     ): NotificationCompat.Action {
         val copyIntent =
             Intent(NotificationActionContract.ACTION_COPY_OTP).apply {
@@ -871,6 +998,13 @@ class AndroidSmsNotificationDispatcher private constructor(
                 putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
                 putExtra(NotificationActionContract.EXTRA_SENDER, sender)
                 putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(NotificationActionContract.EXTRA_CLIPBOARD_AUTO_CLEAR_SECONDS, clipboardAutoClearSeconds)
+                receivedAtEpochMs?.let {
+                    putExtra(NotificationActionContract.EXTRA_OTP_RECEIVED_AT_EPOCH_MS, it)
+                }
+                expiresAtEpochMs?.let {
+                    putExtra(NotificationActionContract.EXTRA_OTP_EXPIRES_AT_EPOCH_MS, it)
+                }
             }
         val copyPendingIntent =
             PendingIntent.getBroadcast(
@@ -888,12 +1022,16 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    @Suppress("LongParameterList")
     private fun buildCopyAndDeleteOtpAction(
         notificationId: Int,
         otpCode: String,
         sender: String,
         threadId: Long?,
         messageUri: Uri?,
+        clipboardAutoClearSeconds: Int = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+        receivedAtEpochMs: Long? = null,
+        expiresAtEpochMs: Long? = null,
     ): NotificationCompat.Action {
         val copyAndDeleteIntent =
             Intent(NotificationActionContract.ACTION_COPY_AND_DELETE_OTP).apply {
@@ -906,6 +1044,13 @@ class AndroidSmsNotificationDispatcher private constructor(
                 putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
                 putExtra(NotificationActionContract.EXTRA_SENDER, sender)
                 putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(NotificationActionContract.EXTRA_CLIPBOARD_AUTO_CLEAR_SECONDS, clipboardAutoClearSeconds)
+                receivedAtEpochMs?.let {
+                    putExtra(NotificationActionContract.EXTRA_OTP_RECEIVED_AT_EPOCH_MS, it)
+                }
+                expiresAtEpochMs?.let {
+                    putExtra(NotificationActionContract.EXTRA_OTP_EXPIRES_AT_EPOCH_MS, it)
+                }
                 messageUri?.toString()?.let { uriString ->
                     putExtra(NotificationActionContract.EXTRA_MESSAGE_URI, uriString)
                 }

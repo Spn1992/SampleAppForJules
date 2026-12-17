@@ -57,4 +57,21 @@ class CoreModelsTest {
         assertNull(finance.referenceId)
         assertEquals(150_000L, finance.amountMinorUnits)
     }
+
+    @Test
+    fun `ComposeDraftPayload defaults attachmentUris to empty list and preserves populated media URIs`() {
+        val defaultDraft = ComposeDraftPayload(recipients = "+919876543210", body = "Hello")
+        assertEquals("+919876543210", defaultDraft.recipients)
+        assertEquals("Hello", defaultDraft.body)
+        assertTrue(defaultDraft.attachmentUris.isEmpty())
+
+        val sharedUris = listOf("content://media/external/images/media/101", "content://media/external/images/media/102")
+        val mmsDraft =
+            ComposeDraftPayload(
+                recipients = "+919876543210",
+                body = "Photos attached",
+                attachmentUris = sharedUris,
+            )
+        assertEquals(sharedUris, mmsDraft.attachmentUris)
+    }
 }

@@ -207,6 +207,19 @@ data class SafeLogEntry(
 }
 
 /**
+ * Single privacy-redacted runtime log entry retained in [PrivacySafeLogger]'s bounded in-memory
+ * ring buffer so diagnostics exports can include real redacted runtime logs.
+ */
+data class RuntimeLogEntry(
+    val timestampEpochMs: Long,
+    val level: SafeLogEntry.LogLevel,
+    val tag: String,
+    val message: String,
+) {
+    fun formatLine(): String = SensitiveDataRedactor.scrubDiagnosticLine("$timestampEpochMs [${level.name}] $tag: $message")
+}
+
+/**
  * Allowlisted structured log events. Prevents free-text SMS content, phone numbers, search queries,
  * or recovery keys from being passed as log event strings.
  */
@@ -499,6 +512,18 @@ interface DiagnosticLogger {
 
     fun formattedLines(): List<String>
 
+    fun runtimeLogEntries(): List<RuntimeLogEntry> = emptyList()
+
+    fun exportRedactedLogLines(maxLines: Int = PrivacySafeLogger.DEFAULT_MAX_RUNTIME_LOG_ENTRIES): List<String> =
+        if (maxLines <= 0) {
+            emptyList()
+        } else {
+            runtimeLogEntries().takeLast(maxLines).map { it.formatLine() }
+        }
+
+    fun exportRedactedLogSnapshot(maxLines: Int = PrivacySafeLogger.DEFAULT_MAX_RUNTIME_LOG_ENTRIES): String =
+        exportRedactedLogLines(maxLines).joinToString(separator = "\n")
+
     fun clear()
 }
 
@@ -506,21 +531,26 @@ interface DiagnosticLogger {
 class PrivacySafeLogger(
     override val maxClassificationEntries: Int = DEFAULT_MAX_CLASSIFICATION_ENTRIES,
     private val maxStructuredEntries: Int = DEFAULT_MAX_STRUCTURED_ENTRIES,
+    private val maxRuntimeLogEntries: Int = DEFAULT_MAX_RUNTIME_LOG_ENTRIES,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : AppLogger,
     DiagnosticLogger {
     @Inject
     constructor() : this(
         maxClassificationEntries = DEFAULT_MAX_CLASSIFICATION_ENTRIES,
         maxStructuredEntries = DEFAULT_MAX_STRUCTURED_ENTRIES,
+        maxRuntimeLogEntries = DEFAULT_MAX_RUNTIME_LOG_ENTRIES,
     )
 
     init {
         require(maxClassificationEntries > 0) { "maxClassificationEntries must be positive" }
         require(maxStructuredEntries > 0) { "maxStructuredEntries must be positive" }
+        require(maxRuntimeLogEntries > 0) { "maxRuntimeLogEntries must be positive" }
     }
 
     private val bufferLock = Any()
     private val structuredLock = Any()
+    private val runtimeLogLock = Any()
     private val buffer =
         ArrayDeque<ClassificationAuditLogEntry>(
             maxClassificationEntries.coerceAtMost(DEFAULT_MAX_CLASSIFICATION_ENTRIES),
@@ -529,13 +559,20 @@ class PrivacySafeLogger(
         ArrayDeque<SafeLogEntry>(
             maxStructuredEntries.coerceAtMost(DEFAULT_MAX_STRUCTURED_ENTRIES),
         )
+    private val runtimeLogs =
+        ArrayDeque<RuntimeLogEntry>(
+            maxRuntimeLogEntries.coerceAtMost(DEFAULT_MAX_RUNTIME_LOG_ENTRIES),
+        )
 
     override fun info(
         tag: String,
         event: LogEvent,
         attributes: Map<String, LogAttributeValue>,
     ) {
-        runCatching { Log.i(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes)) }
+        val safeTag = sanitizeTag(tag)
+        val formatted = formatLogMessage(event = event, attributes = attributes)
+        recordRuntimeLog(SafeLogEntry.LogLevel.INFO, safeTag, formatted)
+        runCatching { Log.i(safeTag, formatted) }
     }
 
     override fun warn(
@@ -543,7 +580,10 @@ class PrivacySafeLogger(
         event: LogEvent,
         attributes: Map<String, LogAttributeValue>,
     ) {
-        runCatching { Log.w(sanitizeTag(tag), formatLogMessage(event = event, attributes = attributes)) }
+        val safeTag = sanitizeTag(tag)
+        val formatted = formatLogMessage(event = event, attributes = attributes)
+        recordRuntimeLog(SafeLogEntry.LogLevel.WARN, safeTag, formatted)
+        runCatching { Log.w(safeTag, formatted) }
     }
 
     override fun error(
@@ -552,26 +592,30 @@ class PrivacySafeLogger(
         throwable: Throwable?,
         attributes: Map<String, LogAttributeValue>,
     ) {
-        runCatching {
-            Log.e(
-                sanitizeTag(tag),
-                formatLogMessage(event = event, attributes = attributes, throwable = throwable),
-            )
-        }
+        val safeTag = sanitizeTag(tag)
+        val formatted = formatLogMessage(event = event, attributes = attributes, throwable = throwable)
+        recordRuntimeLog(SafeLogEntry.LogLevel.ERROR, safeTag, formatted)
+        runCatching { Log.e(safeTag, formatted) }
     }
 
     override fun info(
         tag: String,
         event: String,
     ) {
-        runCatching { Log.i(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
+        val safeTag = sanitizeTag(tag)
+        val redacted = SensitiveDataRedactor.redact(event)
+        recordRuntimeLog(SafeLogEntry.LogLevel.INFO, safeTag, redacted)
+        runCatching { Log.i(safeTag, redacted) }
     }
 
     override fun warn(
         tag: String,
         event: String,
     ) {
-        runCatching { Log.w(sanitizeTag(tag), SensitiveDataRedactor.redact(event)) }
+        val safeTag = sanitizeTag(tag)
+        val redacted = SensitiveDataRedactor.redact(event)
+        recordRuntimeLog(SafeLogEntry.LogLevel.WARN, safeTag, redacted)
+        runCatching { Log.w(safeTag, redacted) }
     }
 
     override fun error(
@@ -579,8 +623,11 @@ class PrivacySafeLogger(
         event: String,
         throwableClass: String?,
     ) {
+        val safeTag = sanitizeTag(tag)
         val suffix = throwableClass?.let { " (exception=$it)" }.orEmpty()
-        runCatching { Log.e(sanitizeTag(tag), SensitiveDataRedactor.redact(event) + suffix) }
+        val redacted = SensitiveDataRedactor.redact(event) + suffix
+        recordRuntimeLog(SafeLogEntry.LogLevel.ERROR, safeTag, redacted)
+        runCatching { Log.e(safeTag, redacted) }
     }
 
     override fun info(
@@ -588,7 +635,9 @@ class PrivacySafeLogger(
         attributes: Map<String, String>,
     ) {
         val entry = recordStructured(SafeLogEntry.LogLevel.INFO, event, attributes)
-        runCatching { Log.i(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+        val message = "${entry.event} attrs=${entry.attributes}"
+        recordRuntimeLog(SafeLogEntry.LogLevel.INFO, STRUCTURED_TAG, message)
+        runCatching { Log.i(STRUCTURED_TAG, message) }
     }
 
     override fun warn(
@@ -596,7 +645,9 @@ class PrivacySafeLogger(
         attributes: Map<String, String>,
     ) {
         val entry = recordStructured(SafeLogEntry.LogLevel.WARN, event, attributes)
-        runCatching { Log.w(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+        val message = "${entry.event} attrs=${entry.attributes}"
+        recordRuntimeLog(SafeLogEntry.LogLevel.WARN, STRUCTURED_TAG, message)
+        runCatching { Log.w(STRUCTURED_TAG, message) }
     }
 
     override fun error(
@@ -604,10 +655,44 @@ class PrivacySafeLogger(
         attributes: Map<String, String>,
     ) {
         val entry = recordStructured(SafeLogEntry.LogLevel.ERROR, event, attributes)
-        runCatching { Log.e(STRUCTURED_TAG, "${entry.event} attrs=${entry.attributes}") }
+        val message = "${entry.event} attrs=${entry.attributes}"
+        recordRuntimeLog(SafeLogEntry.LogLevel.ERROR, STRUCTURED_TAG, message)
+        runCatching { Log.e(STRUCTURED_TAG, message) }
     }
 
     fun recordedEntries(): List<SafeLogEntry> = synchronized(structuredLock) { structuredEntries.toList() }
+
+    override fun runtimeLogEntries(): List<RuntimeLogEntry> = synchronized(runtimeLogLock) { runtimeLogs.toList() }
+
+    override fun exportRedactedLogLines(maxLines: Int): List<String> {
+        if (maxLines <= 0) return emptyList()
+        val snapshot = synchronized(runtimeLogLock) { runtimeLogs.toList() }
+        return snapshot.takeLast(maxLines).map { it.formatLine() }
+    }
+
+    override fun exportRedactedLogSnapshot(maxLines: Int): String = exportRedactedLogLines(maxLines).joinToString(separator = "\n")
+
+    private fun recordRuntimeLog(
+        level: SafeLogEntry.LogLevel,
+        tag: String,
+        redactedMessage: String,
+    ) {
+        val scrubbedTag = SensitiveDataRedactor.redact(sanitizeTag(tag))
+        val scrubbedMessage = SensitiveDataRedactor.scrubDiagnosticLine(redactedMessage)
+        val entry =
+            RuntimeLogEntry(
+                timestampEpochMs = clockMillis(),
+                level = level,
+                tag = scrubbedTag,
+                message = scrubbedMessage,
+            )
+        synchronized(runtimeLogLock) {
+            if (runtimeLogs.size >= maxRuntimeLogEntries) {
+                runtimeLogs.removeFirst()
+            }
+            runtimeLogs.addLast(entry)
+        }
+    }
 
     private fun recordStructured(
         level: SafeLogEntry.LogLevel,
@@ -729,6 +814,7 @@ class PrivacySafeLogger(
     override fun clear() {
         synchronized(bufferLock) { buffer.clear() }
         synchronized(structuredLock) { structuredEntries.clear() }
+        synchronized(runtimeLogLock) { runtimeLogs.clear() }
     }
 
     internal fun sanitizeTag(tag: String): String = tag.take(MAX_LOGCAT_TAG_LENGTH)
@@ -736,6 +822,7 @@ class PrivacySafeLogger(
     companion object {
         const val DEFAULT_MAX_CLASSIFICATION_ENTRIES = 500
         const val DEFAULT_MAX_STRUCTURED_ENTRIES = 500
+        const val DEFAULT_MAX_RUNTIME_LOG_ENTRIES = 500
         private const val STRUCTURED_TAG = "MySMSApp"
         private const val MAX_LOGCAT_TAG_LENGTH = 23
         private val UNSAFE_KEY_CHARS_REGEX = Regex("[^A-Za-z0-9_.-]")
