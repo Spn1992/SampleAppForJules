@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -423,7 +422,6 @@ class WaveAm1AppTest {
         assertEquals(0, selectionToggles)
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     @Test
     fun `InboxSwipeActionBackground renders STAR action across Light, Dark, and AMOLED themes`() {
         val thread =
