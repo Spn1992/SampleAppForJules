@@ -1,0 +1,322 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+
+@Composable
+internal fun SettingsCustomQuickRepliesCard(
+    templates: List<String>,
+    onAddQuickReply: (String) -> Unit,
+    onEditQuickReply: (index: Int, newText: String) -> Unit,
+    onDeleteQuickReply: (index: Int) -> Unit,
+    onResetQuickRepliesToDefaults: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isManagerExpanded by remember { mutableStateOf(false) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingIndex by remember { mutableStateOf<Int?>(null) }
+
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_CARD),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_quick_replies_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_quick_replies_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.settings_quick_replies_count_format, templates.size),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            OutlinedButton(
+                onClick = { isManagerExpanded = !isManagerExpanded },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_MANAGE_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text =
+                        if (isManagerExpanded) {
+                            stringResource(R.string.settings_quick_replies_hide_cta)
+                        } else {
+                            stringResource(R.string.settings_quick_replies_manage_cta)
+                        },
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            if (isManagerExpanded) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                if (templates.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_quick_replies_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    templates.forEachIndexed { index, template ->
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = template,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { editingIndex = index },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsWaveD9TestTags.quickReplyEditButton(index)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_quick_replies_edit_cd,
+                                                template,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteQuickReply(index) },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(SettingsWaveD9TestTags.quickReplyDeleteButton(index)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription =
+                                            stringResource(
+                                                R.string.settings_quick_replies_delete_cd,
+                                                template,
+                                            ),
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_ADD_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_quick_replies_add_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
+                TextButton(
+                    onClick = onResetQuickRepliesToDefaults,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_RESET_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_quick_replies_reset_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        QuickReplyEditorDialog(
+            title = stringResource(R.string.settings_quick_replies_add_dialog_title),
+            initialValue = "",
+            existingTemplates = templates,
+            editingIndex = null,
+            onDismiss = { showAddDialog = false },
+            onSave = { cleaned ->
+                onAddQuickReply(cleaned)
+                showAddDialog = false
+            },
+        )
+    }
+
+    val editIdx = editingIndex
+    if (editIdx != null && editIdx in templates.indices) {
+        QuickReplyEditorDialog(
+            title = stringResource(R.string.settings_quick_replies_edit_dialog_title),
+            initialValue = templates[editIdx],
+            existingTemplates = templates,
+            editingIndex = editIdx,
+            onDismiss = { editingIndex = null },
+            onSave = { cleaned ->
+                onEditQuickReply(editIdx, cleaned)
+                editingIndex = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun QuickReplyEditorDialog(
+    title: String,
+    initialValue: String,
+    existingTemplates: List<String>,
+    editingIndex: Int?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var inputText by remember(initialValue, editingIndex) { mutableStateOf(initialValue) }
+    var validationError by remember(initialValue, editingIndex) { mutableStateOf<String?>(null) }
+    val emptyError = stringResource(R.string.settings_quick_replies_error_empty)
+    val duplicateError = stringResource(R.string.settings_quick_replies_error_duplicate)
+    val tooLongError =
+        stringResource(
+            R.string.settings_quick_replies_error_too_long,
+            CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
+        )
+    val limitError =
+        stringResource(
+            R.string.settings_quick_replies_error_limit,
+            CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
+        )
+
+    PrivateSmsAlertDialog(
+        onDismissRequest = onDismiss,
+        title = title,
+        modifier = Modifier.padding(horizontal = 24.dp),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        text = {
+            Column(modifier = Modifier.imePadding()) {
+                PrivateSmsLabeledTextField(
+                    value = inputText,
+                    onValueChange = {
+                        inputText = it
+                        validationError = null
+                    },
+                    label = stringResource(R.string.settings_quick_replies_input_label),
+                    placeholder = stringResource(R.string.settings_quick_replies_input_placeholder),
+                    errorMessage = validationError,
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_INPUT),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val result =
+                        if (editingIndex == null) {
+                            CustomQuickRepliesStore.validateAndAdd(existingTemplates, inputText)
+                        } else {
+                            CustomQuickRepliesStore.validateAndUpdate(existingTemplates, editingIndex, inputText)
+                        }
+                    when (result.error) {
+                        null -> onSave(inputText.trim())
+                        CustomQuickReplyValidationError.EMPTY -> validationError = emptyError
+                        CustomQuickReplyValidationError.DUPLICATE -> validationError = duplicateError
+                        CustomQuickReplyValidationError.TOO_LONG -> validationError = tooLongError
+                        CustomQuickReplyValidationError.LIMIT_REACHED -> validationError = limitError
+                        CustomQuickReplyValidationError.INVALID_INDEX -> onDismiss()
+                    }
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_SAVE_BUTTON),
+            ) {
+                Text(text = stringResource(R.string.settings_quick_replies_save_cta))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_CANCEL_BUTTON),
+            ) {
+                Text(text = stringResource(R.string.settings_dialog_cancel))
+            }
+        },
+    )
+}

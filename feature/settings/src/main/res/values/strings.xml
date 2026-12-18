@@ -408,4 +408,41 @@
     <string name="settings_root_indicator_test_keys">unofficial system build</string>
     <string name="settings_root_indicator_debuggable">debug mode enabled</string>
     <string name="settings_root_indicator_unknown">unusual device security state</string>
+
+    <!-- Wave D9: Create custom folder, battery exemption guide, and custom quick replies -->
+    <string name="settings_smart_sorting_create_folder_cta">Create folder</string>
+    <string name="settings_smart_sorting_create_folder_dialog_title">Create custom folder</string>
+    <string name="settings_smart_sorting_create_folder_input_label">Folder name</string>
+    <string name="settings_smart_sorting_create_folder_input_placeholder">e.g. Receipts, Travel, Work</string>
+    <string name="settings_smart_sorting_create_folder_confirm">Create</string>
+    <string name="settings_smart_sorting_create_folder_empty_error">Enter a folder name before creating.</string>
+    <string name="settings_smart_sorting_create_folder_duplicate_error">A folder with this name already exists.</string>
+
+    <string name="settings_battery_exemption_title">Battery &amp; Background Reliability</string>
+    <string name="settings_battery_exemption_subtitle">Allow unrestricted battery usage so reminders and scheduled SMS fire reliably on time.</string>
+    <string name="settings_battery_status_exempted">Battery optimization: Unrestricted (Recommended)</string>
+    <string name="settings_battery_status_restricted">Battery optimization: Restricted — reminders or scheduled SMS may be delayed</string>
+    <string name="settings_battery_status_unknown">Battery optimization: Status unavailable on this device</string>
+    <string name="settings_battery_oem_guide_header">Manufacturer battery setup guide</string>
+    <string name="settings_battery_open_settings_cta">Open Battery Optimization Settings</string>
+
+    <string name="settings_quick_replies_title">Quick Replies</string>
+    <string name="settings_quick_replies_subtitle">Customize one-tap reply templates for fast SMS responses.</string>
+    <string name="settings_quick_replies_count_format">%1$d quick reply templates</string>
+    <string name="settings_quick_replies_manage_cta">Manage quick replies</string>
+    <string name="settings_quick_replies_hide_cta">Hide quick replies</string>
+    <string name="settings_quick_replies_empty">No quick replies yet. Add a template or reset to defaults.</string>
+    <string name="settings_quick_replies_add_cta">Add quick reply</string>
+    <string name="settings_quick_replies_reset_cta">Reset to defaults</string>
+    <string name="settings_quick_replies_add_dialog_title">Add quick reply</string>
+    <string name="settings_quick_replies_edit_dialog_title">Edit quick reply</string>
+    <string name="settings_quick_replies_input_label">Quick reply text</string>
+    <string name="settings_quick_replies_input_placeholder">e.g. I will call you back soon</string>
+    <string name="settings_quick_replies_save_cta">Save</string>
+    <string name="settings_quick_replies_edit_cd">Edit quick reply %1$s</string>
+    <string name="settings_quick_replies_delete_cd">Delete quick reply %1$s</string>
+    <string name="settings_quick_replies_error_empty">Enter quick reply text before saving.</string>
+    <string name="settings_quick_replies_error_duplicate">This quick reply already exists.</string>
+    <string name="settings_quick_replies_error_too_long">Quick reply must be %1$d characters or fewer.</string>
+    <string name="settings_quick_replies_error_limit">You can save up to %1$d quick replies.</string>
 </resources>
