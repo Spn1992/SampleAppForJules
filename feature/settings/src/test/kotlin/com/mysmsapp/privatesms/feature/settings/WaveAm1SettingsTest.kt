@@ -16,6 +16,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -213,7 +215,8 @@ class WaveAm1SettingsTest {
     fun `keyword rule creation, validation, in-place editing, and deletion persist via store`() =
         runTest(testDispatcher) {
             val metadataDao = WaveAm1InMemoryAppMetadataDao()
-            val keywordStore = KeywordSortingRulesStore(metadataDao)
+            val keywordRuleDao = WaveAm1InMemoryKeywordSortingRuleDao()
+            val keywordStore = KeywordSortingRulesStore(metadataDao, keywordRuleDao)
             val viewModel = buildSettingsViewModel(keywordStore = keywordStore)
             advanceUntilIdle()
 
@@ -537,6 +540,70 @@ private class WaveAm1InMemoryAppMetadataDao : AppMetadataDao {
 
     override suspend fun deleteByKey(key: String) {
         map.value = map.value - key
+    }
+}
+
+@Suppress("TooManyFunctions")
+private class WaveAm1InMemoryKeywordSortingRuleDao : KeywordSortingRuleDao {
+    private val rules = MutableStateFlow<Map<String, KeywordSortingRuleEntity>>(emptyMap())
+
+    private fun Map<String, KeywordSortingRuleEntity>.sortedRules(): List<KeywordSortingRuleEntity> =
+        values.sortedWith(
+            compareByDescending<KeywordSortingRuleEntity> { it.priority }
+                .thenByDescending { it.updatedAtEpochMs },
+        )
+
+    override fun observeAll(): Flow<List<KeywordSortingRuleEntity>> = rules.map { it.sortedRules() }
+
+    override suspend fun getAllSnapshot(): List<KeywordSortingRuleEntity> = rules.value.sortedRules()
+
+    override suspend fun getEnabledSnapshot(): List<KeywordSortingRuleEntity> = rules.value.sortedRules().filter { it.isEnabled }
+
+    override suspend fun getById(ruleId: String): KeywordSortingRuleEntity? = rules.value[ruleId]
+
+    override suspend fun upsert(entity: KeywordSortingRuleEntity) {
+        rules.value = rules.value + (entity.ruleId to entity)
+    }
+
+    override suspend fun setEnabled(
+        ruleId: String,
+        isEnabled: Boolean,
+        updatedAtEpochMs: Long,
+    ) {
+        val existing = rules.value[ruleId] ?: return
+        rules.value =
+            rules.value + (ruleId to existing.copy(isEnabled = isEnabled, updatedAtEpochMs = updatedAtEpochMs))
+    }
+
+    override suspend fun deleteById(ruleId: String) {
+        rules.value = rules.value - ruleId
+    }
+
+    override suspend fun clearAll() {
+        rules.value = emptyMap()
+    }
+
+    override suspend fun countAll(): Int = rules.value.size
+
+    override suspend fun getMaxUpdatedAt(): Long = rules.value.values.maxOfOrNull { it.updatedAtEpochMs } ?: 0L
+
+    override suspend fun deleteByCustomFolderName(folderName: String) {
+        rules.value = rules.value.filterValues { !it.customFolderName.equals(folderName, ignoreCase = true) }
+    }
+
+    override suspend fun renameCustomFolder(
+        oldFolderName: String,
+        newFolderName: String,
+        updatedAtEpochMs: Long,
+    ) {
+        rules.value =
+            rules.value.mapValues { (_, entity) ->
+                if (entity.customFolderName.equals(oldFolderName, ignoreCase = true)) {
+                    entity.copy(customFolderName = newFolderName, updatedAtEpochMs = updatedAtEpochMs)
+                } else {
+                    entity
+                }
+            }
     }
 }
 

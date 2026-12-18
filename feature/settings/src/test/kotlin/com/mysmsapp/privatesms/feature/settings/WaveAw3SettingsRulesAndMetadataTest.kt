@@ -64,7 +64,7 @@ class WaveAw3SettingsRulesAndMetadataTest {
     }
 
     @Test
-    fun `KeywordSortingRulesStore renames and deletes custom folder rules in Room and legacy modes`() =
+    fun `KeywordSortingRulesStore renames and deletes custom folder rules in Room`() =
         runBlocking {
             val roomStore = KeywordSortingRulesStore(database.appMetadataDao(), database.keywordSortingRuleDao())
             val rule =
@@ -80,20 +80,8 @@ class WaveAw3SettingsRulesAndMetadataTest {
             val renamed = roomStore.renameCustomFolder("Receipts", "Tax Receipts", nowMillis = 2_000L)
             assertEquals("Tax Receipts", renamed.single().customFolderName)
 
-            val afterDelete = roomStore.deleteRulesByCustomFolderName("tax receipts", nowMillis = 3_000L)
+            val afterDelete = roomStore.deleteRulesByCustomFolderName("tax receipts")
             assertTrue(afterDelete.isEmpty())
-
-            // Legacy AppMetadataDao fallback path
-            val legacyStore = KeywordSortingRulesStore(database.appMetadataDao())
-            legacyStore.upsertRule(rule, nowMillis = 4_000L)
-            val legacyRenamed = legacyStore.renameCustomFolder("Receipts", "Bills", nowMillis = 5_000L)
-            assertEquals("Bills", legacyRenamed.single().customFolderName)
-            val metaAfterRename = database.appMetadataDao().getByKey(KeywordSortingRulesStore.KEY_KEYWORD_SORTING_RULES)!!
-            assertEquals(4_000L, metaAfterRename.createdAtEpochMillis)
-            assertEquals(5_000L, metaAfterRename.updatedAtEpochMillis)
-
-            val legacyDeleted = legacyStore.deleteRulesByCustomFolderName("bills", nowMillis = 6_000L)
-            assertTrue(legacyDeleted.isEmpty())
         }
 
     @Test
