@@ -26,7 +26,7 @@ class RecoveryKeyCopyDialogTest {
     @Test
     fun copySensitiveTextToClipboard_copiesTextAndMarksSensitiveOnApi33Plus() {
         val context = RuntimeEnvironment.getApplication()
-        val key = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567"
+        val key = "AAAA-BBBB-CCCC-DDDD"
 
         val copied = copySensitiveTextToClipboard(context, "Backup recovery key", key)
 
@@ -43,7 +43,7 @@ class RecoveryKeyCopyDialogTest {
     @Test
     fun recoveryKeyDialog_copyButtonCopiesKeyAndShowsConfirmationFeedback() {
         val context = RuntimeEnvironment.getApplication()
-        val key = "K7M9-P4Q2-W8X3-R5T6-Y2N4-B6V8-C3D5-F7G9"
+        val key = "TEST-1111-TEST-2222"
 
         composeRule.setContent {
             MySmsTheme {
