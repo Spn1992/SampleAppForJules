@@ -1159,11 +1159,13 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
-     * Distinguishes device reboots (or stale timed-out sends) from normal same-session background
-     * process restarts:
-     * - On [ReconcileReason.BOOT_COMPLETED] or if `DISPATCHED_TO_RADIO` exceeded
-     *   [RADIO_CALLBACK_GRACE_WINDOW_MILLIS], marks stuck parts `FAILED` and parent
-     *   `NEEDS_ATTENTION` so the user decides without silent duplicate sends.
+     * Distinguishes device reboots / unlock recovery (or stale timed-out sends) from normal
+     * same-session background process restarts:
+     * - On [ReconcileReason.BOOT_COMPLETED], [ReconcileReason.USER_UNLOCKED], or if
+     *   `DISPATCHED_TO_RADIO` exceeded [RADIO_CALLBACK_GRACE_WINDOW_MILLIS], marks stuck parts
+     *   `FAILED`, transitions the parent schedule to `NEEDS_ATTENTION`, marks any linked
+     *   `Telephony.Sms` outbox row failed, and posts a failure alert so the user can retry failed
+     *   segments without silent duplicate sends.
      * - Within [RADIO_CALLBACK_GRACE_WINDOW_MILLIS] on normal process restart, preserves
      *   `DISPATCHED_TO_RADIO` so `SmsManager` `PendingIntent` delivery updates completed segments
      *   to `SENT` instead of flagging `NEEDS_ATTENTION`.
@@ -1173,7 +1175,8 @@ class DirectBootScheduleCoordinator(
         reason: ReconcileReason,
         nowEpochMillis: Long,
     ) {
-        val isDeviceReboot = reason == ReconcileReason.BOOT_COMPLETED
+        val isRebootOrUnlockRecovery =
+            reason == ReconcileReason.BOOT_COMPLETED || reason == ReconcileReason.USER_UNLOCKED
         val inFlightMessages = ledgerDao.getInFlightSendingMessagesWithParts()
         for (bundle in inFlightMessages) {
             val inFlightParts =
@@ -1188,7 +1191,13 @@ class DirectBootScheduleCoordinator(
                     (nowEpochMillis - dispatchedAt) >= RADIO_CALLBACK_GRACE_WINDOW_MILLIS
                 }
 
-            if (isDeviceReboot || isStale) {
+            if (isRebootOrUnlockRecovery || isStale) {
+                val failureReason =
+                    if (isRebootOrUnlockRecovery) {
+                        "Interrupted by reboot before carrier confirmation"
+                    } else {
+                        "Carrier confirmation timed out"
+                    }
                 for (part in inFlightParts) {
                     ledgerDao.updatePartRadioOutcome(
                         scheduleUuid = bundle.message.scheduleUuid,
@@ -1196,13 +1205,30 @@ class DirectBootScheduleCoordinator(
                         state = ScheduledMessagePartState.FAILED.name,
                         completedAtEpochMillis = nowEpochMillis,
                         radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
-                        failureReason = "Interrupted by reboot before carrier confirmation",
+                        failureReason = failureReason,
                     )
                 }
                 ledgerDao.updateMessageState(
                     scheduleUuid = bundle.message.scheduleUuid,
                     state = ScheduledMessageState.NEEDS_ATTENTION.name,
                     updatedAtEpochMillis = nowEpochMillis,
+                )
+                bundle.message.providerMessageUri?.let { rawUri ->
+                    runCatching {
+                        radioDispatcherProvider.get().markOutboxRowFailedIfAuthorized(Uri.parse(rawUri))
+                    }
+                }
+                val totalParts = bundle.orderedParts.size.coerceAtLeast(1)
+                val failedCount =
+                    bundle.orderedParts
+                        .count { part ->
+                            part.state == ScheduledMessagePartState.FAILED.name ||
+                                part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
+                        }.coerceAtLeast(inFlightParts.size)
+                notificationHelper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = bundle.message.scheduleUuid,
+                    succeeded = false,
+                    summaryText = "$failedCount of $totalParts SMS part(s) interrupted — tap to retry failed part(s) only.",
                 )
             }
         }

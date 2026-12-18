@@ -93,6 +93,124 @@ class TelephonySyncReconcilerBatchingTest {
         }
 
     @Test
+    fun `single-row SMS and MMS sync before initial collection sync does not skip historical messages`() =
+        runTest {
+            val historicalSms1 = provider.seedSms(address = "+919800000001", body = "Old SMS 1", subId = 1)
+            val historicalSms2 = provider.seedSms(address = "+919800000002", body = "Old SMS 2", subId = 1)
+            val historicalMms1 = seedSingleMms(address = "+919800000003", subject = "Old MMS 1", text = "Old MMS body")
+
+            val latestSms = provider.seedSms(address = "+919800000004", body = "New SMS arrival", subId = 1)
+            val latestMms = seedSingleMms(address = "+919800000005", subject = "New MMS arrival", text = "New MMS body")
+
+            val watermarkStore = InMemoryTelephonySyncWatermarkStore()
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                    collectionWatermarkStore = watermarkStore,
+                )
+
+            // Single-row triggers arrive before initial collection sync has run.
+            val singleSmsReport = reconciler.reconcileWithProvider(triggeredUri = "content://sms/$latestSms")
+            val singleMmsReport = reconciler.reconcileWithProvider(triggeredUri = "content://mms/$latestMms")
+            assertEquals(1, singleSmsReport.importedProviderMessages)
+            assertEquals(1, singleMmsReport.importedProviderMessages)
+            assertEquals(0L, watermarkStore.getLastSmsId())
+            assertEquals(0L, watermarkStore.getLastMmsId())
+
+            // Collection sync must still import all older historical rows without duplicating latest rows.
+            val collectionReport = reconciler.reconcileWithProvider()
+            assertEquals(3, collectionReport.importedProviderMessages)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.SMS, historicalSms1) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.SMS, historicalSms2) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.SMS, latestSms) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.MMS, historicalMms1) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.MMS, latestMms) != null)
+            assertEquals(latestSms, watermarkStore.getLastSmsId())
+            assertEquals(latestMms, watermarkStore.getLastMmsId())
+
+            // Second collection sync is a no-op with zero duplicates.
+            val repeatReport = reconciler.reconcileWithProvider()
+            assertEquals(0, repeatReport.importedProviderMessages)
+        }
+
+    @Test
+    fun `single-row sync after gap survives process restart and still imports missed gap messages`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            context
+                .getSharedPreferences(SharedPreferencesReconcilerWatermarkStore.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+            val watermarkStore = SharedPreferencesReconcilerWatermarkStore(context)
+
+            val initialSms = provider.seedSms(address = "+919811110001", body = "Initial SMS", subId = 1)
+            val initialMms = seedSingleMms(address = "+919811110002", subject = "Initial MMS", text = "Initial MMS body")
+
+            val firstReconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                    collectionWatermarkStore = watermarkStore,
+                )
+            assertEquals(2, firstReconciler.reconcileWithProvider().importedProviderMessages)
+
+            // Gap messages arrive without triggering collection sync, then a higher-ID single-row sync arrives.
+            val gapSms = provider.seedSms(address = "+919811110003", body = "Gap SMS", subId = 1)
+            val gapMms = seedSingleMms(address = "+919811110004", subject = "Gap MMS", text = "Gap MMS body")
+            val newerSms = provider.seedSms(address = "+919811110005", body = "Newer SMS", subId = 1)
+            val newerMms = seedSingleMms(address = "+919811110006", subject = "Newer MMS", text = "Newer MMS body")
+
+            assertEquals(1, firstReconciler.reconcileWithProvider("content://sms/$newerSms").importedProviderMessages)
+            assertEquals(1, firstReconciler.reconcileWithProvider("content://mms/$newerMms").importedProviderMessages)
+
+            // Simulate process restart with a fresh reconciler sharing the persisted watermark store.
+            val restartedReconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                    collectionWatermarkStore = SharedPreferencesReconcilerWatermarkStore(context),
+                )
+            val recoveryReport = restartedReconciler.reconcileWithProvider()
+            assertEquals(2, recoveryReport.importedProviderMessages)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.SMS, initialSms) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.MMS, initialMms) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.SMS, gapSms) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.MMS, gapMms) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.SMS, newerSms) != null)
+            assertTrue(countingDao.findByProviderMessage(MessageProtocol.MMS, newerMms) != null)
+        }
+
+    private fun seedSingleMms(
+        address: String,
+        subject: String,
+        text: String,
+    ): Long =
+        provider.seedGroupMms(
+            subject = subject,
+            addresses =
+                listOf(
+                    MmsAddressEntry(0, address, MmsAddressEntry.PDU_HEADER_FROM),
+                    MmsAddressEntry(1, "+919833330001", MmsAddressEntry.PDU_HEADER_TO),
+                ),
+            parts =
+                listOf(
+                    AospSimulatingTelephonyProvider.SeedPartSpec(
+                        seq = 0,
+                        contentType = "text/plain",
+                        textContent = text,
+                    ),
+                ),
+        )
+
+    @Test
     fun `collection sync batches pruning, chunked transactions, and caches SIM and contact lookups per pass`() =
         runTest {
             val simMetadataCalls = AtomicInteger(0)

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
@@ -15,6 +16,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.shouldQuarantineUnknownSender
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsTransferRow
@@ -171,6 +173,16 @@ data class InboundMmsCompletedEvent(
     val receivedAtEpochMs: Long,
 )
 
+data class InboundMmsDeferredEvent(
+    val mmsId: Long,
+    val mmsUri: Uri,
+    val subscriptionId: Int,
+    val threadId: Long?,
+    val senderAddress: String?,
+    val subject: String?,
+    val receivedAtEpochMs: Long,
+)
+
 data class InboundMmsDownloadFailedEvent(
     val mmsId: Long,
     val mmsUri: Uri,
@@ -196,6 +208,8 @@ data class OutboundMmsFailedEvent(
  */
 interface MmsTransferLifecycleHooks {
     fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) = Unit
+
+    fun onInboundMmsDeferred(event: InboundMmsDeferredEvent) = Unit
 
     fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) = Unit
 
@@ -276,6 +290,31 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                     subject = event.subject,
                     previewText = event.textSnippet ?: event.subject.orEmpty(),
                     retryableDownloadPending = false,
+                    subId = event.subscriptionId,
+                    threadId = event.threadId,
+                    timestampEpochMs = event.receivedAtEpochMs,
+                ),
+            )
+        }
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+    }
+
+    override fun onInboundMmsDeferred(event: InboundMmsDeferredEvent) {
+        reconcileVaultSafely(event.mmsUri)
+        val allowNotification =
+            shouldPostInboundNotification(
+                threadId = event.threadId,
+                senderAddress = event.senderAddress,
+                mmsUri = event.mmsUri,
+            )
+        if (allowNotification) {
+            dispatchInboundMmsNotification(
+                InboundNotificationPayload(
+                    mmsUri = event.mmsUri,
+                    sender = event.senderAddress,
+                    subject = event.subject,
+                    previewText = event.subject.orEmpty(),
+                    retryableDownloadPending = true,
                     subId = event.subscriptionId,
                     threadId = event.threadId,
                     timestampEpochMs = event.receivedAtEpochMs,
@@ -391,6 +430,11 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                     ).category
             }.getOrNull()
         runCatching {
+            val otpMetadata =
+                OtpNotificationMetadata(
+                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSeconds(),
+                    receivedAtEpochMs = payload.timestampEpochMs,
+                )
             notificationDispatcher.notifyIncomingMms(
                 mmsUri = payload.mmsUri,
                 sender = payload.sender,
@@ -400,6 +444,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                 threadId = payload.threadId,
                 senderDisplayName = senderDisplayName,
                 category = classifiedCategory,
+                otpMetadata = otpMetadata,
             )
         }
     }
@@ -443,6 +488,34 @@ internal object MmsTransferHookDispatcher {
                 receivedAtEpochMs = receivedAtEpochMs,
             )
         runCatching { lifecycleHooks.onInboundMmsCompleted(event) }
+    }
+
+    @Suppress("LongParameterList")
+    fun dispatchInboundDeferred(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        notificationMmsId: Long,
+        notificationInd: NotificationIndPdu,
+        subscriptionId: Int,
+        receivedAtEpochMs: Long,
+    ) {
+        val persistedRow =
+            if (notificationMmsId > 0L) {
+                runCatching { persistenceAdapter.readTransferRowForCustody(notificationMmsId) }.getOrNull()
+            } else {
+                null
+            }
+        val event =
+            InboundMmsDeferredEvent(
+                mmsId = notificationMmsId,
+                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, notificationMmsId.coerceAtLeast(0L)),
+                subscriptionId = subscriptionId,
+                threadId = persistedRow?.threadId?.takeIf { it > 0L },
+                senderAddress = notificationInd.from?.address ?: persistedRow?.senderAddress,
+                subject = notificationInd.subject?.text ?: persistedRow?.subject,
+                receivedAtEpochMs = receivedAtEpochMs,
+            )
+        runCatching { lifecycleHooks.onInboundMmsDeferred(event) }
     }
 
     @Suppress("LongParameterList")
