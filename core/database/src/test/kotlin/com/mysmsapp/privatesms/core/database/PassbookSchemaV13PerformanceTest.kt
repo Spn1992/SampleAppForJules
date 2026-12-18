@@ -207,21 +207,6 @@ class PassbookSchemaV13PerformanceTest {
                         )
                     }
 
-                    override suspend fun clearAccounts(): Int {
-                        clearCalls.incrementAndGet()
-                        return realDao.clearAccounts()
-                    }
-
-                    override suspend fun clearTransactions(): Int {
-                        clearCalls.incrementAndGet()
-                        return realDao.clearTransactions()
-                    }
-
-                    override suspend fun clearReminders(): Int {
-                        clearCalls.incrementAndGet()
-                        return realDao.clearReminders()
-                    }
-
                     override suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>) {
                         accountRowsWritten.addAndGet(accounts.size)
                         realDao.upsertAccounts(accounts)

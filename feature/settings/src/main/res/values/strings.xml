@@ -29,7 +29,7 @@
     <string name="offboarding_card_secondary_cta">Check default SMS status</string>
 
     <string name="offboarding_flow_title">Restore hidden messages before switching default SMS app</string>
-    <string name="offboarding_flow_subtitle">Selected chats will be decrypted and re-materialized into Android SMS/MMS storage before opening the system SMS app picker.</string>
+    <string name="offboarding_flow_subtitle">Selected chats will be decrypted and restored into Android SMS/MMS storage before opening the system SMS app picker.</string>
     <string name="offboarding_counts_banner">Hidden inventory: %1$d Private Vault threads (%2$d MMS photos) · %3$d Recycle Bin messages</string>
     <string name="offboarding_select_all">Select all hidden chats</string>
     <string name="offboarding_clear_selection">Clear selection</string>
@@ -385,4 +385,25 @@
     <string name="settings_sms_signature_per_sim_label">%1$s signature</string>
     <string name="settings_sms_signature_per_sim_placeholder">Optional override for %1$s</string>
     <string name="settings_sms_signature_per_sim_save_cta">Save %1$s signature</string>
+
+    <!-- Settings hierarchy, search, collapsible advanced, and plain copy -->
+    <string name="settings_search_label">Search settings</string>
+    <string name="settings_search_placeholder">Search privacy, backups, signatures…</string>
+    <string name="settings_search_clear_cd">Clear search</string>
+    <string name="settings_search_empty_state">No settings match \"%1$s\".</string>
+    <string name="settings_section_messaging">Messaging &amp; Appearance</string>
+    <string name="settings_section_notifications_privacy">Notifications &amp; Privacy</string>
+    <string name="settings_section_backup_storage">Backup &amp; Storage</string>
+    <string name="settings_section_advanced">Advanced &amp; Maintenance</string>
+    <string name="settings_section_about_support">About &amp; Support</string>
+    <string name="settings_advanced_toggle_subtitle">Database encryption keys, storage cleanup, and data erasure</string>
+    <string name="settings_advanced_state_expanded">Expanded</string>
+    <string name="settings_advanced_state_collapsed">Collapsed</string>
+    <string name="settings_db_encryption_state_recovery">Recovery required</string>
+    <string name="settings_db_encryption_state_reset_pending">Restart required</string>
+    <string name="settings_db_encryption_state_healthy">Encryption active</string>
+    <string name="settings_root_indicator_su_binary">root access tools detected</string>
+    <string name="settings_root_indicator_test_keys">unofficial system build</string>
+    <string name="settings_root_indicator_debuggable">debug mode enabled</string>
+    <string name="settings_root_indicator_unknown">unusual device security state</string>
 </resources>

@@ -81,16 +81,11 @@ import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
@@ -107,6 +102,7 @@ import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsEncoding
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
@@ -167,6 +163,12 @@ object ComposeTestTags {
     const val SCHEDULE_PRESET_CUSTOM = "compose_schedule_preset_custom"
     const val CUSTOM_DATE_PLUS_DAY = "compose_custom_date_plus_day"
     const val CUSTOM_TIME_PLUS_HOUR = "compose_custom_time_plus_hour"
+    const val CUSTOM_PICK_DATE_BUTTON = "compose_custom_pick_date_button"
+    const val CUSTOM_PICK_TIME_BUTTON = "compose_custom_pick_time_button"
+    const val CUSTOM_DATE_PICKER_DIALOG = "compose_custom_date_picker_dialog"
+    const val CUSTOM_DATE_PICKER_CONFIRM = "compose_custom_date_picker_confirm"
+    const val CUSTOM_TIME_PICKER_DIALOG = "compose_custom_time_picker_dialog"
+    const val CUSTOM_TIME_PICKER_CONFIRM = "compose_custom_time_picker_confirm"
     const val CONFIRM_SCHEDULE_BUTTON = "compose_confirm_schedule_button"
     const val BACK_BUTTON = "compose_back_button"
     const val STATUS_BANNER = "compose_status_banner"
@@ -206,6 +208,10 @@ object ComposeTestTags {
     const val QUICK_REPLY_STRIP = "compose_quick_reply_strip"
     const val VOICE_TYPING_BUTTON = "compose_voice_typing_button"
     const val VOICE_TYPING_HINT_BANNER = "compose_voice_typing_hint_banner"
+    const val MULTI_RECIPIENT_MODE_ROW = "compose_multi_recipient_mode_row"
+    const val GROUP_MMS_MODE_CHIP = "compose_group_mms_mode_chip"
+    const val MASS_SMS_MODE_CHIP = "compose_mass_sms_mode_chip"
+    const val GROUP_MMS_CARRIER_DISABLED_NOTE = "compose_group_mms_carrier_disabled_note"
 
     fun contactSuggestionRow(index: Int): String = "compose_contact_suggestion_$index"
 
@@ -283,6 +289,11 @@ enum class ComposeRetryAction {
     SCHEDULE,
 }
 
+enum class MultiRecipientSendMode {
+    GROUP_MMS,
+    MASS_SMS,
+}
+
 data class ComposeUiState(
     val recipients: String = "",
     val body: String = "",
@@ -324,6 +335,8 @@ data class ComposeUiState(
     val recipientQuery: String = "",
     val recentContacts: List<ContactSummary> = emptyList(),
     val simpleCharactersEnabled: Boolean = false,
+    val multiRecipientSendMode: MultiRecipientSendMode = MultiRecipientSendMode.GROUP_MMS,
+    val isCarrierGroupMmsEnabled: Boolean = true,
 ) {
     val activeSignature: String?
         get() =
@@ -347,7 +360,7 @@ data class ComposeUiState(
         get() {
             val rawWithSig = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
             return if (simpleCharactersEnabled && !isMmsMode) {
-                SimpleCharacterConverter.convert(rawWithSig)
+                SmsSimpleCharacterTransliterator.transliterate(rawWithSig)
             } else {
                 rawWithSig
             }
@@ -377,8 +390,25 @@ data class ComposeUiState(
             return combined
         }
 
+    val hasMultipleRecipients: Boolean
+        get() = parsedRecipients.size > 1
+
+    val effectiveMultiRecipientSendMode: MultiRecipientSendMode
+        get() =
+            when {
+                pendingAttachments.isNotEmpty() -> MultiRecipientSendMode.GROUP_MMS
+                !isCarrierGroupMmsEnabled -> MultiRecipientSendMode.MASS_SMS
+                else -> multiRecipientSendMode
+            }
+
+    val isMassSmsMode: Boolean
+        get() =
+            hasMultipleRecipients &&
+                pendingAttachments.isEmpty() &&
+                effectiveMultiRecipientSendMode == MultiRecipientSendMode.MASS_SMS
+
     val isMmsMode: Boolean
-        get() = pendingAttachments.isNotEmpty() || parsedRecipients.size > 1
+        get() = pendingAttachments.isNotEmpty() || (hasMultipleRecipients && !isMassSmsMode)
 
     val canSend: Boolean
         get() =
@@ -517,6 +547,8 @@ class ComposeViewModel(
 
     private var contactSearchJob: Job? = null
     private var recentContactsJob: Job? = null
+    private var cachedRecentCandidateAddresses: List<String>? = null
+    private var hasLoadedRecentContacts: Boolean = false
 
     private val initialRecipients = savedStateHandle.get<String>(ComposeDestination.ARG_RECIPIENTS).orEmpty()
     private val initialBody = savedStateHandle.get<String>(ComposeDestination.ARG_BODY).orEmpty()
@@ -548,6 +580,7 @@ class ComposeViewModel(
     init {
         loadSignatureSettings()
         loadRecentContacts()
+        refreshCarrierGroupMmsCapability()
         if (initialScheduleUuid != null) {
             loadScheduledMessageForEdit(initialScheduleUuid)
         } else if (initialRecipients.isEmpty() && initialBody.isEmpty()) {
@@ -557,6 +590,38 @@ class ComposeViewModel(
             stageSharedAttachmentUriStrings(initialAttachmentUris)
         }
         loadSimpleCharactersPreference()
+    }
+
+    private fun refreshCarrierGroupMmsCapability(subscriptionId: Int = _uiState.value.selectedSubscriptionId) {
+        val resolver = mmsCarrierConfigResolver ?: return
+        val effectiveSubId =
+            if (subscriptionId >= 0) {
+                subscriptionId
+            } else {
+                SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+            }
+        viewModelScope.launch {
+            val groupMmsEnabled =
+                withContext(ioDispatcher) {
+                    runCatching { resolver.resolveForSubscription(effectiveSubId).groupMmsEnabled }
+                        .getOrDefault(true)
+                }
+            _uiState.update { current ->
+                current.copy(isCarrierGroupMmsEnabled = groupMmsEnabled)
+            }
+        }
+    }
+
+    fun setMultiRecipientSendMode(mode: MultiRecipientSendMode) {
+        _uiState.update { current ->
+            val effectiveMode =
+                if (!current.isCarrierGroupMmsEnabled && mode == MultiRecipientSendMode.GROUP_MMS) {
+                    MultiRecipientSendMode.MASS_SMS
+                } else {
+                    mode
+                }
+            current.copy(multiRecipientSendMode = effectiveMode)
+        }
     }
 
     private fun loadSimpleCharactersPreference() {
@@ -596,29 +661,21 @@ class ComposeViewModel(
         }
     }
 
-    private fun loadRecentContacts() {
+    private fun loadRecentContacts(forceResolveContacts: Boolean = false) {
         val dao = inboxThreadSummaryDao ?: return
+        if (!forceResolveContacts && (hasLoadedRecentContacts || recentContactsJob?.isActive == true)) {
+            return
+        }
         recentContactsJob?.cancel()
         recentContactsJob =
             viewModelScope.launch {
                 val recent =
                     withContext(ioDispatcher) {
-                        val threads =
-                            runCatching { dao.getAll() }
-                                .onFailure { if (it is CancellationException) throw it }
-                                .getOrDefault(emptyList())
-                        val candidateAddresses = ArrayList<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
-                        val seenKeys = HashSet<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
-                        for (thread in threads) {
-                            if (thread.isOtp) continue
-                            val address = thread.senderAddress.trim()
-                            if (!AndroidContactsResolver.isPhoneLookupCandidate(address)) continue
-                            val normalizedKey = ComposeRecipientChipHelpers.normalizeKey(address)
-                            if (seenKeys.add(normalizedKey)) {
-                                candidateAddresses += address
-                                if (candidateAddresses.size >= COMPOSE_RECENT_CONTACTS_LIMIT) break
-                            }
-                        }
+                        val candidateAddresses =
+                            cachedRecentCandidateAddresses
+                                ?: extractRecentCandidateAddresses(dao).also {
+                                    cachedRecentCandidateAddresses = it
+                                }
                         if (candidateAddresses.isEmpty()) {
                             emptyList()
                         } else {
@@ -632,8 +689,29 @@ class ComposeViewModel(
                             }
                         }
                     }
+                hasLoadedRecentContacts = true
                 _uiState.update { it.copy(recentContacts = recent) }
             }
+    }
+
+    private suspend fun extractRecentCandidateAddresses(dao: InboxThreadSummaryDao): List<String> {
+        val threads =
+            runCatching { dao.getAll() }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
+        val extracted = ArrayList<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
+        val seenKeys = HashSet<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
+        for (thread in threads) {
+            if (thread.isOtp) continue
+            val address = thread.senderAddress.trim()
+            if (!AndroidContactsResolver.isPhoneLookupCandidate(address)) continue
+            val normalizedKey = ComposeRecipientChipHelpers.normalizeKey(address)
+            if (seenKeys.add(normalizedKey)) {
+                extracted += address
+                if (extracted.size >= COMPOSE_RECENT_CONTACTS_LIMIT) break
+            }
+        }
+        return extracted
     }
 
     private fun loadSignatureSettings() {
@@ -888,14 +966,16 @@ class ComposeViewModel(
         if (sims.isNotEmpty()) {
             loadPerSimSignaturesForSims(sims)
         }
+        refreshCarrierGroupMmsCapability(_uiState.value.selectedSubscriptionId)
         if (hasContactsPerm && !previouslyHadContactsPerm) {
-            loadRecentContacts()
+            loadRecentContacts(forceResolveContacts = true)
             refreshContactSuggestions(_uiState.value.effectiveRecipientQuery)
         }
     }
 
     fun onSelectSim(subscriptionId: Int) {
         _uiState.update { it.withDualSimState(it.dualSimState.selectSim(subscriptionId)) }
+        refreshCarrierGroupMmsCapability(subscriptionId)
         recalculateMmsBudget()
     }
 
@@ -961,9 +1041,6 @@ class ComposeViewModel(
                 isDraftSaved = false,
             )
         }
-        if (activeQuery.isBlank()) {
-            loadRecentContacts()
-        }
         refreshContactSuggestions(activeQuery)
         scheduleDraftPersist()
     }
@@ -988,7 +1065,6 @@ class ComposeViewModel(
                 isDraftSaved = false,
             )
         }
-        loadRecentContacts()
         scheduleDraftPersist()
     }
 
@@ -1003,9 +1079,6 @@ class ComposeViewModel(
                 statusMessage = null,
                 isDraftSaved = false,
             )
-        }
-        if (_uiState.value.recipientQuery.isBlank()) {
-            loadRecentContacts()
         }
         scheduleDraftPersist()
     }
@@ -1051,7 +1124,7 @@ class ComposeViewModel(
             )
         }
         if (granted) {
-            loadRecentContacts()
+            loadRecentContacts(forceResolveContacts = true)
             refreshContactSuggestions(_uiState.value.effectiveRecipientQuery)
         }
     }
@@ -1478,6 +1551,24 @@ class ComposeViewModel(
         }
     }
 
+    fun onSetCustomScheduleEpochMillis(
+        epochMillis: Long,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        _uiState.update { current ->
+            val validated =
+                SharedSchedulePresetValidator.setCustomSchedule(
+                    epochMillis = epochMillis,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            current.copy(
+                selectedPreset = validated.selectedPreset.toComposePreset(),
+                customScheduledEpochMillis = validated.customScheduledEpochMillis,
+                scheduleValidationError = validated.validationError,
+            )
+        }
+    }
+
     fun onConfirmScheduleClicked(nowEpochMillis: Long = System.currentTimeMillis()) {
         val snapshot = commitPendingRecipientQueryIfPresent()
         val roleHeld = smsRoleController.isSmsRoleHeld()
@@ -1611,7 +1702,7 @@ class ComposeViewModel(
             return
         }
 
-        val shouldUseMms = snapshot.pendingAttachments.isNotEmpty() || recipientList.size > 1
+        val shouldUseMms = snapshot.isMmsMode
         if (shouldUseMms && mmsTransportCoordinator != null) {
             sendMms(snapshot, recipientList)
             return
@@ -2147,6 +2238,7 @@ fun ComposeRoute(
         onDismissScheduleSheet = viewModel::onDismissScheduleSheet,
         onSelectSchedulePreset = viewModel::onSelectSchedulePreset,
         onAdjustCustomSchedule = viewModel::onAdjustCustomSchedule,
+        onSetCustomScheduleEpochMillis = viewModel::onSetCustomScheduleEpochMillis,
         onConfirmScheduleClick = viewModel::onConfirmScheduleClicked,
         onRequestDefaultSmsRoleClick = {
             runCatching { smsRoleLauncher.launch(viewModel.buildRequestSmsRoleIntent()) }
@@ -2156,6 +2248,7 @@ fun ComposeRoute(
         onDismissAttachmentValidationError = viewModel::dismissAttachmentValidationError,
         onToggleSignatureEnabled = viewModel::setSignatureEnabled,
         onToggleSimpleCharacters = viewModel::setSimpleCharactersEnabled,
+        onSelectMultiRecipientSendMode = viewModel::setMultiRecipientSendMode,
         onInsertQuickReplyTemplate = viewModel::onInsertQuickReplyTemplate,
         onVoiceTypingClick = {
             VoiceTypingSupport.launchVoiceTyping(
@@ -2253,12 +2346,14 @@ fun ComposeScreen(
     onDismissScheduleSheet: () -> Unit = {},
     onSelectSchedulePreset: (SchedulePresetOption) -> Unit = {},
     onAdjustCustomSchedule: (Long, Long) -> Unit = { _, _ -> },
+    onSetCustomScheduleEpochMillis: ((Long) -> Unit)? = null,
     onConfirmScheduleClick: () -> Unit = {},
     onRequestDefaultSmsRoleClick: () -> Unit = {},
     onRetryStatusActionClick: () -> Unit = {},
     onDismissAttachmentValidationError: () -> Unit = {},
     onToggleSignatureEnabled: ((Boolean) -> Unit)? = null,
     onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
+    onSelectMultiRecipientSendMode: ((MultiRecipientSendMode) -> Unit)? = null,
     onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
     onVoiceTypingClick: (() -> Unit)? = null,
     onVoiceTypingResult: ((String) -> Unit)? = null,
@@ -2369,6 +2464,7 @@ fun ComposeScreen(
                         queryText = displayedQuery,
                         isEditingScheduledSms = uiState.isEditingScheduledSms,
                         isError = uiState.recipientValidationError != null,
+                        errorMessage = uiState.recipientValidationError,
                         onQueryChange = { next ->
                             if (onRecipientQueryChanged != null) {
                                 onRecipientQueryChanged(next)
@@ -2510,6 +2606,11 @@ fun ComposeScreen(
                     )
                 }
 
+                ComposeMultiRecipientModeRow(
+                    uiState = uiState,
+                    onSelectMode = onSelectMultiRecipientSendMode,
+                )
+
                 ComposeControlsAndCounterRow(
                     uiState = uiState,
                     onSelectSim = onSelectSim,
@@ -2602,34 +2703,12 @@ fun ComposeScreen(
                         Text(scheduleSendLabel)
                     }
 
-                    PrivateSmsPrimaryButton(
-                        onClick = onSendClick,
-                        enabled = uiState.canSend,
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .testTag(ComposeTestTags.SEND_BUTTON),
-                    ) {
-                        if (uiState.isSending) {
-                            AccessibleProgressIndicator(
-                                contentDescription = stringResource(R.string.compose_sending_progress_cd),
-                                variant = AccessibleProgressIndicatorVariant.Circular,
-                                strokeWidth = 2.dp,
-                                modifier =
-                                    Modifier
-                                        .padding(end = 8.dp)
-                                        .size(18.dp)
-                                        .testTag(ComposeTestTags.SEND_LOADING_INDICATOR),
-                            )
-                            Text(stringResource(R.string.compose_sending_label))
-                        } else {
-                            Text(
-                                stringResource(
-                                    if (uiState.isMmsMode) R.string.compose_send_mms_cta else R.string.compose_send_sms_cta,
-                                ),
-                            )
-                        }
-                    }
+                    ComposeSendActionButton(
+                        uiState = uiState,
+                        onSendClick = onSendClick,
+                        onScheduleLongPress = onScheduleClick,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
 
                 Text(
@@ -2668,15 +2747,11 @@ fun ComposeScreen(
                         partLabel,
                     )
                 }
-            ScheduleSendModalBottomSheet(
-                selectedPreset = uiState.selectedPreset.toSharedPreset(),
+            ComposeScheduleSendModalSheet(
+                selectedPreset = uiState.selectedPreset,
                 customScheduledEpochMillis = uiState.customScheduledEpochMillis,
                 simAndPartSummary = simAndPartSummary,
                 canScheduleExactAlarms = uiState.canScheduleExactAlarms,
-                laterTodayLabel = stringResource(R.string.compose_schedule_tonight_label),
-                laterTodayTimeText = "",
-                tomorrowMorningLabel = stringResource(R.string.compose_schedule_tomorrow_label),
-                tomorrowMorningTimeText = "",
                 confirmButtonText =
                     stringResource(
                         if (uiState.isEditingScheduledSms) {
@@ -2686,20 +2761,13 @@ fun ComposeScreen(
                         },
                     ),
                 validationError = uiState.scheduleValidationError,
-                onSelectPreset = { sharedPreset -> onSelectSchedulePreset(sharedPreset.toComposePreset()) },
+                onSelectPreset = onSelectSchedulePreset,
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
+                onSetCustomScheduleEpochMillis = { epochMillis ->
+                    onSetCustomScheduleEpochMillis?.invoke(epochMillis)
+                },
                 onConfirmClick = onConfirmScheduleClick,
                 onCancelClick = onDismissScheduleSheet,
-                testTags =
-                    ScheduleSendSheetTestTags(
-                        sheet = ComposeTestTags.SCHEDULE_SHEET,
-                        presetLaterToday = ComposeTestTags.SCHEDULE_PRESET_TONIGHT,
-                        presetTomorrowMorning = ComposeTestTags.SCHEDULE_PRESET_TOMORROW,
-                        presetCustom = ComposeTestTags.SCHEDULE_PRESET_CUSTOM,
-                        customPlusDay = ComposeTestTags.CUSTOM_DATE_PLUS_DAY,
-                        customPlusHour = ComposeTestTags.CUSTOM_TIME_PLUS_HOUR,
-                        confirmButton = ComposeTestTags.CONFIRM_SCHEDULE_BUTTON,
-                    ),
             )
         }
     }

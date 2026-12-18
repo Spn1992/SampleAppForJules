@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
@@ -75,14 +76,14 @@ class WaveAr4ComposeFixesTest {
     @Test
     fun simpleCharacterConverter_normalizesSmartPunctuationAndDiacriticsToGsm7() {
         val original = "“Café” — naïve résumé… it’s €5"
-        assertTrue(SimpleCharacterConverter.hasConvertibleNonGsm7Chars(original))
-        val converted = SimpleCharacterConverter.convert(original)
+        assertTrue(SmsSimpleCharacterTransliterator.hasConvertibleCharacters(original))
+        val converted = SmsSimpleCharacterTransliterator.transliterate(original)
         assertEquals("\"Café\" - naive résumé... it's €5", converted)
         assertEquals(
             SmsSegmentWarningLevel.NONE,
             resolveSmsSegmentWarningLevel(SmsSegmentCounter.calculate(converted)),
         )
-        assertFalse(SimpleCharacterConverter.hasConvertibleNonGsm7Chars("Plain GSM-7 message"))
+        assertFalse(SmsSimpleCharacterTransliterator.hasConvertibleCharacters("Plain GSM-7 message"))
     }
 
     @Test
@@ -248,13 +249,13 @@ class WaveAr4ComposeFixesTest {
 
     @Test
     fun simpleCharacterConverter_normalizesNfdCombiningMarksBeforeConversion() {
-        assertEquals("é", SimpleCharacterConverter.convert("e\u0301"))
-        assertTrue(SimpleCharacterConverter.hasConvertibleNonGsm7Chars("e\u0301"))
+        assertEquals("é", SmsSimpleCharacterTransliterator.transliterate("e\u0301"))
+        assertTrue(SmsSimpleCharacterTransliterator.hasConvertibleCharacters("e\u0301"))
 
-        assertEquals("i", SimpleCharacterConverter.convert("i\u0308"))
-        assertTrue(SimpleCharacterConverter.hasConvertibleNonGsm7Chars("i\u0308"))
+        assertEquals("i", SmsSimpleCharacterTransliterator.transliterate("i\u0308"))
+        assertTrue(SmsSimpleCharacterTransliterator.hasConvertibleCharacters("i\u0308"))
 
-        assertEquals("Café naive", SimpleCharacterConverter.convert("Cafe\u0301 nai\u0308ve"))
+        assertEquals("Café naive", SmsSimpleCharacterTransliterator.transliterate("Cafe\u0301 nai\u0308ve"))
     }
 
     @Test

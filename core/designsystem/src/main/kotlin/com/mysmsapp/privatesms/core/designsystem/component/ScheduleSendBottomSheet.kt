@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -217,7 +218,11 @@ fun ScheduleSendBottomSheet(
             modifier
                 .fillMaxWidth()
                 .testTag(testTags.sheet),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape =
+            MaterialTheme.shapes.extraLarge.copy(
+                bottomStart = CornerSize(0.dp),
+                bottomEnd = CornerSize(0.dp),
+            ),
         color = colors.surfaceContainerLowest,
         tonalElevation = 4.dp,
         shadowElevation = 10.dp,

@@ -11,7 +11,8 @@ internal const val COMPOSE_EXIT_CONFIRMATION_KEY = "compose_exit_confirmation"
 
 /**
  * Propagates a non-blank send or schedule confirmation message from Compose back to the
- * Inbox destination's [androidx.lifecycle.SavedStateHandle] before popping the back stack.
+ * immediate returning destination's [androidx.lifecycle.SavedStateHandle] before popping the
+ * back stack, falling back to Inbox only when no previous entry is available.
  */
 internal fun deliverComposeExitConfirmation(
     navController: NavController,
@@ -20,8 +21,8 @@ internal fun deliverComposeExitConfirmation(
     val trimmed = confirmationMessage.trim()
     if (trimmed.isEmpty()) return
     val targetEntry =
-        runCatching { navController.getBackStackEntry(AppRoutes.INBOX) }.getOrNull()
-            ?: navController.previousBackStackEntry
+        navController.previousBackStackEntry
+            ?: runCatching { navController.getBackStackEntry(AppRoutes.INBOX) }.getOrNull()
     targetEntry?.savedStateHandle?.set(COMPOSE_EXIT_CONFIRMATION_KEY, trimmed)
 }
 

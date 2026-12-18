@@ -432,21 +432,6 @@ class OfflinePassbookRepositoryTest {
                         )
                     }
 
-                    override suspend fun clearAccounts(): Int {
-                        clearCalls++
-                        return realDao.clearAccounts()
-                    }
-
-                    override suspend fun clearTransactions(): Int {
-                        clearCalls++
-                        return realDao.clearTransactions()
-                    }
-
-                    override suspend fun clearReminders(): Int {
-                        clearCalls++
-                        return realDao.clearReminders()
-                    }
-
                     override suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>) {
                         upsertedAccountIds += accounts.map { it.accountId }
                         realDao.upsertAccounts(accounts)

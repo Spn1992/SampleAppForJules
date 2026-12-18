@@ -116,6 +116,7 @@ data class ThreadTriageStateBackupRecord(
     val isArchived: Boolean = false,
     val isMuted: Boolean = false,
     val updatedAtMillis: Long,
+    val normalizedAddressKey: String? = null,
 )
 
 @Serializable
@@ -133,6 +134,46 @@ data class PassbookCategoryOverrideBackupRecord(
     val updatedAtEpochMillis: Long,
 )
 
+@Serializable
+data class TrustedSenderBackupRecord(
+    val trustedId: String,
+    val displayAddress: String,
+    val normalizedAddress: String,
+    val note: String? = null,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookMonthlyBudgetBackupRecord(
+    val scopeKey: String,
+    val yearMonth: String,
+    val limitPaise: Long,
+    val dismissedAlertLevel: String? = null,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class SavedOfferBookmarkBackupRecord(
+    val offerId: String,
+    val sourceSmsId: String,
+    val senderAddress: String,
+    val merchantNormalized: String,
+    val merchantDisplayName: String,
+    val couponCode: String? = null,
+    val discountSummary: String,
+    val expiryEpochMillis: Long? = null,
+    val confidence: Float,
+    val status: String,
+    val sourceBodyPreview: String,
+    val receivedAtEpochMillis: Long,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+    val category: String = "OTHER",
+    val isSaved: Boolean = true,
+    val savedAtEpochMillis: Long? = null,
+)
+
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
     val keywordSortingRulesRestored: Int = 0,
@@ -143,6 +184,9 @@ data class RestoredOrganizationCounts(
     val settingsRestored: Int = 0,
     val passbookTransactionOverridesRestored: Int = 0,
     val passbookCategoryOverridesRestored: Int = 0,
+    val trustedSendersRestored: Int = 0,
+    val passbookMonthlyBudgetsRestored: Int = 0,
+    val savedOfferBookmarksRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -154,7 +198,10 @@ data class RestoredOrganizationCounts(
                 threadTriageStatesRestored +
                 settingsRestored +
                 passbookTransactionOverridesRestored +
-                passbookCategoryOverridesRestored
+                passbookCategoryOverridesRestored +
+                trustedSendersRestored +
+                passbookMonthlyBudgetsRestored +
+                savedOfferBookmarksRestored
 }
 
 internal data class ParsedCanonicalMessageId(

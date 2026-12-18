@@ -367,7 +367,7 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
         assertEquals(2, summary.vaultItemsRestored)
         assertEquals(1, summary.trashItemsRestored)
         assertEquals(1, summary.vaultedThreadsRestored)
-        assertEquals(2, summary.tombstonesRestored)
+        assertEquals(0, summary.tombstonesRestored)
         assertEquals(2, summary.attachmentsRestored)
         assertEquals(0, summary.missingAttachments)
 
@@ -394,7 +394,8 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
         assertEquals(fixture.purgeAt, restoredTrash.first().purgeEligibleAtMillis)
         assertEquals(MessageStorageState.VAULT_OWNED, restoredTrash.first().originBeforeTrash)
         assertEquals(1, dao.getAllVaultedThreads().size)
-        assertEquals(2, dao.getAllSuppressionTombstones().size)
+        assertTrue(dao.getAllVaultedThreads().single().threadId < 0L)
+        assertEquals(0, dao.getAllSuppressionTombstones().size)
 
         val restoredVaultMmsMeta = restoredVault.single { it.protocol == MessageProtocol.MMS }
         val restoredParts = dao.getArchivedMmsParts(restoredVaultMmsMeta.messageMetaId)

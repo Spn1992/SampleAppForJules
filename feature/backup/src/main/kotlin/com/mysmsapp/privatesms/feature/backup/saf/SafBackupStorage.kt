@@ -77,20 +77,6 @@ interface SafTreeGateway {
         fileUriOrName: String,
     ): InputStream
 
-    fun writeArchive(
-        treeUri: String,
-        fileName: String,
-        bytes: ByteArray,
-        epochMs: Long,
-    ): SafArchiveEntry {
-        val session = openArchiveOutputStream(treeUri, fileName, epochMs)
-        session.outputStream.use { out ->
-            out.write(bytes)
-            out.flush()
-        }
-        return session.complete()
-    }
-
     fun readArchive(
         treeUri: String,
         fileUriOrName: String,
@@ -543,8 +529,6 @@ class SafBackupStorage(
             .ofPattern("yyyyMMdd-HHmmss")
             .withZone(ZoneOffset.UTC)
 
-    fun hasActivePermission(treeUri: String): Boolean = gateway.hasWritePermission(treeUri)
-
     fun listBackups(treeUri: String): List<SafArchiveEntry> = gateway.listArchives(treeUri)
 
     fun readBackup(
@@ -576,61 +560,6 @@ class SafBackupStorage(
     fun listBlobs(treeUri: String): Set<String> = gateway.listBlobs(treeUri)
 
     fun openBlobIndex(treeUri: String): SafBlobIndex = gateway.openBlobIndex(treeUri)
-
-    /**
-     * Scans retained `PSMSBK01` manifests (newest-first) to recover per-blob encryption keys and
-     * `originBackupId`s for sidecar blobs that already exist on disk, allowing incremental backups
-     * to skip re-encrypting unchanged MMS attachments.
-     */
-    fun loadExistingBlobReferences(
-        treeUri: String,
-        credential: StreamingUnlockCredential,
-        blobIndex: SafBlobIndex? = null,
-    ): Map<String, SidecarBlobReference> {
-        val existingOnDisk = blobIndex?.listBlobs() ?: gateway.listBlobs(treeUri)
-        if (existingOnDisk.isEmpty()) return emptyMap()
-
-        val knownRefs = LinkedHashMap<String, SidecarBlobReference>()
-        for (archive in gateway.listArchives(treeUri)) {
-            if (knownRefs.size >= existingOnDisk.size) break
-            val extractedRefs = extractStreamingManifestBlobRefs(treeUri, archive.uriString, credential) ?: continue
-            for ((sha, ref) in extractedRefs) {
-                if (sha in existingOnDisk && sha !in knownRefs) {
-                    knownRefs[sha] = ref
-                }
-            }
-        }
-        return knownRefs
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun extractStreamingManifestBlobRefs(
-        treeUri: String,
-        archiveUri: String,
-        credential: StreamingUnlockCredential,
-    ): Map<String, SidecarBlobReference>? =
-        try {
-            gateway.openArchiveInputStream(treeUri, archiveUri).use { raw ->
-                val pushback = PushbackInputStream(raw, 8)
-                val prefix = ByteArray(8)
-                val read = pushback.read(prefix)
-                if (read > 0) pushback.unread(prefix, 0, read)
-                if (read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix)) {
-                    streamingEngine
-                        .readAuthenticatedStream(
-                            encryptedInputStream = pushback,
-                            credential = credential,
-                        ) { decryptedStream, _ ->
-                            BackupArchiveNdjsonCodec.extractManifestBlobs(decryptedStream)
-                        }.blobReferencesBySha
-                } else {
-                    null
-                }
-            }
-        } catch (_: Exception) {
-            // Skip unreadable/older snapshots while seeding incremental key cache.
-            null
-        }
 
     /**
      * Performs a single scan over pre-existing retained `PSMSBK01` archives (newest-first),

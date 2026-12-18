@@ -20,6 +20,10 @@ import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.UUID
 import javax.inject.Provider
 
@@ -30,6 +34,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
     private val attachmentCrypto: TinkStreamingAttachmentCrypto?,
     private val smsRoleController: SmsRoleController,
     private val logger: PrivacySafeLogger,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val originalToRestoredMetaId = HashMap<Long, Long>()
     private var existingMmsProviderIdByFingerprint: MutableMap<String, Long>? = null
@@ -161,7 +166,15 @@ internal class PersistentMmsAndVaultRestoreHelper(
             )
         }
 
-        val partsResult = restoreVaultTrashMmsParts(record.parts, blobTable, blobSource, attachmentCrypto)
+        val partsResult =
+            if (blobSource != null && blobSource.supportsConcurrentDownloads) {
+                val shas = record.parts.mapNotNullTo(HashSet()) { it.blobSha256 }
+                prefetchSidecarBlobs(shas, blobTable, blobSource, ioDispatcher = ioDispatcher).use { prefetched ->
+                    restoreVaultTrashMmsParts(record.parts, blobTable, prefetched, attachmentCrypto)
+                }
+            } else {
+                restoreVaultTrashMmsParts(record.parts, blobTable, blobSource, attachmentCrypto)
+            }
         val (meta, pdu) = record.toMetaAndPduEntities(state)
         val addrs = record.toArchivedAddrEntities()
         val insertedMetaId =
@@ -225,6 +238,16 @@ internal class PersistentMmsAndVaultRestoreHelper(
         )
     }
 
+    private suspend fun prefetchVaultTrashMmsBlobs(
+        records: List<VaultTrashMmsRecord>,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): PrefetchedSidecarBlobSource? {
+        if (blobSource == null || !blobSource.supportsConcurrentDownloads) return null
+        val batchShas = records.flatMapTo(HashSet()) { rec -> rec.parts.mapNotNull { it.blobSha256 } }
+        return prefetchSidecarBlobs(batchShas, blobTable, blobSource, ioDispatcher = ioDispatcher)
+    }
+
     @Suppress("TooGenericExceptionCaught", "LongMethod")
     suspend fun restoreVaultTrashMmsBatch(
         records: List<VaultTrashMmsRecord>,
@@ -241,6 +264,8 @@ internal class PersistentMmsAndVaultRestoreHelper(
         var attachmentsRestored = 0
         var missingAttachments = 0
 
+        val prefetched = prefetchVaultTrashMmsBlobs(records, blobTable, blobSource)
+        val effectiveBlobSource = prefetched ?: blobSource
         try {
             for (record in records) {
                 val state = parseHiddenStorageState(record.storageState) ?: continue
@@ -264,7 +289,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
                             attachmentCrypto = attachmentCrypto,
                             existingMetaId = existingMetaId,
                             blobTable = blobTable,
-                            blobSource = blobSource,
+                            blobSource = effectiveBlobSource,
                         )
                     attachmentsRestored += backfill.attachmentsRestored
                     missingAttachments += backfill.missingAttachments
@@ -272,7 +297,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
                     continue
                 }
                 if (!pendingKeys.add(key)) continue
-                val partsResult = restoreVaultTrashMmsParts(record.parts, blobTable, blobSource, attachmentCrypto)
+                val partsResult = restoreVaultTrashMmsParts(record.parts, blobTable, effectiveBlobSource, attachmentCrypto)
                 allWrittenTinkPaths.addAll(partsResult.entities.mapNotNull { it.encryptedFileRelativePath })
                 attachmentsRestored += partsResult.attachmentsRestored
                 missingAttachments += partsResult.missingAttachments
@@ -308,6 +333,8 @@ internal class PersistentMmsAndVaultRestoreHelper(
         } catch (t: Throwable) {
             deleteWrittenTinkAttachments(attachmentCrypto, allWrittenTinkPaths)
             throw t
+        } finally {
+            prefetched?.close()
         }
     }
 
@@ -343,32 +370,16 @@ internal class PersistentMmsAndVaultRestoreHelper(
     suspend fun restoreVaultedThreadsAndTombstonesBatch(
         vaultedThreads: List<VaultedThreadRecord>,
         tombstones: List<SuppressionTombstoneRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Pair<Int, Int> {
         val threadEntities =
-            vaultedThreads.map { record ->
-                VaultedThreadEntity(
-                    threadId = record.threadId,
-                    normalizedAddressKey = record.normalizedAddressKey,
-                    lockedAtMillis = record.lockedAtMillis,
-                )
+            vaultedThreads.mapNotNull { record ->
+                buildRemappedVaultedThreadEntity(record, resolveThreadIdByNormalizedAddress)
             }
         val tombstoneEntities =
             tombstones.mapNotNull { record ->
-                val mappedMetaId = originalToRestoredMetaId[record.originalMessageMetaId] ?: return@mapNotNull null
-                val protocol =
-                    MessageProtocol.entries.firstOrNull { it.name.equals(record.protocol, ignoreCase = true) }
-                        ?: return@mapNotNull null
-                val ownershipState = parseHiddenStorageState(record.ownershipState) ?: return@mapNotNull null
-                SuppressionTombstoneEntity(
-                    tombstoneId = 0L,
-                    messageMetaId = mappedMetaId,
-                    protocol = protocol,
-                    suppressedProviderId = record.suppressedProviderId,
-                    suppressedProviderUri = record.suppressedProviderUri,
-                    envelopeFingerprint = record.envelopeFingerprint,
-                    ownershipState = ownershipState,
-                    createdAtMillis = record.createdAtMillis,
-                )
+                buildRemappedTombstoneEntity(record, resolveSmsProviderId)
             }
         if (threadEntities.isEmpty() && tombstoneEntities.isEmpty()) {
             return 0 to 0
@@ -380,34 +391,71 @@ internal class PersistentMmsAndVaultRestoreHelper(
         return threadEntities.size to tombstoneEntities.size
     }
 
-    suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean {
-        databaseProvider.get().vaultTrashDao().upsertVaultedThread(
-            VaultedThreadEntity(
-                threadId = record.threadId,
-                normalizedAddressKey = record.normalizedAddressKey,
-                lockedAtMillis = record.lockedAtMillis,
-            ),
-        )
+    suspend fun restoreVaultedThread(
+        record: VaultedThreadRecord,
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
+    ): Boolean {
+        val entity = buildRemappedVaultedThreadEntity(record, resolveThreadIdByNormalizedAddress) ?: return false
+        databaseProvider.get().vaultTrashDao().upsertVaultedThread(entity)
         return true
     }
 
-    suspend fun restoreSuppressionTombstone(record: SuppressionTombstoneRecord): Boolean {
-        val mappedMetaId = originalToRestoredMetaId[record.originalMessageMetaId] ?: return false
-        val protocol = MessageProtocol.entries.firstOrNull { it.name.equals(record.protocol, ignoreCase = true) } ?: return false
-        val ownershipState = parseHiddenStorageState(record.ownershipState) ?: return false
-        databaseProvider.get().vaultTrashDao().upsertSuppressionTombstone(
-            SuppressionTombstoneEntity(
-                tombstoneId = 0L,
-                messageMetaId = mappedMetaId,
-                protocol = protocol,
-                suppressedProviderId = record.suppressedProviderId,
-                suppressedProviderUri = record.suppressedProviderUri,
-                envelopeFingerprint = record.envelopeFingerprint,
-                ownershipState = ownershipState,
-                createdAtMillis = record.createdAtMillis,
-            ),
-        )
+    suspend fun restoreSuppressionTombstone(
+        record: SuppressionTombstoneRecord,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Boolean {
+        val entity = buildRemappedTombstoneEntity(record, resolveSmsProviderId) ?: return false
+        databaseProvider.get().vaultTrashDao().upsertSuppressionTombstone(entity)
         return true
+    }
+
+    private fun buildRemappedVaultedThreadEntity(
+        record: VaultedThreadRecord,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): VaultedThreadEntity? {
+        val normalizedKey = record.normalizedAddressKey.trim()
+        if (normalizedKey.isEmpty()) return null
+        val targetThreadId =
+            resolveThreadIdByNormalizedAddress(normalizedKey)?.takeIf { it > 0L }
+                ?: syntheticVaultedThreadId(normalizedKey)
+        return VaultedThreadEntity(
+            threadId = targetThreadId,
+            normalizedAddressKey = normalizedKey,
+            lockedAtMillis = record.lockedAtMillis,
+        )
+    }
+
+    private fun buildRemappedTombstoneEntity(
+        record: SuppressionTombstoneRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): SuppressionTombstoneEntity? {
+        val mappedMetaId = originalToRestoredMetaId[record.originalMessageMetaId] ?: return null
+        val protocol =
+            MessageProtocol.entries.firstOrNull { it.name.equals(record.protocol, ignoreCase = true) }
+                ?: return null
+        val ownershipState = parseHiddenStorageState(record.ownershipState) ?: return null
+        val fingerprint = record.envelopeFingerprint.trim()
+        if (fingerprint.isEmpty()) return null
+        val targetProviderId =
+            when (protocol) {
+                MessageProtocol.SMS -> resolveSmsProviderId(fingerprint)
+                MessageProtocol.MMS -> findMmsProviderIdByFingerprint(fingerprint)
+            } ?: return null
+        val targetUri =
+            when (protocol) {
+                MessageProtocol.SMS -> "content://sms/$targetProviderId"
+                MessageProtocol.MMS -> "content://mms/$targetProviderId"
+            }
+        return SuppressionTombstoneEntity(
+            tombstoneId = 0L,
+            messageMetaId = mappedMetaId,
+            protocol = protocol,
+            suppressedProviderId = targetProviderId,
+            suppressedProviderUri = targetUri,
+            envelopeFingerprint = fingerprint,
+            ownershipState = ownershipState,
+            createdAtMillis = record.createdAtMillis,
+        )
     }
 
     private suspend fun getOrLoadExistingVaultTrashSmsKeys(): MutableMap<String, Long> {
@@ -431,6 +479,17 @@ internal class PersistentMmsAndVaultRestoreHelper(
     companion object {
         private const val PAGE_SIZE = 200
     }
+}
+
+/**
+ * Generates a deterministic negative synthetic thread ID (< 0) from [normalizedAddressKey] so
+ * restored vaulted threads without an active TelephonyProvider thread on the target device never
+ * collide with positive target-device `Telephony.Threads` IDs.
+ */
+internal fun syntheticVaultedThreadId(normalizedAddressKey: String): Long {
+    val digest = MessageDigest.getInstance("SHA-256").digest("vaulted-thread:$normalizedAddressKey".encodeToByteArray())
+    val positive = ByteBuffer.wrap(digest, 0, Long.SIZE_BYTES).long and Long.MAX_VALUE
+    return if (positive == 0L) -1L else -positive
 }
 
 private suspend fun loadExistingVaultTrashKeys(

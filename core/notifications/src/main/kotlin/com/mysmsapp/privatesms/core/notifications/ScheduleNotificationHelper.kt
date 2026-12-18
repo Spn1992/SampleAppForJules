@@ -60,6 +60,33 @@ class ScheduleNotificationHelper private constructor(
     }
 
     /**
+     * Cancels any posted pre-unlock or hydrated notifications associated with the given reminder
+     * schedule IDs across all reminder [DirectBootItemType] variants.
+     */
+    fun cancelReminderNotifications(scheduleIds: Collection<String>) {
+        if (scheduleIds.isEmpty()) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val reminderTypes =
+            listOf(
+                DirectBootItemType.TRAVEL_REMINDER,
+                DirectBootItemType.BILL_REMINDER,
+                DirectBootItemType.CUSTOM_REMINDER,
+            )
+        for (scheduleId in scheduleIds) {
+            if (scheduleId.isBlank()) continue
+            val canonicalId = scheduleId.lowercase()
+            for (itemType in reminderTypes) {
+                val notificationId =
+                    PendingIntentRequestCodes.forNotification(
+                        itemType = itemType,
+                        scheduleUuid = canonicalId,
+                    )
+                runCatching { manager.cancel(notificationId) }
+            }
+        }
+    }
+
+    /**
      * Fires a redacted pre-unlock notification during Direct Boot (`!UserManager.isUserUnlocked`)
      * containing ZERO message bodies, phone numbers, sender headers, PNRs, or currency amounts.
      */

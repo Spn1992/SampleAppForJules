@@ -156,7 +156,8 @@ class WaveAj1SettingsWiringTest {
             val recoveryStatus = controller.inspectStatus()
             assertTrue(recoveryStatus.isRecoveryMode)
             assertFalse(recoveryStatus.canRotateOrRekey)
-            assertTrue(recoveryStatus.statusLabel.contains("AEAD_TAG_MISMATCH"))
+            assertTrue(recoveryStatus.statusLabel.contains("encryption key verification failed", ignoreCase = true))
+            assertFalse(recoveryStatus.statusLabel.contains("AEAD_TAG_MISMATCH"))
         }
 
     @Test

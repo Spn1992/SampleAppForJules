@@ -35,6 +35,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -1151,6 +1152,9 @@ fun BackupSettingsScreen(
     }
 
     if (state.showRecoveryKeyDialog && state.printableRecoveryKey.isNotEmpty()) {
+        val context = LocalContext.current
+        val clipboardLabel = stringResource(R.string.backup_recovery_key_clipboard_label)
+        var recoveryKeyCopied by remember(state.printableRecoveryKey) { mutableStateOf(false) }
         FlagSecureScreenEffect(enabled = true)
         PrivateSmsAlertDialog(
             onDismissRequest = onDismissRecoveryKeyDialog,
@@ -1168,17 +1172,54 @@ fun BackupSettingsScreen(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         shape = RoundedCornerShape(8.dp),
                     ) {
+                        SelectionContainer {
+                            Text(
+                                text = state.printableRecoveryKey,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp)
+                                        .testTag("recovery_key_value"),
+                            )
+                        }
+                    }
+                    if (recoveryKeyCopied) {
                         Text(
-                            text = state.printableRecoveryKey,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
+                            text = stringResource(R.string.backup_recovery_key_copied_feedback),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier =
                                 Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp)
-                                    .testTag("recovery_key_value"),
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag("recovery_key_copied_feedback"),
                         )
                     }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        if (copySensitiveTextToClipboard(context, clipboardLabel, state.printableRecoveryKey)) {
+                            recoveryKeyCopied = true
+                        }
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("copy_recovery_key_btn"),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (recoveryKeyCopied) {
+                                    R.string.backup_recovery_key_copied
+                                } else {
+                                    R.string.backup_recovery_key_copy
+                                },
+                            ),
+                    )
                 }
             },
             confirmButton = {

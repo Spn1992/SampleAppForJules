@@ -1,12 +1,13 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
 
 /**
  * In-app chat message text size preference.
@@ -14,16 +15,19 @@ import javax.inject.Singleton
 enum class ChatFontSizeOption(
     val storageValue: String,
     val label: String,
+    val scaleFactor: Float,
 ) {
-    SMALL(storageValue = "SMALL", label = "Small"),
-    NORMAL(storageValue = "NORMAL", label = "Normal"),
-    LARGE(storageValue = "LARGE", label = "Large"),
-    EXTRA_LARGE(storageValue = "EXTRA_LARGE", label = "Extra Large"),
+    SMALL(storageValue = "SMALL", label = "Small", scaleFactor = 0.85f),
+    NORMAL(storageValue = "NORMAL", label = "Normal", scaleFactor = 1.0f),
+    LARGE(storageValue = "LARGE", label = "Large", scaleFactor = 1.25f),
+    EXTRA_LARGE(storageValue = "EXTRA_LARGE", label = "Extra Large", scaleFactor = 1.5f),
     ;
 
     companion object {
         fun fromStorageValue(raw: String?): ChatFontSizeOption =
             entries.firstOrNull { it.storageValue.equals(raw, ignoreCase = true) } ?: NORMAL
+
+        fun fromScaleFactor(scale: Float): ChatFontSizeOption = entries.minByOrNull { abs(it.scaleFactor - scale) } ?: NORMAL
     }
 }
 
@@ -95,16 +99,24 @@ class SettingsExperiencePreferencesStore
     ) {
         fun observePreferences(): Flow<SettingsExperiencePreferences> =
             combine(
+                appMetadataDao.observeByKey(KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE),
                 appMetadataDao.observeByKey(KEY_HIDE_NOTIFICATION_PREVIEWS),
                 appMetadataDao.observeByKey(KEY_CHAT_FONT_SIZE),
+                appMetadataDao.observeByKey(KEY_CHAT_FONT_SCALE),
                 appMetadataDao.observeByKey(KEY_SIMPLE_CHARACTERS_ENABLED),
                 appMetadataDao.observeByKey(KEY_SWIPE_LEFT_OVERRIDE),
                 appMetadataDao.observeByKey(KEY_SWIPE_RIGHT_OVERRIDE),
-            ) { hidePreviews, fontSize, simpleChars, leftOverride, rightOverride ->
+            ) { values ->
+                val privacyMode = values[0]
+                val legacyHidePreviews = values[1]
+                val fontSize = values[2]
+                val fontScale = values[3]
+                val simpleChars = values[4]
+                val leftOverride = values[5]
+                val rightOverride = values[6]
                 SettingsExperiencePreferences(
-                    hideNotificationPreviews =
-                        hidePreviews?.metadataValue?.toBooleanStrictOrNull() ?: false,
-                    chatFontSize = ChatFontSizeOption.fromStorageValue(fontSize?.metadataValue),
+                    hideNotificationPreviews = resolveHideNotificationPreviews(privacyMode, legacyHidePreviews),
+                    chatFontSize = resolveChatFontSize(fontSize, fontScale),
                     simpleCharactersEnabled =
                         simpleChars?.metadataValue?.toBooleanStrictOrNull() ?: false,
                     leftSwipeOverride =
@@ -115,15 +127,24 @@ class SettingsExperiencePreferencesStore
             }
 
         fun observeHideNotificationPreviews(): Flow<Boolean> =
-            appMetadataDao.observeByKey(KEY_HIDE_NOTIFICATION_PREVIEWS).map { entity ->
-                entity?.metadataValue?.toBooleanStrictOrNull() ?: false
+            combine(
+                appMetadataDao.observeByKey(KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE),
+                appMetadataDao.observeByKey(KEY_HIDE_NOTIFICATION_PREVIEWS),
+            ) { privacyMode, legacyHidePreviews ->
+                resolveHideNotificationPreviews(privacyMode, legacyHidePreviews)
             }
 
         suspend fun setHideNotificationPreviews(
             enabled: Boolean,
             nowMillis: Long = System.currentTimeMillis(),
         ) {
-            upsert(KEY_HIDE_NOTIFICATION_PREVIEWS, enabled.toString(), nowMillis)
+            val privacyMode =
+                if (enabled) {
+                    PRIVACY_MODE_HIDE_SENDER_AND_CONTENT
+                } else {
+                    PRIVACY_MODE_HIDE_OTP_CODES
+                }
+            upsert(KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE, privacyMode, nowMillis)
         }
 
         suspend fun setChatFontSize(
@@ -131,6 +152,7 @@ class SettingsExperiencePreferencesStore
             nowMillis: Long = System.currentTimeMillis(),
         ) {
             upsert(KEY_CHAT_FONT_SIZE, option.storageValue, nowMillis)
+            upsert(KEY_CHAT_FONT_SCALE, option.scaleFactor.toString(), nowMillis)
         }
 
         suspend fun setSimpleCharactersEnabled(
@@ -162,6 +184,30 @@ class SettingsExperiencePreferencesStore
             }
         }
 
+        private fun resolveHideNotificationPreviews(
+            privacyMode: AppMetadataEntity?,
+            legacyHidePreviews: AppMetadataEntity?,
+        ): Boolean =
+            if (privacyMode != null) {
+                privacyMode.metadataValue.equals(PRIVACY_MODE_HIDE_SENDER_AND_CONTENT, ignoreCase = true)
+            } else {
+                legacyHidePreviews?.metadataValue?.toBooleanStrictOrNull() ?: false
+            }
+
+        private fun resolveChatFontSize(
+            fontSize: AppMetadataEntity?,
+            fontScale: AppMetadataEntity?,
+        ): ChatFontSizeOption {
+            val parsedScale = fontScale?.metadataValue?.toFloatOrNull()
+            return when {
+                fontSize != null && parsedScale != null && fontScale.updatedAtEpochMillis > fontSize.updatedAtEpochMillis ->
+                    ChatFontSizeOption.fromScaleFactor(parsedScale)
+                fontSize != null -> ChatFontSizeOption.fromStorageValue(fontSize.metadataValue)
+                parsedScale != null -> ChatFontSizeOption.fromScaleFactor(parsedScale)
+                else -> ChatFontSizeOption.NORMAL
+            }
+        }
+
         private suspend fun upsert(
             key: String,
             value: String,
@@ -175,10 +221,14 @@ class SettingsExperiencePreferencesStore
         }
 
         companion object {
+            const val KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE = "notification_preview_privacy_mode"
             const val KEY_HIDE_NOTIFICATION_PREVIEWS = "notification_hide_sensitive_previews"
             const val KEY_CHAT_FONT_SIZE = "chat_font_size_option"
+            const val KEY_CHAT_FONT_SCALE = "chat_font_scale"
             const val KEY_SIMPLE_CHARACTERS_ENABLED = "sms_simple_characters_enabled"
             const val KEY_SWIPE_LEFT_OVERRIDE = "inbox_swipe_left_override"
             const val KEY_SWIPE_RIGHT_OVERRIDE = "inbox_swipe_right_override"
+            const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
+            const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
         }
     }

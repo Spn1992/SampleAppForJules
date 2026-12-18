@@ -1,0 +1,411 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
+import com.mysmsapp.privatesms.core.database.DatabaseRecoveryController
+import com.mysmsapp.privatesms.core.database.DatabaseResetResult
+import com.mysmsapp.privatesms.core.database.SqlCipherRekeyCoordinator
+import com.mysmsapp.privatesms.core.database.SqlCipherRekeyExecutor
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.DistributionFlavor
+import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
+import com.mysmsapp.privatesms.core.security.DatabaseKeyHealth
+import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
+import com.mysmsapp.privatesms.core.security.DatabaseKeyResult
+import com.mysmsapp.privatesms.core.security.DatabaseMasterKeyPolicy
+import com.mysmsapp.privatesms.core.security.WrappingKeyRotationResult
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class SettingsPrivacyUxCopyA11yTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun `notification preview privacy switch reads and writes canonical notification_preview_privacy_mode key`() =
+        runTest {
+            val dao = FakePrivacyAuditMetadataDao()
+            val store = SettingsExperiencePreferencesStore(dao)
+
+            assertFalse(store.observePreferences().first().hideNotificationPreviews)
+
+            store.setHideNotificationPreviews(enabled = true, nowMillis = 1_000L)
+            assertEquals(
+                SettingsExperiencePreferencesStore.PRIVACY_MODE_HIDE_SENDER_AND_CONTENT,
+                dao.getByKey(SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)?.metadataValue,
+            )
+            assertTrue(store.observePreferences().first().hideNotificationPreviews)
+            assertTrue(store.observeHideNotificationPreviews().first())
+
+            store.setHideNotificationPreviews(enabled = false, nowMillis = 2_000L)
+            assertEquals(
+                SettingsExperiencePreferencesStore.PRIVACY_MODE_HIDE_OTP_CODES,
+                dao.getByKey(SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)?.metadataValue,
+            )
+            assertFalse(store.observePreferences().first().hideNotificationPreviews)
+            assertFalse(store.observeHideNotificationPreviews().first())
+
+            // External write to canonical key is immediately reflected
+            dao.upsertValue(
+                key = SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = "HIDE_SENDER_AND_CONTENT",
+                nowMillis = 3_000L,
+            )
+            assertTrue(store.observePreferences().first().hideNotificationPreviews)
+        }
+
+    @Test
+    fun `chat font size persists both chat_font_size_option and chat_font_scale and reflects external scale updates`() =
+        runTest {
+            val dao = FakePrivacyAuditMetadataDao()
+            val store = SettingsExperiencePreferencesStore(dao)
+
+            store.setChatFontSize(ChatFontSizeOption.LARGE, nowMillis = 1_000L)
+            assertEquals(
+                "LARGE",
+                dao.getByKey(SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SIZE)?.metadataValue,
+            )
+            assertEquals(
+                "1.25",
+                dao.getByKey(SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SCALE)?.metadataValue,
+            )
+            assertEquals(ChatFontSizeOption.LARGE, store.observePreferences().first().chatFontSize)
+
+            // Pinch-to-zoom update from conversation screen updates chat_font_scale later
+            dao.upsertValue(
+                key = SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SCALE,
+                value = "1.5",
+                nowMillis = 5_000L,
+            )
+            assertEquals(ChatFontSizeOption.EXTRA_LARGE, store.observePreferences().first().chatFontSize)
+        }
+
+    @Test
+    fun `SettingsScreen renders section headings, search filters cards, and Advanced collapses by default`() {
+        val state =
+            SettingsUiState(
+                isSmsRoleHeld = false,
+                installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+                distributionFlavor = DistributionFlavor.OFFLINE,
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                )
+            }
+        }
+
+        // Section headers expose heading semantics
+        val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_MESSAGING).performScrollTo().assert(isHeading)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY).performScrollTo().assert(isHeading)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE).performScrollTo().assert(isHeading)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT).performScrollTo().assert(isHeading)
+
+        // Default SMS role card exposes polite live region
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD)
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        // Advanced section is collapsed by default
+        composeRule.onNodeWithTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_ADVANCED_SECTION_TOGGLE).performScrollTo().performClick()
+        composeRule.onNodeWithTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD).performScrollTo().assertIsDisplayed()
+
+        // Collapse again and verify search auto-reveals matching Advanced cards
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_ADVANCED_SECTION_TOGGLE).performScrollTo().performClick()
+        composeRule.onNodeWithTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_CARD).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performScrollTo().performTextInput("encryption")
+        composeRule.onNodeWithTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_CARD).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertDoesNotExist()
+
+        // Clear search and verify empty state for non-matching query
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON).performClick()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("zzzz_no_match")
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_EMPTY_STATE)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun `SMS signature editor collapses when disabled and exposes Role Switch semantics`() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsSmsSignatureCard(
+                        isSignatureEnabled = false,
+                        globalSignature = "-- Sent privately",
+                        activeSims = emptyList(),
+                        perSimSignatures = emptyMap(),
+                        onToggleSignatureEnabled = {},
+                        onSaveGlobalSignature = {},
+                        onSavePerSimSignature = { _, _ -> },
+                    )
+                }
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        composeRule.onNodeWithTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_INPUT).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_SAVE_BUTTON).assertDoesNotExist()
+    }
+
+    @Test
+    fun `encryption controller and root warning banner use plain user-facing copy without raw enum or internal codes`() =
+        runTest(StandardTestDispatcher()) {
+            val recoveryController = FakeAuditRecoveryController()
+            val keyProvider = FailingAuditDatabaseKeyProvider()
+            val rekeyCoordinator =
+                SqlCipherRekeyCoordinator(
+                    keyProvider = keyProvider,
+                    rekeyExecutor =
+                        SqlCipherRekeyExecutor {
+                            throw IllegalStateException("net.zetetic.database.sqlcipher.SQLiteException: PRAGMA rekey failed")
+                        },
+                    recoveryController = recoveryController,
+                )
+
+            val controller =
+                SettingsDatabaseEncryptionController(
+                    keyProvider = keyProvider,
+                    rekeyCoordinator = rekeyCoordinator,
+                    recoveryController = recoveryController,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                )
+
+            val corrupted = controller.inspectStatus()
+            assertFalse(corrupted.statusLabel.contains("ENVELOPE_CORRUPTED"))
+            assertFalse(corrupted.operationMessage.contains("JSON"))
+
+            val rotateFailed = controller.rotateWrappingKey()
+            assertFalse(rotateFailed.success)
+            assertFalse(rotateFailed.message.contains("KEYSTORE_ERROR"))
+            assertFalse(rotateFailed.message.contains("KeyStoreException"))
+
+            val rekeyFailed = controller.rekeyDatabase()
+            assertFalse(rekeyFailed.success)
+            assertFalse(rekeyFailed.message.contains("SQLiteException"))
+            assertFalse(rekeyFailed.message.contains("PRAGMA"))
+
+            composeRule.setContent {
+                MySmsTheme {
+                    SettingsRootTamperWarningBanner(
+                        indicators = listOf("su_binary_present", "test_keys_build", "debuggable_release_flag"),
+                        onDismiss = {},
+                    )
+                }
+            }
+            composeRule
+                .onNodeWithText("root access tools detected", substring = true)
+                .assertIsDisplayed()
+            composeRule
+                .onNodeWithText("unofficial system build", substring = true)
+                .assertIsDisplayed()
+            composeRule
+                .onNodeWithText("debug mode enabled", substring = true)
+                .assertIsDisplayed()
+            composeRule.onNodeWithText("su_binary_present", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("test_keys_build", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("debuggable_release_flag", substring = true).assertDoesNotExist()
+        }
+
+    @Test
+    fun `switch cards expose unified Role Switch semantics and encryption status exposes live region`() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsWholeAppFlagSecureCard(
+                        enabled = true,
+                        onToggle = {},
+                    )
+                    SettingsMmsAutoDownloadCard(
+                        autoDownloadMms = false,
+                        autoDownloadMmsWhenRoaming = false,
+                        onToggleAutoDownloadMms = {},
+                        onToggleAutoDownloadMmsWhenRoaming = {},
+                    )
+                    SettingsDatabaseEncryptionCard(
+                        encryptionState =
+                            DatabaseEncryptionUiState(
+                                statusLabel = "AES-256 encryption active (Key v1)",
+                                isRecoveryMode = false,
+                            ),
+                        onRefreshStatus = {},
+                        onRotateWrappingKeyClick = {},
+                        onRekeyDatabaseClick = {},
+                    )
+                }
+            }
+        }
+
+        val isSwitch = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+        composeRule.onNodeWithTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_SWITCH).assert(isSwitch)
+        composeRule
+            .onNodeWithTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_SWITCH)
+            .assert(isSwitch)
+            .assertIsEnabled()
+        composeRule
+            .onNodeWithTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_ROAMING_SWITCH)
+            .assert(isSwitch)
+            .assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_STATUS)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
+    }
+
+    private class FakePrivacyAuditMetadataDao : AppMetadataDao {
+        private val entries = MutableStateFlow<Map<String, AppMetadataEntity>>(emptyMap())
+
+        override suspend fun getByKey(key: String): AppMetadataEntity? = entries.value[key]
+
+        override fun observeByKey(key: String): Flow<AppMetadataEntity?> = entries.map { it[key] }
+
+        override suspend fun upsert(entity: AppMetadataEntity) {
+            entries.value = entries.value + (entity.metadataKey to entity)
+        }
+
+        override suspend fun deleteByKey(key: String) {
+            entries.value = entries.value - key
+        }
+    }
+
+    private class FailingAuditDatabaseKeyProvider : DatabaseKeyProvider {
+        override val policy: DatabaseMasterKeyPolicy = DatabaseMasterKeyPolicy()
+
+        override fun getOrCreateDatabaseKey(): ByteArray = ByteArray(32) { 1 }
+
+        override fun inspectKeyHealth(): DatabaseKeyHealth =
+            DatabaseKeyHealth.Corrupted(
+                reason = DatabaseKeyFailureReason.ENVELOPE_CORRUPTED,
+                wrappingKeyVersion = 1,
+                wrappingKeyAlias = DatabaseMasterKeyPolicy.wrappingKeyAliasForVersion(1),
+                message = "raw JSON parse exception at byte 42",
+            )
+
+        override fun rotateWrappingKey(): WrappingKeyRotationResult =
+            WrappingKeyRotationResult.Failed(
+                reason = DatabaseKeyFailureReason.KEYSTORE_ERROR,
+                message = "android.security.KeyStoreException: -1000",
+            )
+
+        override fun stageDatabaseKeyForRekey(newRawKey: ByteArray): DatabaseKeyResult =
+            DatabaseKeyResult.Success(
+                keyBytes = newRawKey.copyOf(),
+                wrappingKeyVersion = 1,
+                wrappingKeyAlias = DatabaseMasterKeyPolicy.wrappingKeyAliasForVersion(1),
+            )
+
+        override fun promoteStagedDatabaseKey(expectedRawKey: ByteArray): DatabaseKeyResult =
+            DatabaseKeyResult.Success(
+                keyBytes = expectedRawKey.copyOf(),
+                wrappingKeyVersion = 1,
+                wrappingKeyAlias = DatabaseMasterKeyPolicy.wrappingKeyAliasForVersion(1),
+            )
+
+        override fun hasStagedDatabaseKey(): Boolean = false
+
+        override fun discardStagedDatabaseKey(): Boolean = true
+    }
+
+    private class FakeAuditRecoveryController : DatabaseRecoveryController {
+        private val state = MutableStateFlow<DatabaseKeyRecoveryState>(DatabaseKeyRecoveryState.Healthy)
+        override val recoveryState: StateFlow<DatabaseKeyRecoveryState> = state
+        override val isResetInProgress: StateFlow<Boolean> = MutableStateFlow(false)
+
+        override fun recordHealthyOpen() {
+            state.value = DatabaseKeyRecoveryState.Healthy
+        }
+
+        override fun recordKeyUnwrapFailure(
+            reason: DatabaseKeyFailureReason,
+            existingDatabasePreserved: Boolean,
+            preservedDatabasePath: String?,
+            message: String,
+        ) {
+            state.value =
+                DatabaseKeyRecoveryState.KeyUnwrapFailed(
+                    reason = reason,
+                    existingDatabasePreserved = existingDatabasePreserved,
+                    preservedDatabasePath = preservedDatabasePath,
+                    message = message,
+                )
+        }
+
+        override suspend fun resetCorruptedAppDatabase(): DatabaseResetResult =
+            DatabaseResetResult.Success(
+                removedDatabaseFiles = listOf("privatesms_encrypted.db"),
+                newWrappingKeyVersion = 2,
+                newWrappingKeyAlias = DatabaseMasterKeyPolicy.wrappingKeyAliasForVersion(2),
+            )
+    }
+}

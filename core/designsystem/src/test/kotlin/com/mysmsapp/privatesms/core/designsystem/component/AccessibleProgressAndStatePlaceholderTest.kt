@@ -73,6 +73,13 @@ class AccessibleProgressAndStatePlaceholderTest {
                         modifier = Modifier.fillMaxWidth().testTag("linear_progress"),
                     )
                     AccessibleProgressIndicator(
+                        contentDescription = "Syncing borderless progress",
+                        variant = AccessibleProgressIndicatorVariant.Linear,
+                        progress = { 0.75f },
+                        trackBorder = null,
+                        modifier = Modifier.fillMaxWidth().testTag("linear_progress_borderless"),
+                    )
+                    AccessibleProgressIndicator(
                         contentDescription = "Loading attachment preview",
                         variant = AccessibleProgressIndicatorVariant.Circular,
                         color = Color.White,
@@ -88,6 +95,12 @@ class AccessibleProgressAndStatePlaceholderTest {
             .onNodeWithTag("linear_progress")
             .assertIsDisplayed()
             .assertContentDescriptionEquals("Uploading encrypted backup")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithTag("linear_progress_borderless")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Syncing borderless progress")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
         composeRule

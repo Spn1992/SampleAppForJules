@@ -70,7 +70,9 @@ class SemanticControlsTest {
 
         PrimaryBottomNavTab.entries.forEach { tab ->
             val node = composeRule.onNodeWithTag("nav_tab_${tab.name}")
-            node.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            node
+                .assertHeightIsAtLeast(48.dp)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
             val semanticsNode = node.fetchSemanticsNode()
             val textValues =
                 semanticsNode.config
@@ -91,6 +93,12 @@ class SemanticControlsTest {
 
         composeRule.onNodeWithTag("nav_tab_FINANCE").assertIsSelected()
         composeRule.onNodeWithTag("nav_tab_MESSAGES").assertIsNotSelected()
+
+        composeRule.onNodeWithTag("nav_tab_SEARCH").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("nav_tab_SEARCH").assertIsSelected()
+        composeRule.onNodeWithTag("nav_tab_FINANCE").assertIsNotSelected()
     }
 
     @Test

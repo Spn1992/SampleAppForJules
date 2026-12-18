@@ -31,17 +31,6 @@ object SafBackupFolderManager {
         }
 
     /**
-     * Builds an [Intent.ACTION_OPEN_DOCUMENT] intent for selecting a `.psmsbak` archive
-     * (including archives downloaded from Google Drive in a web browser).
-     */
-    fun createOpenBackupFileIntent(): Intent =
-        Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-
-    /**
      * Takes a persistable read/write URI permission on [treeUri] and returns the resolved
      * [SafFolderConfig] describing the provider and display path.
      */

@@ -8,14 +8,19 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.BlockRuleDao
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.ReminderDao
+import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -128,6 +133,8 @@ class LiveConversationViewModel(
     private val draftSaveDebounceMs: Long = DEFAULT_DRAFT_DEBOUNCE_MS,
     private val initialPageSize: Int = TelephonyThreadRepository.DEFAULT_THREAD_PAGE_SIZE,
     private val threadTriageStateDao: ThreadTriageStateDao? = null,
+    private val blockRuleDao: BlockRuleDao? = null,
+    private val reminderDao: ReminderDao? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -150,6 +157,8 @@ class LiveConversationViewModel(
         exactAlarmCapability: ExactAlarmCapability,
         contactsResolver: ContactsResolver,
         threadTriageStateDao: ThreadTriageStateDao,
+        blockRuleDao: BlockRuleDao,
+        reminderDao: ReminderDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -170,6 +179,8 @@ class LiveConversationViewModel(
         contactsResolver = contactsResolver,
         ioDispatcher = Dispatchers.IO,
         threadTriageStateDao = threadTriageStateDao,
+        blockRuleDao = blockRuleDao,
+        reminderDao = reminderDao,
     )
 
     private var observeJob: Job? = null
@@ -482,6 +493,9 @@ class LiveConversationViewModel(
                 activeThreadSearchMatchIndex = -1,
                 selectedMessageIds = emptySet(),
                 pendingUndoAction = null,
+                isMarkedNotSpam = false,
+                snoozedUntilEpochMillis = null,
+                isSpamThread = false,
             )
         }
     }
@@ -529,6 +543,7 @@ class LiveConversationViewModel(
         lastThreadSignature = preLoadSignature
 
         viewModelScope.launch { restorePersistedDraft(resolvedThreadId, normalized) }
+        viewModelScope.launch { restorePersistedChatSnooze(resolvedThreadId, normalized, generation) }
         initialBindCompleted = true
         val shouldMarkReadNow = allowMarkAsReadForBind
         if (shouldMarkReadNow) {
@@ -2745,6 +2760,43 @@ class LiveConversationViewModel(
         return uri.lastPathSegment?.toLongOrNull()
     }
 
+    private fun resolveMessageCustomFolderName(
+        targetItem: EvaluatedSmsMessage?,
+        fallback: String?,
+    ): String? =
+        targetItem
+            ?.decision
+            ?.customFolderName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: targetItem
+                ?.decision
+                ?.whyIsThisHere
+                ?.appliedScopedRule
+                ?.customFolderName
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            ?: fallback?.trim()?.takeIf { it.isNotEmpty() }
+
+    private suspend fun persistCustomFolderIfNeeded(
+        folderName: String?,
+        nowMillis: Long,
+    ) {
+        val trimmed = folderName?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val dao = customFolderDao ?: return
+        val normalized = trimmed.lowercase(Locale.ROOT)
+        val existing = dao.getByNormalizedName(normalized)
+        dao.upsertFolder(
+            CustomFolderEntity(
+                folderId = existing?.folderId ?: "folder_${UUID.randomUUID().toString().take(8)}",
+                displayName = existing?.displayName?.takeIf { it.isNotBlank() } ?: trimmed,
+                normalizedName = normalized,
+                createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
+                updatedAtEpochMillis = nowMillis,
+            ),
+        )
+    }
+
     fun openMessageActionBar(messageId: String) {
         _uiState.update { current ->
             val targetItem = current.messages.firstOrNull { it.sms.messageId == messageId }
@@ -2760,8 +2812,10 @@ class LiveConversationViewModel(
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
                 selectedCustomFolderName =
-                    targetItem?.decision?.customFolderName
-                        ?: current.selectedCustomFolderName,
+                    resolveMessageCustomFolderName(
+                        targetItem = targetItem,
+                        fallback = current.selectedCustomFolderName,
+                    ),
                 activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR,
             )
         }
@@ -2782,8 +2836,10 @@ class LiveConversationViewModel(
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
                 selectedCustomFolderName =
-                    targetItem?.decision?.customFolderName
-                        ?: current.selectedCustomFolderName,
+                    resolveMessageCustomFolderName(
+                        targetItem = targetItem,
+                        fallback = current.selectedCustomFolderName,
+                    ),
                 activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
             )
         }
@@ -3018,8 +3074,10 @@ class LiveConversationViewModel(
                 selectedDestination = targetItem?.decision?.category ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingScope,
                 selectedCustomFolderName =
-                    targetItem?.decision?.customFolderName
-                        ?: current.selectedCustomFolderName,
+                    resolveMessageCustomFolderName(
+                        targetItem = targetItem,
+                        fallback = current.selectedCustomFolderName,
+                    ),
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
@@ -3036,30 +3094,23 @@ class LiveConversationViewModel(
 
     fun selectCustomFolder(folderName: String) {
         val trimmed = folderName.trim()
-        if (trimmed.isEmpty()) return
+        if (validateCustomFolderName(trimmed) != null) return
         val now = System.currentTimeMillis()
+        var canonicalName = trimmed
         _uiState.update { current ->
-            val updatedList = (current.customFolders + trimmed).distinctBy { it.lowercase(Locale.ROOT) }
+            val existingMatch = current.customFolders.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+            canonicalName = existingMatch ?: trimmed
+            val updatedList = (current.customFolders + canonicalName).distinctBy { it.lowercase(Locale.ROOT) }
             current.copy(
                 selectedDestination = SmsCategory.CUSTOM_FOLDER,
-                selectedCustomFolderName = trimmed,
+                selectedCustomFolderName = canonicalName,
                 customFolders = updatedList,
                 showCustomFolderDialog = false,
             )
         }
-        customFolderDao?.let { dao ->
+        customFolderDao?.let {
             viewModelScope.launch(ioDispatcher) {
-                val normalized = trimmed.lowercase(Locale.ROOT)
-                val existing = dao.getByNormalizedName(normalized)
-                dao.upsertFolder(
-                    CustomFolderEntity(
-                        folderId = existing?.folderId ?: "folder_${UUID.randomUUID().toString().take(8)}",
-                        displayName = trimmed,
-                        normalizedName = normalized,
-                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
-                        updatedAtEpochMillis = now,
-                    ),
-                )
+                persistCustomFolderIfNeeded(canonicalName, now)
             }
         }
     }
@@ -3109,8 +3160,10 @@ class LiveConversationViewModel(
                         ?: SmsCategory.PROMOTIONS,
                 selectedScope = existingRule?.scope ?: RuleScope.SIMILAR_MESSAGES,
                 selectedCustomFolderName =
-                    existingRule?.customFolderName
-                        ?: current.selectedCustomFolderName,
+                    resolveMessageCustomFolderName(
+                        targetItem = current.selectedItem,
+                        fallback = existingRule?.customFolderName ?: current.selectedCustomFolderName,
+                    ),
                 activeSheetMode = ActiveSheetMode.MOVE_AND_SET_RULE,
             )
         }
@@ -3130,7 +3183,11 @@ class LiveConversationViewModel(
         val anchor = current.selectedItem ?: return
         val resolvedCustomFolder =
             if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
-                val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+                val chosen =
+                    resolveMessageCustomFolderName(
+                        targetItem = anchor,
+                        fallback = current.selectedCustomFolderName,
+                    ).orEmpty()
                 if (chosen.isEmpty()) {
                     _uiState.update { it.copy(showCustomFolderDialog = true) }
                     return
@@ -3147,6 +3204,7 @@ class LiveConversationViewModel(
             val evaluated =
                 withContext(ioDispatcher) {
                     evaluationMutex.withLock {
+                        persistCustomFolderIfNeeded(resolvedCustomFolder, System.currentTimeMillis())
                         scopedInboxRepository.applyMoveDecision(
                             anchorSms = anchor.sms,
                             targetCategory = current.selectedDestination,
@@ -3155,6 +3213,7 @@ class LiveConversationViewModel(
                             existingRuleIdToUpdate = existingRuleId,
                         )
                         if (bindGeneration.get() != expectedGeneration) return@withLock null
+                        evaluatedCacheByMessageId.clear()
                         evaluateAndEnrichBatch(currentIncomingMessages).also {
                             if (bindGeneration.get() == expectedGeneration) {
                                 updateEvaluatedCache(it)
@@ -3166,6 +3225,8 @@ class LiveConversationViewModel(
             _uiState.update {
                 it.copy(
                     messages = evaluated,
+                    customFolders = mergeCustomFolderName(it.customFolders, resolvedCustomFolder),
+                    selectedCustomFolderName = resolvedCustomFolder ?: it.selectedCustomFolderName,
                     activeSheetMode = ActiveSheetMode.NONE,
                     showCustomFolderDialog = false,
                 )
@@ -3174,12 +3235,26 @@ class LiveConversationViewModel(
         }
     }
 
+    private fun mergeCustomFolderName(
+        existing: List<String>,
+        folder: String?,
+    ): List<String> =
+        if (folder != null) {
+            (existing + folder).distinctBy { name -> name.lowercase(Locale.ROOT) }
+        } else {
+            existing
+        }
+
     fun applyJustThisMessageMove(onRulesUpdated: () -> Unit = {}) {
         val current = _uiState.value
         val anchor = current.selectedItem ?: return
         val resolvedCustomFolder =
             if (current.selectedDestination == SmsCategory.CUSTOM_FOLDER) {
-                val chosen = current.selectedCustomFolderName?.trim().orEmpty()
+                val chosen =
+                    resolveMessageCustomFolderName(
+                        targetItem = anchor,
+                        fallback = current.selectedCustomFolderName,
+                    ).orEmpty()
                 if (chosen.isEmpty()) {
                     _uiState.update { it.copy(showCustomFolderDialog = true) }
                     return
@@ -3193,6 +3268,7 @@ class LiveConversationViewModel(
             val evaluated =
                 withContext(ioDispatcher) {
                     evaluationMutex.withLock {
+                        persistCustomFolderIfNeeded(resolvedCustomFolder, System.currentTimeMillis())
                         scopedInboxRepository.applyMoveDecision(
                             anchorSms = anchor.sms,
                             targetCategory = current.selectedDestination,
@@ -3200,6 +3276,7 @@ class LiveConversationViewModel(
                             customFolderName = resolvedCustomFolder,
                         )
                         if (bindGeneration.get() != expectedGeneration) return@withLock null
+                        evaluatedCacheByMessageId.clear()
                         evaluateAndEnrichBatch(currentIncomingMessages).also {
                             if (bindGeneration.get() == expectedGeneration) {
                                 updateEvaluatedCache(it)
@@ -3209,8 +3286,16 @@ class LiveConversationViewModel(
                 } ?: return@launch
             if (bindGeneration.get() != expectedGeneration) return@launch
             _uiState.update {
+                val updatedFolders =
+                    if (resolvedCustomFolder != null) {
+                        (it.customFolders + resolvedCustomFolder).distinctBy { name -> name.lowercase(Locale.ROOT) }
+                    } else {
+                        it.customFolders
+                    }
                 it.copy(
                     messages = evaluated,
+                    customFolders = updatedFolders,
+                    selectedCustomFolderName = resolvedCustomFolder ?: it.selectedCustomFolderName,
                     activeSheetMode = ActiveSheetMode.NONE,
                     showCustomFolderDialog = false,
                 )
@@ -3297,6 +3382,7 @@ class LiveConversationViewModel(
                             records = allRecords,
                             isSavedContact = isSavedContact,
                             hasPhishingBanner = hasPhishingBanner,
+                            starredMessageIds = snapshot.starredMessageIds,
                         )
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
@@ -3335,6 +3421,212 @@ class LiveConversationViewModel(
         }
     }
 
+    fun reportNotSpam() {
+        val sender =
+            boundSenderAddress?.trim().orEmpty().ifEmpty {
+                _uiState.value.threadHeader.rawSender
+                    .trim()
+            }
+        val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
+        _uiState.update { current ->
+            current.copy(
+                isMarkedNotSpam = true,
+                isSpamThread = false,
+                actionFeedbackMessage = "Marked as not spam",
+            )
+        }
+        val dao = blockRuleDao ?: return
+        if (normalized.isEmpty()) return
+        viewModelScope.launch(ioDispatcher) {
+            dao.deleteByTypeAndPattern(BLOCK_RULE_TYPE_SENDER, normalized)
+            dao.deleteByTypeAndPattern(BLOCK_RULE_TYPE_NUMBER, normalized)
+        }
+    }
+
+    fun blockCurrentSender() {
+        val sender =
+            boundSenderAddress?.trim().orEmpty().ifEmpty {
+                _uiState.value.threadHeader.rawSender
+                    .trim()
+            }
+        if (sender.isEmpty()) return
+        val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
+        val now = System.currentTimeMillis()
+        _uiState.update { it.copy(actionFeedbackMessage = "Sender blocked") }
+        val dao = blockRuleDao ?: return
+        viewModelScope.launch(ioDispatcher) {
+            dao.upsertRule(
+                BlockRuleEntity(
+                    ruleId = "block_${UUID.randomUUID().toString().take(8)}",
+                    ruleType = BLOCK_RULE_TYPE_SENDER,
+                    pattern = sender,
+                    normalizedPattern = normalized,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+        }
+    }
+
+    fun snoozeChat(
+        preset: ChatSnoozePreset,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val untilMillis = computeChatSnoozeUntilEpochMillis(preset = preset, nowMillis = nowMillis)
+        val formatted = formatScheduleTargetTime(untilMillis)
+        _uiState.update { current ->
+            current.copy(
+                snoozedUntilEpochMillis = untilMillis,
+                actionFeedbackMessage = "Notifications snoozed until $formatted",
+            )
+        }
+        val threadKey = resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty())
+        val metadataKey = buildChatSnoozeMetadataKey(threadKey)
+        viewModelScope.launch(ioDispatcher) {
+            appMetadataDao?.upsertValue(
+                key = metadataKey,
+                value = untilMillis.toString(),
+                nowMillis = nowMillis,
+            )
+            threadTriageStateDao?.let { dao ->
+                val existing = dao.getByThreadKey(threadKey)
+                dao.upsert(
+                    (existing ?: ThreadTriageStateEntity(threadKey = threadKey)).copy(
+                        isMuted = true,
+                        updatedAtMillis = nowMillis,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun clearChatSnooze(nowMillis: Long = System.currentTimeMillis()) {
+        _uiState.update { current ->
+            current.copy(
+                snoozedUntilEpochMillis = null,
+                actionFeedbackMessage = "Notifications resumed",
+            )
+        }
+        val threadKey = resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty())
+        val metadataKey = buildChatSnoozeMetadataKey(threadKey)
+        viewModelScope.launch(ioDispatcher) {
+            appMetadataDao?.deleteByKey(metadataKey)
+            threadTriageStateDao?.let { dao ->
+                val existing = dao.getByThreadKey(threadKey)
+                if (existing != null) {
+                    dao.upsert(
+                        existing.copy(
+                            isMuted = false,
+                            updatedAtMillis = nowMillis,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun scheduleRemindMe(
+        message: EvaluatedSmsMessage?,
+        preset: RemindMePreset,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val targetEpochMillis = computeRemindMeEpochMillis(preset = preset, nowMillis = nowMillis)
+        val formatted = formatScheduleTargetTime(targetEpochMillis)
+        val sender =
+            boundSenderAddress?.trim().orEmpty().ifEmpty {
+                _uiState.value.threadHeader.rawSender
+                    .trim()
+            }
+        val snippet =
+            message
+                ?.sms
+                ?.body
+                ?.trim()
+                ?.take(80)
+                .orEmpty()
+        val title =
+            if (snippet.isNotEmpty()) {
+                "Follow up with $sender: $snippet"
+            } else {
+                "Follow up with $sender"
+            }
+        _uiState.update { it.copy(actionFeedbackMessage = "Reminder set for $formatted") }
+        val dao = reminderDao ?: return
+        viewModelScope.launch(ioDispatcher) {
+            dao.upsert(
+                ReminderEntity(
+                    reminderId = "rem_${UUID.randomUUID().toString().take(12)}",
+                    sourceMessageId = message?.sms?.messageId?.toLongOrNull(),
+                    reminderType = REMINDER_TYPE_MESSAGE_FOLLOW_UP,
+                    title = title,
+                    providerName = sender.ifEmpty { null },
+                    eventEpochMillis = targetEpochMillis,
+                    status = REMINDER_STATUS_ACTIVE,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+        }
+    }
+
+    fun emptySpamMessages(onPersistDelete: ((List<EvaluatedSmsMessage>) -> Unit)? = null) {
+        val snapshot = _uiState.value
+        val spamMessages =
+            snapshot.messages.filter { item ->
+                item.decision.phishingBanner != null || snapshot.isSpamThread
+            }
+        if (spamMessages.isEmpty()) return
+        val spamIds = spamMessages.mapTo(HashSet(spamMessages.size)) { it.sms.messageId }
+        val count = spamMessages.size
+        val summary = if (count == 1) "Cleared 1 spam message" else "Cleared $count spam messages"
+        _uiState.update { current ->
+            current.copy(
+                messages = current.messages.filterNot { it.sms.messageId in spamIds },
+                selectedMessageIds = current.selectedMessageIds - spamIds,
+                pendingUndoAction =
+                    ConversationUndoAction.BatchDelete(
+                        deletedMessages = spamMessages,
+                        summaryMessage = summary,
+                    ),
+                actionFeedbackMessage = "Spam cleared",
+            )
+        }
+        onPersistDelete?.invoke(spamMessages)
+    }
+
+    private suspend fun restorePersistedChatSnooze(
+        threadId: Long,
+        address: String,
+        expectedGeneration: Long,
+    ) {
+        val dao = appMetadataDao ?: return
+        val threadKey = resolveSnoozeThreadKey(threadId, address)
+        val metadataKey = buildChatSnoozeMetadataKey(threadKey)
+        val storedUntil =
+            withContext(ioDispatcher) {
+                dao.getByKey(metadataKey)?.metadataValue?.toLongOrNull()
+            }
+        if (bindGeneration.get() != expectedGeneration) return
+        val now = System.currentTimeMillis()
+        if (storedUntil != null && storedUntil > now) {
+            _uiState.update { it.copy(snoozedUntilEpochMillis = storedUntil) }
+        } else if (storedUntil != null) {
+            withContext(ioDispatcher) { dao.deleteByKey(metadataKey) }
+        }
+    }
+
+    private fun resolveSnoozeThreadKey(
+        threadId: Long,
+        address: String,
+    ): String =
+        if (threadId > 0L) {
+            "thread_$threadId"
+        } else {
+            SenderAddressNormalizer.DEFAULT.normalize(address).ifEmpty { "thread_unknown" }
+        }
+
+    private fun buildChatSnoozeMetadataKey(threadKey: String): String = "$CHAT_SNOOZE_METADATA_PREFIX$threadKey"
+
     private fun buildMessageSubIdMap(records: List<ThreadSmsRecord>): Map<String, Int> {
         val result = LinkedHashMap<String, Int>(records.size)
         for (rec in records) {
@@ -3372,6 +3664,11 @@ class LiveConversationViewModel(
             "Scheduled send isn't supported for Group MMS threads."
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
+        private const val CHAT_SNOOZE_METADATA_PREFIX = "chat_snooze:"
+        private const val BLOCK_RULE_TYPE_SENDER = "SENDER"
+        private const val BLOCK_RULE_TYPE_NUMBER = "NUMBER"
+        private const val REMINDER_TYPE_MESSAGE_FOLLOW_UP = "MESSAGE_FOLLOW_UP"
+        private const val REMINDER_STATUS_ACTIVE = "ACTIVE"
 
         private const val BUBBLE_TIME_PATTERN = "h:mm a"
         private const val DAY_SAME_YEAR_PATTERN = "d MMM"

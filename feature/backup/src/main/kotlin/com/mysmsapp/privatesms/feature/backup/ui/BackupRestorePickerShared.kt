@@ -1,0 +1,481 @@
+package com.mysmsapp.privatesms.feature.backup.ui
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.feature.backup.R
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private const val ARCHIVE_TIMESTAMP_PATTERN = "MMM d, hh:mm a"
+
+internal data class BackupRestorePickerTags(
+    val modalTag: String,
+    val loadingTag: String,
+    val errorBoxTag: String,
+    val retryBtnTag: String,
+    val emptyBoxTag: String,
+    val refreshEmptyBtnTag: String,
+    val archiveListTag: String,
+    val continueBtnTag: String,
+    val secondaryActionBtnTag: String,
+)
+
+internal data class BackupRestorePickerCopy(
+    val title: String,
+    val subtitle: String,
+    val loadingContentDescription: String,
+    val loadingLabel: String,
+    val emptyMessage: String,
+    val emptyIcon: ImageVector,
+    val continueLabel: String,
+    val refreshLabel: String,
+    val secondaryActionLabel: String,
+)
+
+internal fun copySensitiveTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+): Boolean {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+    val clip = ClipData.newPlainText(label, text)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras =
+            PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+    }
+    clipboard.setPrimaryClip(clip)
+    return true
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BackupRestorePickerSheetShell(
+    tags: BackupRestorePickerTags,
+    copy: BackupRestorePickerCopy,
+    isLoading: Boolean,
+    errorMessage: String?,
+    isEmpty: Boolean,
+    canContinue: Boolean,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit,
+    onContinue: () -> Unit,
+    onSecondaryAction: () -> Unit,
+    archiveListContent: @Composable () -> Unit,
+) {
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = tags.modalTag,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            BackupRestorePickerHeader(title = copy.title, subtitle = copy.subtitle)
+
+            when {
+                isLoading ->
+                    BackupRestorePickerLoadingState(
+                        loadingTag = tags.loadingTag,
+                        contentDescription = copy.loadingContentDescription,
+                        label = copy.loadingLabel,
+                    )
+                !errorMessage.isNullOrBlank() ->
+                    BackupRestorePickerErrorState(
+                        errorMessage = errorMessage,
+                        errorBoxTag = tags.errorBoxTag,
+                        retryBtnTag = tags.retryBtnTag,
+                        onRetry = onRetry,
+                    )
+                isEmpty ->
+                    BackupRestorePickerEmptyState(
+                        emptyMessage = copy.emptyMessage,
+                        emptyIcon = copy.emptyIcon,
+                        emptyBoxTag = tags.emptyBoxTag,
+                        refreshBtnTag = tags.refreshEmptyBtnTag,
+                        refreshLabel = copy.refreshLabel,
+                        onRetry = onRetry,
+                    )
+                else ->
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .selectableGroup()
+                                .testTag(tags.archiveListTag),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        archiveListContent()
+                    }
+            }
+
+            BackupRestorePickerActions(
+                canContinue = canContinue,
+                continueLabel = copy.continueLabel,
+                continueBtnTag = tags.continueBtnTag,
+                secondaryActionLabel = copy.secondaryActionLabel,
+                secondaryActionBtnTag = tags.secondaryActionBtnTag,
+                onContinue = onContinue,
+                onSecondaryAction = onSecondaryAction,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BackupRestorePickerHeader(
+    title: String,
+    subtitle: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionHeader(
+            title = title,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun BackupRestorePickerLoadingState(
+    loadingTag: String,
+    contentDescription: String,
+    label: String,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp)
+                .testTag(loadingTag),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AccessibleProgressIndicator(
+            contentDescription = contentDescription,
+            variant = AccessibleProgressIndicatorVariant.Linear,
+            modifier = Modifier.fillMaxWidth(),
+            color = LocalPrivateSmsExtendedColors.current.accentForeground,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        )
+        Text(
+            text = label,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun BackupRestorePickerErrorState(
+    errorMessage: String,
+    errorBoxTag: String,
+    retryBtnTag: String,
+    onRetry: () -> Unit,
+) {
+    AccessibleStatusBanner(
+        message = errorMessage,
+        severity = AccessibleStatusBannerSeverity.Error,
+        leadingIcon = Icons.Filled.Warning,
+        modifier = Modifier.testTag(errorBoxTag),
+        actionsContent = {
+            OutlinedButton(
+                onClick = onRetry,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
+                colors =
+                    ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(retryBtnTag),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = stringResource(R.string.backup_status_retry), style = MaterialTheme.typography.labelLarge)
+            }
+        },
+    )
+}
+
+@Composable
+private fun BackupRestorePickerEmptyState(
+    emptyMessage: String,
+    emptyIcon: ImageVector,
+    emptyBoxTag: String,
+    refreshBtnTag: String,
+    refreshLabel: String,
+    onRetry: () -> Unit,
+) {
+    AccessibleStatusBanner(
+        message = emptyMessage,
+        severity = AccessibleStatusBannerSeverity.Info,
+        leadingIcon = emptyIcon,
+        modifier = Modifier.testTag(emptyBoxTag),
+        actionsContent = {
+            TextButton(
+                onClick = onRetry,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(refreshBtnTag),
+            ) {
+                Text(refreshLabel)
+            }
+        },
+    )
+}
+
+@Composable
+private fun BackupRestorePickerActions(
+    canContinue: Boolean,
+    continueLabel: String,
+    continueBtnTag: String,
+    secondaryActionLabel: String,
+    secondaryActionBtnTag: String,
+    onContinue: () -> Unit,
+    onSecondaryAction: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Button(
+            onClick = onContinue,
+            enabled = canContinue,
+            shape = CircleShape,
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = LocalPrivateSmsExtendedColors.current.primaryAction.container,
+                    contentColor = LocalPrivateSmsExtendedColors.current.primaryAction.content,
+                ),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(continueBtnTag),
+        ) {
+            Text(
+                text = continueLabel,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+
+        TextButton(
+            onClick = onSecondaryAction,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(secondaryActionBtnTag),
+        ) {
+            Text(
+                text = secondaryActionLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun BackupRestoreArchiveRow(
+    archiveName: String,
+    metadata: String,
+    isLatest: Boolean,
+    selected: Boolean,
+    rowTestTag: String,
+    onClick: () -> Unit,
+    latestBadgeLabel: String = stringResource(R.string.backup_restore_picker_latest),
+    trailingContent: (@Composable () -> Unit)? = null,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val containerColor =
+        if (selected) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        }
+    val borderColor =
+        if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            extendedColors.controlBorder
+        }
+
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).testTag(rowTestTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                colors =
+                    RadioButtonDefaults.colors(
+                        selectedColor = MaterialTheme.colorScheme.primary,
+                        unselectedColor = extendedColors.controlBorder,
+                    ),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = archiveName,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isLatest) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = latestBadgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = metadata,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            trailingContent?.invoke()
+        }
+    }
+}
+
+internal fun formatBackupArchiveTimestamp(
+    epochMs: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String {
+    val formatter = DateTimeFormatter.ofPattern(ARCHIVE_TIMESTAMP_PATTERN, locale)
+    return Instant
+        .ofEpochMilli(epochMs)
+        .atZone(zoneId)
+        .format(formatter)
+}
+
+internal fun formatBackupArchiveSize(
+    sizeBytes: Long,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
+    return if (sizeMb >= 0.1) {
+        String.format(locale, "%.1f MB", sizeMb)
+    } else {
+        String.format(locale, "%.1f KB", sizeBytes.toDouble() / 1024.0)
+    }
+}

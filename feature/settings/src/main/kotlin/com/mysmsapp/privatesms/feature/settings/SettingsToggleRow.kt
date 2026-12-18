@@ -28,6 +28,7 @@ internal fun SettingsToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier =
@@ -36,6 +37,7 @@ internal fun SettingsToggleRow(
                 .heightIn(min = 48.dp)
                 .toggleable(
                     value = checked,
+                    enabled = enabled,
                     role = Role.Switch,
                     onValueChange = onCheckedChange,
                 ).padding(vertical = 8.dp),
@@ -49,7 +51,12 @@ internal fun SettingsToggleRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
+                color =
+                    if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
@@ -62,6 +69,7 @@ internal fun SettingsToggleRow(
         PrivateSmsSwitch(
             checked = checked,
             onCheckedChange = null,
+            enabled = enabled,
         )
     }
 }

@@ -78,9 +78,14 @@ internal class EncryptedJsonFileStore<T>(
         }
     }
 
-    fun clear() {
+    fun clear(deleteKeyset: Boolean = false) {
         synchronized(lock) {
             stateFile.delete()
+            if (deleteKeyset) {
+                keysetStore.invalidateCache()
+                keysetFile.delete()
+            }
+            recoveredFromCorruption.set(false)
         }
     }
 

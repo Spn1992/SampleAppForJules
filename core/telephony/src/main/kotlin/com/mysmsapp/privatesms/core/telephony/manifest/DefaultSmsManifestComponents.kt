@@ -212,7 +212,7 @@ class SmsDeliverReceiver(
                         return@launch
                     }
                     val handler = persistenceHandlerOverride ?: resolved!!.inboundSmsHandler
-                    handler.persistInboundSms(
+                    handler.persistInboundSmsSuspend(
                         messages = messages,
                         subId = subId,
                     )
@@ -308,7 +308,7 @@ class WapPushDeliverReceiver(
                         return@launch
                     }
 
-                    val autoDownload = resolveAutoDownload(subId, resolved)
+                    val autoDownload = resolveAutoDownloadSuspend(subId, resolved)
                     val resolvedCoordinator =
                         if (persistenceHandlerOverride == null) {
                             resolved?.mmsTransportCoordinator
@@ -323,7 +323,7 @@ class WapPushDeliverReceiver(
                         )
                     } else {
                         val handler = persistenceHandlerOverride ?: resolved!!.inboundMmsHandler
-                        handler.persistAndDownloadInboundMms(
+                        handler.persistAndDownloadInboundMmsSuspend(
                             wapPushPduBytes = pduBytes,
                             subId = subId,
                             autoDownload = autoDownload,
@@ -359,6 +359,23 @@ class WapPushDeliverReceiver(
                 ?: resolved?.cellularRoamingChecker
         val isRoaming = checker?.isNetworkRoaming(subId) ?: false
         return reader.shouldAutoDownloadMms(isRoaming)
+    }
+
+    private suspend fun resolveAutoDownloadSuspend(
+        subId: Int,
+        resolved: ResolvedTelephonyCustodyDependencies?,
+    ): Boolean {
+        val reader =
+            preferenceReader
+                ?: preferenceReaderOverride
+                ?: resolved?.preferenceReader
+                ?: TelephonyMetadataPreferenceReader.defaultDisabled()
+        val checker =
+            roamingChecker
+                ?: roamingCheckerOverride
+                ?: resolved?.cellularRoamingChecker
+        val isRoaming = checker?.isNetworkRoaming(subId) ?: false
+        return reader.shouldAutoDownloadMmsSuspend(isRoaming)
     }
 
     companion object {

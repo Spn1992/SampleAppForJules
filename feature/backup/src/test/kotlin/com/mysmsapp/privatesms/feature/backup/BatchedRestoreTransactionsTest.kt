@@ -201,20 +201,21 @@ class BatchedRestoreTransactionsTest {
 
             assertEquals(120, outcome.summary.vaultItemsRestored)
             assertEquals(10, outcome.summary.vaultedThreadsRestored)
-            assertEquals(15, outcome.summary.tombstonesRestored)
+            // Unmatched source-device tombstones (no corresponding target provider row) are safely skipped.
+            assertEquals(0, outcome.summary.tombstonesRestored)
 
             val dao = database.vaultTrashDao()
             val restoredMetas = dao.getHiddenMessageMetasPage(afterMessageMetaId = 0L, limit = 200)
             assertEquals(120, restoredMetas.size)
-            val restoredMetaIds = restoredMetas.map { it.messageMetaId }.toSet()
 
             val tombstones = dao.getAllSuppressionTombstones()
-            assertEquals(15, tombstones.size)
+            assertEquals(0, tombstones.size)
+            val vaultedThreads = dao.getAllVaultedThreads()
+            assertEquals(10, vaultedThreads.size)
             assertTrue(
-                "Every restored tombstone must link to a newly restored MessageMetaEntity ID",
-                tombstones.all { it.messageMetaId in restoredMetaIds },
+                "Vaulted threads without active target provider threads must receive negative synthetic IDs",
+                vaultedThreads.all { it.threadId < 0L },
             )
-            assertEquals(10, dao.getAllVaultedThreads().size)
         }
 
     @Test

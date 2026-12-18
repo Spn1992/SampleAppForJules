@@ -155,19 +155,6 @@ class SafDocumentBackupStore(
     companion object {
         const val WRITE_TRUNCATE_MODE = "wt"
 
-        /**
-         * Opens a single SAF document URI using `"wt"` mode with `Os.ftruncate` and `Os.fsync`
-         * so smaller archives overwriting larger ones never leave trailing stale bytes.
-         */
-        fun fromContentResolver(
-            contentResolver: ContentResolver,
-            documentUri: Uri,
-        ): SafDocumentBackupStore =
-            SafDocumentBackupStore(
-                outputOpener = { openTruncatedSafOutputStream(contentResolver, documentUri) },
-                inputOpener = { contentResolver.openInputStream(documentUri) },
-            )
-
         internal fun openTruncatedSafOutputStream(
             contentResolver: ContentResolver,
             documentUri: Uri,
