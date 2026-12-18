@@ -81,7 +81,9 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -147,6 +149,8 @@ import javax.inject.Inject
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
 private const val COMPOSE_MAX_MULTI_MEDIA_ITEMS = 10
 private const val COMPOSE_RECENT_CONTACTS_LIMIT = 8
+private const val COMPOSE_RECENT_CONTACTS_PAGE_SIZE = 32
+private const val COMPOSE_RECENT_CONTACTS_MAX_PAGES = 10
 
 private enum class PendingContactPickAction {
     NONE,
@@ -345,6 +349,7 @@ data class ComposeUiState(
     val simpleCharactersEnabled: Boolean = false,
     val multiRecipientSendMode: MultiRecipientSendMode = MultiRecipientSendMode.GROUP_MMS,
     val isCarrierGroupMmsEnabled: Boolean = true,
+    val simHighlightColors: Map<Int, Int> = emptyMap(),
 ) {
     val activeSignature: String?
         get() =
@@ -515,6 +520,7 @@ class ComposeViewModel(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
+    private val boundedMessageQueryDao: BoundedMessageQueryDao? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -533,7 +539,7 @@ class ComposeViewModel(
         appMetadataDao: AppMetadataDao,
         telephonyThreadRepository: TelephonyThreadRepository,
         contactsResolver: ContactsResolver,
-        inboxThreadSummaryDao: InboxThreadSummaryDao,
+        boundedMessageQueryDao: BoundedMessageQueryDao,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -550,7 +556,8 @@ class ComposeViewModel(
         telephonyThreadRepository = telephonyThreadRepository,
         contactsResolver = contactsResolver,
         ioDispatcher = Dispatchers.IO,
-        inboxThreadSummaryDao = inboxThreadSummaryDao,
+        inboxThreadSummaryDao = null,
+        boundedMessageQueryDao = boundedMessageQueryDao,
     )
 
     private var contactSearchJob: Job? = null
@@ -670,7 +677,7 @@ class ComposeViewModel(
     }
 
     private fun loadRecentContacts(forceResolveContacts: Boolean = false) {
-        val dao = inboxThreadSummaryDao ?: return
+        if (boundedMessageQueryDao == null && inboxThreadSummaryDao == null) return
         if (!forceResolveContacts && (hasLoadedRecentContacts || recentContactsJob?.isActive == true)) {
             return
         }
@@ -681,7 +688,7 @@ class ComposeViewModel(
                     withContext(ioDispatcher) {
                         val candidateAddresses =
                             cachedRecentCandidateAddresses
-                                ?: extractRecentCandidateAddresses(dao).also {
+                                ?: extractRecentCandidateAddresses().also {
                                     cachedRecentCandidateAddresses = it
                                 }
                         if (candidateAddresses.isEmpty()) {
@@ -702,13 +709,54 @@ class ComposeViewModel(
             }
     }
 
-    private suspend fun extractRecentCandidateAddresses(dao: InboxThreadSummaryDao): List<String> {
+    private suspend fun extractRecentCandidateAddresses(): List<String> {
+        val boundedDao = boundedMessageQueryDao
+        if (boundedDao != null) {
+            return extractRecentCandidateAddressesBounded(boundedDao)
+        }
+        val fallbackDao = inboxThreadSummaryDao ?: return emptyList()
         val threads =
-            runCatching { dao.getAll() }
+            runCatching { fallbackDao.getAll() }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrDefault(emptyList())
         val extracted = ArrayList<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
         val seenKeys = HashSet<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
+        appendRecentCandidateAddresses(threads, extracted, seenKeys)
+        return extracted
+    }
+
+    private suspend fun extractRecentCandidateAddressesBounded(dao: BoundedMessageQueryDao): List<String> {
+        val extracted = ArrayList<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
+        val seenKeys = HashSet<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
+        var cursorTimestamp: Long? = null
+        var cursorThreadKey = ""
+        repeat(COMPOSE_RECENT_CONTACTS_MAX_PAGES) {
+            val page =
+                runCatching {
+                    dao.getInboxThreadSummariesPage(
+                        cursorTimestampEpochMs = cursorTimestamp,
+                        cursorThreadKey = cursorThreadKey,
+                        limit = COMPOSE_RECENT_CONTACTS_PAGE_SIZE,
+                    )
+                }.onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
+            if (page.isEmpty()) return extracted
+            appendRecentCandidateAddresses(page, extracted, seenKeys)
+            if (extracted.size >= COMPOSE_RECENT_CONTACTS_LIMIT || page.size < COMPOSE_RECENT_CONTACTS_PAGE_SIZE) {
+                return extracted
+            }
+            val last = page.last()
+            cursorTimestamp = last.timestampEpochMs
+            cursorThreadKey = last.threadKey
+        }
+        return extracted
+    }
+
+    private fun appendRecentCandidateAddresses(
+        threads: List<InboxThreadSummaryEntity>,
+        extracted: MutableList<String>,
+        seenKeys: MutableSet<String>,
+    ) {
         for (thread in threads) {
             if (thread.isOtp) continue
             val address = thread.senderAddress.trim()
@@ -716,10 +764,9 @@ class ComposeViewModel(
             val normalizedKey = ComposeRecipientChipHelpers.normalizeKey(address)
             if (seenKeys.add(normalizedKey)) {
                 extracted += address
-                if (extracted.size >= COMPOSE_RECENT_CONTACTS_LIMIT) break
+                if (extracted.size >= COMPOSE_RECENT_CONTACTS_LIMIT) return
             }
         }
-        return extracted
     }
 
     private fun loadSignatureSettings() {
