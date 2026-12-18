@@ -20,6 +20,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -429,6 +430,7 @@ class ContactLookupLockDecouplingTest {
             contactsProvider.phoneLookupEntries["9820144510"] =
                 contactsProvider.phoneLookupEntries["9820144510"]!!.copy(displayName = "Ananya Observed")
             app.contentResolver.notifyChange(ContactsContract.Contacts.CONTENT_URI, null)
+            shadowOf(resolver.observerLooper).idleFor(Duration.ofMillis(500L))
             assertTrue("Contacts observer must advance cacheGeneration", resolver.cacheGeneration > gen1)
 
             val afterObserver = loader.loadThreadsReadOnly()

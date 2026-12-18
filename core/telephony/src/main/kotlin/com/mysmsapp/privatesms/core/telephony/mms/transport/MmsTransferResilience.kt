@@ -39,8 +39,13 @@ import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -282,7 +287,11 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
     private val isUserUnlocked: () -> Boolean,
+    private val hookDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : MmsTransferLifecycleHooks {
+    private val legacyHookScope =
+        CoroutineScope(SupervisorJob() + hookDispatcher + CoroutineExceptionHandler { _, _ -> })
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -336,6 +345,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         trustedSenderDao: TrustedSenderDao? = null,
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
         isUserUnlocked: () -> Boolean = { true },
+        hookDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         context = null,
         notificationDispatcher = notificationDispatcher,
@@ -354,10 +364,11 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
         isUserUnlocked = isUserUnlocked,
+        hookDispatcher = hookDispatcher,
     )
 
     override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {
-        runBlocking(Dispatchers.IO) {
+        legacyHookScope.launch {
             onInboundMmsCompletedSuspend(event)
         }
     }
@@ -399,7 +410,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     }
 
     override fun onInboundMmsDeferred(event: InboundMmsDeferredEvent) {
-        runBlocking(Dispatchers.IO) {
+        legacyHookScope.launch {
             onInboundMmsDeferredSuspend(event)
         }
     }
@@ -441,7 +452,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     }
 
     override fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) {
-        runBlocking(Dispatchers.IO) {
+        legacyHookScope.launch {
             onInboundMmsDownloadFailedSuspend(event)
         }
     }
@@ -548,6 +559,8 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                         includeHiddenCounts = false,
                     )
                 }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
             }
         }
     }
@@ -564,6 +577,8 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         return notificationAllowPredicate?.let { predicate ->
             runCatching {
                 predicate(threadId, senderAddress, mmsUri.toString())
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
             }.getOrDefault(false)
         } ?: notificationPrivacyFilterProvider?.let { provider ->
             runCatching {
@@ -575,6 +590,8 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                         messageBody = messageBody,
                     )
                 }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
             }.getOrNull()
         } ?: false
     }
@@ -632,6 +649,8 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                         privacyFilterPreVerified = true,
                     ),
             )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
     }
 
@@ -657,23 +676,36 @@ internal object MmsTransferHookDispatcher {
         subscriptionId: Int,
         receivedAtEpochMs: Long,
     ) {
-        val persistedRow = runCatching { persistenceAdapter.readTransferRowForCustody(persistedMmsId) }.getOrNull()
-        val textPreview =
-            retrieveConf.parts
-                .firstOrNull { it.contentType.equals("text/plain", ignoreCase = true) }
-                ?.decodeTextPayload()
         val event =
-            InboundMmsCompletedEvent(
-                mmsId = persistedMmsId,
-                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, persistedMmsId),
+            buildInboundCompletedEvent(
+                persistenceAdapter = persistenceAdapter,
+                persistedMmsId = persistedMmsId,
+                retrieveConf = retrieveConf,
                 subscriptionId = subscriptionId,
-                threadId = persistedRow?.threadId?.takeIf { it > 0L },
-                senderAddress = retrieveConf.from?.address ?: persistedRow?.senderAddress,
-                subject = retrieveConf.subject?.text ?: persistedRow?.subject,
-                textSnippet = textPreview,
                 receivedAtEpochMs = receivedAtEpochMs,
             )
         runCatching { lifecycleHooks.onInboundMmsCompleted(event) }
+    }
+
+    @Suppress("LongParameterList")
+    suspend fun dispatchInboundCompletedSuspend(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        persistedMmsId: Long,
+        retrieveConf: RetrieveConfPdu,
+        subscriptionId: Int,
+        receivedAtEpochMs: Long,
+    ) {
+        val event =
+            buildInboundCompletedEvent(
+                persistenceAdapter = persistenceAdapter,
+                persistedMmsId = persistedMmsId,
+                retrieveConf = retrieveConf,
+                subscriptionId = subscriptionId,
+                receivedAtEpochMs = receivedAtEpochMs,
+            )
+        runCatching { lifecycleHooks.onInboundMmsCompletedSuspend(event) }
+            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
     }
 
     @Suppress("LongParameterList")
@@ -685,23 +717,36 @@ internal object MmsTransferHookDispatcher {
         subscriptionId: Int,
         receivedAtEpochMs: Long,
     ) {
-        val persistedRow =
-            if (notificationMmsId > 0L) {
-                runCatching { persistenceAdapter.readTransferRowForCustody(notificationMmsId) }.getOrNull()
-            } else {
-                null
-            }
         val event =
-            InboundMmsDeferredEvent(
-                mmsId = notificationMmsId,
-                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, notificationMmsId.coerceAtLeast(0L)),
+            buildInboundDeferredEvent(
+                persistenceAdapter = persistenceAdapter,
+                notificationMmsId = notificationMmsId,
+                notificationInd = notificationInd,
                 subscriptionId = subscriptionId,
-                threadId = persistedRow?.threadId?.takeIf { it > 0L },
-                senderAddress = notificationInd.from?.address ?: persistedRow?.senderAddress,
-                subject = notificationInd.subject?.text ?: persistedRow?.subject,
                 receivedAtEpochMs = receivedAtEpochMs,
             )
         runCatching { lifecycleHooks.onInboundMmsDeferred(event) }
+    }
+
+    @Suppress("LongParameterList")
+    suspend fun dispatchInboundDeferredSuspend(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        notificationMmsId: Long,
+        notificationInd: NotificationIndPdu,
+        subscriptionId: Int,
+        receivedAtEpochMs: Long,
+    ) {
+        val event =
+            buildInboundDeferredEvent(
+                persistenceAdapter = persistenceAdapter,
+                notificationMmsId = notificationMmsId,
+                notificationInd = notificationInd,
+                subscriptionId = subscriptionId,
+                receivedAtEpochMs = receivedAtEpochMs,
+            )
+        runCatching { lifecycleHooks.onInboundMmsDeferredSuspend(event) }
+            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
     }
 
     @Suppress("LongParameterList")
@@ -714,25 +759,39 @@ internal object MmsTransferHookDispatcher {
         error: MmsUiErrorState,
         notificationRow: PersistedMmsTransferRow?,
     ) {
-        val resolvedRow =
-            notificationRow
-                ?: if (notificationMmsId > 0L) {
-                    runCatching { persistenceAdapter.readTransferRowForCustody(notificationMmsId) }.getOrNull()
-                } else {
-                    null
-                }
         val event =
-            InboundMmsDownloadFailedEvent(
-                mmsId = notificationMmsId,
-                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, notificationMmsId.coerceAtLeast(0L)),
-                subscriptionId = subscriptionId,
-                threadId = resolvedRow?.threadId?.takeIf { it > 0L },
-                senderAddress = resolvedRow?.senderAddress,
-                subject = resolvedRow?.subject,
-                error = error,
+            buildInboundDownloadFailedEvent(
+                persistenceAdapter = persistenceAdapter,
                 occurredAtEpochMs = occurredAtEpochMs,
+                notificationMmsId = notificationMmsId,
+                subscriptionId = subscriptionId,
+                error = error,
+                notificationRow = notificationRow,
             )
         runCatching { lifecycleHooks.onInboundMmsDownloadFailed(event) }
+    }
+
+    @Suppress("LongParameterList")
+    suspend fun dispatchInboundDownloadFailedSuspend(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        occurredAtEpochMs: Long,
+        notificationMmsId: Long,
+        subscriptionId: Int,
+        error: MmsUiErrorState,
+        notificationRow: PersistedMmsTransferRow?,
+    ) {
+        val event =
+            buildInboundDownloadFailedEvent(
+                persistenceAdapter = persistenceAdapter,
+                occurredAtEpochMs = occurredAtEpochMs,
+                notificationMmsId = notificationMmsId,
+                subscriptionId = subscriptionId,
+                error = error,
+                notificationRow = notificationRow,
+            )
+        runCatching { lifecycleHooks.onInboundMmsDownloadFailedSuspend(event) }
+            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
     }
 
     fun dispatchOutboundFailed(
@@ -758,5 +817,81 @@ internal object MmsTransferHookDispatcher {
                 error = error,
             )
         runCatching { lifecycleHooks.onOutboundMmsFailed(event) }
+    }
+
+    private fun buildInboundCompletedEvent(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        persistedMmsId: Long,
+        retrieveConf: RetrieveConfPdu,
+        subscriptionId: Int,
+        receivedAtEpochMs: Long,
+    ): InboundMmsCompletedEvent {
+        val persistedRow = runCatching { persistenceAdapter.readTransferRowForCustody(persistedMmsId) }.getOrNull()
+        val textPreview =
+            retrieveConf.parts
+                .firstOrNull { it.contentType.equals("text/plain", ignoreCase = true) }
+                ?.decodeTextPayload()
+        return InboundMmsCompletedEvent(
+            mmsId = persistedMmsId,
+            mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, persistedMmsId),
+            subscriptionId = subscriptionId,
+            threadId = persistedRow?.threadId?.takeIf { it > 0L },
+            senderAddress = retrieveConf.from?.address ?: persistedRow?.senderAddress,
+            subject = retrieveConf.subject?.text ?: persistedRow?.subject,
+            textSnippet = textPreview,
+            receivedAtEpochMs = receivedAtEpochMs,
+        )
+    }
+
+    private fun buildInboundDeferredEvent(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        notificationMmsId: Long,
+        notificationInd: NotificationIndPdu,
+        subscriptionId: Int,
+        receivedAtEpochMs: Long,
+    ): InboundMmsDeferredEvent {
+        val persistedRow =
+            if (notificationMmsId > 0L) {
+                runCatching { persistenceAdapter.readTransferRowForCustody(notificationMmsId) }.getOrNull()
+            } else {
+                null
+            }
+        return InboundMmsDeferredEvent(
+            mmsId = notificationMmsId,
+            mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, notificationMmsId.coerceAtLeast(0L)),
+            subscriptionId = subscriptionId,
+            threadId = persistedRow?.threadId?.takeIf { it > 0L },
+            senderAddress = notificationInd.from?.address ?: persistedRow?.senderAddress,
+            subject = notificationInd.subject?.text ?: persistedRow?.subject,
+            receivedAtEpochMs = receivedAtEpochMs,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun buildInboundDownloadFailedEvent(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        occurredAtEpochMs: Long,
+        notificationMmsId: Long,
+        subscriptionId: Int,
+        error: MmsUiErrorState,
+        notificationRow: PersistedMmsTransferRow?,
+    ): InboundMmsDownloadFailedEvent {
+        val resolvedRow =
+            notificationRow
+                ?: if (notificationMmsId > 0L) {
+                    runCatching { persistenceAdapter.readTransferRowForCustody(notificationMmsId) }.getOrNull()
+                } else {
+                    null
+                }
+        return InboundMmsDownloadFailedEvent(
+            mmsId = notificationMmsId,
+            mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, notificationMmsId.coerceAtLeast(0L)),
+            subscriptionId = subscriptionId,
+            threadId = resolvedRow?.threadId?.takeIf { it > 0L },
+            senderAddress = resolvedRow?.senderAddress,
+            subject = resolvedRow?.subject,
+            error = error,
+            occurredAtEpochMs = occurredAtEpochMs,
+        )
     }
 }

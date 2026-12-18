@@ -158,39 +158,40 @@ class WaveAt1CoreTelephonyFixesTest {
         }
 
     @Test
-    fun `inbound SMS, MMS, and MMS transfer hooks flag phishing and propagate phishingBanner`() {
-        val dispatcher = WaveAt1RecordingDispatcher()
-        val privacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao())
-        val phishingText =
-            "URGENT: Your KYC expired and account will be blocked. Share OTP 482910 at http://198.51.100.42/kyc-login"
-        val smsHandler = buildSmsHandler(dispatcher, privacyFilter)
-        val mmsHandler = buildMmsHandler(dispatcher, privacyFilter)
-        val transferHooks = buildMmsTransferHooks(dispatcher, privacyFilter)
+    fun `inbound SMS, MMS, and MMS transfer hooks flag phishing and propagate phishingBanner`() =
+        runTest {
+            val dispatcher = WaveAt1RecordingDispatcher()
+            val privacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao())
+            val phishingText =
+                "URGENT: Your KYC expired and account will be blocked. Share OTP 482910 at http://198.51.100.42/kyc-login"
+            val smsHandler = buildSmsHandler(dispatcher, privacyFilter)
+            val mmsHandler = buildMmsHandler(dispatcher, privacyFilter)
+            val transferHooks = buildMmsTransferHooks(dispatcher, privacyFilter)
 
-        persistSingleSms(smsHandler, "VM-SBIALT-P", phishingText, 1_750_000_001_000L)
-        mmsHandler.persistAndDownloadInboundMms(
-            wapPushPduBytes = buildMmsNotifPdu(from = "VM-SBIALT-P", subject = phishingText),
-            subId = 1,
-        )
-        transferHooks.onInboundMmsCompleted(
-            InboundMmsCompletedEvent(
-                mmsId = 42L,
-                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 42L),
-                subscriptionId = 1,
-                threadId = 99L,
-                senderAddress = "VM-SBIALT-P",
-                subject = "Account Alert",
-                textSnippet = phishingText,
-                receivedAtEpochMs = 1_750_000_002_000L,
-            ),
-        )
+            persistSingleSms(smsHandler, "VM-SBIALT-P", phishingText, 1_750_000_001_000L)
+            mmsHandler.persistAndDownloadInboundMms(
+                wapPushPduBytes = buildMmsNotifPdu(from = "VM-SBIALT-P", subject = phishingText),
+                subId = 1,
+            )
+            transferHooks.onInboundMmsCompletedSuspend(
+                InboundMmsCompletedEvent(
+                    mmsId = 42L,
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 42L),
+                    subscriptionId = 1,
+                    threadId = 99L,
+                    senderAddress = "VM-SBIALT-P",
+                    subject = "Account Alert",
+                    textSnippet = phishingText,
+                    receivedAtEpochMs = 1_750_000_002_000L,
+                ),
+            )
 
-        assertEquals(1, dispatcher.smsCalls.size)
-        assertTrue(dispatcher.smsCalls[0].isScamFlagged)
-        assertNotNull(dispatcher.smsCalls[0].routingOptions.phishingBanner)
-        assertEquals(2, dispatcher.mmsCalls.size)
-        assertTrue(dispatcher.mmsCalls.all { it.isScamFlagged && it.routingOptions.phishingBanner != null })
-    }
+            assertEquals(1, dispatcher.smsCalls.size)
+            assertTrue(dispatcher.smsCalls[0].isScamFlagged)
+            assertNotNull(dispatcher.smsCalls[0].routingOptions.phishingBanner)
+            assertEquals(2, dispatcher.mmsCalls.size)
+            assertTrue(dispatcher.mmsCalls.all { it.isScamFlagged && it.routingOptions.phishingBanner != null })
+        }
 
     @Test
     fun `inbound SMS, MMS, and transfer hooks apply saved sender and keyword rules to notification categoryOverride`() =
@@ -208,7 +209,7 @@ class WaveAt1CoreTelephonyFixesTest {
                 wapPushPduBytes = buildMmsNotifPdu(from = "+919800008888", subject = "Exclusive FLASHDEAL today"),
                 subId = 1,
             )
-            transferHooks.onInboundMmsCompleted(
+            transferHooks.onInboundMmsCompletedSuspend(
                 InboundMmsCompletedEvent(
                     mmsId = 43L,
                     mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 43L),
@@ -256,7 +257,7 @@ class WaveAt1CoreTelephonyFixesTest {
                 wapPushPduBytes = buildMmsNotifPdu(from = mutedSender, subject = "Photo"),
                 subId = 1,
             )
-            transferHooks.onInboundMmsCompleted(
+            transferHooks.onInboundMmsCompletedSuspend(
                 InboundMmsCompletedEvent(
                     mmsId = 44L,
                     mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 44L),
@@ -293,7 +294,7 @@ class WaveAt1CoreTelephonyFixesTest {
                 ),
             )
 
-            transferHooks.onInboundMmsCompleted(
+            transferHooks.onInboundMmsCompletedSuspend(
                 InboundMmsCompletedEvent(
                     mmsId = 50L,
                     mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 50L),
@@ -305,7 +306,7 @@ class WaveAt1CoreTelephonyFixesTest {
                     receivedAtEpochMs = 1_750_000_030_000L,
                 ),
             )
-            transferHooks.onInboundMmsCompleted(
+            transferHooks.onInboundMmsCompletedSuspend(
                 InboundMmsCompletedEvent(
                     mmsId = 51L,
                     mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 51L),
