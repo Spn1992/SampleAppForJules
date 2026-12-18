@@ -9,6 +9,8 @@
     <string name="passbook_lock_state_unlocked">Unlocked</string>
     <string name="passbook_show_balances_cd">Show balances</string>
     <string name="passbook_hide_balances_cd">Hide balances</string>
+    <string name="passbook_balances_state_hidden">Balances hidden</string>
+    <string name="passbook_balances_state_visible">Balances visible</string>
     <string name="passbook_lock_active_banner">Finance lock active · Biometrics or PIN on exit</string>
     <string name="passbook_locked_title">Passbook Locked</string>
     <string name="passbook_locked_body">Balances and transactions stay encrypted on your device. Authenticate to view your passbook.</string>
@@ -49,7 +51,7 @@
     <string name="passbook_account_avl_limit">Avl Limit %1$s</string>
     <string name="passbook_account_bal_short">Bal %1$s</string>
     <string name="passbook_search_label">Search transactions</string>
-    <string name="passbook_search_placeholder">Search merchant, bank, or ref…</string>
+    <string name="passbook_search_placeholder">Search merchant, bank, note, tag, or ref…</string>
     <string name="passbook_search_clear_cd">Clear search</string>
     <string name="passbook_settled_activity_title">Settled Activity</string>
     <string name="passbook_clear_account_filter_cd">Clear filter for %1$s</string>
@@ -118,4 +120,29 @@
     <string name="passbook_subtitle_excluded_from_spend">%1$s ··%2$s · Excluded from spend</string>
     <string name="passbook_subtitle_mandate_cap">%1$s ··%2$s · Cap up to %3$s · ₹0 spend</string>
     <string name="passbook_subtitle_upi_ref">%1$s ··%2$s · UPI Ref %3$s</string>
+    <string name="passbook_subtitle_manual_cash">Cash · %1$s</string>
+    <string name="passbook_badge_cash">Cash</string>
+    <string name="passbook_add_cash_button">Add cash</string>
+    <string name="passbook_cash_dialog_add_title">Add Cash Expense</string>
+    <string name="passbook_cash_dialog_edit_title">Edit Cash Expense</string>
+    <string name="passbook_cash_amount_label">Amount (₹)</string>
+    <string name="passbook_cash_amount_placeholder">e.g. 250</string>
+    <string name="passbook_cash_amount_error">Enter a valid positive amount in rupees.</string>
+    <string name="passbook_cash_merchant_label">Merchant / Description</string>
+    <string name="passbook_cash_merchant_placeholder">e.g. Local Kirana, Auto Rickshaw</string>
+    <string name="passbook_cash_merchant_error">Enter a merchant or expense description.</string>
+    <string name="passbook_cash_category_label">Category</string>
+    <string name="passbook_cash_date_label">Date (DD-MM-YYYY)</string>
+    <string name="passbook_cash_date_placeholder">e.g. 18-11-2026</string>
+    <string name="passbook_cash_date_error">Enter a valid date (e.g. 18-11-2026).</string>
+    <string name="passbook_cash_save_button">Save cash expense</string>
+    <string name="passbook_cash_delete_button">Delete cash expense</string>
+    <string name="passbook_detail_cash_entry_header">Manual Cash Expense</string>
+    <string name="passbook_detail_edit_cash_button">Edit cash entry</string>
+    <string name="passbook_detail_delete_cash_button">Delete</string>
+    <string name="passbook_detail_note_label">Personal Note (optional)</string>
+    <string name="passbook_detail_note_placeholder">Add a note for search or receipts…</string>
+    <string name="passbook_detail_tags_label">Tags (optional, comma-separated)</string>
+    <string name="passbook_detail_tags_placeholder">e.g. work, reimburse, cash</string>
+    <string name="passbook_csv_exporting">Exporting CSV…</string>
 </resources>

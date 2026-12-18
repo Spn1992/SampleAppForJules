@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -536,14 +537,17 @@ internal fun PassbookBudgetEditorDialog(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable(role = Role.Checkbox) { monthOnly = !monthOnly },
+                            .toggleable(
+                                value = monthOnly,
+                                onValueChange = { monthOnly = it },
+                                role = Role.Checkbox,
+                            ).testTag(PassbookBudgetTestTags.BUDGET_MONTH_ONLY_CHECKBOX),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Checkbox(
                         checked = monthOnly,
-                        onCheckedChange = { monthOnly = it },
-                        modifier = Modifier.testTag(PassbookBudgetTestTags.BUDGET_MONTH_ONLY_CHECKBOX),
+                        onCheckedChange = null,
                     )
                     Text(
                         text = stringResource(R.string.passbook_budget_dialog_month_only, monthLabel),
