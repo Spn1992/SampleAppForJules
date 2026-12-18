@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseMigrations
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -172,6 +173,7 @@ class SettingsDataMaintenanceController
                     scopedMoveRuleDao.getAllRules().forEach { rule ->
                         scopedMoveRuleDao.deleteRuleById(rule.ruleId)
                     }
+                    database.keywordSortingRuleDao().clearAll()
                     clearedLabels += "saved move rules"
                 }
                 if (SelectiveClearTarget.CUSTOM_FOLDERS in targets) {
@@ -187,15 +189,41 @@ class SettingsDataMaintenanceController
             withContext(Dispatchers.IO) {
                 contactsResolver.clearCache()
                 database.clearAllTables()
+                deleteLegacyPassbookCategoryOverridesPrefs()
                 clearDirectoryContents(File(context.filesDir, VAULT_ATTACHMENTS_DIR))
                 clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
                 clearDirectoryContents(context.cacheDir)
+                DatabaseDataErasureNotifier.notifyAllAppDataErased()
                 "Erased all app-managed data, vault attachments, and caches. Android system SMS/MMS messages remain intact."
             }
+
+        private fun deleteLegacyPassbookCategoryOverridesPrefs() {
+            runCatching {
+                context
+                    .getSharedPreferences(LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .commit()
+            }
+            runCatching {
+                context.deleteSharedPreferences(LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS)
+            }
+            runCatching {
+                val prefsFile =
+                    File(
+                        File(context.applicationInfo.dataDir, "shared_prefs"),
+                        "$LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS.xml",
+                    )
+                if (prefsFile.exists()) {
+                    prefsFile.delete()
+                }
+            }
+        }
 
         companion object {
             const val VAULT_ATTACHMENTS_DIR = "vault_attachments"
             const val ATTACHMENT_TEMP_DIR = "attachment_temp"
+            const val LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS = "passbook_category_overrides"
 
             internal fun computeDirectoryBytes(dir: File?): Long {
                 if (dir == null || !dir.exists()) return 0L

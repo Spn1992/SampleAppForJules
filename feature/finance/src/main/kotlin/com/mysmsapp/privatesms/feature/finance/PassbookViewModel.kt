@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -48,6 +49,7 @@ data class PassbookUiState(
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
     val categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+    val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
@@ -126,6 +128,15 @@ data class PassbookUiState(
             }
         }
         totals
+    }
+
+    val budgetSummary: PassbookBudgetSummary by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        PassbookBudgetCalculator.computeSummary(
+            activeYearMonth = selectedYearMonth?.toString().orEmpty(),
+            netSpendPaise = summary.netSpendPaise,
+            categoryTotalsPaise = categoryTotalsPaise,
+            budgets = budgetConfigs,
+        )
     }
 
     private fun filterTransactions(source: List<FinancialTransaction>): List<FinancialTransaction> {
@@ -214,7 +225,7 @@ data class PassbookUiState(
 }
 
 @HiltViewModel
-@Suppress("LongParameterList", "TooManyFunctions")
+@Suppress("LongParameterList", "TooManyFunctions", "LargeClass")
 class PassbookViewModel(
     initialReferenceTimeMillis: Long? = null,
     private val engine: PassbookLedgerEngine = PassbookLedgerEngine(),
@@ -223,6 +234,7 @@ class PassbookViewModel(
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val categoryOverrideStore: PassbookCategoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+    private val budgetStore: PassbookBudgetStore = InMemoryPassbookBudgetStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -230,6 +242,7 @@ class PassbookViewModel(
         engine: PassbookLedgerEngine,
         financeAuthSessionManager: FinanceAuthSessionManager,
         categoryOverrideStore: PassbookCategoryOverrideStore,
+        budgetStore: PassbookBudgetStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -238,6 +251,7 @@ class PassbookViewModel(
         defaultDispatcher = Dispatchers.Default,
         ioDispatcher = Dispatchers.IO,
         categoryOverrideStore = categoryOverrideStore,
+        budgetStore = budgetStore,
     )
 
     private data class ComputedLedgerUpdate(
@@ -270,7 +284,10 @@ class PassbookViewModel(
                         isFinanceLockEnabled = initialLockEnabled,
                         isFinanceLocked = initialLocked,
                         isLoading = repository != null,
-                    ).copy(categoryOverrides = categoryOverrideStore.overrides.value)
+                    ).copy(
+                        categoryOverrides = categoryOverrideStore.overrides.value,
+                        budgetConfigs = budgetStore.budgets.value,
+                    )
             },
         )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
@@ -310,6 +327,18 @@ class PassbookViewModel(
                         current
                     } else {
                         current.copy(categoryOverrides = overrides)
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            budgetStore.budgets.collect { budgets ->
+                _uiState.update { current ->
+                    if (current.budgetConfigs == budgets) {
+                        current
+                    } else {
+                        current.copy(budgetConfigs = budgets)
                     }
                 }
             }
@@ -465,6 +494,64 @@ class PassbookViewModel(
 
     fun clearCategoryOverride(transactionId: String) {
         setCategoryOverride(transactionId, null)
+    }
+
+    fun setMonthlyBudget(
+        category: PassbookExpenseCategory?,
+        limitPaise: Long,
+        monthSpecific: Boolean = false,
+    ) {
+        if (limitPaise <= 0L) return
+        val scopeKey =
+            category?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
+                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+        val yearMonth =
+            if (monthSpecific) {
+                _uiState.value.selectedYearMonth
+                    ?.toString()
+                    .orEmpty()
+            } else {
+                PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            }
+        budgetStore.setBudget(scopeKey = scopeKey, yearMonth = yearMonth, limitPaise = limitPaise)
+        val latest = budgetStore.budgets.value
+        _uiState.update { current ->
+            if (current.budgetConfigs == latest) current else current.copy(budgetConfigs = latest)
+        }
+    }
+
+    fun clearMonthlyBudget(
+        category: PassbookExpenseCategory?,
+        monthSpecific: Boolean = false,
+    ) {
+        val scopeKey =
+            category?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
+                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+        val yearMonth =
+            if (monthSpecific) {
+                _uiState.value.selectedYearMonth
+                    ?.toString()
+                    .orEmpty()
+            } else {
+                PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            }
+        budgetStore.clearBudget(scopeKey = scopeKey, yearMonth = yearMonth)
+        val latest = budgetStore.budgets.value
+        _uiState.update { current ->
+            if (current.budgetConfigs == latest) current else current.copy(budgetConfigs = latest)
+        }
+    }
+
+    fun dismissBudgetAlert(
+        scopeKey: String,
+        yearMonth: String,
+        level: BudgetAlertLevel,
+    ) {
+        budgetStore.dismissAlert(scopeKey = scopeKey, yearMonth = yearMonth, level = level)
+        val latest = budgetStore.budgets.value
+        _uiState.update { current ->
+            if (current.budgetConfigs == latest) current else current.copy(budgetConfigs = latest)
+        }
     }
 
     fun clearActivityFilters() {

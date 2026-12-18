@@ -1,0 +1,619 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+
+object PassbookBudgetTestTags {
+    const val BUDGET_ACTION_BUTTON = "passbook_budget_action_button"
+    const val OVERALL_BUDGET_PROGRESS = "passbook_overall_budget_progress"
+    const val CATEGORY_BUDGETS_CARD = "passbook_category_budgets_card"
+    const val BUDGET_EDITOR_DIALOG = "passbook_budget_editor_dialog"
+    const val BUDGET_AMOUNT_INPUT = "passbook_budget_amount_input"
+    const val BUDGET_AMOUNT_ERROR = "passbook_budget_amount_error"
+    const val BUDGET_MONTH_ONLY_CHECKBOX = "passbook_budget_month_only_checkbox"
+    const val BUDGET_SAVE_BUTTON = "passbook_budget_save_button"
+    const val BUDGET_CLEAR_BUTTON = "passbook_budget_clear_button"
+
+    fun alertBanner(scopeKey: String): String = "passbook_budget_alert_$scopeKey"
+
+    fun alertDismiss(scopeKey: String): String = "passbook_budget_alert_dismiss_$scopeKey"
+
+    fun categoryRow(category: PassbookExpenseCategory): String = "passbook_budget_category_${category.name}"
+
+    fun scopeChip(category: PassbookExpenseCategory?): String =
+        if (category == null) "passbook_budget_scope_OVERALL" else "passbook_budget_scope_${category.name}"
+}
+
+@Composable
+internal fun PassbookBudgetHeroStrip(
+    overallProgress: PassbookBudgetProgress?,
+    hasAnyBudget: Boolean,
+    monthLabel: String,
+    hideBalances: Boolean,
+    onOpenBudgetEditor: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (overallProgress != null) {
+            val spentLabel = InrCurrencyFormatter.formatMaskedOrValue(overallProgress.spentPaise, hideBalances)
+            val limitLabel = InrCurrencyFormatter.formatMaskedOrValue(overallProgress.limitPaise, hideBalances)
+            val statusLabel =
+                if (overallProgress.overspentPaise > 0L) {
+                    stringResource(
+                        R.string.passbook_budget_progress_overspent,
+                        spentLabel,
+                        limitLabel,
+                        InrCurrencyFormatter.formatMaskedOrValue(overallProgress.overspentPaise, hideBalances),
+                    )
+                } else {
+                    stringResource(
+                        R.string.passbook_budget_progress_remaining,
+                        spentLabel,
+                        limitLabel,
+                        InrCurrencyFormatter.formatMaskedOrValue(overallProgress.remainingPaise, hideBalances),
+                    )
+                }
+            val scopeTitle = stringResource(R.string.passbook_budget_overall_label)
+            val progressCd =
+                stringResource(
+                    R.string.passbook_budget_progress_cd,
+                    scopeTitle,
+                    overallProgress.utilizationPercent,
+                    spentLabel,
+                    limitLabel,
+                )
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = progressCd
+                        },
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text =
+                            if (overallProgress.isMonthOverride && monthLabel.isNotBlank()) {
+                                "$scopeTitle · ${stringResource(R.string.passbook_budget_month_badge, monthLabel)}"
+                            } else {
+                                scopeTitle
+                            },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "${overallProgress.utilizationPercent}%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = budgetProgressIndicatorColor(overallProgress.alertLevel),
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { overallProgress.utilizationRatio.coerceIn(0f, 1f) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape),
+                    color = budgetProgressIndicatorColor(overallProgress.alertLevel),
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color =
+                        if (overallProgress.alertLevel == BudgetAlertLevel.EXCEEDED_100) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(
+                onClick = onOpenBudgetEditor,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookBudgetTestTags.BUDGET_ACTION_BUTTON),
+            ) {
+                Text(
+                    text =
+                        stringResource(
+                            if (hasAnyBudget) R.string.passbook_budget_edit_cta else R.string.passbook_budget_set_cta,
+                        ),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PassbookBudgetAlertBannerItem(
+    alert: PassbookBudgetAlertBanner,
+    hideBalances: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scopeLabel = alert.category?.label ?: stringResource(R.string.passbook_budget_overall_label)
+    val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
+    val containerColor =
+        if (isExceeded) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.tertiaryContainer
+        }
+    val contentColor =
+        if (isExceeded) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onTertiaryContainer
+        }
+    val spentLabel = InrCurrencyFormatter.formatMaskedOrValue(alert.spentPaise, hideBalances)
+    val limitLabel = InrCurrencyFormatter.formatMaskedOrValue(alert.limitPaise, hideBalances)
+    val title =
+        if (isExceeded) {
+            stringResource(R.string.passbook_budget_alert_exceeded_title, scopeLabel, alert.utilizationPercent)
+        } else {
+            stringResource(R.string.passbook_budget_alert_warning_title, scopeLabel, alert.utilizationPercent)
+        }
+    val body =
+        if (isExceeded) {
+            stringResource(
+                R.string.passbook_budget_alert_exceeded_body,
+                InrCurrencyFormatter.formatMaskedOrValue(alert.overspentPaise, hideBalances),
+                spentLabel,
+                limitLabel,
+            )
+        } else {
+            stringResource(R.string.passbook_budget_alert_warning_body, spentLabel, limitLabel)
+        }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag(PassbookBudgetTestTags.alertBanner(alert.scopeKey)),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = if (isExceeded) Icons.Outlined.ErrorOutline else Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = contentColor,
+                )
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor,
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(PassbookBudgetTestTags.alertDismiss(alert.scopeKey)),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.passbook_budget_alert_dismiss_cd, scopeLabel),
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PassbookCategoryBudgetsCard(
+    categoryProgresses: List<PassbookBudgetProgress>,
+    hideBalances: Boolean,
+    onEditCategoryBudget: (PassbookExpenseCategory) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_budget_categories_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            categoryProgresses.forEach { progress ->
+                val category = progress.category ?: return@forEach
+                val spentLabel = InrCurrencyFormatter.formatMaskedOrValue(progress.spentPaise, hideBalances)
+                val limitLabel = InrCurrencyFormatter.formatMaskedOrValue(progress.limitPaise, hideBalances)
+                val statusLabel =
+                    if (progress.overspentPaise > 0L) {
+                        stringResource(
+                            R.string.passbook_budget_progress_overspent,
+                            spentLabel,
+                            limitLabel,
+                            InrCurrencyFormatter.formatMaskedOrValue(progress.overspentPaise, hideBalances),
+                        )
+                    } else {
+                        stringResource(
+                            R.string.passbook_budget_progress_remaining,
+                            spentLabel,
+                            limitLabel,
+                            InrCurrencyFormatter.formatMaskedOrValue(progress.remainingPaise, hideBalances),
+                        )
+                    }
+                val rowCd =
+                    stringResource(
+                        R.string.passbook_budget_progress_cd,
+                        category.label,
+                        progress.utilizationPercent,
+                        spentLabel,
+                        limitLabel,
+                    )
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                role = Role.Button,
+                                onClick = { onEditCategoryBudget(category) },
+                            ).padding(vertical = 4.dp)
+                            .testTag(PassbookBudgetTestTags.categoryRow(category))
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = rowCd
+                            },
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = category.label,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${progress.utilizationPercent}%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = budgetProgressIndicatorColor(progress.alertLevel),
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress.utilizationRatio.coerceIn(0f, 1f) },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                        color = budgetProgressIndicatorColor(progress.alertLevel),
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color =
+                            if (progress.alertLevel == BudgetAlertLevel.EXCEEDED_100) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Suppress("LongMethod", "CyclomaticComplexMethod")
+@Composable
+internal fun PassbookBudgetEditorDialog(
+    initialCategory: PassbookExpenseCategory?,
+    monthLabel: String,
+    activeYearMonth: String,
+    existingBudgets: List<PassbookBudgetConfig>,
+    hideBalances: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (PassbookExpenseCategory?, Long, Boolean) -> Unit,
+    onClear: (PassbookExpenseCategory?, Boolean) -> Unit,
+) {
+    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+    val selectedScopeKey =
+        selectedCategory?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
+            ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+    val existingMonthOverride =
+        remember(selectedScopeKey, activeYearMonth, existingBudgets) {
+            activeYearMonth.takeIf { it.isNotBlank() }?.let { ym ->
+                existingBudgets.firstOrNull { it.scopeKey == selectedScopeKey && it.yearMonth == ym }
+            }
+        }
+    val existingRecurring =
+        remember(selectedScopeKey, existingBudgets) {
+            existingBudgets.firstOrNull {
+                it.scopeKey == selectedScopeKey && it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            }
+        }
+    var monthOnly by remember(selectedScopeKey, existingMonthOverride) {
+        mutableStateOf(existingMonthOverride != null)
+    }
+    val currentConfig = if (monthOnly) existingMonthOverride else existingRecurring
+    var amountText by remember(selectedScopeKey, monthOnly, currentConfig) {
+        mutableStateOf(
+            if (hideBalances) {
+                ""
+            } else {
+                currentConfig?.let { PassbookBudgetCalculator.formatPaiseForInput(it.limitPaise) }.orEmpty()
+            },
+        )
+    }
+    var showAmountError by remember(selectedScopeKey, monthOnly) { mutableStateOf(false) }
+
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .testTag(PassbookBudgetTestTags.BUDGET_EDITOR_DIALOG),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_budget_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.passbook_budget_dialog_scope_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = selectedCategory == null,
+                    onClick = { selectedCategory = null },
+                    label = { Text(stringResource(R.string.passbook_budget_dialog_scope_overall)) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBudgetTestTags.scopeChip(null)),
+                )
+                PassbookExpenseCategory.entries.forEach { category ->
+                    FilterChip(
+                        selected = selectedCategory == category,
+                        onClick = { selectedCategory = category },
+                        label = { Text(category.label) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookBudgetTestTags.scopeChip(category)),
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { next ->
+                    amountText = next
+                    showAmountError = false
+                },
+                label = { Text(stringResource(R.string.passbook_budget_dialog_amount_label)) },
+                placeholder = { Text(stringResource(R.string.passbook_budget_dialog_amount_placeholder)) },
+                isError = showAmountError,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                supportingText =
+                    if (showAmountError) {
+                        {
+                            Text(
+                                text = stringResource(R.string.passbook_budget_dialog_amount_error),
+                                modifier = Modifier.testTag(PassbookBudgetTestTags.BUDGET_AMOUNT_ERROR),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT),
+            )
+
+            if (monthLabel.isNotBlank() && activeYearMonth.isNotBlank()) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(role = Role.Checkbox) { monthOnly = !monthOnly },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(
+                        checked = monthOnly,
+                        onCheckedChange = { monthOnly = it },
+                        modifier = Modifier.testTag(PassbookBudgetTestTags.BUDGET_MONTH_ONLY_CHECKBOX),
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_budget_dialog_month_only, monthLabel),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.passbook_budget_dialog_recurring_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (currentConfig != null) {
+                OutlinedButton(
+                    onClick = {
+                        onClear(selectedCategory, monthOnly)
+                        onDismiss()
+                    },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBudgetTestTags.BUDGET_CLEAR_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_budget_dialog_clear))
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.passbook_cancel))
+                }
+                Button(
+                    onClick = {
+                        val paise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountText)
+                        if (paise == null) {
+                            showAmountError = true
+                        } else {
+                            onSave(selectedCategory, paise, monthOnly)
+                            onDismiss()
+                        }
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_budget_dialog_save))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun budgetProgressIndicatorColor(level: BudgetAlertLevel): Color =
+    when (level) {
+        BudgetAlertLevel.NORMAL -> MaterialTheme.colorScheme.primary
+        BudgetAlertLevel.WARNING_80 -> MaterialTheme.colorScheme.tertiary
+        BudgetAlertLevel.EXCEEDED_100 -> MaterialTheme.colorScheme.error
+    }

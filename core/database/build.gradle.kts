@@ -14,7 +14,6 @@ dependencies {
     api(libs.androidx.room.ktx)
     api(libs.androidx.sqlite.ktx)
     implementation(libs.androidx.sqlite.framework)
-    implementation(project(":core:common"))
     implementation(project(":core:security"))
     implementation(project(":core:logging"))
     implementation(project(":intelligence:rules"))

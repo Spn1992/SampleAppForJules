@@ -514,6 +514,7 @@ fun SettingsRoute(
             onToggleAutoDownloadMmsWhenRoaming = viewModel::onToggleAutoDownloadMmsWhenRoaming,
             onUpdateMoveRule = viewModel::onUpdateMoveRule,
             onSaveKeywordRule = viewModel::onSaveKeywordRule,
+            onToggleKeywordRuleEnabled = viewModel::onToggleKeywordRuleEnabled,
             onDeleteKeywordRule = viewModel::onDeleteKeywordRule,
         )
 
@@ -612,6 +613,7 @@ fun SettingsScreen(
         destinationCategory: SmsCategory,
         customFolderName: String?,
     ) -> Unit = { _, _, _, _, _ -> },
+    onToggleKeywordRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteKeywordRule: (String) -> Unit = {},
 ) {
     Scaffold(
@@ -827,6 +829,7 @@ fun SettingsScreen(
                 savedKeywordRules = uiState.savedKeywordRules,
                 onUpdateMoveRule = onUpdateMoveRule,
                 onSaveKeywordRule = onSaveKeywordRule,
+                onToggleKeywordRuleEnabled = onToggleKeywordRuleEnabled,
                 onDeleteKeywordRule = onDeleteKeywordRule,
             )
 

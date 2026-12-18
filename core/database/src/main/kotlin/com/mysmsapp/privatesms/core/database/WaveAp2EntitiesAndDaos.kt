@@ -1,0 +1,267 @@
+package com.mysmsapp.privatesms.core.database
+
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
+import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
+import kotlinx.coroutines.flow.Flow
+import java.util.concurrent.CopyOnWriteArraySet
+
+/**
+ * Encrypted Room entity persisting user-selected Passbook expense category overrides
+ * inside SQLCipher (`passbook_category_overrides`), replacing legacy plaintext SharedPreferences.
+ */
+@Entity(
+    tableName = "passbook_category_overrides",
+    indices = [Index(value = ["updated_at_epoch_millis"])],
+)
+data class PassbookCategoryOverrideEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "transaction_id")
+    val transactionId: String,
+    @ColumnInfo(name = "category_name")
+    val categoryName: String,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
+@Dao
+interface PassbookCategoryOverrideDao {
+    @Query("SELECT * FROM passbook_category_overrides ORDER BY updated_at_epoch_millis DESC")
+    fun observeAll(): Flow<List<PassbookCategoryOverrideEntity>>
+
+    @Query("SELECT * FROM passbook_category_overrides ORDER BY updated_at_epoch_millis DESC")
+    suspend fun getAllSnapshot(): List<PassbookCategoryOverrideEntity>
+
+    @Upsert
+    suspend fun upsert(entity: PassbookCategoryOverrideEntity)
+
+    @Transaction
+    suspend fun upsertAll(entities: List<PassbookCategoryOverrideEntity>) {
+        entities.forEach { upsert(it) }
+    }
+
+    @Query("DELETE FROM passbook_category_overrides WHERE transaction_id = :transactionId")
+    suspend fun deleteByTransactionId(transactionId: String)
+
+    @Query("DELETE FROM passbook_category_overrides")
+    suspend fun clearAll()
+}
+
+/**
+ * Encrypted Room entity persisting monthly spend budget targets in paise (`Long`) for both
+ * overall monthly spend (`scope_key = "OVERALL"`) and per-category targets (`"CATEGORY:<ENUM>"`).
+ *
+ * `year_month = ""` represents a recurring default target applied to all months unless overridden
+ * by a month-specific row with `year_month = "YYYY-MM"`.
+ */
+@Entity(
+    tableName = "passbook_monthly_budgets",
+    primaryKeys = ["scope_key", "year_month"],
+    indices = [
+        Index(value = ["year_month"]),
+        Index(value = ["updated_at_epoch_millis"]),
+    ],
+)
+data class PassbookMonthlyBudgetEntity(
+    @ColumnInfo(name = "scope_key")
+    val scopeKey: String,
+    @ColumnInfo(name = "year_month")
+    val yearMonth: String,
+    @ColumnInfo(name = "limit_paise")
+    val limitPaise: Long,
+    @ColumnInfo(name = "dismissed_alert_level")
+    val dismissedAlertLevel: String? = null,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+) {
+    companion object {
+        const val SCOPE_OVERALL: String = "OVERALL"
+        const val CATEGORY_SCOPE_PREFIX: String = "CATEGORY:"
+        const val RECURRING_YEAR_MONTH: String = ""
+
+        fun categoryScopeKey(categoryName: String): String = "$CATEGORY_SCOPE_PREFIX${categoryName.trim()}"
+    }
+}
+
+@Dao
+interface PassbookMonthlyBudgetDao {
+    @Query("SELECT * FROM passbook_monthly_budgets ORDER BY year_month DESC, scope_key ASC")
+    fun observeAll(): Flow<List<PassbookMonthlyBudgetEntity>>
+
+    @Query("SELECT * FROM passbook_monthly_budgets ORDER BY year_month DESC, scope_key ASC")
+    suspend fun getAllSnapshot(): List<PassbookMonthlyBudgetEntity>
+
+    @Upsert
+    suspend fun upsert(entity: PassbookMonthlyBudgetEntity)
+
+    @Query("DELETE FROM passbook_monthly_budgets WHERE scope_key = :scopeKey AND year_month = :yearMonth")
+    suspend fun deleteBudget(
+        scopeKey: String,
+        yearMonth: String,
+    )
+
+    @Query(
+        "UPDATE passbook_monthly_budgets " +
+            "SET dismissed_alert_level = :dismissedAlertLevel, updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "WHERE scope_key = :scopeKey AND year_month = :yearMonth",
+    )
+    suspend fun updateDismissedAlertLevel(
+        scopeKey: String,
+        yearMonth: String,
+        dismissedAlertLevel: String?,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query("DELETE FROM passbook_monthly_budgets")
+    suspend fun clearAll()
+}
+
+/**
+ * Encrypted Room entity persisting user-configured keyword sorting rules inside SQLCipher
+ * (`keyword_sorting_rules`), mapping directly to [KeywordRuleMatchSpec] for deterministic
+ * SMS classification.
+ */
+@Entity(
+    tableName = "keyword_sorting_rules",
+    indices = [
+        Index(value = ["is_enabled"]),
+        Index(value = ["updated_at_epoch_ms"]),
+        Index(value = ["custom_folder_name"]),
+    ],
+)
+data class KeywordSortingRuleEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "rule_id")
+    val ruleId: String,
+    @ColumnInfo(name = "keyword")
+    val keyword: String,
+    @ColumnInfo(name = "target_category")
+    val targetCategory: String,
+    @ColumnInfo(name = "custom_folder_name")
+    val customFolderName: String? = null,
+    @ColumnInfo(name = "match_mode")
+    val matchMode: String,
+    @ColumnInfo(name = "is_enabled")
+    val isEnabled: Boolean = true,
+    @ColumnInfo(name = "priority")
+    val priority: Int = 0,
+    @ColumnInfo(name = "created_at_epoch_ms")
+    val createdAtEpochMs: Long,
+    @ColumnInfo(name = "updated_at_epoch_ms")
+    val updatedAtEpochMs: Long,
+) {
+    fun toMatchSpec(): KeywordRuleMatchSpec {
+        val parsedCategory =
+            runCatching { SmsCategory.valueOf(targetCategory) }
+                .getOrDefault(SmsCategory.PERSONAL)
+        val parsedMode =
+            runCatching { KeywordMatchMode.valueOf(matchMode) }
+                .getOrDefault(KeywordMatchMode.CONTAINS)
+        return KeywordRuleMatchSpec(
+            ruleId = ruleId,
+            keyword = keyword,
+            targetCategory = parsedCategory,
+            customFolderName = customFolderName?.takeIf { it.isNotBlank() },
+            matchMode = parsedMode,
+            isEnabled = isEnabled,
+            priority = priority,
+        )
+    }
+
+    companion object {
+        const val MIN_KEYWORD_LENGTH: Int = KeywordRuleMatchSpec.MIN_KEYWORD_LENGTH
+    }
+}
+
+@Dao
+@Suppress("TooManyFunctions")
+interface KeywordSortingRuleDao {
+    @Query("SELECT * FROM keyword_sorting_rules ORDER BY priority DESC, updated_at_epoch_ms DESC")
+    fun observeAll(): Flow<List<KeywordSortingRuleEntity>>
+
+    @Query("SELECT * FROM keyword_sorting_rules ORDER BY priority DESC, updated_at_epoch_ms DESC")
+    suspend fun getAllSnapshot(): List<KeywordSortingRuleEntity>
+
+    @Query("SELECT * FROM keyword_sorting_rules WHERE is_enabled = 1 ORDER BY priority DESC, updated_at_epoch_ms DESC")
+    suspend fun getEnabledSnapshot(): List<KeywordSortingRuleEntity>
+
+    @Query("SELECT * FROM keyword_sorting_rules WHERE rule_id = :ruleId LIMIT 1")
+    suspend fun getById(ruleId: String): KeywordSortingRuleEntity?
+
+    @Upsert
+    suspend fun upsert(entity: KeywordSortingRuleEntity)
+
+    @Transaction
+    suspend fun upsertAll(entities: List<KeywordSortingRuleEntity>) {
+        entities.forEach { upsert(it) }
+    }
+
+    @Query(
+        "UPDATE keyword_sorting_rules " +
+            "SET is_enabled = :isEnabled, updated_at_epoch_ms = :updatedAtEpochMs " +
+            "WHERE rule_id = :ruleId",
+    )
+    suspend fun setEnabled(
+        ruleId: String,
+        isEnabled: Boolean,
+        updatedAtEpochMs: Long,
+    )
+
+    @Query("DELETE FROM keyword_sorting_rules WHERE rule_id = :ruleId")
+    suspend fun deleteById(ruleId: String)
+
+    @Query("DELETE FROM keyword_sorting_rules")
+    suspend fun clearAll()
+
+    @Query("SELECT COUNT(*) FROM keyword_sorting_rules")
+    suspend fun countAll(): Int
+
+    @Query("SELECT COALESCE(MAX(updated_at_epoch_ms), 0) FROM keyword_sorting_rules")
+    suspend fun getMaxUpdatedAt(): Long
+
+    @Query("DELETE FROM keyword_sorting_rules WHERE LOWER(custom_folder_name) = LOWER(:folderName)")
+    suspend fun deleteByCustomFolderName(folderName: String)
+
+    @Query(
+        "UPDATE keyword_sorting_rules " +
+            "SET custom_folder_name = :newFolderName, updated_at_epoch_ms = :updatedAtEpochMs " +
+            "WHERE LOWER(custom_folder_name) = LOWER(:oldFolderName)",
+    )
+    suspend fun renameCustomFolder(
+        oldFolderName: String,
+        newFolderName: String,
+        updatedAtEpochMs: Long,
+    )
+}
+
+/**
+ * Lightweight, thread-safe in-process notification bus so full data erasure
+ * (`eraseAllAppManagedData`) can immediately clear in-memory caches held by feature modules
+ * (such as Passbook category overrides and budgets) without introducing cross-feature Gradle
+ * dependencies.
+ */
+object DatabaseDataErasureNotifier {
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
+
+    fun registerListener(listener: () -> Unit) {
+        listeners.add(listener)
+    }
+
+    fun unregisterListener(listener: () -> Unit) {
+        listeners.remove(listener)
+    }
+
+    fun notifyAllAppDataErased() {
+        for (listener in listeners) {
+            runCatching { listener() }
+        }
+    }
+}

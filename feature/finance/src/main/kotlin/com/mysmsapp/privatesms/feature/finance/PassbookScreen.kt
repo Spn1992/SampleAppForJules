@@ -95,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -145,6 +146,9 @@ fun PassbookScreen(
     onRetryLoad: () -> Unit = {},
     onDismissCsvExportFeedback: (() -> Unit)? = null,
     onSetCategoryOverride: ((String, PassbookExpenseCategory?) -> Unit)? = null,
+    onSaveBudget: ((PassbookExpenseCategory?, Long, Boolean) -> Unit)? = null,
+    onClearBudget: ((PassbookExpenseCategory?, Boolean) -> Unit)? = null,
+    onDismissBudgetAlert: ((String, String, BudgetAlertLevel) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -153,6 +157,29 @@ fun PassbookScreen(
         onSetCategoryOverride ?: { txnId, category ->
             PassbookCategoryOverrideStoreRegistry.getOrCreate(context).setCategoryOverride(txnId, category)
         }
+    val activeYearMonth = state.selectedYearMonth?.toString().orEmpty()
+    val effectiveOnSaveBudget: (PassbookExpenseCategory?, Long, Boolean) -> Unit =
+        onSaveBudget ?: { category, limitPaise, monthOnly ->
+            val scopeKey =
+                category?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
+                    ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+            val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            PassbookBudgetStoreRegistry.getOrCreate(context).setBudget(scopeKey, ym, limitPaise)
+        }
+    val effectiveOnClearBudget: (PassbookExpenseCategory?, Boolean) -> Unit =
+        onClearBudget ?: { category, monthOnly ->
+            val scopeKey =
+                category?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
+                    ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+            val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            PassbookBudgetStoreRegistry.getOrCreate(context).clearBudget(scopeKey, ym)
+        }
+    val effectiveOnDismissBudgetAlert: (String, String, BudgetAlertLevel) -> Unit =
+        onDismissBudgetAlert ?: { scopeKey, yearMonth, level ->
+            PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(scopeKey, yearMonth, level)
+        }
+    var showBudgetEditor by remember { mutableStateOf(false) }
+    var budgetEditorInitialCategory by remember { mutableStateOf<PassbookExpenseCategory?>(null) }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
@@ -439,6 +466,25 @@ fun PassbookScreen(
                     }
                 }
 
+                val budgetSummary = state.budgetSummary
+                if (budgetSummary.activeAlerts.isNotEmpty()) {
+                    budgetSummary.activeAlerts.forEach { alert ->
+                        item(key = "budget_alert_${alert.scopeKey}_${alert.yearMonth}") {
+                            PassbookBudgetAlertBannerItem(
+                                alert = alert,
+                                hideBalances = hideBalances,
+                                onDismiss = {
+                                    effectiveOnDismissBudgetAlert(alert.scopeKey, alert.yearMonth, alert.alertLevel)
+                                },
+                                modifier =
+                                    Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .padding(bottom = 10.dp),
+                            )
+                        }
+                    }
+                }
+
                 item(key = "net_spend_hero") {
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         NetSpendHeroCard(
@@ -452,6 +498,29 @@ fun PassbookScreen(
                             canNavigateNextMonth = state.canNavigateNextMonth,
                             onPreviousMonthClick = onPreviousMonthClick,
                             onNextMonthClick = onNextMonthClick,
+                            overallBudgetProgress = budgetSummary.overallProgress,
+                            hasAnyBudget = budgetSummary.hasAnyBudget,
+                            onOpenBudgetEditor = {
+                                budgetEditorInitialCategory = null
+                                showBudgetEditor = true
+                            },
+                        )
+                    }
+                }
+
+                if (budgetSummary.categoryProgresses.isNotEmpty()) {
+                    item(key = "category_budgets_card") {
+                        PassbookCategoryBudgetsCard(
+                            categoryProgresses = budgetSummary.categoryProgresses,
+                            hideBalances = hideBalances,
+                            onEditCategoryBudget = { category ->
+                                budgetEditorInitialCategory = category
+                                showBudgetEditor = true
+                            },
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 16.dp)
+                                    .padding(top = 12.dp),
                         )
                     }
                 }
@@ -508,6 +577,19 @@ fun PassbookScreen(
                     onRowClick = { onSelectTransaction(it.id) },
                 )
             }
+        }
+
+        if (showBudgetEditor && !state.isFinanceLocked) {
+            PassbookBudgetEditorDialog(
+                initialCategory = budgetEditorInitialCategory,
+                monthLabel = summary.monthLabel,
+                activeYearMonth = activeYearMonth,
+                existingBudgets = state.budgetConfigs,
+                hideBalances = hideBalances,
+                onDismiss = { showBudgetEditor = false },
+                onSave = effectiveOnSaveBudget,
+                onClear = effectiveOnClearBudget,
+            )
         }
 
         if (showExportCsvDialog && !state.isFinanceLocked) {
@@ -914,6 +996,9 @@ private fun NetSpendHeroCard(
     canNavigateNextMonth: Boolean = false,
     onPreviousMonthClick: () -> Unit = {},
     onNextMonthClick: () -> Unit = {},
+    overallBudgetProgress: PassbookBudgetProgress? = null,
+    hasAnyBudget: Boolean = false,
+    onOpenBudgetEditor: () -> Unit = {},
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -1035,6 +1120,15 @@ private fun NetSpendHeroCard(
                     }
                 }
             }
+
+            PassbookBudgetHeroStrip(
+                overallProgress = overallBudgetProgress,
+                hasAnyBudget = hasAnyBudget,
+                monthLabel = monthLabel,
+                hideBalances = hideBalances,
+                onOpenBudgetEditor = onOpenBudgetEditor,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
