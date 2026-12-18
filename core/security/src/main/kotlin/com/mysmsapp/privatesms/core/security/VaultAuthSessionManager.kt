@@ -329,6 +329,23 @@ class VaultAuthSessionManager(
         }
     }
 
+    fun nextAutoLockDelayMillis(): Long? =
+        sessionCore.withStateLock {
+            val now = clockMillis()
+            val timeout = persistedInactivityTimeoutMillis
+            var smallestRemaining: Long? = null
+            if (_isUnlocked.value) {
+                val remaining = (timeout - (now - lastVaultActivityMillis)).coerceAtLeast(0L)
+                smallestRemaining = remaining
+            }
+            val appLockActive = persistedAppLockEnabled || sessionCore.hasReadErrorLocked
+            if (_isAppUnlocked.value && appLockActive) {
+                val remaining = (timeout - (now - lastAppActivityMillis)).coerceAtLeast(0L)
+                smallestRemaining = smallestRemaining?.let { minOf(it, remaining) } ?: remaining
+            }
+            smallestRemaining
+        }
+
     fun lockSession() {
         sessionCore.withStateLock {
             pinConfigurationAuthorized = false

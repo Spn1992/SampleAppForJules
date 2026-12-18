@@ -157,6 +157,16 @@ class FinanceAuthSessionManager(
         }
     }
 
+    fun nextAutoLockDelayMillis(): Long? =
+        sessionCore.withStateLock {
+            val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
+            if (!_isFinanceUnlocked.value || !lockActive) {
+                return@withStateLock null
+            }
+            val now = clockMillis()
+            (inactivityTimeoutMillis - (now - lastActivityMillis)).coerceAtLeast(0L)
+        }
+
     fun lockSession() {
         sessionCore.withStateLock {
             _isFinanceUnlocked.value = false

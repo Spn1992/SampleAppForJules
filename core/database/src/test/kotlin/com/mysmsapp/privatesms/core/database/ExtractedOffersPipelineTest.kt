@@ -181,4 +181,105 @@ class ExtractedOffersPipelineTest {
             assertEquals(1, prunedHidden)
             assertTrue(database.extractedOfferDao().getAllOffersSnapshot().isEmpty())
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `observeVisibleOffers excludes dismissed and expired active offers while preserving used and null-expiry offers`() =
+        runTest {
+            val smsIds = listOf("sms:v1", "sms:v2", "sms:v3", "sms:v4", "sms:v5")
+            database.passbookDao().upsertSmsMessages(
+                smsIds.mapIndexed { idx, id ->
+                    SmsMessageMetaEntity(
+                        smsId = id,
+                        senderAddress = "VM-OFFER-P",
+                        previewBody = "Promo $idx",
+                        timestampEpochMillis = anchorMillis + idx,
+                        simSlot = 0,
+                        category = "Promotions",
+                        createdAt = anchorMillis,
+                        updatedAt = anchorMillis,
+                    )
+                },
+            )
+            val dao = database.extractedOfferDao()
+            dao.upsertAll(
+                listOf(
+                    sampleOffer("off-active-future", "sms:v1", "swiggy", anchorMillis + 10_000L, ExtractedOfferStatus.ACTIVE),
+                    sampleOffer("off-active-expired", "sms:v2", "zomato", anchorMillis - 1L, ExtractedOfferStatus.ACTIVE),
+                    sampleOffer("off-dismissed", "sms:v3", "myntra", anchorMillis + 20_000L, ExtractedOfferStatus.DISMISSED),
+                    sampleOffer("off-used-expired", "sms:v4", "flipkart", anchorMillis - 5_000L, ExtractedOfferStatus.USED),
+                    sampleOffer("off-active-null-expiry", "sms:v5", "amazon", null, ExtractedOfferStatus.ACTIVE),
+                ),
+            )
+
+            val visible = dao.observeVisibleOffers(nowMillis = anchorMillis, limit = 10).first()
+            assertEquals(
+                listOf("off-used-expired", "off-active-future", "off-active-null-expiry"),
+                visible.map { it.offerId },
+            )
+            val limited = dao.observeVisibleOffers(nowMillis = anchorMillis, limit = 2).first()
+            assertEquals(listOf("off-used-expired", "off-active-future"), limited.map { it.offerId })
+        }
+
+    @Test
+    fun `setOfferSaved, observeSavedOffers, category classification, and re-ingestion preserve saved state`() =
+        runTest {
+            val promoSms =
+                IncomingSms(
+                    messageId = "sms:701",
+                    sender = "VM-SWIGGY-P",
+                    body = "Flat Rs.150 off on Swiggy orders above Rs.399. Use code SWIGGY150. Valid till tonight!",
+                    timestampEpochMs = anchorMillis,
+                    formattedTime = "10:30 AM",
+                )
+            scopedInboxRepository.evaluateAndPersistBatch(listOf(promoSms), nowEpochMs = anchorMillis)
+
+            val dao = database.extractedOfferDao()
+            val offer = dao.getAllOffersSnapshot().single()
+            assertEquals(ExtractedOfferCategory.FOOD, offer.category)
+            assertEquals(false, offer.isSaved)
+            assertEquals(null, offer.savedAtEpochMillis)
+
+            assertEquals(1, dao.setOfferSaved(offer.offerId, isSaved = true, nowEpochMillis = anchorMillis + 5_000L))
+            val saved = dao.observeSavedOffers().first()
+            assertEquals(1, saved.size)
+            assertEquals(true, saved.single().isSaved)
+            assertEquals(anchorMillis + 5_000L, saved.single().savedAtEpochMillis)
+
+            // Re-ingestion uses insertAllIgnore, so saved state & savedAtEpochMillis survive
+            scopedInboxRepository.evaluateAndPersistBatch(listOf(promoSms), nowEpochMs = anchorMillis + 10_000L)
+            val afterReingest = dao.getById(offer.offerId)!!
+            assertEquals(true, afterReingest.isSaved)
+            assertEquals(anchorMillis + 5_000L, afterReingest.savedAtEpochMillis)
+
+            // Dismissing hides from observeSavedOffers; unsaving clears savedAtEpochMillis
+            assertEquals(1, dao.setOfferSaved(offer.offerId, isSaved = false, nowEpochMillis = anchorMillis + 15_000L))
+            assertTrue(dao.observeSavedOffers().first().isEmpty())
+            assertEquals(null, dao.getById(offer.offerId)?.savedAtEpochMillis)
+        }
+
+    private fun sampleOffer(
+        offerId: String,
+        sourceSmsId: String,
+        merchantNormalized: String,
+        expiryEpochMillis: Long?,
+        status: String,
+    ): ExtractedOfferEntity =
+        ExtractedOfferEntity(
+            offerId = offerId,
+            sourceSmsId = sourceSmsId,
+            senderAddress = "VM-OFFER-P",
+            merchantNormalized = merchantNormalized,
+            merchantDisplayName = merchantNormalized.replaceFirstChar { it.uppercaseChar() },
+            couponCode = "CODE10",
+            discountSummary = "10% off",
+            expiryEpochMillis = expiryEpochMillis,
+            confidence = 0.95f,
+            status = status,
+            sourceBodyPreview = "Promo",
+            receivedAtEpochMillis = anchorMillis,
+            createdAtEpochMillis = anchorMillis,
+            updatedAtEpochMillis = anchorMillis,
+            category = ExtractedOfferCategory.forMerchant(merchantNormalized),
+        )
 }

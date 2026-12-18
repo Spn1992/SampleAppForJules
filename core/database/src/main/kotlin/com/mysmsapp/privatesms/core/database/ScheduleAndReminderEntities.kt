@@ -306,6 +306,16 @@ interface ReminderScheduleDao {
     fun observeAllRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
 
     @Transaction
+    @Query(
+        """
+        SELECT * FROM reminders
+        WHERE status IN ('SUGGESTED', 'ACTIVE', 'COMPLETED')
+        ORDER BY event_epoch_millis ASC
+        """,
+    )
+    fun observeNonDismissedRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
+
+    @Transaction
     @Query("SELECT * FROM reminders WHERE reminder_id = :reminderId LIMIT 1")
     suspend fun getReminderWithSchedules(reminderId: String): ReminderWithSchedules?
 
@@ -434,6 +444,16 @@ interface ScheduledMessageLedgerDao {
     @Transaction
     @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
     fun observeAllWithParts(): Flow<List<ScheduledMessageWithParts>>
+
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM scheduled_messages
+        WHERE state IN (:states)
+        ORDER BY scheduled_for_epoch_millis ASC
+        """,
+    )
+    fun observeWithPartsByStates(states: List<String>): Flow<List<ScheduledMessageWithParts>>
 
     @Transaction
     @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")

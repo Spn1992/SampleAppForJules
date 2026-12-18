@@ -25,7 +25,9 @@ interface VaultTrashDao {
     suspend fun getMessageMetaById(messageMetaId: Long): MessageMetaEntity?
 
     @Query("SELECT * FROM message_meta WHERE message_meta_id IN (:ids)")
-    suspend fun getMessageMetasByIds(ids: List<Long>): List<MessageMetaEntity>
+    suspend fun getMessageMetasByIdsChunk(ids: List<Long>): List<MessageMetaEntity>
+
+    suspend fun getMessageMetasByIds(ids: List<Long>): List<MessageMetaEntity> = chunkedIdQuery(ids) { getMessageMetasByIdsChunk(it) }
 
     @Query(
         """
@@ -133,6 +135,52 @@ interface VaultTrashDao {
         """
         SELECT EXISTS(
             SELECT 1 FROM message_meta
+            WHERE storage_state = 'VAULT_OWNED'
+            LIMIT 1
+        ) OR EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND origin_before_trash = 'VAULT_OWNED'
+            LIMIT 1
+        )
+        """,
+    )
+    fun observeHasProtectedVaultItems(): Flow<Boolean>
+
+    @Query(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN storage_state = 'VAULT_OWNED' THEN 1 ELSE 0 END), 0) AS vault_count,
+            COALESCE(SUM(CASE WHEN storage_state = 'TRASH_OWNED' THEN 1 ELSE 0 END), 0) AS trash_count,
+            COALESCE(
+                SUM(CASE WHEN storage_state = 'TRASH_OWNED' AND origin_before_trash = 'VAULT_OWNED' THEN 1 ELSE 0 END),
+                0
+            ) AS vault_originated_trash_count
+        FROM message_meta
+        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+        """,
+    )
+    fun observeHiddenMessageSummaryCounts(): Flow<HiddenMessageSummaryCounts>
+
+    @Query(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN storage_state = 'VAULT_OWNED' THEN 1 ELSE 0 END), 0) AS vault_count,
+            COALESCE(SUM(CASE WHEN storage_state = 'TRASH_OWNED' THEN 1 ELSE 0 END), 0) AS trash_count,
+            COALESCE(
+                SUM(CASE WHEN storage_state = 'TRASH_OWNED' AND origin_before_trash = 'VAULT_OWNED' THEN 1 ELSE 0 END),
+                0
+            ) AS vault_originated_trash_count
+        FROM message_meta
+        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+        """,
+    )
+    suspend fun getHiddenMessageSummaryCounts(): HiddenMessageSummaryCounts
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
             WHERE thread_id = :threadId
               AND storage_state = :state
             LIMIT 1
@@ -167,9 +215,23 @@ interface VaultTrashDao {
 
     @Query(
         """
-        SELECT * FROM message_meta
-        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          AND message_meta_id > :afterMessageMetaId
+        SELECT * FROM (
+            SELECT * FROM (
+                SELECT * FROM message_meta
+                WHERE storage_state = 'VAULT_OWNED'
+                  AND message_meta_id > :afterMessageMetaId
+                ORDER BY message_meta_id ASC
+                LIMIT :limit
+            )
+            UNION ALL
+            SELECT * FROM (
+                SELECT * FROM message_meta
+                WHERE storage_state = 'TRASH_OWNED'
+                  AND message_meta_id > :afterMessageMetaId
+                ORDER BY message_meta_id ASC
+                LIMIT :limit
+            )
+        )
         ORDER BY message_meta_id ASC
         LIMIT :limit
         """,
@@ -194,6 +256,15 @@ interface VaultTrashDao {
 
     @Query("DELETE FROM message_meta WHERE message_meta_id IN (:ids)")
     suspend fun deleteMessageMetasByIds(ids: List<Long>)
+
+    @Transaction
+    suspend fun deleteMessageMetasAndFtsByIds(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        for (chunk in ids.distinct().chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            deleteMessageMetasByIds(chunk)
+            deleteFtsEntriesByIds(chunk)
+        }
+    }
 
     // --- Archived SMS Envelope ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -279,7 +350,10 @@ interface VaultTrashDao {
           AND encrypted_file_relative_path IS NOT NULL
         """,
     )
-    suspend fun getEncryptedAttachmentPathsForMessages(messageMetaIds: List<Long>): List<String>
+    suspend fun getEncryptedAttachmentPathsForMessagesChunk(messageMetaIds: List<Long>): List<String>
+
+    suspend fun getEncryptedAttachmentPathsForMessages(messageMetaIds: List<Long>): List<String> =
+        chunkedIdQuery(messageMetaIds) { getEncryptedAttachmentPathsForMessagesChunk(it) }
 
     @Query("DELETE FROM archived_mms_pdu WHERE message_meta_id = :messageMetaId")
     suspend fun deleteArchivedMmsCascade(messageMetaId: Long)
@@ -293,6 +367,12 @@ interface VaultTrashDao {
 
     @Query("SELECT * FROM suppression_tombstone WHERE message_meta_id = :messageMetaId LIMIT 1")
     suspend fun getTombstoneForMessage(messageMetaId: Long): SuppressionTombstoneEntity?
+
+    @Query("SELECT * FROM suppression_tombstone WHERE message_meta_id IN (:messageMetaIds)")
+    suspend fun getTombstonesByMessageMetaIdsChunk(messageMetaIds: List<Long>): List<SuppressionTombstoneEntity>
+
+    suspend fun getTombstonesByMessageMetaIds(messageMetaIds: List<Long>): List<SuppressionTombstoneEntity> =
+        chunkedIdQuery(messageMetaIds) { getTombstonesByMessageMetaIdsChunk(it) }
 
     @Query(
         """
@@ -348,9 +428,6 @@ interface VaultTrashDao {
     // --- FTS Search Index (strictly PROVIDER_BACKED) ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFtsEntry(entry: MessageSearchFtsEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertFtsEntries(entries: List<MessageSearchFtsEntity>)
 
     @Query("DELETE FROM message_search_fts WHERE rowid = :messageMetaId")
     suspend fun deleteFtsEntry(messageMetaId: Long)
@@ -583,6 +660,21 @@ interface VaultTrashDao {
     companion object {
         const val DEFAULT_PROJECTION_PAGE_SIZE = 500
     }
+}
+
+data class HiddenMessageSummaryCounts(
+    @ColumnInfo(name = "vault_count")
+    val vaultCount: Int,
+    @ColumnInfo(name = "trash_count")
+    val trashCount: Int,
+    @ColumnInfo(name = "vault_originated_trash_count")
+    val vaultOriginatedTrashCount: Int,
+) {
+    val totalHiddenCount: Int
+        get() = vaultCount + trashCount
+
+    val hasProtectedVaultItems: Boolean
+        get() = vaultCount > 0 || vaultOriginatedTrashCount > 0
 }
 
 data class ProviderBackedSyncKeyProjection(
