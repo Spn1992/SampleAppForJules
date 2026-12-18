@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,7 +53,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +84,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
@@ -927,7 +925,7 @@ private fun ReminderCategoryFilterRow(
     ) {
         ReminderFilterCategory.entries.forEach { category ->
             val isSelected = selectedFilter == category
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = isSelected,
                 onClick = { onSelectFilter(category) },
                 label = {
@@ -936,41 +934,16 @@ private fun ReminderCategoryFilterRow(
                         style = MaterialTheme.typography.labelLarge,
                     )
                 },
-                leadingIcon =
-                    if (isSelected) {
-                        {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    } else {
-                        null
-                    },
                 shape = CircleShape,
                 colors =
                     FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                         labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
-                border =
-                    FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = isSelected,
-                        borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
-                        selectedBorderColor = MaterialTheme.colorScheme.primary,
-                        borderWidth = 1.dp,
-                        selectedBorderWidth = 1.5.dp,
-                    ),
-                modifier =
-                    Modifier
-                        .minimumInteractiveComponentSize()
-                        .heightIn(min = 48.dp)
-                        .testTag("reminders_filter_${category.name}"),
+                modifier = Modifier.testTag("reminders_filter_${category.name}"),
             )
         }
     }

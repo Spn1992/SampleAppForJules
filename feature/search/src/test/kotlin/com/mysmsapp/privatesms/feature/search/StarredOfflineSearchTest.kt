@@ -392,12 +392,12 @@ class StarredOfflineSearchTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("search_filter_starred").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("search_active_filter_starred").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithText("Showing 2 matches across full inbox history").assertIsDisplayed()
 
         saveViewScreenshot(checkNotNull(hostView), "/tmp/offline_search_starred_filter.png")
 
-        composeRule.onNodeWithTag("search_filter_starred").performClick()
+        composeRule.onNodeWithTag("search_active_filter_starred").performClick()
         assertEquals(1, starredToggled)
 
         composeRule.onNodeWithTag("offline_search_result_1").performClick()

@@ -18,6 +18,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -66,12 +68,14 @@ internal fun LazyListScope.settledActivityItems(
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     selectedCategory: PassbookExpenseCategory? = null,
     categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+    transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     hasActiveFilters: Boolean = selectedAccount != null,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onClearAccountFilter: () -> Unit,
     onClearAllFilters: () -> Unit = onClearAccountFilter,
+    onAddManualCashClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
@@ -80,6 +84,7 @@ internal fun LazyListScope.settledActivityItems(
             selectedAccount = selectedAccount,
             topPadding = topPadding,
             onClearAccountFilter = onClearAccountFilter,
+            onAddManualCashClick = onAddManualCashClick,
             onExportCsvClick = onExportCsvClick,
         )
     }
@@ -115,6 +120,7 @@ internal fun LazyListScope.settledActivityItems(
                 totalCount = totalCount,
                 hideBalances = hideBalances,
                 categoryOverride = categoryOverrides[txn.id],
+                annotation = transactionAnnotations[txn.id],
                 onClick = { onRowClick(txn) },
             )
         }
@@ -196,6 +202,7 @@ private fun SettledActivityHeaderRow(
     selectedAccount: FinancialAccountRef?,
     topPadding: Dp,
     onClearAccountFilter: () -> Unit,
+    onAddManualCashClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
 ) {
     FlowRow(
@@ -217,6 +224,26 @@ private fun SettledActivityHeaderRow(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onAddManualCashClick != null) {
+                TextButton(
+                    onClick = onAddManualCashClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookManualCashTestTags.ADD_CASH_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_add_cash_button),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
             if (onExportCsvClick != null) {
                 TextButton(
                     onClick = onExportCsvClick,
@@ -329,6 +356,7 @@ private fun SettledActivityRowSurface(
     totalCount: Int,
     hideBalances: Boolean,
     categoryOverride: PassbookExpenseCategory? = null,
+    annotation: TransactionAnnotation? = null,
     onClick: () -> Unit,
 ) {
     val isFirst = index == 0
@@ -374,6 +402,7 @@ private fun SettledActivityRowSurface(
                 txn = txn,
                 hideBalances = hideBalances,
                 categoryOverride = categoryOverride,
+                annotation = annotation,
                 onClick = onClick,
             )
         }
@@ -464,6 +493,12 @@ internal fun formatActivityTransactionSubtitle(
     txn: FinancialTransaction,
     hideBalances: Boolean,
 ): String {
+    if (isManualCashTransaction(txn)) {
+        return stringResource(
+            R.string.passbook_subtitle_manual_cash,
+            SmsDateFormatter.formatDayMonth(txn.occurredAtEpochMillis),
+        )
+    }
     val shortInst =
         txn.institution
             .replace(" Bank", "")

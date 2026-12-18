@@ -1,5 +1,11 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,6 +34,60 @@ internal val BlockRuleType.labelRes: Int
             BlockRuleType.KEYWORD -> R.string.blocking_rule_type_keyword
         }
 
+internal val BlockingRuleKind.labelRes: Int
+    get() =
+        when (this) {
+            BlockingRuleKind.SENDER -> R.string.blocking_rule_type_sender
+            BlockingRuleKind.HEADER -> R.string.blocking_rule_type_header
+            BlockingRuleKind.PREFIX -> R.string.blocking_rule_type_prefix
+            BlockingRuleKind.KEYWORD -> R.string.blocking_rule_type_keyword
+            BlockingRuleKind.WILDCARD -> R.string.blocking_rule_type_wildcard
+            BlockingRuleKind.NON_NUMERIC -> R.string.blocking_rule_type_non_numeric
+            BlockingRuleKind.INTERNATIONAL_PREFIX -> R.string.blocking_rule_type_intl_prefix
+        }
+
+internal val BlockingRuleKind.placeholderRes: Int?
+    get() =
+        when (this) {
+            BlockingRuleKind.SENDER -> R.string.blocking_placeholder_sender
+            BlockingRuleKind.HEADER -> R.string.blocking_placeholder_header
+            BlockingRuleKind.PREFIX -> R.string.blocking_placeholder_prefix
+            BlockingRuleKind.KEYWORD -> R.string.blocking_placeholder_keyword
+            BlockingRuleKind.WILDCARD -> R.string.blocking_placeholder_wildcard
+            BlockingRuleKind.INTERNATIONAL_PREFIX -> R.string.blocking_placeholder_intl_prefix
+            BlockingRuleKind.NON_NUMERIC -> null
+        }
+
+internal val BlockingRuleKind.helperHintRes: Int?
+    get() =
+        when (this) {
+            BlockingRuleKind.WILDCARD -> R.string.blocking_hint_wildcard
+            BlockingRuleKind.INTERNATIONAL_PREFIX -> R.string.blocking_hint_intl_prefix
+            else -> null
+        }
+
+@Composable
+internal fun formatRulePatternDisplay(
+    kind: BlockingRuleKind,
+    pattern: String,
+): String =
+    when (kind) {
+        BlockingRuleKind.NON_NUMERIC -> stringResource(R.string.blocking_non_numeric_rule_summary)
+        BlockingRuleKind.INTERNATIONAL_PREFIX ->
+            when {
+                pattern == ExtendedBlockRuleMatcher.NON_LOCAL_INTERNATIONAL_INPUT ||
+                    pattern.equals("NON_LOCAL", ignoreCase = true) ->
+                    stringResource(R.string.blocking_intl_non_local_rule_summary)
+
+                pattern.startsWith("!") && pattern.length > 1 ->
+                    stringResource(R.string.blocking_intl_non_local_except_format, pattern.substring(1))
+
+                else -> pattern
+            }
+
+        else -> pattern
+    }
+
 @Composable
 internal fun BlockingTextResource.resolve(): String =
     when (this) {
@@ -36,6 +96,12 @@ internal fun BlockingTextResource.resolve(): String =
         is BlockingTextResource.WithRuleType -> {
             val locale = LocalLocale.current.platformLocale
             val ruleLabel = stringResource(ruleType.labelRes).lowercase(locale)
+            stringResource(resId, ruleLabel)
+        }
+
+        is BlockingTextResource.WithRuleKind -> {
+            val locale = LocalLocale.current.platformLocale
+            val ruleLabel = stringResource(ruleKind.labelRes).lowercase(locale)
             stringResource(resId, ruleLabel)
         }
     }
@@ -57,6 +123,7 @@ internal fun ConfirmDeleteRuleDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val displayPattern = formatRulePatternDisplay(rule.kind, rule.pattern)
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("blocking_confirm_delete_rule_dialog"),
@@ -66,8 +133,8 @@ internal fun ConfirmDeleteRuleDialog(
                 text =
                     stringResource(
                         R.string.blocking_confirm_delete_rule_body,
-                        rule.pattern,
-                        stringResource(rule.type.labelRes),
+                        displayPattern,
+                        stringResource(rule.kind.labelRes),
                     ),
             )
         },
@@ -146,4 +213,22 @@ internal fun ConfirmDeleteQuarantinedDialog(
             }
         },
     )
+}
+
+internal tailrec fun Context.findActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
+internal fun openAppDetailsSettings(context: Context) {
+    runCatching {
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
 }

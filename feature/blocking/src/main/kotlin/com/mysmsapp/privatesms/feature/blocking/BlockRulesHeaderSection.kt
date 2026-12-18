@@ -22,18 +22,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
 internal fun BlockRulesHeaderSection(
     state: BlockingUiState,
-    onSelectFilter: (BlockRuleType?) -> Unit,
+    onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit,
+    onRequestContactsPermission: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val selectedKind = state.effectiveFilterKind
     Column(modifier = Modifier.fillMaxWidth()) {
         // Carrier-level delivery honesty notice
         Surface(
@@ -70,6 +71,8 @@ internal fun BlockRulesHeaderSection(
                 enabled = state.quarantineUnknownSenders,
                 onToggle = onToggleQuarantineUnknownSenders,
                 isContactsPermissionGranted = state.isContactsPermissionGranted,
+                isContactsPermissionPermanentlyDenied = state.isContactsPermissionPermanentlyDenied,
+                onRequestContactsPermission = onRequestContactsPermission,
             )
         }
 
@@ -83,18 +86,18 @@ internal fun BlockRulesHeaderSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PrivateSmsFilterChip(
-                selected = state.selectedFilter == null,
-                onClick = { onSelectFilter(null) },
+                selected = selectedKind == null,
+                onClick = { onSelectRuleKindFilter(null) },
                 label = { Text(stringResource(R.string.blocking_filter_all)) },
                 modifier = Modifier.testTag("blocking_filter_ALL"),
             )
-            for (ruleType in BlockRuleType.entries) {
-                val isSelected = state.selectedFilter == ruleType
+            for (ruleKind in BlockingRuleKind.entries) {
+                val isSelected = selectedKind == ruleKind
                 PrivateSmsFilterChip(
                     selected = isSelected,
-                    onClick = { onSelectFilter(ruleType) },
-                    label = { Text(stringResource(ruleType.labelRes)) },
-                    modifier = Modifier.testTag("blocking_filter_${ruleType.name}"),
+                    onClick = { onSelectRuleKindFilter(ruleKind) },
+                    label = { Text(stringResource(ruleKind.labelRes)) },
+                    modifier = Modifier.testTag("blocking_filter_${ruleKind.name}"),
                 )
             }
         }

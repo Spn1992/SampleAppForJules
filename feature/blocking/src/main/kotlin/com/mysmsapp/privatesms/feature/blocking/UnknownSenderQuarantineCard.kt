@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
@@ -32,9 +33,12 @@ internal fun UnknownSenderQuarantineCard(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     isContactsPermissionGranted: Boolean = true,
+    isContactsPermissionPermanentlyDenied: Boolean = false,
+    onRequestContactsPermission: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val effectiveEnabled = enabled && isContactsPermissionGranted
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
@@ -52,7 +56,7 @@ internal fun UnknownSenderQuarantineCard(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .toggleable(
-                            value = enabled,
+                            value = effectiveEnabled,
                             role = Role.Switch,
                             onValueChange = onToggle,
                         ).padding(horizontal = 12.dp, vertical = 6.dp)
@@ -76,23 +80,43 @@ internal fun UnknownSenderQuarantineCard(
                     )
                 }
                 PrivateSmsSwitch(
-                    checked = enabled,
+                    checked = effectiveEnabled,
                     onCheckedChange = null,
                     modifier = Modifier.clearAndSetSemantics {},
                 )
             }
             if (!isContactsPermissionGranted) {
-                Text(
-                    text = stringResource(R.string.blocking_quarantine_unknown_contacts_required),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.error,
+                Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("blocking_unknown_sender_contacts_warning"),
-                )
+                            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.blocking_quarantine_unknown_contacts_required),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.error,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("blocking_unknown_sender_contacts_warning"),
+                    )
+                    PrivateSmsOutlinedButton(
+                        onClick = onRequestContactsPermission,
+                        modifier = Modifier.testTag("blocking_unknown_sender_grant_contacts_button"),
+                    ) {
+                        Text(
+                            text =
+                                if (isContactsPermissionPermanentlyDenied) {
+                                    stringResource(R.string.blocking_quarantine_unknown_open_settings_cta)
+                                } else {
+                                    stringResource(R.string.blocking_quarantine_unknown_grant_contacts_cta)
+                                },
+                        )
+                    }
+                }
             }
         }
     }

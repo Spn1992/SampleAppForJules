@@ -215,13 +215,12 @@ class WaveN3SearchFiltersAndHistoryTest {
 
         composeRule.onNodeWithTag("recent_searches_list").assertIsDisplayed()
         composeRule.onNodeWithText("HDFC").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filters_trigger").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_unread").performScrollTo().performClick()
         composeRule.onNodeWithTag("search_filter_links").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_filter_media").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_filter_contact").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("search_contact_filter_input").performTextInput("Alice")
+        composeRule.onNodeWithTag("search_filter_media_images").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_contact_filter_input").performScrollTo().performTextInput("Alice")
         composeRule.waitForIdle()
 
         assertEquals(1, unreadToggled)

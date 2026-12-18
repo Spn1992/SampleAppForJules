@@ -323,4 +323,136 @@ class WaveAk4SchedulerTest {
                 useUnmergedTree = true,
             ).assertDoesNotExist()
     }
+
+    @Test
+    fun unifiedActionSheet_opensDateAndTimePickerModalsAndSavesCustomSelection() {
+        val fixedNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
+        val initialTrigger = fixedNow + 2L * 3_600_000L
+        var savedTrigger: Long? = null
+        val target =
+            ScheduledMessageActionSheetTarget(
+                scheduleUuid = "picker-uuid-1",
+                recipientTitle = "Rohan (+91 98201 44121)",
+                scheduleSubtitle = "Today, 12:00 PM",
+                bodyText = "See you at noon",
+                scheduledForEpochMillis = initialTrigger,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduledMessageActionSheet(
+                    target = target,
+                    openDirectlyInEditMode = true,
+                    clockMillis = { fixedNow },
+                    onDismiss = {},
+                    onSaveEdit = { _, _, trigger -> savedTrigger = trigger },
+                    onConfirmCancel = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.PICK_DATE_BUTTON)
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.DATE_PICKER_CONFIRM)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.PICK_TIME_BUTTON)
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.TIME_PICKER_MODAL).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.TIME_PICKER_CONFIRM)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.TIME_PREVIEW).assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PAST_TIME_ERROR).assertDoesNotExist()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(initialTrigger, savedTrigger)
+    }
+
+    @Test
+    fun unifiedActionSheet_datePickerSelectionInPastShowsPastTimeError() {
+        var liveNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
+        val initialTrigger = liveNow + 5L * 60L * 1_000L
+        val target =
+            ScheduledMessageActionSheetTarget(
+                scheduleUuid = "picker-past-uuid-1",
+                recipientTitle = "Rohan (+91 98201 44121)",
+                scheduleSubtitle = "Today, 10:05 AM",
+                bodyText = "Past validation test",
+                scheduledForEpochMillis = initialTrigger,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduledMessageActionSheet(
+                    target = target,
+                    openDirectlyInEditMode = true,
+                    clockMillis = { liveNow },
+                    onDismiss = {},
+                    onSaveEdit = { _, _, _ -> },
+                    onConfirmCancel = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open time picker, advance live clock past initialTrigger, then confirm -> PAST_TIME_ERROR appears
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PICK_TIME_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        liveNow = initialTrigger + 60_000L
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.TIME_PICKER_CONFIRM).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PAST_TIME_ERROR).assertIsDisplayed()
+    }
+
+    @Test
+    fun unifiedActionSheet_confirmCancelInternallyFalseDelegatesImmediatelyWithoutDialog() {
+        val cancelledUuids = mutableListOf<String>()
+        var dismissed = false
+        val target =
+            ScheduledMessageActionSheetTarget(
+                scheduleUuid = "cancel-delegate-uuid-1",
+                recipientTitle = "Rohan",
+                scheduleSubtitle = "Tomorrow, 8:30 AM",
+                bodyText = "Hello",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduledMessageActionSheet(
+                    target = target,
+                    confirmCancelInternally = false,
+                    onDismiss = { dismissed = true },
+                    onConfirmCancel = { cancelledUuids.add(it) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_DIALOG).assertDoesNotExist()
+        assertEquals(listOf("cancel-delegate-uuid-1"), cancelledUuids)
+        assertTrue(dismissed)
+    }
 }

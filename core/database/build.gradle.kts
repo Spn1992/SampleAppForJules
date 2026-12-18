@@ -11,7 +11,6 @@ android {
 dependencies {
     api(project(":core:model"))
     api(libs.androidx.room.runtime)
-    api(libs.androidx.room.ktx)
     api(libs.androidx.sqlite.ktx)
     implementation(project(":core:security"))
     implementation(project(":core:logging"))

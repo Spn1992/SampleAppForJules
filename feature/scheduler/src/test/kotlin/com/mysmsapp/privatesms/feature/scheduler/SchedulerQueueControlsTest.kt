@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.scheduler
 
 import android.app.Application
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -17,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleStatusTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
@@ -63,7 +65,10 @@ class SchedulerQueueControlsTest {
     private lateinit var dbFile: File
     private lateinit var database: PrivateSmsDatabase
     private lateinit var dispatcher: ScheduledSmsRadioDispatcher
+    private lateinit var coordinator: DirectBootScheduleCoordinator
     private lateinit var viewModel: SchedulerViewModel
+    private var canScheduleExactAlarmsFlag: Boolean = true
+    private var exactAlarmIntentThrows: Boolean = false
 
     @Before
     @Suppress("LongMethod")
@@ -92,9 +97,14 @@ class SchedulerQueueControlsTest {
             )
         val exactAlarmCapability =
             object : ExactAlarmCapability {
-                override fun canScheduleExactAlarms(): Boolean = true
+                override fun canScheduleExactAlarms(): Boolean = canScheduleExactAlarmsFlag
 
-                override fun createRequestExactAlarmIntent(): Intent = Intent()
+                override fun createRequestExactAlarmIntent(): Intent {
+                    if (exactAlarmIntentThrows) {
+                        throw ActivityNotFoundException("No exact alarm settings activity")
+                    }
+                    return Intent()
+                }
             }
         val notificationHelper = ScheduleNotificationHelper(context)
         val smsRoleController =
@@ -142,7 +152,6 @@ class SchedulerQueueControlsTest {
             }
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
 
-        lateinit var coordinator: DirectBootScheduleCoordinator
         dispatcher =
             ScheduledSmsRadioDispatcher(
                 context = context,
@@ -318,5 +327,100 @@ class SchedulerQueueControlsTest {
         runBlocking {
             assertNull(database.scheduledMessageLedgerDao().getWithParts(scheduledUuid))
         }
+    }
+
+    @Test
+    fun `SchedulerRoute deep-linked action sheet cancels via single route confirmation dialog`() {
+        val now = System.currentTimeMillis()
+        val scheduledUuid = "33333333-3333-4333-8333-333333333333"
+
+        runBlocking {
+            dispatcher.scheduleMessage(
+                scheduleUuid = scheduledUuid,
+                conversationId = 3L,
+                recipientAddress = "+919820144122",
+                recipientDisplayName = "Aarav",
+                bodyText = "Deep linked scheduled SMS",
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now + 7_200_000L,
+                nowEpochMillis = now,
+            )
+        }
+
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerRoute(
+                    viewModel = viewModel,
+                    onBackClick = {},
+                    onScheduleSmsClick = {},
+                    initialSelectedScheduleUuid = scheduledUuid,
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.scheduledItems
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW).performClick()
+        composeRule.waitForIdle()
+
+        // Sheet closes and only the route-owned confirmation dialog is shown (no duplicate sheet dialog)
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.SHEET).assertDoesNotExist()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduler_cancel_confirm_dialog").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("scheduler_cancel_confirm_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking {
+                database.scheduledMessageLedgerDao().getWithParts(scheduledUuid) == null
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scheduler_cancel_confirm_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_CONFIRM_DIALOG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `SchedulerRoute displays dismissible error banner when exact alarm settings fail to open`() {
+        canScheduleExactAlarmsFlag = false
+        exactAlarmIntentThrows = true
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        coordinator.refreshExactAlarmCapabilityState()
+
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerRoute(
+                    viewModel = viewModel,
+                    onBackClick = {},
+                    onScheduleSmsClick = {},
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            !viewModel.uiState.value.isLoading && !viewModel.uiState.value.canScheduleExactAlarms
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(ScheduleStatusTestTags.ALLOW_EXACT_TIMING_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.errorMessage != null
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("scheduler_error_banner").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Could not open Exact Alarm settings on this device.", substring = true)
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("scheduler_error_dismiss_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scheduler_error_banner").assertDoesNotExist()
     }
 }

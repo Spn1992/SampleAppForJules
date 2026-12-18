@@ -6,8 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +30,7 @@ data class OfflineSearchUiState(
     val filters: SearchFilterCriteria = SearchFilterCriteria(),
     val recentQueries: List<String> = emptyList(),
     val isDualSimAvailable: Boolean = true,
+    val isContactsPermissionGranted: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
@@ -39,22 +43,26 @@ class OfflineSearchViewModel(
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
 ) : ViewModel() {
     @Inject
     constructor(
         repository: MessageSearchRepository,
         activeSimProvider: ActiveSimProvider,
+        contactsResolver: ContactsResolver,
     ) : this(
         repository = repository,
         activeSimProvider = activeSimProvider,
         ioDispatcher = Dispatchers.IO,
         debounceMillis = DEFAULT_DEBOUNCE_MILLIS,
+        contactsResolver = contactsResolver,
     )
 
     private val _uiState =
         MutableStateFlow(
             OfflineSearchUiState(
                 isDualSimAvailable = computeDualSimAvailability(),
+                isContactsPermissionGranted = contactsResolver.hasReadContactsPermission(),
             ),
         )
     val uiState: StateFlow<OfflineSearchUiState> = _uiState.asStateFlow()
@@ -176,25 +184,61 @@ class OfflineSearchViewModel(
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
-    fun cycleDateRange() {
+    fun setDateRange(dateRange: SearchDateRange) {
         pendingRetryAction = null
-        val entries = SearchDateRange.entries
         _uiState.update { current ->
-            val nextIdx = (entries.indexOf(current.filters.dateRange) + 1) % entries.size
-            current.copy(filters = current.filters.copy(dateRange = entries[nextIdx]))
+            current.copy(
+                filters =
+                    current.filters.copy(
+                        dateRange = dateRange,
+                        customStartMillis = null,
+                        customEndMillis = null,
+                    ),
+            )
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun setCustomDateRange(
+        startMillis: Long?,
+        endMillis: Long?,
+    ) {
+        pendingRetryAction = null
+        val (normalizedStart, normalizedEnd) = normalizeDateBounds(startMillis, endMillis)
+        _uiState.update { current ->
+            val hasCustom = normalizedStart != null || normalizedEnd != null
+            current.copy(
+                filters =
+                    current.filters.copy(
+                        dateRange = if (hasCustom) SearchDateRange.ANY else current.filters.dateRange,
+                        customStartMillis = normalizedStart,
+                        customEndMillis = normalizedEnd,
+                    ),
+            )
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun cycleDateRange() {
+        val entries = SearchDateRange.entries
+        val nextIdx = (entries.indexOf(_uiState.value.filters.dateRange) + 1) % entries.size
+        setDateRange(entries[nextIdx])
+    }
+
+    fun setSimFilter(simFilter: SearchSimFilter) {
+        if (!_uiState.value.isDualSimAvailable) return
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(simFilter = simFilter))
         }
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
     fun cycleSimFilter() {
         if (!_uiState.value.isDualSimAvailable) return
-        pendingRetryAction = null
         val entries = SearchSimFilter.entries
-        _uiState.update { current ->
-            val nextIdx = (entries.indexOf(current.filters.simFilter) + 1) % entries.size
-            current.copy(filters = current.filters.copy(simFilter = entries[nextIdx]))
-        }
-        scheduleSearch(debounce = false, recordRecent = false)
+        val nextIdx = (entries.indexOf(_uiState.value.filters.simFilter) + 1) % entries.size
+        setSimFilter(entries[nextIdx])
     }
 
     fun toggleAttachmentsOnly() {
@@ -237,14 +281,35 @@ class OfflineSearchViewModel(
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
-    fun cycleMediaFilter() {
+    fun setMediaFilter(mediaFilter: SearchMediaFilter) {
         pendingRetryAction = null
-        val entries = SearchMediaFilter.entries
         _uiState.update { current ->
-            val nextIdx = (entries.indexOf(current.filters.mediaFilter) + 1) % entries.size
-            current.copy(filters = current.filters.copy(mediaFilter = entries[nextIdx]))
+            current.copy(filters = current.filters.copy(mediaFilter = mediaFilter))
         }
         scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun cycleMediaFilter() {
+        val entries = SearchMediaFilter.entries
+        val nextIdx = (entries.indexOf(_uiState.value.filters.mediaFilter) + 1) % entries.size
+        setMediaFilter(entries[nextIdx])
+    }
+
+    fun setSenderTypeFilter(senderTypeFilter: SearchSenderTypeFilter) {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(
+                isContactsPermissionGranted = contactsResolver.hasReadContactsPermission(),
+                filters = current.filters.copy(senderTypeFilter = senderTypeFilter),
+            )
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun cycleSenderTypeFilter() {
+        val entries = SearchSenderTypeFilter.entries
+        val nextIdx = (entries.indexOf(_uiState.value.filters.senderTypeFilter) + 1) % entries.size
+        setSenderTypeFilter(entries[nextIdx])
     }
 
     fun setContactFilter(contact: String) {
@@ -303,6 +368,8 @@ class OfflineSearchViewModel(
                             }
                             found
                         }
+                    }.onFailure { error ->
+                        if (error is CancellationException) throw error
                     }
                 outcome
                     .onSuccess { found ->
@@ -311,12 +378,14 @@ class OfflineSearchViewModel(
                             it.copy(
                                 results = found.records,
                                 categoriesByMetaId = found.categoriesByMetaId,
+                                isContactsPermissionGranted = contactsResolver.hasReadContactsPermission(),
                                 isLoading = false,
                                 errorMessage = null,
                                 errorMessageRes = null,
                             )
                         }
-                    }.onFailure {
+                    }.onFailure { error ->
+                        if (error is CancellationException) throw error
                         pendingRetryAction = null
                         _uiState.update {
                             it.copy(

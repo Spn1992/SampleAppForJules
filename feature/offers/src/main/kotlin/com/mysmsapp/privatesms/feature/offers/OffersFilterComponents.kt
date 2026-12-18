@@ -17,8 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -26,7 +24,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.CoroutineScope
@@ -149,7 +147,7 @@ private fun OffersOptionFilterChip(
     label: String,
     testTag: String,
 ) {
-    FilterChip(
+    PrivateSmsFilterChip(
         selected = selected,
         onClick = onClick,
         label = {
@@ -159,33 +157,7 @@ private fun OffersOptionFilterChip(
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        leadingIcon =
-            if (selected) {
-                {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-            } else {
-                null
-            },
-        border =
-            FilterChipDefaults.filterChipBorder(
-                enabled = true,
-                selected = selected,
-                borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
-                selectedBorderColor = MaterialTheme.colorScheme.primary,
-                borderWidth = 1.dp,
-                selectedBorderWidth = 1.5.dp,
-            ),
-        modifier =
-            Modifier
-                .minimumInteractiveComponentSize()
-                .heightIn(min = 48.dp)
-                .testTag(testTag),
+        modifier = Modifier.testTag(testTag),
     )
 }
 

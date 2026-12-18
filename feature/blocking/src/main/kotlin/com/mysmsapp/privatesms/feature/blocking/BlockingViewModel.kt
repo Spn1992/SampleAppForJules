@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +32,11 @@ sealed interface BlockingTextResource {
     data class WithRuleType(
         @StringRes val resId: Int,
         val ruleType: BlockRuleType,
+    ) : BlockingTextResource
+
+    data class WithRuleKind(
+        @StringRes val resId: Int,
+        val ruleKind: BlockingRuleKind,
     ) : BlockingTextResource
 }
 
@@ -97,6 +103,7 @@ sealed interface BlockingOverlayState {
         val draftPattern: String = "",
         val draftError: String? = null,
         val draftErrorRes: BlockingTextResource? = null,
+        val draftRuleKind: BlockingRuleKind = BlockingRuleKind.fromBlockRuleType(draftRuleType),
     ) : BlockingOverlayState
 
     data class Report1909(
@@ -134,7 +141,12 @@ data class BlockingUiState(
     val trustedSenderInputError: String? = null,
     val statusBannerRes: BlockingTextResource? = null,
     val trustedSenderInputErrorRes: BlockingTextResource? = null,
-)
+    val selectedRuleKindFilter: BlockingRuleKind? = null,
+    val isContactsPermissionPermanentlyDenied: Boolean = false,
+) {
+    val effectiveFilterKind: BlockingRuleKind?
+        get() = selectedRuleKindFilter ?: selectedFilter?.let(BlockingRuleKind::fromBlockRuleType)
+}
 
 @HiltViewModel
 @Suppress("TooManyFunctions", "LargeClass")
@@ -161,6 +173,7 @@ class BlockingViewModel(
     private var observeUnknownSenderPolicyJob: Job? = null
     private var observeTrustedSendersJob: Job? = null
     private var allRules: List<BlockRuleItem> = emptyList()
+    private var pendingEnableUnknownSenderQuarantine: Boolean = false
 
     init {
         _uiState.update {
@@ -272,8 +285,104 @@ class BlockingViewModel(
             }
     }
 
+    fun requestEnableUnknownSenderQuarantineAfterPermission() {
+        pendingEnableUnknownSenderQuarantine = true
+    }
+
+    fun refreshContactsPermission() {
+        val granted = repository.hasContactsPermission()
+        val wasGranted = _uiState.value.isContactsPermissionGranted
+        if (granted != wasGranted) {
+            repository.notifyContactsPermissionChanged()
+        }
+        if (granted) {
+            val shouldEnable = pendingEnableUnknownSenderQuarantine
+            pendingEnableUnknownSenderQuarantine = false
+            clearContactsWarningBannerAndMarkGranted()
+            if (shouldEnable) {
+                persistUnknownSenderQuarantine(enabled = true, hasContacts = true)
+            }
+        } else {
+            _uiState.update { it.copy(isContactsPermissionGranted = false) }
+        }
+    }
+
+    fun onContactsPermissionResult(
+        granted: Boolean,
+        permanentlyDenied: Boolean = false,
+    ) {
+        val effectiveGranted = granted || repository.hasContactsPermission()
+        if (effectiveGranted) {
+            val shouldEnable = pendingEnableUnknownSenderQuarantine
+            pendingEnableUnknownSenderQuarantine = false
+            repository.notifyContactsPermissionChanged()
+            clearContactsWarningBannerAndMarkGranted()
+            if (shouldEnable) {
+                persistUnknownSenderQuarantine(enabled = true, hasContacts = true)
+            }
+        } else {
+            pendingEnableUnknownSenderQuarantine = false
+            _uiState.update {
+                it.copy(
+                    isContactsPermissionGranted = false,
+                    isContactsPermissionPermanentlyDenied = permanentlyDenied,
+                    statusBannerMessage =
+                        "Contacts permission is required before unknown senders can be quarantined.",
+                    statusBannerRes =
+                        BlockingTextResource.Plain(
+                            R.string.blocking_status_quarantine_unknown_contacts_needed,
+                        ),
+                    statusBannerIsError = true,
+                )
+            }
+        }
+    }
+
+    private fun clearContactsWarningBannerAndMarkGranted() {
+        _uiState.update { current ->
+            val clearBanner =
+                current.statusBannerRes ==
+                    BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_contacts_needed)
+            current.copy(
+                isContactsPermissionGranted = true,
+                isContactsPermissionPermanentlyDenied = false,
+                statusBannerMessage = if (clearBanner) null else current.statusBannerMessage,
+                statusBannerRes = if (clearBanner) null else current.statusBannerRes,
+                statusBannerIsError = if (clearBanner) false else current.statusBannerIsError,
+            )
+        }
+    }
+
     fun setQuarantineUnknownSenders(enabled: Boolean) {
         val hasContacts = repository.hasContactsPermission()
+        if (!enabled) {
+            pendingEnableUnknownSenderQuarantine = false
+            persistUnknownSenderQuarantine(enabled = false, hasContacts = hasContacts)
+            return
+        }
+        if (!hasContacts) {
+            _uiState.update {
+                it.copy(
+                    quarantineUnknownSenders = false,
+                    isContactsPermissionGranted = false,
+                    statusBannerMessage =
+                        "Contacts permission is required before unknown senders can be quarantined.",
+                    statusBannerRes =
+                        BlockingTextResource.Plain(
+                            R.string.blocking_status_quarantine_unknown_contacts_needed,
+                        ),
+                    statusBannerIsError = true,
+                )
+            }
+            return
+        }
+        persistUnknownSenderQuarantine(enabled = true, hasContacts = true)
+    }
+
+    private fun persistUnknownSenderQuarantine(
+        enabled: Boolean,
+        hasContacts: Boolean,
+    ) {
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -285,26 +394,22 @@ class BlockingViewModel(
                         quarantineUnknownSenders = enabled,
                         isContactsPermissionGranted = hasContacts,
                         statusBannerMessage =
-                            when {
-                                !enabled -> "Unknown-sender quarantine turned off."
-                                !hasContacts ->
-                                    "Unknown-sender quarantine saved, but Contacts permission is required before unsaved senders can be quarantined."
-                                else -> "Unknown senders will be quarantined for review."
+                            if (enabled) {
+                                "Unknown senders will be quarantined for review."
+                            } else {
+                                "Unknown-sender quarantine turned off."
                             },
                         statusBannerRes =
-                            when {
-                                !enabled ->
-                                    BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_off)
-                                !hasContacts ->
-                                    BlockingTextResource.Plain(
-                                        R.string.blocking_status_quarantine_unknown_contacts_needed,
-                                    )
-                                else -> BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_on)
+                            if (enabled) {
+                                BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_on)
+                            } else {
+                                BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_off)
                             },
-                        statusBannerIsError = enabled && !hasContacts,
+                        statusBannerIsError = false,
                     )
                 }
-            }.onFailure {
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Could not update unknown-sender quarantine setting. Please try again.",
@@ -506,13 +611,13 @@ class BlockingViewModel(
             }.onSuccess {
                 val reason = item.reason
                 val broadRulePreserved =
-                    reason is QuarantineReason.BlockedRule && reason.ruleType != BlockRuleType.SENDER
+                    reason is QuarantineReason.BlockedRule && reason.ruleKind != BlockingRuleKind.SENDER
                 val bannerText =
                     if (broadRulePreserved) {
                         val ruleLabel =
                             (reason as QuarantineReason.BlockedRule)
-                                .ruleType
-                                .displayLabel
+                                .ruleKind
+                                .fallbackDisplayLabel
                                 .lowercase(Locale.getDefault())
                         "Message restored to inbox. Your $ruleLabel block rule remains active."
                     } else {
@@ -520,9 +625,9 @@ class BlockingViewModel(
                     }
                 val bannerRes =
                     if (broadRulePreserved) {
-                        BlockingTextResource.WithRuleType(
+                        BlockingTextResource.WithRuleKind(
                             resId = R.string.blocking_status_restored_with_rule,
-                            ruleType = (reason as QuarantineReason.BlockedRule).ruleType,
+                            ruleKind = (reason as QuarantineReason.BlockedRule).ruleKind,
                         )
                     } else {
                         BlockingTextResource.Plain(R.string.blocking_status_restored)
@@ -611,7 +716,22 @@ class BlockingViewModel(
     }
 
     fun selectFilter(type: BlockRuleType?) {
-        _uiState.update { it.copy(selectedFilter = type) }
+        _uiState.update {
+            it.copy(
+                selectedFilter = type,
+                selectedRuleKindFilter = type?.let(BlockingRuleKind::fromBlockRuleType),
+            )
+        }
+        publishFilteredRules()
+    }
+
+    fun selectRuleKindFilter(kind: BlockingRuleKind?) {
+        _uiState.update {
+            it.copy(
+                selectedRuleKindFilter = kind,
+                selectedFilter = kind?.takeIf { !it.isExtended }?.legacyType,
+            )
+        }
         publishFilteredRules()
     }
 
@@ -619,13 +739,24 @@ class BlockingViewModel(
         initialType: BlockRuleType = BlockRuleType.SENDER,
         initialPattern: String = "",
     ) {
+        openAddRuleOverlay(
+            initialKind = BlockingRuleKind.fromBlockRuleType(initialType),
+            initialPattern = initialPattern,
+        )
+    }
+
+    fun openAddRuleOverlay(
+        initialKind: BlockingRuleKind,
+        initialPattern: String = "",
+    ) {
         _uiState.update {
             it.copy(
                 activeOverlay =
                     BlockingOverlayState.AddRule(
-                        draftRuleType = initialType,
+                        draftRuleType = initialKind.legacyType,
                         draftPattern = initialPattern,
                         draftError = null,
+                        draftRuleKind = initialKind,
                     ),
             )
         }
@@ -642,10 +773,20 @@ class BlockingViewModel(
     }
 
     fun onDraftRuleTypeSelected(type: BlockRuleType) {
+        onDraftRuleKindSelected(BlockingRuleKind.fromBlockRuleType(type))
+    }
+
+    fun onDraftRuleKindSelected(kind: BlockingRuleKind) {
         _uiState.update { current ->
             val addRule = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
             current.copy(
-                activeOverlay = addRule.copy(draftRuleType = type, draftError = null, draftErrorRes = null),
+                activeOverlay =
+                    addRule.copy(
+                        draftRuleType = kind.legacyType,
+                        draftRuleKind = kind,
+                        draftError = null,
+                        draftErrorRes = null,
+                    ),
             )
         }
     }
@@ -661,37 +802,12 @@ class BlockingViewModel(
 
     fun saveDraftRule() {
         val addRule = _uiState.value.activeOverlay as? BlockingOverlayState.AddRule ?: return
-        val trimmed = addRule.draftPattern.trim()
-        if (trimmed.isEmpty()) {
-            _uiState.update { current ->
-                val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
-                current.copy(
-                    activeOverlay =
-                        active.copy(
-                            draftError = "Enter a value to block.",
-                            draftErrorRes = BlockingTextResource.Plain(R.string.blocking_error_rule_value_empty),
-                        ),
-                )
-            }
-            return
-        }
-        if (addRule.draftRuleType == BlockRuleType.KEYWORD && trimmed.length < BlockingRepository.MIN_KEYWORD_RULE_LENGTH) {
-            _uiState.update { current ->
-                val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
-                current.copy(
-                    activeOverlay =
-                        active.copy(
-                            draftError = "Keyword must be at least 2 characters.",
-                            draftErrorRes = BlockingTextResource.Plain(R.string.blocking_error_keyword_min_length),
-                        ),
-                )
-            }
-            return
-        }
+        val draftKind = addRule.draftRuleKind
+        val patternToSave = validateDraftRuleOrReportError(draftKind, addRule.draftPattern) ?: return
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    repository.addRule(type = addRule.draftRuleType, rawPattern = trimmed)
+                    repository.addRule(kind = draftKind, rawPattern = patternToSave)
                 }
             }.onSuccess {
                 _uiState.update {
@@ -702,18 +818,60 @@ class BlockingViewModel(
                         statusBannerIsError = false,
                     )
                 }
-            }.onFailure {
-                _uiState.update { current ->
-                    val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
-                    current.copy(
-                        activeOverlay =
-                            active.copy(
-                                draftError = "Could not save rule. Please try again.",
-                                draftErrorRes = BlockingTextResource.Plain(R.string.blocking_error_save_rule),
-                            ),
-                    )
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                setDraftRuleError(
+                    message = "Could not save rule. Please try again.",
+                    res = BlockingTextResource.Plain(R.string.blocking_error_save_rule),
+                )
+            }
+        }
+    }
+
+    private fun validateDraftRuleOrReportError(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+    ): String? {
+        if (kind.isExtended) {
+            return when (val result = ExtendedBlockRuleMatcher.validateAndNormalize(kind, rawPattern)) {
+                is ExtendedRuleValidationResult.Valid -> rawPattern.trim()
+                is ExtendedRuleValidationResult.Invalid -> {
+                    setDraftRuleError(result.message, result.messageRes)
+                    null
                 }
             }
+        }
+        val trimmed = rawPattern.trim()
+        if (trimmed.isEmpty()) {
+            setDraftRuleError(
+                message = "Enter a value to block.",
+                res = BlockingTextResource.Plain(R.string.blocking_error_rule_value_empty),
+            )
+            return null
+        }
+        if (kind == BlockingRuleKind.KEYWORD && trimmed.length < BlockingRepository.MIN_KEYWORD_RULE_LENGTH) {
+            setDraftRuleError(
+                message = "Keyword must be at least 2 characters.",
+                res = BlockingTextResource.Plain(R.string.blocking_error_keyword_min_length),
+            )
+            return null
+        }
+        return trimmed
+    }
+
+    private fun setDraftRuleError(
+        message: String,
+        res: BlockingTextResource,
+    ) {
+        _uiState.update { current ->
+            val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+            current.copy(
+                activeOverlay =
+                    active.copy(
+                        draftError = message,
+                        draftErrorRes = res,
+                    ),
+            )
         }
     }
 
@@ -876,12 +1034,12 @@ class BlockingViewModel(
     }
 
     private fun publishFilteredRules() {
-        val filter = _uiState.value.selectedFilter
+        val filter = _uiState.value.effectiveFilterKind
         val filtered =
             if (filter == null) {
                 allRules
             } else {
-                allRules.filter { it.type == filter }
+                allRules.filter { it.kind == filter }
             }
         val nextContent =
             if (filtered.isEmpty()) {
