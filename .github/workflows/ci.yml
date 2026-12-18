@@ -84,12 +84,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed flavors
-        run: |
-          PR_ARGS=()
-          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
-            PR_ARGS+=(--pr)
-          fi
-          ./scripts/ci/verify_gradle_gates.sh --stage build ${PR_ARGS[@]+"${PR_ARGS[@]}"} --max-workers=2
+        run: ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
 
       - name: Verify standard release APK signature, 16 KB alignment, metadata stripping, and R8 seeds
         run: |
@@ -214,12 +209,7 @@ jobs:
         uses: ./.github/actions/setup-android-gradle
 
       - name: Run build-logic, unit, Robolectric, and Compose UI tests
-        run: |
-          PR_ARGS=()
-          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
-            PR_ARGS+=(--pr)
-          fi
-          ./scripts/ci/verify_gradle_gates.sh --stage test --skip-roborazzi ${PR_ARGS[@]+"${PR_ARGS[@]}"} --max-workers=2
+        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2 --skip-roborazzi
 
       - name: Upload unit test reports
         if: ${{ !cancelled() }}
@@ -276,11 +266,7 @@ jobs:
       - name: Run release Android Lint, Detekt, Spotless, license reports, and standardRelease CVE scan (osv-scanner)
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          PR_ARGS=()
-          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
-            PR_ARGS+=(--pr)
-          fi
-          ./scripts/ci/verify_gradle_gates.sh --stage static ${PR_ARGS[@]+"${PR_ARGS[@]}"} --max-workers=2
+          ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
           "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
             --sbom app/build/reports/sbom/standardRelease.cdx.json
