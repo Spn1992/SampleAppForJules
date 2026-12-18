@@ -571,7 +571,8 @@ class SidecarBlobStreamingAcceptanceTest {
             val blobFile = File(File(gateway.folderForUri(treeUri), "blobs"), "$photoSha.psmsblob")
             val originalBlobBytes = blobFile.readBytes()
             val tamperedBlobBytes = originalBlobBytes.copyOf()
-            tamperedBlobBytes[tamperedBlobBytes.lastIndex] = (tamperedBlobBytes.lastIndex xor 0xFF).toByte()
+            tamperedBlobBytes[tamperedBlobBytes.lastIndex] =
+                (tamperedBlobBytes[tamperedBlobBytes.lastIndex].toInt() xor 0xFF).toByte()
             blobFile.writeBytes(tamperedBlobBytes)
             assertThrows(Exception::class.java) {
                 BackupRestoreManager(InMemorySmsRestoreStore(), logger).restoreFromStream(
