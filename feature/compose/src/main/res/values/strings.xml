@@ -20,4 +20,9 @@
     <string name="compose_add_another_recipient_placeholder">Add another</string>
     <string name="compose_remove_recipient_cd">Remove %1$s</string>
     <string name="compose_attach_vcard_error">Could not attach the selected contact card.</string>
+    <string name="compose_attach_menu_files_fallback">Audio &amp; contact card</string>
+    <string name="compose_simple_chars_label">Simple chars</string>
+    <string name="compose_simple_chars_cd">Convert special characters to GSM-7 simple characters</string>
+    <string name="compose_default_sent_confirmation">Message queued in outbox for sending.</string>
+    <string name="compose_default_scheduled_confirmation">Message scheduled.</string>
 </resources>

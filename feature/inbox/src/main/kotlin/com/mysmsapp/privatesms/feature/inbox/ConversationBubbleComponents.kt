@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -62,26 +63,31 @@ internal fun IncomingMmsDownloadStatusCard(
     val simText =
         mmsMeta.simLabel
             ?.takeIf { it.isNotBlank() }
-            ?: "your SIM"
+            ?: stringResource(R.string.inbox_mms_default_sim)
     val cardTitle =
         when {
-            isDownloading -> "Downloading MMS…"
+            isDownloading -> stringResource(R.string.inbox_mms_downloading_title)
             errorState != null -> errorState.title
-            else -> "MMS download incomplete"
+            else -> stringResource(R.string.inbox_mms_download_incomplete_title)
         }
     val cardDescription =
         when {
             isDownloading ->
                 if (sizeText != null) {
-                    "Retrieving $sizeText attachment over mobile data…"
+                    stringResource(R.string.inbox_mms_downloading_with_size, sizeText)
                 } else {
-                    "Retrieving attachment over mobile data…"
+                    stringResource(R.string.inbox_mms_downloading_generic)
                 }
             errorState != null -> errorState.userMessage
-            sizeText != null -> "Enable Mobile Data on $simText to retrieve this $sizeText attachment"
-            else -> "Enable Mobile Data on $simText to retrieve this MMS attachment"
+            sizeText != null -> stringResource(R.string.inbox_mms_enable_data_with_size, simText, sizeText)
+            else -> stringResource(R.string.inbox_mms_enable_data_generic, simText)
         }
-    val buttonLabel = if (isDownloading) "Downloading…" else "Retry"
+    val buttonLabel =
+        if (isDownloading) {
+            stringResource(R.string.inbox_mms_downloading_cta)
+        } else {
+            stringResource(R.string.inbox_retry_cta)
+        }
 
     Surface(
         color = colors.errorContainer,
@@ -132,7 +138,7 @@ internal fun IncomingMmsDownloadStatusCard(
                     onClick = onRetryMmsDownload,
                     enabled = canRetry,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, colors.error.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, colors.error),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
                             containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
@@ -212,7 +218,7 @@ internal fun IncomingBubbleFooter(
             if (isStarred) {
                 Icon(
                     imageVector = Icons.Filled.Star,
-                    contentDescription = "Starred message",
+                    contentDescription = stringResource(R.string.inbox_starred_message_cd),
                     tint = LocalPrivateSmsExtendedColors.current.starAccent,
                     modifier =
                         Modifier
@@ -261,7 +267,12 @@ private fun IncomingOtpCopyChip(
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = if (otpCopied) "Copied $otpCode" else "Copy $otpCode",
+                text =
+                    if (otpCopied) {
+                        stringResource(R.string.inbox_otp_copied_format, otpCode)
+                    } else {
+                        stringResource(R.string.inbox_otp_copy_format, otpCode)
+                    },
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.primary,
             )
@@ -297,13 +308,14 @@ internal fun OutboundFailedFooter(
         ) {
             Icon(
                 imageVector = Icons.Outlined.ErrorOutline,
-                contentDescription = "Failed to send",
+                contentDescription = stringResource(R.string.inbox_failed_to_send),
                 tint = colors.error,
                 modifier = Modifier.size(18.dp),
             )
+            val defaultFailedLabel = stringResource(R.string.inbox_failed_to_send)
             val failedLabel =
                 buildString {
-                    append(mmsError?.title ?: "Failed to send")
+                    append(mmsError?.title ?: defaultFailedLabel)
                     if (!meta.simLabel.isNullOrBlank()) {
                         append(" · ")
                         append(meta.simLabel)
@@ -336,7 +348,7 @@ internal fun OutboundFailedFooter(
                     .testTag("retry_sms_$messageId"),
         ) {
             Text(
-                text = "Retry",
+                text = stringResource(R.string.inbox_retry_cta),
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             )
         }
@@ -350,47 +362,48 @@ private data class OutboundDeliveryIndicatorSpec(
     val isError: Boolean = false,
 )
 
+@Composable
 private fun resolveOutboundDeliveryIndicator(meta: OutboundMessageMeta): OutboundDeliveryIndicatorSpec =
     when (meta.status) {
         OutboundMessageStatus.SENDING ->
             OutboundDeliveryIndicatorSpec(
-                label = "Sending…",
+                label = stringResource(R.string.inbox_status_sending),
                 icon = Icons.Outlined.Schedule,
-                contentDescription = "Sending message",
+                contentDescription = stringResource(R.string.inbox_status_sending_cd),
             )
         OutboundMessageStatus.FAILED ->
             OutboundDeliveryIndicatorSpec(
-                label = "Failed to send",
+                label = stringResource(R.string.inbox_failed_to_send),
                 icon = Icons.Outlined.ErrorOutline,
-                contentDescription = "Failed to send",
+                contentDescription = stringResource(R.string.inbox_failed_to_send),
                 isError = true,
             )
         OutboundMessageStatus.SENT ->
             when (meta.deliveryReportStatus) {
                 SmsDeliveryReportStatus.DELIVERED ->
                     OutboundDeliveryIndicatorSpec(
-                        label = "Delivered",
+                        label = stringResource(R.string.inbox_status_delivered),
                         icon = Icons.Outlined.DoneAll,
-                        contentDescription = "Message delivered",
+                        contentDescription = stringResource(R.string.inbox_status_delivered_cd),
                     )
                 SmsDeliveryReportStatus.PENDING ->
                     OutboundDeliveryIndicatorSpec(
-                        label = "Sent · Pending",
+                        label = stringResource(R.string.inbox_status_sent_pending),
                         icon = Icons.Outlined.Done,
-                        contentDescription = "Message sent, delivery pending",
+                        contentDescription = stringResource(R.string.inbox_status_sent_pending_cd),
                     )
                 SmsDeliveryReportStatus.FAILED ->
                     OutboundDeliveryIndicatorSpec(
-                        label = "Delivery failed",
+                        label = stringResource(R.string.inbox_status_delivery_failed),
                         icon = Icons.Outlined.ErrorOutline,
-                        contentDescription = "Delivery failed",
+                        contentDescription = stringResource(R.string.inbox_status_delivery_failed),
                         isError = true,
                     )
                 SmsDeliveryReportStatus.NONE ->
                     OutboundDeliveryIndicatorSpec(
-                        label = "Sent",
+                        label = stringResource(R.string.inbox_status_sent),
                         icon = Icons.Outlined.Done,
-                        contentDescription = "Message sent",
+                        contentDescription = stringResource(R.string.inbox_status_sent_cd),
                     )
             }
     }
@@ -418,7 +431,7 @@ internal fun OutboundSentFooter(
         if (isStarred) {
             Icon(
                 imageVector = Icons.Filled.Star,
-                contentDescription = "Starred message",
+                contentDescription = stringResource(R.string.inbox_starred_message_cd),
                 tint = colors.onPrimaryContainer,
                 modifier =
                     Modifier
