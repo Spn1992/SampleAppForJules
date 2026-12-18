@@ -367,7 +367,8 @@ class WaveAq2OffersPerformanceTest {
         override fun observeOffersByStatus(
             status: String,
             limit: Int,
-        ): Flow<List<ExtractedOfferEntity>> = offersFlow
+        ): Flow<List<ExtractedOfferEntity>> =
+            throw UnsupportedOperationException("observeOffersByStatus is unused; remove once dropped from ExtractedOfferDao")
 
         override fun observeExpiringOffers(
             status: String,

@@ -18,17 +18,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,11 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -507,7 +511,7 @@ private fun ActionSheetEditContent(
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val locale = LocalLocale.current.platformLocale
-    val formattedPreview = formatScheduledDateTime(effectiveEpochMillis, locale = locale)
+    val formattedPreview = TelephonyTimeFormatters.formatDateTime(effectiveEpochMillis, locale = locale)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -661,25 +665,19 @@ private fun SimSelectorSection(
                     .testTag(ScheduledMessageActionSheetTestTags.SIM_SELECTOR_ROW),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PrivateSmsFilterChip(
+            SchedulerOptionFilterChip(
                 selected = selectedSubId == null,
                 onClick = { onSelectSim(null) },
-                label = { Text(stringResource(R.string.scheduler_edit_default_sim)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.simChip(null)),
+                label = stringResource(R.string.scheduler_edit_default_sim),
+                testTag = ScheduledMessageActionSheetTestTags.simChip(null),
             )
             availableSims.forEach { slot ->
                 val isSelected = selectedSubId == slot.subscriptionId
-                PrivateSmsFilterChip(
+                SchedulerOptionFilterChip(
                     selected = isSelected,
                     onClick = { onSelectSim(slot.subscriptionId) },
-                    label = { Text(slot.chipLabel) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(ScheduledMessageActionSheetTestTags.simChip(slot.subscriptionId)),
+                    label = slot.chipLabel,
+                    testTag = ScheduledMessageActionSheetTestTags.simChip(slot.subscriptionId),
                 )
             }
         }
@@ -701,41 +699,29 @@ private fun ReschedulePresetAndMinuteControls(
                 .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PrivateSmsFilterChip(
+        SchedulerOptionFilterChip(
             selected = selectedPreset == ReschedulePreset.KEEP_CURRENT,
             onClick = { onSelectPreset(ReschedulePreset.KEEP_CURRENT) },
-            label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_keep)) },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_KEEP),
+            label = stringResource(R.string.scheduler_sheet_edit_preset_keep),
+            testTag = ScheduledMessageActionSheetTestTags.PRESET_KEEP,
         )
-        PrivateSmsFilterChip(
+        SchedulerOptionFilterChip(
             selected = selectedPreset == ReschedulePreset.PLUS_15_MIN,
             onClick = { onSelectPreset(ReschedulePreset.PLUS_15_MIN) },
-            label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_15m)) },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M),
+            label = stringResource(R.string.scheduler_sheet_edit_preset_15m),
+            testTag = ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M,
         )
-        PrivateSmsFilterChip(
+        SchedulerOptionFilterChip(
             selected = selectedPreset == ReschedulePreset.PLUS_1_HOUR,
             onClick = { onSelectPreset(ReschedulePreset.PLUS_1_HOUR) },
-            label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_1h)) },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H),
+            label = stringResource(R.string.scheduler_sheet_edit_preset_1h),
+            testTag = ScheduledMessageActionSheetTestTags.PRESET_PLUS_1H,
         )
-        PrivateSmsFilterChip(
+        SchedulerOptionFilterChip(
             selected = selectedPreset == ReschedulePreset.TOMORROW_MORNING,
             onClick = { onSelectPreset(ReschedulePreset.TOMORROW_MORNING) },
-            label = { Text(stringResource(R.string.scheduler_sheet_edit_preset_tomorrow)) },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ScheduledMessageActionSheetTestTags.PRESET_TOMORROW),
+            label = stringResource(R.string.scheduler_sheet_edit_preset_tomorrow),
+            testTag = ScheduledMessageActionSheetTestTags.PRESET_TOMORROW,
         )
     }
 
@@ -858,3 +844,44 @@ private fun resolveRescheduleEpochMillis(
         ReschedulePreset.CUSTOM ->
             customEpochMillis ?: (nowEpochMillis + FIFTEEN_MINUTES_MILLIS)
     }
+
+@Composable
+private fun SchedulerOptionFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    testTag: String,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon =
+            if (selected) {
+                {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            } else {
+                null
+            },
+        border =
+            FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = selected,
+                borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
+                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                borderWidth = 1.dp,
+                selectedBorderWidth = 1.5.dp,
+            ),
+        modifier =
+            Modifier
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 48.dp)
+                .testTag(testTag),
+    )
+}

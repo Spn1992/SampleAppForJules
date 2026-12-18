@@ -7,13 +7,16 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
@@ -33,14 +36,17 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -50,6 +56,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -73,6 +80,7 @@ class WaveAr7SchedulerSimCachingTest {
         }
 
     private val viewModelStore = ViewModelStore()
+    private val activeViewModelJobs = CopyOnWriteArrayList<Job>()
     private lateinit var dbFile: File
     private lateinit var database: PrivateSmsDatabase
 
@@ -94,13 +102,29 @@ class WaveAr7SchedulerSimCachingTest {
     @After
     fun tearDown() {
         viewModelStore.clear()
+        runBlocking {
+            withTimeoutOrNull(5_000L) {
+                activeViewModelJobs.forEach { it.join() }
+            }
+        }
+        activeViewModelJobs.clear()
+        if (::database.isInitialized) {
+            database.close()
+        }
         mainExecutor.shutdown()
         ioExecutor.shutdown()
-        mainExecutor.awaitTermination(5, TimeUnit.SECONDS)
-        ioExecutor.awaitTermination(5, TimeUnit.SECONDS)
+        if (!mainExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+            mainExecutor.shutdownNow()
+            mainExecutor.awaitTermination(2, TimeUnit.SECONDS)
+        }
+        if (!ioExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+            ioExecutor.shutdownNow()
+            ioExecutor.awaitTermination(2, TimeUnit.SECONDS)
+        }
         Dispatchers.resetMain()
-        database.close()
-        dbFile.delete()
+        if (::dbFile.isInitialized) {
+            dbFile.delete()
+        }
     }
 
     @Test
@@ -146,6 +170,26 @@ class WaveAr7SchedulerSimCachingTest {
             viewModel.onDismissStatusMessage()
             waitForCondition { latestState.value.statusMessage == null }
             assertEquals("Dismissing transient status must not re-query active SIMs", 1, simQueryCount.get())
+
+            runBlocking {
+                database.scheduledMessageLedgerDao().upsertMessage(
+                    ScheduledMessageEntity(
+                        scheduleUuid = "uuid-sim-cache-check",
+                        conversationId = 1L,
+                        recipientAddress = "+919820144120",
+                        recipientDisplayName = "Priya",
+                        bodyText = "Scheduled check",
+                        scheduledForEpochMillis = now + 3_600_000L,
+                        exactAlarmGranted = true,
+                        state = ScheduledMessageState.SCHEDULED.name,
+                        attemptCount = 0,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+            waitForCondition { latestState.value.scheduledItems.size == 1 }
+            assertEquals("Message ledger emissions must not re-query active SIMs", 1, simQueryCount.get())
 
             viewModel.onForegroundResume()
             waitForCondition { simQueryCount.get() >= 2 }
@@ -220,7 +264,9 @@ class WaveAr7SchedulerSimCachingTest {
                         dispatcherProvider = testDispatcherProvider,
                     ) as T
             }
-        return ViewModelProvider(viewModelStore, factory)[SchedulerViewModel::class.java]
+        return ViewModelProvider(viewModelStore, factory)[SchedulerViewModel::class.java].also { viewModel ->
+            viewModel.viewModelScope.coroutineContext[Job]?.let { activeViewModelJobs.add(it) }
+        }
     }
 
     private fun createGrantedExactAlarmCapability(): ExactAlarmCapability =

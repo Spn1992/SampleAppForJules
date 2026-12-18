@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Rule
@@ -134,10 +135,10 @@ class WaveR2RemindersTest {
         try {
             val epochMillis = 1_736_947_800_000L // Jan 15, 2025 13:30 UTC
             Locale.setDefault(Locale.US)
-            val usFormatted = formatReminderDateTime(epochMillis, zoneId = ZoneOffset.UTC)
+            val usFormatted = TelephonyTimeFormatters.formatDateTime(epochMillis, zoneId = ZoneOffset.UTC)
 
             Locale.setDefault(Locale.FRANCE)
-            val frFormatted = formatReminderDateTime(epochMillis, zoneId = ZoneOffset.UTC)
+            val frFormatted = TelephonyTimeFormatters.formatDateTime(epochMillis, zoneId = ZoneOffset.UTC)
 
             assertEquals("Jan 15, 1:30 PM", usFormatted)
             assertNotEquals("Formatter must respect Locale.getDefault()", usFormatted, frFormatted)

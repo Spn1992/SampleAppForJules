@@ -15,10 +15,12 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
-import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
+import com.mysmsapp.privatesms.core.telephony.ContactDisplayNameCache
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
+import com.mysmsapp.privatesms.core.telephony.resolveDisplayNameCached
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
@@ -38,11 +40,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -69,7 +66,7 @@ class SchedulerViewModel
         @Volatile
         private var lastObservedContactsPermission: Boolean? = null
         private var lastFailedAction: (() -> Unit)? = null
-        private val contactDisplayNameCache = SchedulerContactDisplayNameCache(MAX_CONTACT_CACHE_SIZE)
+        private val contactDisplayNameCache = ContactDisplayNameCache()
 
         private val observedMessages: Flow<List<ScheduledMessageWithParts>> =
             streamRetryTrigger.flatMapLatest {
@@ -89,59 +86,59 @@ class SchedulerViewModel
                 }.distinctUntilChanged()
                 .flowOn(dispatcherProvider.io)
 
-        private val baseRefreshSignal: Flow<Pair<Int, Int>> =
-            combine(simRefreshTrigger, contactsRefreshTrigger) { simTick, contactsTick ->
-                simTick to contactsTick
-            }
-
         private val baseUiStateFlow: Flow<SchedulerUiState> =
             combine(
                 observedMessages,
                 coordinator.canScheduleExactAlarms,
-                coordinator.armedDirectBootCount,
-                activeSimsFlow,
-                baseRefreshSignal,
-            ) { allMessages, canExact, armedCount, availableSims, _ ->
+                contactsRefreshTrigger,
+            ) { allMessages, canExact, _ ->
                 lastObservedContactsPermission =
                     runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
                 buildSchedulerUiState(
                     allMessages = allMessages,
                     canScheduleExactAlarms = canExact,
-                    armedDirectBootCount = armedCount,
+                    armedDirectBootCount = 0,
                     statusMessage = null,
                     errorMessage = null,
                     canRetryError = false,
-                    availableSims = availableSims,
+                    availableSims = emptyList(),
                     contactsResolver = contactsResolver,
                     contactDisplayNameCache = contactDisplayNameCache,
                 )
-            }.flowOn(dispatcherProvider.io)
+            }.distinctUntilChanged()
+                .flowOn(dispatcherProvider.io)
 
         val uiState: StateFlow<SchedulerUiState> =
             combine(
                 baseUiStateFlow,
+                coordinator.armedDirectBootCount,
+                activeSimsFlow,
                 transientStatusMessage,
                 errorMessageState,
-            ) { baseState, statusMsg, errorMsg ->
+            ) { baseState, armedCount, availableSims, statusMsg, errorMsg ->
                 syncContactsPermissionIfChanged()
                 baseState.copy(
+                    armedDirectBootCount = armedCount,
+                    availableSims = availableSims,
                     statusMessage = statusMsg,
                     errorMessage = errorMsg,
                     canRetryError = errorMsg != null && lastFailedAction != null,
                 )
-            }.stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000),
-                initialValue =
-                    SchedulerUiState(
-                        isLoading = true,
-                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
-                    ),
-            )
+            }.distinctUntilChanged()
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5_000),
+                    initialValue =
+                        SchedulerUiState(
+                            isLoading = true,
+                            canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
+                        ),
+                )
 
         fun onForegroundResume() {
             contactDisplayNameCache.clear()
             simRefreshTrigger.value += 1
+            contactsRefreshTrigger.value += 1
             runAction(
                 fallbackError = "Unable to refresh scheduled messages.",
                 retry = { onForegroundResume() },
@@ -212,7 +209,7 @@ class SchedulerViewModel
                         if (updated != null) {
                             onDismissError()
                             transientStatusMessage.value =
-                                "Updated scheduled SMS for ${formatScheduledDateTime(scheduledForEpochMillis)}."
+                                "Updated scheduled SMS for ${TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)}."
                         } else {
                             lastFailedAction = retryAction
                             errorMessageState.value = "Unable to update scheduled SMS."
@@ -284,10 +281,6 @@ class SchedulerViewModel
                     }
             }
         }
-
-        private companion object {
-            private const val MAX_CONTACT_CACHE_SIZE = 256
-        }
     }
 
 @Suppress("LongMethod", "LongParameterList")
@@ -300,14 +293,14 @@ private fun buildSchedulerUiState(
     canRetryError: Boolean,
     availableSims: List<ActiveSimSlot>,
     contactsResolver: ContactsResolver,
-    contactDisplayNameCache: SchedulerContactDisplayNameCache,
+    contactDisplayNameCache: ContactDisplayNameCache,
 ): SchedulerUiState {
     val needsAttention = mutableListOf<NeedsAttentionMessageCardUiModel>()
     val scheduled = mutableListOf<ScheduledQueueItemUiModel>()
     val sent = mutableListOf<ScheduledQueueItemUiModel>()
     val editableMeta = LinkedHashMap<String, EditableScheduledMessageMeta>()
     val editableDetails = LinkedHashMap<String, ScheduledMessageActionSheetTarget>()
-    val emissionContactCache = HashMap<String, String>()
+    val emissionContactCache = HashMap<String, String?>()
 
     for (bundle in allMessages) {
         val state =
@@ -316,13 +309,11 @@ private fun buildSchedulerUiState(
         val orderedParts = bundle.orderedParts
         val totalParts = orderedParts.size.coerceAtLeast(1)
         val recipientTitle =
-            resolveSchedulerRecipientDisplayName(
-                recipientAddress = bundle.message.recipientAddress,
-                storedDisplayName = bundle.message.recipientDisplayName,
+            contactsResolver.resolveDisplayNameCached(
+                address = bundle.message.recipientAddress,
+                displayNameCache = contactDisplayNameCache,
                 emissionCache = emissionContactCache,
-                contactsResolver = contactsResolver,
-                contactDisplayNameCache = contactDisplayNameCache,
-            )
+            ) ?: bundle.message.recipientDisplayName.ifBlank { bundle.message.recipientAddress }
         val sentPartCount =
             orderedParts.count {
                 it.state == ScheduledMessagePartState.SENT.name
@@ -337,7 +328,7 @@ private fun buildSchedulerUiState(
             ScheduledMessageState.NEEDS_ATTENTION,
             ScheduledMessageState.FAILED,
             -> {
-                val formattedTime = formatScheduledDateTime(bundle.message.scheduledForEpochMillis)
+                val formattedTime = TelephonyTimeFormatters.formatDateTime(bundle.message.scheduledForEpochMillis)
                 needsAttention +=
                     NeedsAttentionMessageCardMapper.map(
                         input =
@@ -358,8 +349,8 @@ private fun buildSchedulerUiState(
                                         )
                                     },
                             ),
-                        formatDateTime = ::formatScheduledDateTime,
-                        formatTimeOnly = ::formatScheduledTimeOnly,
+                        formatDateTime = TelephonyTimeFormatters::formatDateTime,
+                        formatTimeOnly = TelephonyTimeFormatters::formatTimeOnly,
                         fallbackOnBlankFailureReason = true,
                     )
                 editableMeta[bundle.message.scheduleUuid] =
@@ -389,7 +380,7 @@ private fun buildSchedulerUiState(
             ScheduledMessageState.SCHEDULED,
             ScheduledMessageState.SENDING,
             -> {
-                val formattedTime = formatScheduledDateTime(bundle.message.scheduledForEpochMillis)
+                val formattedTime = TelephonyTimeFormatters.formatDateTime(bundle.message.scheduledForEpochMillis)
                 val bodyPreview = normalizeBodyPreview(bundle.message.bodyText)
                 val timingLabel =
                     if (state == ScheduledMessageState.SENDING) {
@@ -440,7 +431,7 @@ private fun buildSchedulerUiState(
                         scheduleUuid = bundle.message.scheduleUuid,
                         recipientTitle = recipientTitle,
                         timingSubtitle =
-                            "${formatScheduledDateTime(bundle.message.updatedAtEpochMillis)} · " +
+                            "${TelephonyTimeFormatters.formatDateTime(bundle.message.updatedAtEpochMillis)} · " +
                                 "Sent ($totalParts SMS ${if (totalParts == 1) "part" else "parts"})",
                         bodyPreview = normalizeBodyPreview(bundle.message.bodyText),
                         simBadgeLabel = bundle.message.simLabel,
@@ -470,118 +461,3 @@ private fun buildSchedulerUiState(
 private val SCHEDULER_WHITESPACE_REGEX = Regex("\\s+")
 
 private fun normalizeBodyPreview(bodyText: String): String = bodyText.trim().replace(SCHEDULER_WHITESPACE_REGEX, " ")
-
-private fun resolveSchedulerRecipientDisplayName(
-    recipientAddress: String,
-    storedDisplayName: String,
-    emissionCache: MutableMap<String, String>,
-    contactsResolver: ContactsResolver,
-    contactDisplayNameCache: SchedulerContactDisplayNameCache,
-): String {
-    val fallbackName = storedDisplayName.ifBlank { recipientAddress }
-    if (!contactsResolver.hasReadContactsPermission()) {
-        contactDisplayNameCache.clear()
-        return fallbackName
-    }
-    val key = recipientAddress.trim()
-    if (key.isEmpty()) {
-        return fallbackName
-    }
-    val generationBeforeLookup = contactDisplayNameCache.syncGeneration(contactsResolver)
-    val cached = emissionCache[key] ?: contactDisplayNameCache.get(key)
-    val freshName =
-        if (cached != null) {
-            emissionCache.putIfAbsent(key, cached)
-            cached.ifEmpty { null }
-        } else {
-            val lookupResult =
-                runCatching {
-                    contactsResolver
-                        .lookupByPhoneNumber(key)
-                        ?.displayName
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                }
-            if (!contactsResolver.hasReadContactsPermission()) {
-                contactDisplayNameCache.clear()
-                return fallbackName
-            }
-            val resolved = lookupResult.getOrNull().orEmpty()
-            emissionCache[key] = resolved
-            if (lookupResult.isSuccess) {
-                contactDisplayNameCache.putIfGenerationUnchanged(
-                    key = key,
-                    value = resolved,
-                    contactsResolver = contactsResolver,
-                    expectedGeneration = generationBeforeLookup,
-                )
-            }
-            resolved.ifEmpty { null }
-        }
-    return freshName ?: fallbackName
-}
-
-private class SchedulerContactDisplayNameCache(
-    private val maxEntries: Int,
-) {
-    private val lastObservedGeneration = AtomicLong(Long.MIN_VALUE)
-    private val entries =
-        object : LinkedHashMap<String, String>(maxEntries, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > maxEntries
-        }
-
-    fun syncGeneration(contactsResolver: ContactsResolver): Long? {
-        val currentGeneration = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: return null
-        if (lastObservedGeneration.getAndSet(currentGeneration) != currentGeneration) {
-            clear()
-        }
-        return currentGeneration
-    }
-
-    fun get(key: String): String? = synchronized(entries) { entries[key] }
-
-    fun putIfGenerationUnchanged(
-        key: String,
-        value: String,
-        contactsResolver: ContactsResolver,
-        expectedGeneration: Long?,
-    ) {
-        val currentGeneration = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration
-        if (expectedGeneration != null && currentGeneration != expectedGeneration) {
-            if (currentGeneration != null) {
-                lastObservedGeneration.set(currentGeneration)
-            }
-            clear()
-            return
-        }
-        synchronized(entries) {
-            entries[key] = value
-        }
-    }
-
-    fun clear() {
-        synchronized(entries) {
-            entries.clear()
-        }
-    }
-}
-
-internal fun formatScheduledTimeOnly(
-    epochMillis: Long,
-    zoneId: ZoneId = ZoneId.systemDefault(),
-    locale: Locale = Locale.getDefault(),
-): String =
-    Instant
-        .ofEpochMilli(epochMillis)
-        .atZone(zoneId)
-        .format(DateTimeFormatter.ofPattern("h:mm a", locale))
-
-internal fun formatScheduledDateTime(
-    epochMillis: Long,
-    zoneId: ZoneId = ZoneId.systemDefault(),
-    locale: Locale = Locale.getDefault(),
-): String =
-    Instant
-        .ofEpochMilli(epochMillis)
-        .atZone(zoneId)
-        .format(DateTimeFormatter.ofPattern("MMM d, h:mm a", locale))
