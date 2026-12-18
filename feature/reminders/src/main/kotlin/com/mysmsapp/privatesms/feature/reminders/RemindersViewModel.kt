@@ -214,7 +214,7 @@ class RemindersViewModel
                     canScheduleExactAlarms = headerState.canScheduleExactAlarms,
                     isDirectBootReady = true,
                     armedDirectBootCount = headerState.armedDirectBootCount,
-                    autoPayNotices = autoPayNotices,
+                    autoPayNotices = if (headerState.isFinanceLocked) emptyList() else autoPayNotices,
                     suggestedReminders = sections.suggestedReminders,
                     activeReminders = sections.activeReminders,
                     completedReminders = sections.completedReminders,
