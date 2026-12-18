@@ -1,7 +1,10 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,17 +30,26 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -73,7 +85,28 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.feature.settings.SwipeActionUiOption
 import kotlinx.coroutines.launch
+
+/**
+ * Resolves the effective [InboxSwipeAction] by combining the base preference stored in
+ * `SwipeGesturePreferencesStore` with any `OFF` or `PIN` override stored in
+ * `SettingsExperiencePreferencesStore`.
+ */
+internal fun resolveEffectiveSwipeAction(
+    baseAction: InboxSwipeAction,
+    overrideOption: SwipeActionUiOption?,
+): InboxSwipeAction =
+    when (overrideOption) {
+        null -> baseAction
+        SwipeActionUiOption.OFF -> InboxSwipeAction.OFF
+        SwipeActionUiOption.PIN -> InboxSwipeAction.PIN
+        SwipeActionUiOption.MARK_READ_UNREAD -> InboxSwipeAction.MARK_READ_UNREAD
+        SwipeActionUiOption.ARCHIVE -> InboxSwipeAction.ARCHIVE
+        SwipeActionUiOption.MOVE_TO -> InboxSwipeAction.MOVE_TO
+        SwipeActionUiOption.STAR -> InboxSwipeAction.STAR
+        SwipeActionUiOption.MOVE_TO_TRASH -> InboxSwipeAction.MOVE_TO_TRASH
+    }
 
 /**
  * Formats an unread count for the inbox pill badge (`1`..`99`, or `99+`).
@@ -209,6 +242,9 @@ internal fun localizedSwipeActionLabelForThread(
     thread: InboxThreadSummary,
 ): String =
     when (action) {
+        InboxSwipeAction.OFF -> stringResource(R.string.inbox_action_swipe_off)
+        InboxSwipeAction.PIN ->
+            stringResource(if (thread.isPinned) R.string.inbox_action_unpin else R.string.inbox_action_pin)
         InboxSwipeAction.MARK_READ_UNREAD ->
             stringResource(if (thread.isUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread)
         InboxSwipeAction.ARCHIVE ->
@@ -224,6 +260,8 @@ internal fun swipeActionLabelForThread(
     thread: InboxThreadSummary,
 ): String =
     when (action) {
+        InboxSwipeAction.OFF -> "Off"
+        InboxSwipeAction.PIN -> if (thread.isPinned) "Unpin" else "Pin"
         InboxSwipeAction.MARK_READ_UNREAD -> if (thread.isUnread) "Mark read" else "Mark unread"
         InboxSwipeAction.ARCHIVE -> if (thread.isArchived) "Unarchive" else "Archive"
         InboxSwipeAction.MOVE_TO -> "Move to"
@@ -236,6 +274,8 @@ private fun swipeActionIconForThread(
     thread: InboxThreadSummary,
 ): ImageVector =
     when (action) {
+        InboxSwipeAction.OFF -> Icons.Outlined.Block
+        InboxSwipeAction.PIN -> Icons.Filled.PushPin
         InboxSwipeAction.MARK_READ_UNREAD ->
             if (thread.isUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread
         InboxSwipeAction.ARCHIVE ->
@@ -250,6 +290,7 @@ private fun swipeActionIconForThread(
  * Material 3 swipe container wrapping each `InboxThreadRow` in `LazyColumn`.
  * - Left swipe (`EndToStart`) invokes [leftSwipeAction] (default: Mark Read/Unread).
  * - Right swipe (`StartToEnd`) invokes [rightSwipeAction] (default: Move To).
+ * - Setting either direction to [InboxSwipeAction.OFF] disables swipe gestures in that direction.
  * - Handles swipe actions in `SwipeToDismissBox`'s `onDismiss` callback and awaits
  *   `dismissState.reset()` before invoking [onTriggerSwipeAction] so rows snap back
  *   cleanly to `SwipeToDismissBoxValue.Settled` before list updates remove them from
@@ -265,14 +306,21 @@ internal fun InboxSwipeableThreadRow(
     onTriggerSwipeAction: (InboxThreadSummary, InboxSwipeAction) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val canSwipeLeft = !isSelectionMode && (!leftSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
-    val canSwipeRight = !isSelectionMode && (!rightSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
+    val canSwipeLeft =
+        !isSelectionMode &&
+            leftSwipeAction != InboxSwipeAction.OFF &&
+            (!leftSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
+    val canSwipeRight =
+        !isSelectionMode &&
+            rightSwipeAction != InboxSwipeAction.OFF &&
+            (!rightSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
 
     val dismissState = rememberSwipeToDismissBoxState()
     val coroutineScope = rememberCoroutineScope()
 
     SwipeToDismissBox(
         state = dismissState,
+        gesturesEnabled = canSwipeLeft || canSwipeRight,
         enableDismissFromStartToEnd = canSwipeRight,
         enableDismissFromEndToStart = canSwipeLeft,
         onDismiss = { dismissValue ->
@@ -321,9 +369,12 @@ internal fun InboxSwipeActionBackground(
             SwipeToDismissBoxValue.StartToEnd -> rightSwipeAction
             SwipeToDismissBoxValue.Settled -> null
         } ?: return
+    if (activeAction == InboxSwipeAction.OFF) return
     val scheme = MaterialTheme.colorScheme
     val (bgColor, fgColor) =
         when (activeAction) {
+            InboxSwipeAction.OFF -> return
+            InboxSwipeAction.PIN -> scheme.tertiaryContainer to scheme.onTertiaryContainer
             InboxSwipeAction.MARK_READ_UNREAD -> scheme.primaryContainer to scheme.onPrimaryContainer
             InboxSwipeAction.ARCHIVE -> scheme.secondaryContainer to scheme.onSecondaryContainer
             InboxSwipeAction.MOVE_TO -> scheme.primary to scheme.onPrimary
@@ -639,6 +690,280 @@ private fun MoveToScopeOptionCard(
                     color = extended.subtleText,
                 )
             }
+        }
+    }
+}
+
+/**
+ * Callbacks for per-thread overflow/context menu quick triage actions on `InboxThreadRow`.
+ */
+internal data class InboxThreadMenuActions(
+    val onTogglePin: () -> Unit = {},
+    val onToggleStar: () -> Unit = {},
+    val onToggleRead: () -> Unit = {},
+    val onToggleArchive: () -> Unit = {},
+    val onToggleMute: () -> Unit = {},
+    val onMoveTo: () -> Unit = {},
+    val onLockToVault: () -> Unit = {},
+    val onMoveToTrash: () -> Unit = {},
+)
+
+/**
+ * Visible per-thread overflow menu button and Material 3 `DropdownMenu` for quick single-thread
+ * triage without entering multi-select mode.
+ */
+@Composable
+internal fun InboxThreadOverflowMenu(
+    thread: InboxThreadSummary,
+    isSmsRoleHeld: Boolean,
+    actions: InboxThreadMenuActions,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember(thread.threadKey) { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        IconButton(
+            onClick = { expanded = true },
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag(InboxTestTags.threadOverflowMenu(thread.threadKey)),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = stringResource(R.string.inbox_thread_more_actions_cd, thread.displayTitle),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text =
+                            stringResource(
+                                if (thread.isPinned) R.string.inbox_action_unpin else R.string.inbox_action_pin,
+                            ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.PushPin,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    actions.onTogglePin()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "pin")),
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text =
+                            stringResource(
+                                if (thread.isStarred) R.string.inbox_action_unstar else R.string.inbox_action_star,
+                            ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (thread.isStarred) Icons.Outlined.StarOutline else Icons.Filled.Star,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    actions.onToggleStar()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "star")),
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text =
+                            stringResource(
+                                if (thread.isUnread) {
+                                    R.string.inbox_action_mark_read
+                                } else {
+                                    R.string.inbox_action_mark_unread
+                                },
+                            ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector =
+                            if (thread.isUnread) {
+                                Icons.Outlined.MarkEmailRead
+                            } else {
+                                Icons.Outlined.MarkEmailUnread
+                            },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                enabled = isSmsRoleHeld,
+                onClick = {
+                    expanded = false
+                    actions.onToggleRead()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "read")),
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text =
+                            stringResource(
+                                if (thread.isArchived) {
+                                    R.string.inbox_action_unarchive
+                                } else {
+                                    R.string.inbox_action_archive
+                                },
+                            ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (thread.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    actions.onToggleArchive()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "archive")),
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text =
+                            stringResource(
+                                if (thread.isMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute,
+                            ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector =
+                            if (thread.isMuted) {
+                                Icons.Outlined.NotificationsActive
+                            } else {
+                                Icons.Outlined.NotificationsOff
+                            },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    actions.onToggleMute()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "mute")),
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.inbox_action_move_to)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    actions.onMoveTo()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "move_to")),
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.inbox_action_lock_to_vault)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    actions.onLockToVault()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "vault")),
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.inbox_action_move_to_trash)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                enabled = isSmsRoleHeld,
+                onClick = {
+                    expanded = false
+                    actions.onMoveToTrash()
+                },
+                modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "trash")),
+            )
+        }
+    }
+}
+
+/**
+ * Compact discoverable entry for Archived conversations (Google Messages parity) shown in the
+ * inbox list whenever at least one conversation is archived and the Archived tab is not active.
+ */
+@Composable
+internal fun InboxArchivedChatsEntry(
+    archivedCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, extended.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = stringResource(R.string.inbox_archived_entry_cd, archivedCount),
+                    onClick = onClick,
+                ).testTag(InboxTestTags.ARCHIVED_CHATS_ENTRY),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Archive,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = stringResource(R.string.inbox_archived_entry_title, archivedCount),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

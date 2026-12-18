@@ -9,23 +9,18 @@ import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
-import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
-import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
-import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
-import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
-import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
-import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -65,12 +60,7 @@ import com.mysmsapp.privatesms.feature.compose.StrictMmsAttachmentLoadResult
 import com.mysmsapp.privatesms.feature.compose.calculateDraftMmsBudgetOrNull
 import com.mysmsapp.privatesms.feature.compose.loadMmsAttachmentsStrict
 import com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures
-import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
-import com.mysmsapp.privatesms.intelligence.extractors.OtpExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
-import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationInput
-import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -137,10 +127,7 @@ class LiveConversationViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val draftSaveDebounceMs: Long = DEFAULT_DRAFT_DEBOUNCE_MS,
     private val initialPageSize: Int = TelephonyThreadRepository.DEFAULT_THREAD_PAGE_SIZE,
-    private val classificationAuditDao: ClassificationAuditDao? = null,
-    private val extractedOfferDao: ExtractedOfferDao? = null,
-    private val scamDetector: ScamSignalBoundary = DeterministicScamDetector(),
-    private val otpExtractor: OtpExtractorBoundary = DeterministicOtpExtractor(),
+    private val threadTriageStateDao: ThreadTriageStateDao? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -162,8 +149,7 @@ class LiveConversationViewModel(
         scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher,
         exactAlarmCapability: ExactAlarmCapability,
         contactsResolver: ContactsResolver,
-        classificationAuditDao: ClassificationAuditDao,
-        extractedOfferDao: ExtractedOfferDao,
+        threadTriageStateDao: ThreadTriageStateDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -183,8 +169,7 @@ class LiveConversationViewModel(
         exactAlarmCapability = exactAlarmCapability,
         contactsResolver = contactsResolver,
         ioDispatcher = Dispatchers.IO,
-        classificationAuditDao = classificationAuditDao,
-        extractedOfferDao = extractedOfferDao,
+        threadTriageStateDao = threadTriageStateDao,
     )
 
     private var observeJob: Job? = null
@@ -923,6 +908,14 @@ class LiveConversationViewModel(
             isLoadingOlder = isLoadingOlderMessages,
             expectedGeneration = expectedGeneration,
         )
+        val latestTimestampMs = nextRecords.maxOfOrNull { it.timestampEpochMs } ?: 0L
+        if (latestTimestampMs > 0L) {
+            autoUnarchiveThreadIfNewActivity(
+                threadId = threadId,
+                address = senderAddress,
+                activityTimestampEpochMs = latestTimestampMs,
+            )
+        }
         return true
     }
 
@@ -1249,43 +1242,11 @@ class LiveConversationViewModel(
         outboundMessageIds: Set<String> = currentOutboundMessageIds(),
     ): List<EvaluatedSmsMessage> {
         if (messages.isEmpty()) return emptyList()
-        val nowMs = System.currentTimeMillis()
-        val evaluated =
-            scopedInboxRepository.evaluateAndPersistBatch(
-                messages,
-                nowEpochMs = nowMs,
-                outboundMessageIds = outboundMessageIds,
-            )
-        val enrichedAuditDecisions = ArrayList<ClassificationDecision>()
-        val scamFlaggedIds = ArrayList<String>()
-        val enriched =
-            evaluated.map { record ->
-                if (record.sms.messageId in outboundMessageIds) {
-                    record
-                } else {
-                    val enrichedDecision = enrichDecisionWithLocalEngines(record.sms, record.decision)
-                    if (enrichedDecision === record.decision) {
-                        record
-                    } else {
-                        enrichedAuditDecisions += enrichedDecision
-                        val becameScam =
-                            enrichedDecision.phishingBanner != null && record.decision.phishingBanner == null
-                        if (becameScam) {
-                            scamFlaggedIds += record.sms.messageId
-                        }
-                        record.copy(
-                            decision = enrichedDecision,
-                            financialTransaction = if (becameScam) null else record.financialTransaction,
-                        )
-                    }
-                }
-            }
-        persistEnrichedArtifacts(
-            enrichedDecisions = enrichedAuditDecisions,
-            scamFlaggedIds = scamFlaggedIds,
-            nowMs = nowMs,
+        return scopedInboxRepository.evaluateAndPersistBatch(
+            messages = messages,
+            nowEpochMs = System.currentTimeMillis(),
+            outboundMessageIds = outboundMessageIds,
         )
-        return enriched
     }
 
     private fun currentOutboundMessageIds(): Set<String> =
@@ -1293,65 +1254,70 @@ class LiveConversationViewModel(
             .filter { it.isOutbound }
             .mapTo(HashSet()) { it.stableMessageId }
 
-    private fun enrichDecisionWithLocalEngines(
-        sms: IncomingSms,
-        decision: ClassificationDecision,
-    ): ClassificationDecision {
-        var updated = decision
-        if (updated.phishingBanner == null) {
-            val scamResult =
-                scamDetector.evaluate(
-                    ScamEvaluationInput(
-                        sender = sms.sender,
-                        body = sms.body,
-                    ),
-                )
-            if (scamResult.isSuspicious) {
-                updated =
-                    updated.copy(
-                        phishingBanner =
-                            PhishingBanner(
-                                ruleId =
-                                    scamResult.signals
-                                        .firstOrNull()
-                                        ?.type
-                                        ?.name
-                                        ?: "SCAM_HEURISTIC_V1",
-                                title = "Potential scam or phishing SMS",
-                                description =
-                                    scamResult.summaryReason
-                                        ?: "Suspicious message detected. Verify sender before clicking links.",
-                            ),
-                        passbookEligible = false,
-                    )
+    private suspend fun autoUnarchiveThreadIfNeeded(
+        threadId: Long,
+        address: String,
+    ) {
+        val dao = threadTriageStateDao ?: return
+        val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
+        if (candidateKeys.isEmpty()) return
+        val unarchivedAny =
+            withContext(ioDispatcher) {
+                val now = System.currentTimeMillis()
+                var changed = false
+                for (key in candidateKeys) {
+                    val existing = dao.getByThreadKey(key) ?: continue
+                    if (existing.isArchived) {
+                        dao.upsert(existing.copy(isArchived = false, updatedAtMillis = now))
+                        changed = true
+                    }
+                }
+                changed
             }
+        if (unarchivedAny) {
+            backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
-        if (MessageLabel.OTP !in updated.labels && otpExtractor.extract(sms.body) != null) {
-            updated = updated.copy(labels = updated.labels + MessageLabel.OTP)
-        }
-        return updated
     }
 
-    private suspend fun persistEnrichedArtifacts(
-        enrichedDecisions: List<ClassificationDecision>,
-        scamFlaggedIds: List<String>,
-        nowMs: Long,
+    private suspend fun autoUnarchiveThreadIfNewActivity(
+        threadId: Long,
+        address: String,
+        activityTimestampEpochMs: Long,
     ) {
-        if (enrichedDecisions.isNotEmpty() && classificationAuditDao != null) {
-            val entities =
-                enrichedDecisions.map { decision ->
-                    ClassificationAuditEntity.fromDecision(
-                        decision = decision,
-                        evaluatedAtEpochMs = nowMs,
-                    )
+        val dao = threadTriageStateDao ?: return
+        val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
+        if (candidateKeys.isEmpty()) return
+        val unarchivedAny =
+            withContext(ioDispatcher) {
+                val now = System.currentTimeMillis()
+                var changed = false
+                for (key in candidateKeys) {
+                    val existing = dao.getByThreadKey(key) ?: continue
+                    if (existing.isArchived && activityTimestampEpochMs > existing.updatedAtMillis) {
+                        dao.upsert(existing.copy(isArchived = false, updatedAtMillis = now))
+                        changed = true
+                    }
                 }
-            classificationAuditDao.upsertAll(entities)
-        }
-        if (scamFlaggedIds.isNotEmpty()) {
-            extractedOfferDao?.deleteBySourceSmsIds(scamFlaggedIds)
-            offlinePassbookRepository?.deleteTransactionsBySourceSmsIds(scamFlaggedIds)
+                changed
+            }
+        if (unarchivedAny) {
+            backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
     }
+
+    private fun resolveCandidateThreadKeys(
+        threadId: Long,
+        address: String,
+    ): List<String> =
+        buildList {
+            if (threadId > 0L) {
+                add("thread:$threadId")
+            }
+            val trimmed = address.trim().lowercase(Locale.ROOT)
+            if (trimmed.isNotEmpty()) {
+                add("sender:$trimmed")
+            }
+        }
 
     private fun buildEvalSignature(sms: IncomingSms): MessageEvalSignature =
         MessageEvalSignature(
@@ -1718,6 +1684,7 @@ class LiveConversationViewModel(
             _replyDraftState.update { current ->
                 if (current.draft.isBlank()) current.copy(isDraftSaved = false) else current
             }
+            backgroundInboxSorter?.refreshInboxIfAuthorized()
             return
         }
 
@@ -1756,6 +1723,7 @@ class LiveConversationViewModel(
             _replyDraftState.update { current ->
                 if (current.draft == draft) current.copy(isDraftSaved = true) else current
             }
+            backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
     }
 
@@ -2331,6 +2299,7 @@ class LiveConversationViewModel(
         when (sendResult) {
             is OutboundSmsResult.Sent -> {
                 clearPersistedDraft(threadId = boundThreadId, address = recipient)
+                autoUnarchiveThreadIfNeeded(threadId = boundThreadId, address = recipient)
                 _replyDraftState.update { current ->
                     if (current.draft == draft) ConversationReplyDraftState() else current
                 }
@@ -2544,6 +2513,7 @@ class LiveConversationViewModel(
             }
             is MmsSubmissionResult.InFlight -> {
                 clearPersistedDraft(threadId = boundThreadId, address = primaryRecipient)
+                autoUnarchiveThreadIfNeeded(threadId = boundThreadId, address = primaryRecipient)
                 _replyDraftState.value = ConversationReplyDraftState()
                 _uiState.update {
                     it.copy(
