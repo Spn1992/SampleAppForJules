@@ -558,14 +558,17 @@ class WaveAo3OffersExpiryAndRecoveryTest {
 
         val observeCount = AtomicInteger(0)
 
-        override fun observeAllOffers(): Flow<List<ExtractedOfferEntity>> {
+        override fun observeVisibleOffers(
+            nowMillis: Long,
+            limit: Int,
+        ): Flow<List<ExtractedOfferEntity>> {
             observeCount.incrementAndGet()
             return if (shouldFailLoad) {
                 flow {
                     throw IllegalStateException("Simulated database stream failure")
                 }
             } else {
-                delegate.observeAllOffers()
+                delegate.observeVisibleOffers(nowMillis = nowMillis, limit = limit)
             }
         }
     }

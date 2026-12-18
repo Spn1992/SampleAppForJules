@@ -233,7 +233,7 @@ class OffersViewModel
                     emit(OffersStreamState.Loading)
                     emitAll(
                         extractedOfferDao
-                            .observeAllOffers()
+                            .observeVisibleOffers(nowMillis = clockMillis())
                             .distinctUntilChanged()
                             .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
                                 latestStatusByOfferId =
