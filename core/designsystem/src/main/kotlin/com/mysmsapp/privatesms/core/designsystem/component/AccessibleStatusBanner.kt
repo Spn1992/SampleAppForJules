@@ -130,7 +130,7 @@ fun AccessibleStatusBanner(
         border = bannerColors.border,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackTrailing = trailingContent != null && (fontScale >= 1.5f || maxWidth < 360.dp)
+            val stackTrailing = trailingContent != null && (fontScale >= 1.5f || maxWidth < 300.dp)
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),

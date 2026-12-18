@@ -474,6 +474,67 @@ class WaveAk1ReflowAndDialogsA11yTest {
     }
 
     @Test
+    fun accessibleStatusBanner_keepsTrailingInlineAt326dpDefaultScale_andStacksBelow300dpOrAt200PercentScale() {
+        val messageText = "Google Drive sign-in expires in 2 days."
+        var bannerWidthDp by mutableStateOf(326.dp)
+        var bannerFontScale by mutableStateOf(1.0f)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = bannerFontScale)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(bannerWidthDp)) {
+                        AccessibleStatusBanner(
+                            message = messageText,
+                            severity = AccessibleStatusBannerSeverity.Warning,
+                            trailingContent = {
+                                TextButton(onClick = {}, modifier = Modifier.testTag("threshold_trailing_action")) {
+                                    Text("Reconnect")
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        fun messageBounds() = composeRule.onNodeWithText(messageText, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        fun trailingBounds() =
+            composeRule.onNodeWithTag("threshold_trailing_action", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        // Standard 390dp phone inside padded card (~326dp) at 1.0f fontScale: trailing stays inline.
+        val inlineMsg = messageBounds()
+        val inlineTrailing = trailingBounds()
+        assertTrue(
+            "Expected inline trailing at 326.dp/1.0f (trailing=$inlineTrailing, message=$inlineMsg)",
+            inlineTrailing.left >= inlineMsg.right && inlineTrailing.top < inlineMsg.bottom,
+        )
+
+        // WCAG 320dp screen with 16dp horizontal padding (288dp inner width) at 1.0f fontScale: stacks below.
+        bannerWidthDp = 288.dp
+        composeRule.waitForIdle()
+        val narrowMsg = messageBounds()
+        val narrowTrailing = trailingBounds()
+        assertTrue(
+            "Expected stacked trailing at 288.dp (< 300.dp) (trailing=$narrowTrailing, message=$narrowMsg)",
+            narrowTrailing.top >= narrowMsg.bottom,
+        )
+
+        // 326dp width at 2.0f fontScale: stacks below.
+        bannerWidthDp = 326.dp
+        bannerFontScale = 2.0f
+        composeRule.waitForIdle()
+        val scaledMsg = messageBounds()
+        val scaledTrailing = trailingBounds()
+        assertTrue(
+            "Expected stacked trailing at fontScale 2.0f (trailing=$scaledTrailing, message=$scaledMsg)",
+            scaledTrailing.top >= scaledMsg.bottom,
+        )
+    }
+
+    @Test
     fun signaturePreviewRow_andSelectionTopBar_reflowCleanlyAt320dpAnd200PercentScale() {
         var disabledClicked = false
         var deleteClicked = false
