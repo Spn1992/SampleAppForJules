@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -312,7 +313,7 @@ fun PrivateVaultManagementScreen(
                         OutlinedButton(
                             onClick = onOpenPinSheet,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, extended.cardBorder),
+                            border = BorderStroke(1.dp, extended.controlBorder),
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -379,7 +380,10 @@ fun PrivateVaultManagementScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 OutlinedButton(
                                     onClick = { onUnvaultMessageToInbox(item.messageMetaId) },
                                     modifier =
@@ -524,7 +528,7 @@ private fun LockedPrivateVaultContent(
                 OutlinedButton(
                     onClick = onOpenPinSheet,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, extended.cardBorder),
+                    border = BorderStroke(1.dp, extended.controlBorder),
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -848,11 +852,12 @@ fun RecycleBinReviewScreen(
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top,
                                 ) {
                                     Text(
                                         text = item.displayTitle,
+                                        modifier = Modifier.weight(1f),
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
@@ -878,7 +883,7 @@ fun RecycleBinReviewScreen(
                                     OutlinedButton(
                                         onClick = { onRestoreToInbox(item.messageMetaId) },
                                         shape = RoundedCornerShape(percent = 50),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        border = BorderStroke(1.dp, extended.controlBorder),
                                         modifier =
                                             Modifier
                                                 .weight(1f)

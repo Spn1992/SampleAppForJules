@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -211,16 +212,16 @@ internal fun OffboardingVaultAuthGateCard(
                             .testTag("offboarding_auth_feedback"),
                 )
             }
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PrivateSmsPrimaryButton(
                     onClick = onRequestBiometricUnlock,
                     shape = RoundedCornerShape(10.dp),
                     modifier =
                         Modifier
-                            .weight(1f)
                             .testTag("offboarding_unlock_biometric_btn"),
                 ) {
                     Text(text = stringResource(R.string.vault_detail_unlock_cta))
@@ -228,7 +229,7 @@ internal fun OffboardingVaultAuthGateCard(
                 OutlinedButton(
                     onClick = onOpenPinSheet,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, extended.cardBorder),
+                    border = BorderStroke(1.dp, extended.controlBorder),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -281,10 +282,10 @@ internal fun OffboardingHiddenThreadsSection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             TextButton(
                 onClick = onSelectAll,
@@ -346,7 +347,7 @@ internal fun OffboardingFooterActions(
         OutlinedButton(
             onClick = onSaveEncryptedBackupClick,
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, extended.cardBorder),
+            border = BorderStroke(1.dp, extended.controlBorder),
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -413,7 +414,7 @@ private fun OffboardingHiddenThreadRow(
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = extended.surfaceLowest,
-            border = BorderStroke(width = 1.dp, color = extended.cardBorder),
+            border = BorderStroke(width = 1.dp, color = extended.controlBorder),
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -452,7 +453,7 @@ private fun OffboardingHiddenThreadRow(
             checked = checked,
             onCheckedChange = { onToggle() },
             containerColor = extended.surfaceLowest,
-            borderColor = if (checked) MaterialTheme.colorScheme.primary else extended.cardBorder,
+            borderColor = if (checked) MaterialTheme.colorScheme.primary else extended.controlBorder,
             modifier = Modifier.testTag(rowTag),
         )
     }

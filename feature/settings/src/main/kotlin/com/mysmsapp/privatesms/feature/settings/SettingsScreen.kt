@@ -88,7 +88,9 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import kotlinx.coroutines.Dispatchers
@@ -294,7 +296,14 @@ fun SettingsRoute(
             erasePinThrottleSeconds,
         )
     val isBiometricAvailableForErase =
-        authOrchestrator?.isBiometricAvailable(allowDeviceCredentialFallback = true) == true
+        if (authOrchestrator != null) {
+            authOrchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
+        } else {
+            biometricAuthenticator.checkAvailability(
+                context = context,
+                allowDeviceCredentialFallback = true,
+            ) == VaultBiometricAvailability.AVAILABLE
+        }
     val eraseBiometricTitle = stringResource(R.string.settings_erase_all_biometric_title)
     val eraseBiometricSubtitle = stringResource(R.string.settings_erase_all_biometric_subtitle)
     val eraseBiometricNegative =
@@ -307,44 +316,54 @@ fun SettingsRoute(
     val eraseAuthFailedMessage = stringResource(R.string.settings_erase_all_auth_failed)
 
     fun triggerEraseAllAuthentication() {
-        val orchestrator = authOrchestrator
-        val canUseBiometric =
-            orchestrator != null &&
-                authSessionManager != null &&
-                orchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
-        if (canUseBiometric) {
-            orchestrator.authenticateWithBiometrics(
-                request =
-                    VaultBiometricPromptRequest(
-                        title = eraseBiometricTitle,
-                        subtitle = eraseBiometricSubtitle,
-                        negativeButtonText = eraseBiometricNegative,
-                        allowDeviceCredentialFallback = true,
-                    ),
-                onActivityUnavailable = {
-                    if (isPinConfigured) {
-                        erasePinError = eraseAuthUnavailableMessage
-                        showErasePinSheet = true
-                    } else {
-                        viewModel.onEraseAllAuthenticationFailed(eraseAuthFailedMessage)
-                    }
-                },
-                onResult = { result ->
-                    handleEraseAllBiometricResult(
-                        result = result,
-                        isPinConfigured = isPinConfigured,
-                        unavailableMessage = eraseAuthUnavailableMessage,
-                        failedMessage = eraseAuthFailedMessage,
-                        onOpenPinSheet = { error ->
-                            erasePinError = error
-                            showErasePinSheet = true
-                        },
-                        onAuthenticated = viewModel::onEraseAllAuthenticationSucceeded,
-                        onCancelled = viewModel::onEraseAllAuthenticationCancelled,
-                        onFailed = viewModel::onEraseAllAuthenticationFailed,
-                    )
-                },
+        val request =
+            VaultBiometricPromptRequest(
+                title = eraseBiometricTitle,
+                subtitle = eraseBiometricSubtitle,
+                negativeButtonText = eraseBiometricNegative,
+                allowDeviceCredentialFallback = true,
             )
+        val onActivityUnavailable = {
+            if (isPinConfigured) {
+                erasePinError = eraseAuthUnavailableMessage
+                showErasePinSheet = true
+            } else {
+                viewModel.onEraseAllAuthenticationFailed(eraseAuthFailedMessage)
+            }
+        }
+        val onResult: (VaultBiometricAuthResult) -> Unit = { result ->
+            handleEraseAllBiometricResult(
+                result = result,
+                isPinConfigured = isPinConfigured,
+                unavailableMessage = eraseAuthUnavailableMessage,
+                failedMessage = eraseAuthFailedMessage,
+                onOpenPinSheet = { error ->
+                    erasePinError = error
+                    showErasePinSheet = true
+                },
+                onAuthenticated = viewModel::onEraseAllAuthenticationSucceeded,
+                onCancelled = viewModel::onEraseAllAuthenticationCancelled,
+                onFailed = viewModel::onEraseAllAuthenticationFailed,
+            )
+        }
+        val orchestrator = authOrchestrator
+        if (orchestrator != null && authSessionManager != null && isBiometricAvailableForErase) {
+            orchestrator.authenticateWithBiometrics(
+                request = request,
+                onActivityUnavailable = onActivityUnavailable,
+                onResult = onResult,
+            )
+        } else if (isBiometricAvailableForErase) {
+            val hostActivity = context.findSettingsHostActivity()
+            if (hostActivity == null) {
+                onActivityUnavailable()
+            } else {
+                biometricAuthenticator.authenticate(
+                    activity = hostActivity,
+                    request = request,
+                    onResult = onResult,
+                )
+            }
         } else if (isPinConfigured) {
             erasePinError = null
             showErasePinSheet = true

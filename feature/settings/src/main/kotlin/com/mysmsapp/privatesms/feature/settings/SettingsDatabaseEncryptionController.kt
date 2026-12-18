@@ -88,10 +88,10 @@ class SettingsDatabaseEncryptionController(
 
                 is DatabaseKeyRecoveryState.ResetCompleted ->
                     DatabaseEncryptionUiState(
-                        statusLabel = "Database reset complete (Keystore v${recoveryState.newWrappingKeyVersion}) — restart required",
+                        statusLabel = "Database reset complete (Key v${recoveryState.newWrappingKeyVersion}) — restart required",
                         wrappingKeyVersion = recoveryState.newWrappingKeyVersion,
                         isResetPendingRestart = true,
-                        operationMessage = "Restart the app to initialize the new SQLCipher database.",
+                        operationMessage = "Restart the app to initialize the new encrypted database.",
                     )
 
                 DatabaseKeyRecoveryState.Healthy -> inspectHealthyKeyStatus()
@@ -104,9 +104,9 @@ class SettingsDatabaseEncryptionController(
                 DatabaseEncryptionUiState(
                     statusLabel =
                         if (health.hasOrphanedStagingEnvelope) {
-                            "SQLCipher AES-256 active (Keystore v${health.wrappingKeyVersion}, staging pending)"
+                            "AES-256 encryption active (Key v${health.wrappingKeyVersion}, update pending)"
                         } else {
-                            "SQLCipher AES-256 active (Keystore v${health.wrappingKeyVersion})"
+                            "AES-256 encryption active (Key v${health.wrappingKeyVersion})"
                         },
                     wrappingKeyVersion = health.wrappingKeyVersion,
                     wrappingKeyAlias = health.wrappingKeyAlias,
@@ -115,12 +115,12 @@ class SettingsDatabaseEncryptionController(
 
             DatabaseKeyHealth.Uninitialized ->
                 DatabaseEncryptionUiState(
-                    statusLabel = "SQLCipher key envelope not initialized yet",
+                    statusLabel = "Database encryption key not initialized yet",
                 )
 
             is DatabaseKeyHealth.Corrupted ->
                 DatabaseEncryptionUiState(
-                    statusLabel = "Keystore envelope error (${health.reason.name})",
+                    statusLabel = "Encryption key error (${health.reason.name})",
                     wrappingKeyVersion = health.wrappingKeyVersion,
                     wrappingKeyAlias = health.wrappingKeyAlias,
                     isRecoveryMode = true,
@@ -134,22 +134,22 @@ class SettingsDatabaseEncryptionController(
                 is WrappingKeyRotationResult.Rotated -> {
                     val retiredNote =
                         if (result.previousAliasRetired) {
-                            " Previous alias retired."
+                            " Previous key retired."
                         } else {
                             ""
                         }
                     DatabaseEncryptionOperationOutcome(
                         success = true,
                         message =
-                            "Rotated Android Keystore wrapping key from v${result.previousVersion} " +
-                                "to v${result.newVersion} (${result.newAlias}).$retiredNote",
+                            "Rotated device protection key from v${result.previousVersion} " +
+                                "to v${result.newVersion}.$retiredNote",
                     )
                 }
 
                 is WrappingKeyRotationResult.Failed ->
                     DatabaseEncryptionOperationOutcome(
                         success = false,
-                        message = "Wrapping key rotation failed (${result.reason.name}): ${result.message}",
+                        message = "Protection key rotation failed (${result.reason.name}): ${result.message}",
                     )
             }
         }
@@ -161,8 +161,8 @@ class SettingsDatabaseEncryptionController(
                     DatabaseEncryptionOperationOutcome(
                         success = true,
                         message =
-                            "SQLCipher database re-keyed with a fresh 256-bit key " +
-                                "(Keystore v${result.wrappingKeyVersion}).",
+                            "Encrypted database re-keyed with a fresh 256-bit key " +
+                                "(Key v${result.wrappingKeyVersion}).",
                     )
 
                 is SqlCipherRekeyResult.Failed -> {

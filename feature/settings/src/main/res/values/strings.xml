@@ -317,4 +317,72 @@
     <string name="settings_swipe_action_off">Off</string>
     <string name="settings_swipe_action_pin">Pin</string>
     <string name="settings_smart_sorting_rename_empty_error">Enter a folder name before saving.</string>
+
+    <!-- Wave U2: Root warning, screenshot protection, data management, and legal -->
+    <string name="settings_root_warning_title">Rooted or modified device detected</string>
+    <string name="settings_root_warning_body">Local offline checks detected signs of a rooted or modified environment (%1$s). On rooted devices, privileged processes can read app memory or Android\'s system SMS provider. MySMSApp remains fully usable offline, and this check makes zero network calls.</string>
+    <string name="settings_root_warning_dismiss_cta">Dismiss warning</string>
+
+    <string name="settings_whole_app_flag_secure_title">Block screenshots app-wide</string>
+    <string name="settings_whole_app_flag_secure_body">Blocks screenshots, screen recording, and Recents app previews across all screens. Private Vault, Finance, and Backup recovery screens are always protected.</string>
+
+    <string name="settings_data_management_title">Data management &amp; maintenance</string>
+    <string name="settings_data_management_refresh_cta">Refresh</string>
+    <string name="settings_data_management_storage_header">Local storage usage (encrypted database &amp; caches)</string>
+    <string name="settings_storage_encrypted_database">Encrypted database</string>
+    <string name="settings_storage_vault_attachments">Vault attachments</string>
+    <string name="settings_storage_caches">App &amp; contact caches</string>
+    <string name="settings_storage_total">Total app-managed storage</string>
+    <string name="settings_db_integrity_check_cta">Integrity check</string>
+    <string name="settings_db_compact_cta">Compact database</string>
+    <string name="settings_db_status_running">Running</string>
+    <string name="settings_db_status_passed">Passed</string>
+    <string name="settings_db_status_warning">Warning</string>
+    <string name="settings_db_status_error">Error</string>
+    <string name="settings_db_status_format">[%1$s] %2$s</string>
+    <string name="settings_clear_caches_cta">Clear contact &amp; temp attachment caches</string>
+    <string name="settings_selective_clear_cta">Clear selective app data…</string>
+    <string name="settings_erase_all_data_cta">Erase all app-managed data</string>
+    <string name="settings_erase_all_dialog_title">Erase all app-managed data?</string>
+    <string name="settings_erase_all_dialog_body">This permanently deletes all local app-managed data in your encrypted database (rules, custom folders, Private Vault copies, Recycle Bin, reminders, Passbook records, and caches). Your Android system SMS/MMS messages stay intact and will NOT be deleted.</string>
+    <string name="settings_erase_all_dialog_confirm">Erase app data</string>
+    <string name="settings_dialog_cancel">Cancel</string>
+    <string name="settings_dialog_close">Close</string>
+
+    <string name="settings_selective_clear_dialog_title">Select app-managed data to clear</string>
+    <string name="settings_selective_clear_dialog_note">Android system SMS/MMS messages are never modified or deleted.</string>
+    <string name="settings_selective_clear_target_caches">Contact &amp; temp attachment caches</string>
+    <string name="settings_selective_clear_target_move_rules">Saved smart-sorting move rules</string>
+    <string name="settings_selective_clear_target_custom_folders">Custom folders</string>
+    <string name="settings_selective_clear_dialog_confirm">Clear selected</string>
+
+    <string name="settings_about_legal_title">About &amp; legal (Offline)</string>
+    <string name="settings_about_legal_subtitle">Read the offline privacy disclosure and open-source software licenses without internet access.</string>
+    <string name="settings_privacy_policy_cta">Privacy Policy (Offline)</string>
+    <string name="settings_privacy_policy_dialog_title">Privacy Policy (100% Offline)</string>
+    <string name="settings_open_source_licenses_cta">Open-Source Licenses</string>
+    <string name="settings_open_source_licenses_dialog_title">Open-Source Licenses</string>
+
+    <!-- Wave AJ1: Database encryption, OTP clipboard auto-clear, and SMS signatures -->
+    <string name="settings_db_encryption_title">Database encryption &amp; key rotation</string>
+    <string name="settings_db_encryption_key_id_format">Protection key ID: %1$s</string>
+    <string name="settings_db_encryption_body">Your local encrypted database uses a 256-bit key protected by your device\'s secure hardware so biometric changes never lock you out. You can rotate the protection key or re-key your encrypted database on demand.</string>
+    <string name="settings_db_encryption_rotate_cta">Rotate protection key</string>
+    <string name="settings_db_encryption_rotating_cta">Rotating protection key…</string>
+    <string name="settings_db_encryption_rekey_cta">Re-key encrypted database</string>
+    <string name="settings_db_encryption_rekeying_cta">Re-keying encrypted database…</string>
+
+    <string name="settings_otp_clipboard_title">OTP clipboard auto-clear</string>
+    <string name="settings_otp_clipboard_body">Optionally clear copied OTP verification codes from the Android clipboard after a delay. Copied OTPs are always marked sensitive on Android 13+ and never auto-copied without your tap.</string>
+
+    <string name="settings_sms_signature_title">SMS signatures</string>
+    <string name="settings_sms_signature_subtitle">Append a global or per-SIM signature to outgoing SMS replies.</string>
+    <string name="settings_sms_signature_global_label">Global SMS signature</string>
+    <string name="settings_sms_signature_global_placeholder">e.g. -- Sent from MySMSApp</string>
+    <string name="settings_sms_signature_save_global_cta">Save global signature</string>
+    <string name="settings_sms_signature_per_sim_header">Per-SIM signatures (overrides global)</string>
+    <string name="settings_sms_signature_per_sim_empty_hint">Per-SIM overrides appear automatically when active SIM slots are detected.</string>
+    <string name="settings_sms_signature_per_sim_label">%1$s signature</string>
+    <string name="settings_sms_signature_per_sim_placeholder">Optional override for %1$s</string>
+    <string name="settings_sms_signature_per_sim_save_cta">Save %1$s signature</string>
 </resources>

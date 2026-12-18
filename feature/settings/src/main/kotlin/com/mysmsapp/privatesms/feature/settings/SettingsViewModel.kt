@@ -816,7 +816,7 @@ class SettingsViewModel private constructor(
                 wholeAppFlagSecureEnabled = enabled,
                 statusAnnouncement =
                     if (enabled) {
-                        "Whole-app screenshot protection (FLAG_SECURE) enabled."
+                        "Whole-app screenshot protection enabled."
                     } else {
                         "Whole-app screenshot protection disabled. Sensitive screens remain protected."
                     },
@@ -876,7 +876,7 @@ class SettingsViewModel private constructor(
                 dbMaintenanceResult =
                     DbMaintenanceResult(
                         status = DbMaintenanceStatus.RUNNING,
-                        message = "Compacting encrypted database (VACUUM)…",
+                        message = "Compacting encrypted database…",
                     ),
             )
         }
@@ -1104,7 +1104,7 @@ class SettingsViewModel private constructor(
                     DatabaseEncryptionUiState(
                         statusLabel = "Unable to inspect database key status.",
                         operationStatus = DatabaseKeyOperationStatus.ERROR,
-                        operationMessage = "Could not inspect Android Keystore key status.",
+                        operationMessage = "Could not inspect device encryption key status.",
                     )
                 }
             _uiState.update { current ->
@@ -1130,7 +1130,7 @@ class SettingsViewModel private constructor(
                 databaseEncryptionState =
                     current.databaseEncryptionState.copy(
                         operationStatus = DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY,
-                        operationMessage = "Rotating Android Keystore wrapping key…",
+                        operationMessage = "Rotating device protection key…",
                     ),
             )
         }
@@ -1170,7 +1170,7 @@ class SettingsViewModel private constructor(
                 databaseEncryptionState =
                     current.databaseEncryptionState.copy(
                         operationStatus = DatabaseKeyOperationStatus.REKEYING_DATABASE,
-                        operationMessage = "Re-keying SQLCipher database with a fresh 256-bit key…",
+                        operationMessage = "Re-keying encrypted database with a fresh 256-bit key…",
                     ),
             )
         }
@@ -1179,7 +1179,7 @@ class SettingsViewModel private constructor(
                 runCatching { gateway.rekeyDatabase() }.getOrElse {
                     DatabaseEncryptionOperationOutcome(
                         success = false,
-                        message = "SQLCipher database re-key failed unexpectedly.",
+                        message = "Encrypted database re-key failed unexpectedly.",
                     )
                 }
             val refreshed = runCatching { gateway.inspectStatus() }.getOrNull()

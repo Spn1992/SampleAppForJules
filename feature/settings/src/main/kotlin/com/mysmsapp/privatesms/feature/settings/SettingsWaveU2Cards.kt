@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import kotlinx.coroutines.Dispatchers
@@ -106,7 +108,7 @@ internal fun SettingsRootTamperWarningBanner(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "Rooted or modified device detected",
+                    text = stringResource(R.string.settings_root_warning_title),
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
@@ -114,10 +116,10 @@ internal fun SettingsRootTamperWarningBanner(
             }
             Text(
                 text =
-                    "Local offline checks detected signs of a rooted or modified environment " +
-                        "(${indicators.joinToString(", ")}). On rooted devices, privileged processes " +
-                        "can read app memory or Android's system SMS provider. MySMSApp remains fully " +
-                        "usable offline, and this check makes zero network calls.",
+                    stringResource(
+                        R.string.settings_root_warning_body,
+                        indicators.joinToString(", "),
+                    ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
@@ -129,7 +131,7 @@ internal fun SettingsRootTamperWarningBanner(
                         .testTag(SettingsWaveU2TestTags.ROOT_TAMPER_DISMISS_BUTTON),
             ) {
                 Text(
-                    text = "Dismiss warning",
+                    text = stringResource(R.string.settings_root_warning_dismiss_cta),
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -175,16 +177,14 @@ internal fun SettingsWholeAppFlagSecureCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "Block screenshots app-wide",
+                        text = stringResource(R.string.settings_whole_app_flag_secure_title),
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 Text(
-                    text =
-                        "Blocks screenshots, screen recording, and Recents app previews across all screens. " +
-                            "Private Vault, Finance, and Backup recovery screens are always protected.",
+                    text = stringResource(R.string.settings_whole_app_flag_secure_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -224,6 +224,7 @@ internal fun SettingsDataManagementCard(
 ) {
     var showSelectiveDialog by remember { mutableStateOf(false) }
     var showEraseAllDialog by remember { mutableStateOf(false) }
+    val locale = LocalLocale.current.platformLocale
 
     Surface(
         modifier =
@@ -239,12 +240,15 @@ internal fun SettingsDataManagementCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Data management & maintenance",
-                    modifier = Modifier.semantics { heading() },
+                    text = stringResource(R.string.settings_data_management_title),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -255,19 +259,32 @@ internal fun SettingsDataManagementCard(
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveU2TestTags.STORAGE_REFRESH_BUTTON),
                 ) {
-                    Text("Refresh")
+                    Text(stringResource(R.string.settings_data_management_refresh_cta))
                 }
             }
 
             Text(
-                text = "Local storage usage (encrypted database & caches)",
+                text = stringResource(R.string.settings_data_management_storage_header),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            StorageRow("Encrypted database", formatStorageSize(storageBreakdown.databaseBytes))
-            StorageRow("Vault attachments", formatStorageSize(storageBreakdown.vaultAttachmentsBytes))
-            StorageRow("App & contact caches", formatStorageSize(storageBreakdown.cacheBytes))
-            StorageRow("Total app-managed storage", formatStorageSize(storageBreakdown.totalBytes), bold = true)
+            StorageRow(
+                stringResource(R.string.settings_storage_encrypted_database),
+                formatStorageSize(storageBreakdown.databaseBytes, locale),
+            )
+            StorageRow(
+                stringResource(R.string.settings_storage_vault_attachments),
+                formatStorageSize(storageBreakdown.vaultAttachmentsBytes, locale),
+            )
+            StorageRow(
+                stringResource(R.string.settings_storage_caches),
+                formatStorageSize(storageBreakdown.cacheBytes, locale),
+            )
+            StorageRow(
+                stringResource(R.string.settings_storage_total),
+                formatStorageSize(storageBreakdown.totalBytes, locale),
+                bold = true,
+            )
 
             HorizontalDivider()
 
@@ -286,7 +303,7 @@ internal fun SettingsDataManagementCard(
                             .testTag(SettingsWaveU2TestTags.DB_INTEGRITY_CHECK_BUTTON),
                     shape = CircleShape,
                 ) {
-                    Text("Integrity check")
+                    Text(stringResource(R.string.settings_db_integrity_check_cta))
                 }
                 OutlinedButton(
                     onClick = onRunVacuum,
@@ -297,21 +314,26 @@ internal fun SettingsDataManagementCard(
                             .testTag(SettingsWaveU2TestTags.DB_VACUUM_BUTTON),
                     shape = CircleShape,
                 ) {
-                    Text("Compact database")
+                    Text(stringResource(R.string.settings_db_compact_cta))
                 }
             }
 
             if (maintenanceResult.status != DbMaintenanceStatus.IDLE && maintenanceResult.message.isNotBlank()) {
                 val badgeLabel =
                     when (maintenanceResult.status) {
-                        DbMaintenanceStatus.RUNNING -> "Running"
-                        DbMaintenanceStatus.PASS -> "Passed"
-                        DbMaintenanceStatus.WARNING -> "Warning"
-                        DbMaintenanceStatus.ERROR -> "Error"
+                        DbMaintenanceStatus.RUNNING -> stringResource(R.string.settings_db_status_running)
+                        DbMaintenanceStatus.PASS -> stringResource(R.string.settings_db_status_passed)
+                        DbMaintenanceStatus.WARNING -> stringResource(R.string.settings_db_status_warning)
+                        DbMaintenanceStatus.ERROR -> stringResource(R.string.settings_db_status_error)
                         DbMaintenanceStatus.IDLE -> ""
                     }
                 Text(
-                    text = "[$badgeLabel] ${maintenanceResult.message}",
+                    text =
+                        stringResource(
+                            R.string.settings_db_status_format,
+                            badgeLabel,
+                            maintenanceResult.message,
+                        ),
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -338,7 +360,7 @@ internal fun SettingsDataManagementCard(
                         .testTag(SettingsWaveU2TestTags.CLEAR_CACHES_BUTTON),
                 shape = CircleShape,
             ) {
-                Text("Clear contact & temp attachment caches")
+                Text(stringResource(R.string.settings_clear_caches_cta))
             }
 
             OutlinedButton(
@@ -350,7 +372,7 @@ internal fun SettingsDataManagementCard(
                         .testTag(SettingsWaveU2TestTags.SELECTIVE_CLEAR_BUTTON),
                 shape = CircleShape,
             ) {
-                Text("Clear selective app data…")
+                Text(stringResource(R.string.settings_selective_clear_cta))
             }
 
             Button(
@@ -367,7 +389,7 @@ internal fun SettingsDataManagementCard(
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     ),
             ) {
-                Text("Erase all app-managed data")
+                Text(stringResource(R.string.settings_erase_all_data_cta))
             }
         }
     }
@@ -386,13 +408,9 @@ internal fun SettingsDataManagementCard(
         PrivateSmsAlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_DIALOG),
             onDismissRequest = { showEraseAllDialog = false },
-            title = "Erase all app-managed data?",
+            title = stringResource(R.string.settings_erase_all_dialog_title),
             text = {
-                Text(
-                    "This permanently deletes all local app-managed data in your encrypted database (rules, custom folders, " +
-                        "Private Vault copies, Recycle Bin, reminders, Passbook records, and caches). " +
-                        "Your Android system SMS/MMS messages stay intact and will NOT be deleted.",
-                )
+                Text(stringResource(R.string.settings_erase_all_dialog_body))
             },
             confirmButton = {
                 TextButton(
@@ -406,7 +424,7 @@ internal fun SettingsDataManagementCard(
                             .testTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_BUTTON),
                 ) {
                     Text(
-                        text = "Erase app data",
+                        text = stringResource(R.string.settings_erase_all_dialog_confirm),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -416,7 +434,7 @@ internal fun SettingsDataManagementCard(
                     onClick = { showEraseAllDialog = false },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.settings_dialog_cancel))
                 }
             },
         )
@@ -431,10 +449,12 @@ private fun StorageRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = label,
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -444,6 +464,7 @@ private fun StorageRow(
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
         )
     }
 }
@@ -457,18 +478,27 @@ private fun SelectiveClearDialog(
     PrivateSmsAlertDialog(
         modifier = Modifier.testTag(SettingsWaveU2TestTags.SELECTIVE_CLEAR_DIALOG),
         onDismissRequest = onDismiss,
-        title = "Select app-managed data to clear",
+        title = stringResource(R.string.settings_selective_clear_dialog_title),
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Android system SMS/MMS messages are never modified or deleted.",
+                    text = stringResource(R.string.settings_selective_clear_dialog_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 SelectiveClearTarget.entries.forEach { target ->
                     val checked = target in selected
+                    val targetLabel =
+                        when (target) {
+                            SelectiveClearTarget.CACHES ->
+                                stringResource(R.string.settings_selective_clear_target_caches)
+                            SelectiveClearTarget.SAVED_MOVE_RULES ->
+                                stringResource(R.string.settings_selective_clear_target_move_rules)
+                            SelectiveClearTarget.CUSTOM_FOLDERS ->
+                                stringResource(R.string.settings_selective_clear_target_custom_folders)
+                        }
                     Row(
                         modifier =
                             Modifier
@@ -489,7 +519,7 @@ private fun SelectiveClearDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = target.label,
+                            text = targetLabel,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -505,7 +535,7 @@ private fun SelectiveClearDialog(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsWaveU2TestTags.SELECTIVE_CLEAR_CONFIRM_BUTTON),
             ) {
-                Text("Clear selected")
+                Text(stringResource(R.string.settings_selective_clear_dialog_confirm))
             }
         },
         dismissButton = {
@@ -513,7 +543,7 @@ private fun SelectiveClearDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.settings_dialog_cancel))
             }
         },
     )
@@ -538,13 +568,13 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "About & legal (Offline)",
+                text = stringResource(R.string.settings_about_legal_title),
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Read the offline privacy disclosure and open-source software licenses without internet access.",
+                text = stringResource(R.string.settings_about_legal_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -557,7 +587,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
                         .testTag(SettingsWaveU2TestTags.PRIVACY_POLICY_BUTTON),
                 shape = CircleShape,
             ) {
-                Text("Privacy Policy (Offline)")
+                Text(stringResource(R.string.settings_privacy_policy_cta))
             }
             OutlinedButton(
                 onClick = { showLicenses = true },
@@ -568,7 +598,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
                         .testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_BUTTON),
                 shape = CircleShape,
             ) {
-                Text("Open-Source Licenses")
+                Text(stringResource(R.string.settings_open_source_licenses_cta))
             }
         }
     }
@@ -578,7 +608,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
         PrivateSmsAlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.PRIVACY_POLICY_DIALOG),
             onDismissRequest = { showPrivacyPolicy = false },
-            title = "Privacy Policy (100% Offline)",
+            title = stringResource(R.string.settings_privacy_policy_dialog_title),
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -605,7 +635,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
                     onClick = { showPrivacyPolicy = false },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Close")
+                    Text(stringResource(R.string.settings_dialog_close))
                 }
             },
         )
@@ -618,7 +648,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
         PrivateSmsAlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_DIALOG),
             onDismissRequest = { showLicenses = false },
-            title = "Open-Source Licenses",
+            title = stringResource(R.string.settings_open_source_licenses_dialog_title),
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -653,7 +683,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
                     onClick = { showLicenses = false },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Close")
+                    Text(stringResource(R.string.settings_dialog_close))
                 }
             },
         )
