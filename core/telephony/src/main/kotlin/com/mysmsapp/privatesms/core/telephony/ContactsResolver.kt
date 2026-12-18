@@ -12,6 +12,10 @@ import android.provider.ContactsContract
 import android.util.LruCache
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -74,6 +78,12 @@ interface ContactsResolver {
     fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary>
 
     fun clearCache() {}
+
+    /**
+     * Emits monotonically increasing generation tokens whenever Contacts data changes.
+     */
+    val contactsChangeFlow: Flow<Long>
+        get() = emptyFlow()
 
     /**
      * Returns `true` when `READ_CONTACTS` is granted and [address] resolves to a saved contact.
@@ -159,6 +169,8 @@ class AndroidContactsResolver
         private val cacheKeysByLookupKey = HashMap<String, MutableSet<String>>()
         private val negativeCacheKeys = HashSet<String>()
         private val cacheGenerationCounter = AtomicLong(0L)
+        private val _contactsChangeFlow = MutableStateFlow(0L)
+        override val contactsChangeFlow: Flow<Long> = _contactsChangeFlow.asStateFlow()
         private val lastContactsDeltaTimestampMs = AtomicLong(System.currentTimeMillis())
         private val observerRegistered = AtomicBoolean(false)
         private val contactsObserver =
@@ -371,7 +383,7 @@ class AndroidContactsResolver
                 negativeCacheKeys.clear()
             }
             lastContactsDeltaTimestampMs.set(System.currentTimeMillis())
-            cacheGenerationCounter.incrementAndGet()
+            _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
         }
 
         private fun cacheLookupLocked(
@@ -393,7 +405,7 @@ class AndroidContactsResolver
             val cacheEmpty = synchronized(lookupCache) { lookupCache.size() == 0 }
             if (cacheEmpty || !hasReadContactsPermission()) {
                 lastContactsDeltaTimestampMs.set(nowMs)
-                cacheGenerationCounter.incrementAndGet()
+                _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
                 return
             }
 
@@ -423,7 +435,7 @@ class AndroidContactsResolver
             }
             lastContactsDeltaTimestampMs.set(nowMs)
             if (evictedAny || changedLookupKeys.isNotEmpty()) {
-                cacheGenerationCounter.incrementAndGet()
+                _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
             }
         }
 

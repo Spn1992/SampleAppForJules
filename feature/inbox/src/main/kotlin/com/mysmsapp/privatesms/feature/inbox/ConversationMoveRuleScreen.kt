@@ -189,12 +189,12 @@ import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
-import com.mysmsapp.privatesms.feature.compose.SimpleCharacterConverter
 import com.mysmsapp.privatesms.feature.compose.SmsSegmentWarningLevel
 import com.mysmsapp.privatesms.feature.compose.resolveSmsSegmentWarningLevel
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
@@ -286,8 +286,16 @@ data class MmsMessageMeta(
 )
 
 internal const val CHAT_FONT_SCALE_MIN = 0.85f
-internal const val CHAT_FONT_SCALE_MAX = 2.0f
+internal const val CHAT_FONT_SCALE_MAX = 1.6f
+internal const val CHAT_FONT_SCALE_DEFAULT = 1.0f
 internal const val KEY_CHAT_FONT_SCALE = "chat_font_scale"
+
+internal fun sanitizeChatFontScale(scale: Float): Float =
+    if (scale.isFinite()) {
+        scale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX)
+    } else {
+        CHAT_FONT_SCALE_DEFAULT
+    }
 
 data class ConversationMoveUiState(
     val threadHeader: TraiHeaderInfo,
@@ -533,6 +541,8 @@ fun ConversationMoveRuleScreen(
     onCloseThreadGallery: (() -> Unit)? = null,
     onJumpToMessageFromGallery: ((String) -> Unit)? = null,
     onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
+    chatFontScale: Float = state.chatFontScale,
+    pinchToZoomEnabled: Boolean = true,
     onChatFontScaleChanged: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1259,12 +1269,12 @@ fun ConversationMoveRuleScreen(
             }
 
             var localChatFontScale by remember {
-                mutableFloatStateOf(state.chatFontScale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX))
+                mutableFloatStateOf(sanitizeChatFontScale(chatFontScale))
             }
             var isPinchingChatFontScale by remember { mutableStateOf(false) }
-            LaunchedEffect(state.chatFontScale) {
+            LaunchedEffect(chatFontScale) {
                 if (!isPinchingChatFontScale) {
-                    localChatFontScale = state.chatFontScale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX)
+                    localChatFontScale = sanitizeChatFontScale(chatFontScale)
                 }
             }
             val currentOnChatFontScaleChanged by rememberUpdatedState(onChatFontScaleChanged)
@@ -1275,7 +1285,8 @@ fun ConversationMoveRuleScreen(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .pointerInput(Unit) {
+                        .pointerInput(pinchToZoomEnabled) {
+                            if (!pinchToZoomEnabled) return@pointerInput
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
                                 var gestureDidZoom = false
@@ -1285,12 +1296,8 @@ fun ConversationMoveRuleScreen(
                                         if (event.changes.count { it.pressed } >= 2) {
                                             isPinchingChatFontScale = true
                                             val zoomChange = event.calculateZoom()
-                                            if (zoomChange != 1f) {
-                                                val nextScale =
-                                                    (localChatFontScale * zoomChange).coerceIn(
-                                                        CHAT_FONT_SCALE_MIN,
-                                                        CHAT_FONT_SCALE_MAX,
-                                                    )
+                                            if (zoomChange.isFinite() && zoomChange != 1f) {
+                                                val nextScale = sanitizeChatFontScale(localChatFontScale * zoomChange)
                                                 if (nextScale != localChatFontScale) {
                                                     localChatFontScale = nextScale
                                                     gestureDidZoom = true
@@ -1619,7 +1626,7 @@ fun ConversationMoveRuleScreen(
                 )
             val effectiveScheduleDraft =
                 if (state.simpleCharactersEnabled) {
-                    SimpleCharacterConverter.convert(signedScheduleDraft)
+                    SmsSimpleCharacterTransliterator.transliterate(signedScheduleDraft)
                 } else {
                     signedScheduleDraft
                 }
@@ -1627,11 +1634,10 @@ fun ConversationMoveRuleScreen(
                 remember(effectiveScheduleDraft) {
                     SmsSegmentCounter.calculate(effectiveScheduleDraft)
                 }
-            val partLabel = if (segmentMetrics.segmentCount == 1) "1 SMS part" else "${segmentMetrics.segmentCount} SMS parts"
             ScheduleSendModalBottomSheet(
                 selectedPreset = state.selectedSchedulePreset,
                 customScheduledEpochMillis = state.customScheduledEpochMillis,
-                simAndPartSummary = "${state.selectedSimChipLabel} · $partLabel",
+                simAndPartSummary = "${state.selectedSimChipLabel} · ${segmentMetrics.formatSummary()}",
                 canScheduleExactAlarms = state.canScheduleExactAlarms,
                 validationError = state.scheduleValidationError,
                 onSelectPreset = onSelectSchedulePreset,
@@ -3858,10 +3864,12 @@ private fun rememberReplyBarStatus(
         }
     val effectiveDraft =
         remember(signedDraft, simpleCharactersEnabled) {
-            if (simpleCharactersEnabled) SimpleCharacterConverter.convert(signedDraft) else signedDraft
+            if (simpleCharactersEnabled) SmsSimpleCharacterTransliterator.transliterate(signedDraft) else signedDraft
         }
     val segmentMetrics = remember(effectiveDraft) { SmsSegmentCounter.calculate(effectiveDraft) }
     val segmentWarningLevel = remember(segmentMetrics) { resolveSmsSegmentWarningLevel(segmentMetrics) }
+    val isNearSegmentBoundary =
+        segmentMetrics.charCount > 0 && segmentMetrics.remainingInCurrentSegment <= SMS_SEGMENT_LOW_REMAINING_THRESHOLD
     val effectiveMmsBudget =
         if (pendingAttachments.isNotEmpty()) {
             mmsBudget?.withTextBody(effectiveDraft) ?: remember(pendingAttachments, effectiveDraft) {
@@ -3889,6 +3897,7 @@ private fun rememberReplyBarStatus(
             isOverMmsBudget = effectiveMmsBudget?.isOverBudget == true,
             isMmsStatus = isGroupMmsThread || effectiveMmsBudget != null,
             segmentWarningLevel = segmentWarningLevel,
+            isNearSegmentBoundary = isNearSegmentBoundary,
         )
     val statusText = if (isDraftSaved && draft.isNotBlank()) "Draft saved · $baseStatusText" else baseStatusText
     return ReplyBarStatusDisplay(
@@ -3898,11 +3907,14 @@ private fun rememberReplyBarStatus(
     )
 }
 
+private const val SMS_SEGMENT_LOW_REMAINING_THRESHOLD = 20
+
 @Composable
 private fun resolveReplyBarStatusStyle(
     isOverMmsBudget: Boolean,
     isMmsStatus: Boolean,
     segmentWarningLevel: SmsSegmentWarningLevel,
+    isNearSegmentBoundary: Boolean = false,
 ): Pair<Color, FontWeight> {
     val colors = MaterialTheme.colorScheme
     val color =
@@ -3910,14 +3922,14 @@ private fun resolveReplyBarStatusStyle(
             isOverMmsBudget -> colors.error
             isMmsStatus -> colors.onSurfaceVariant
             segmentWarningLevel == SmsSegmentWarningLevel.UCS2 -> colors.error
-            segmentWarningLevel == SmsSegmentWarningLevel.MULTIPART -> colors.tertiary
+            segmentWarningLevel == SmsSegmentWarningLevel.MULTIPART || isNearSegmentBoundary -> colors.tertiary
             else -> colors.onSurfaceVariant
         }
     val weight =
-        if (isOverMmsBudget || (!isMmsStatus && segmentWarningLevel != SmsSegmentWarningLevel.NONE)) {
-            FontWeight.SemiBold
-        } else {
-            FontWeight.Normal
+        when {
+            isOverMmsBudget || (!isMmsStatus && segmentWarningLevel != SmsSegmentWarningLevel.NONE) -> FontWeight.SemiBold
+            !isMmsStatus && isNearSegmentBoundary -> FontWeight.Medium
+            else -> FontWeight.Normal
         }
     return color to weight
 }
@@ -4021,7 +4033,7 @@ private fun ConversationSimpleCharactersChip(
                     body = draft,
                     activeSignature = activeSignature,
                 )
-            SimpleCharacterConverter.hasConvertibleNonGsm7Chars(combined)
+            SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combined)
         }
     if (!simpleCharactersEnabled && !hasConvertibleChars) return
     PrivateSmsFilterChip(

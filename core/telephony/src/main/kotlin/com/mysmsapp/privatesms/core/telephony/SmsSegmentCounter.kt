@@ -24,7 +24,7 @@ data class SmsSegmentMetrics(
             return "0 chars · 0 SMS"
         }
         val encodingLabel = if (encoding == SmsEncoding.UCS_2) "UCS-2" else "GSM-7"
-        return "$charCount chars · $segmentCount SMS ($encodingLabel)"
+        return "$charCount chars · $remainingInCurrentSegment left · $segmentCount SMS ($encodingLabel)"
     }
 }
 

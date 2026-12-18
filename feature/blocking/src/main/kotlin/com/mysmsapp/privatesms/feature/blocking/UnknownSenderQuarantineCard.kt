@@ -81,7 +81,7 @@ internal fun UnknownSenderQuarantineCard(
                     modifier = Modifier.clearAndSetSemantics {},
                 )
             }
-            if (enabled && !isContactsPermissionGranted) {
+            if (!isContactsPermissionGranted) {
                 Text(
                     text = stringResource(R.string.blocking_quarantine_unknown_contacts_required),
                     style = MaterialTheme.typography.bodySmall,

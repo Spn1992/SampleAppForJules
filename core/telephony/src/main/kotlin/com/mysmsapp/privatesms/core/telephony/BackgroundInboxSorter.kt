@@ -6,18 +6,23 @@ import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.annotation.VisibleForTesting
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -30,6 +35,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -299,6 +307,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val contactsResolver: ContactsResolver,
     private val inboxThreadSummaryDaoLazy: Lazy<InboxThreadSummaryDao?>,
     private val activeSimProvider: ActiveSimProvider,
+    private val preferenceReader: TelephonyMetadataPreferenceReader,
+    private val singleMessageOverrideDaoLazy: Lazy<SingleMessageOverrideDao?>,
+    private val trustedSenderDaoLazy: Lazy<TrustedSenderDao?>,
 ) : TelephonyInboxThreadLoader {
     constructor(
         context: Context,
@@ -312,6 +323,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         contactsResolver: ContactsResolver = EmptyContactsResolver,
         inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
         activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+        preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
+        singleMessageOverrideDao: SingleMessageOverrideDao? = null,
+        trustedSenderDao: TrustedSenderDao? = null,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -324,6 +338,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         contactsResolver = contactsResolver,
         inboxThreadSummaryDaoLazy = Lazy { inboxThreadSummaryDao },
         activeSimProvider = activeSimProvider,
+        preferenceReader = preferenceReader,
+        singleMessageOverrideDaoLazy = Lazy { singleMessageOverrideDao },
+        trustedSenderDaoLazy = Lazy { trustedSenderDao },
     )
 
     constructor(
@@ -337,12 +354,18 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     ) : this(
         context = context,
         accessGuard = accessGuard,
-        batchIngestor = batchIngestor,
+        ioDispatcher = Dispatchers.IO,
+        scorer = JointSmsScorer(),
+        batchIngestorLazy = batchIngestor,
+        batchSize = DEFAULT_BATCH_SIZE,
         watermarkStore = watermarkStore,
-        threadTriageStateDao = threadTriageStateDao,
+        threadTriageStateDaoLazy = Lazy { threadTriageStateDao.get() },
         contactsResolver = contactsResolver,
-        inboxThreadSummaryDao = inboxThreadSummaryDao,
+        inboxThreadSummaryDaoLazy = Lazy { inboxThreadSummaryDao.get() },
         activeSimProvider = EmptyActiveSimProvider,
+        preferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
+        singleMessageOverrideDaoLazy = Lazy { null },
+        trustedSenderDaoLazy = Lazy { null },
     )
 
     @Inject
@@ -355,6 +378,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         contactsResolver: ContactsResolver,
         inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
         activeSimProvider: ActiveSimProvider,
+        preferenceReader: TelephonyMetadataPreferenceReader,
+        singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
+        trustedSenderDao: Lazy<TrustedSenderDao>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -367,6 +393,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         contactsResolver = contactsResolver,
         inboxThreadSummaryDaoLazy = Lazy { inboxThreadSummaryDao.get() },
         activeSimProvider = activeSimProvider,
+        preferenceReader = preferenceReader,
+        singleMessageOverrideDaoLazy = Lazy { singleMessageOverrideDao.get() },
+        trustedSenderDaoLazy = Lazy { trustedSenderDao.get() },
     )
 
     private val threadCacheLock = Any()
@@ -413,6 +442,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     @Volatile
     private var cachedTriageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap()
 
+    @Volatile
+    private var cachedQuarantineUnknownSenders: Boolean = false
+
+    @Volatile
+    private var cachedRestoredOverrideMessageIds: Set<String> = emptySet()
+
+    @Volatile
+    private var cachedTrustedSenders: Set<String> = emptySet()
+
     override fun currentTotalMessageCount(): Int? =
         synchronized(threadCacheLock) {
             trackedMessageIds.size.takeIf { it > 0 }
@@ -424,11 +462,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     ): List<InboxThreadSummary>? {
         val normalizedFallback = fallbackAddress?.trim().orEmpty()
         val normalizedKey =
-            if (normalizedFallback.isNotEmpty()) {
-                normalizeSenderForGrouping(normalizedFallback)
-            } else {
-                ""
-            }
+            normalizedFallback
+                .takeIf { it.isNotEmpty() }
+                ?.let(::normalizeSenderForGrouping)
+                .orEmpty()
         val nowMs = clockMillisProvider()
         val hasContactsPermission = contactsResolver.hasReadContactsPermission()
         val matchedThreadKeys = HashSet<String>()
@@ -470,10 +507,14 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     null
                 }
             }
-        if (patchedSummaries != null) {
-            return patchedSummaries
-        }
-        return snapshotSortedThreads(nowMs = nowMs, triageByThreadKey = cachedTriageByThreadKey)
+        if (patchedSummaries != null) return patchedSummaries
+        return snapshotSortedThreads(
+            nowMs = nowMs,
+            triageByThreadKey = cachedTriageByThreadKey,
+            quarantineUnknownSenders = cachedQuarantineUnknownSenders,
+            restoredOverrideMessageIds = cachedRestoredOverrideMessageIds,
+            trustedSenders = cachedTrustedSenders,
+        )
     }
 
     private fun patchSummaryForMarkRead(
@@ -689,12 +730,48 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 }.getOrDefault(emptyMap())
             cachedTriageByThreadKey = triageByThreadKey
 
+            val quarantineUnknownSenders =
+                runCatching { preferenceReader.isQuarantineUnknownSendersEnabledSuspend() }.getOrDefault(false)
+            val restoredOverrideMessageIds =
+                if (quarantineUnknownSenders) {
+                    runCatching {
+                        singleMessageOverrideDaoLazy
+                            .get()
+                            ?.getAllOverrides()
+                            ?.filterNot { it.targetCategory.equals(SmsCategory.SPAM.name, ignoreCase = true) }
+                            ?.map { it.messageId }
+                            ?.toSet()
+                            .orEmpty()
+                    }.getOrDefault(emptySet())
+                } else {
+                    emptySet()
+                }
+            val trustedSenders =
+                if (quarantineUnknownSenders) {
+                    runCatching {
+                        trustedSenderDaoLazy
+                            .get()
+                            ?.getAll()
+                            ?.mapNotNull { it.normalizedAddress.takeIf(String::isNotBlank) }
+                            ?.toSet()
+                            .orEmpty()
+                    }.getOrDefault(emptySet())
+                } else {
+                    emptySet()
+                }
+            cachedQuarantineUnknownSenders = quarantineUnknownSenders
+            cachedRestoredOverrideMessageIds = restoredOverrideMessageIds
+            cachedTrustedSenders = trustedSenders
+
             snapshotSortedThreads(
                 nowMs = nowMs,
                 triageByThreadKey = triageByThreadKey,
                 passResolvedContacts = passResolvedContacts,
                 dirtyThreadKeys = dirtyThreadKeys,
                 forceFullRebuild = hydrationState.wasFullScan || prunedCount > 0 || rulesReconciled,
+                quarantineUnknownSenders = quarantineUnknownSenders,
+                restoredOverrideMessageIds = restoredOverrideMessageIds,
+                trustedSenders = trustedSenders,
             )
         }
 
@@ -1190,6 +1267,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val contactCacheGeneration: Long?,
         val activeSims: List<ActiveSimSlot>,
         val triageByThreadKey: Map<String, ThreadTriageStateEntity>,
+        val quarantineUnknownSenders: Boolean = false,
+        val restoredOverrideMessageIds: Set<String> = emptySet(),
+        val trustedSenders: Set<String> = emptySet(),
     )
 
     private data class IncrementalSnapshotPlan(
@@ -1200,14 +1280,25 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val removedKeys: Set<String>,
     )
 
+    @Suppress("LongParameterList")
     private fun snapshotSortedThreads(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap(),
         passResolvedContacts: Map<String, ContactSummary?> = emptyMap(),
         dirtyThreadKeys: Set<String>? = null,
         forceFullRebuild: Boolean = true,
+        quarantineUnknownSenders: Boolean = false,
+        restoredOverrideMessageIds: Set<String> = emptySet(),
+        trustedSenders: Set<String> = emptySet(),
     ): List<InboxThreadSummary> {
-        val currentMeta = buildCurrentSnapshotMeta(nowMs, triageByThreadKey)
+        val currentMeta =
+            buildCurrentSnapshotMeta(
+                nowMs = nowMs,
+                triageByThreadKey = triageByThreadKey,
+                quarantineUnknownSenders = quarantineUnknownSenders,
+                restoredOverrideMessageIds = restoredOverrideMessageIds,
+                trustedSenders = trustedSenders,
+            )
         if (!forceFullRebuild && dirtyThreadKeys != null) {
             val incrementalPlan = prepareIncrementalSnapshotPlan(dirtyThreadKeys, currentMeta)
             if (incrementalPlan != null) {
@@ -1220,6 +1311,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun buildCurrentSnapshotMeta(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity>,
+        quarantineUnknownSenders: Boolean,
+        restoredOverrideMessageIds: Set<String>,
+        trustedSenders: Set<String>,
     ): SummarySnapshotMeta {
         val hasContactsPermission = contactsResolver.hasReadContactsPermission()
         val cacheGenerationBefore = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration
@@ -1237,6 +1331,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             contactCacheGeneration = cacheGenerationBefore,
             activeSims = activeSims,
             triageByThreadKey = triageByThreadKey,
+            quarantineUnknownSenders = quarantineUnknownSenders,
+            restoredOverrideMessageIds = restoredOverrideMessageIds,
+            trustedSenders = trustedSenders,
         )
     }
 
@@ -1259,8 +1356,20 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
         val resolvedBySender =
             resolveUncachedContacts(snapshotInputs, currentMeta.hasContactsPermission, passResolvedContacts)
+        val visibleInputs =
+            if (currentMeta.quarantineUnknownSenders && currentMeta.hasContactsPermission) {
+                snapshotInputs.filterNot { input ->
+                    shouldQuarantineUnknownSenderInput(
+                        input = input,
+                        currentMeta = currentMeta,
+                        resolvedBySender = resolvedBySender,
+                    )
+                }
+            } else {
+                snapshotInputs
+            }
         val sortedSummaries =
-            snapshotInputs
+            visibleInputs
                 .map { input ->
                     buildSummaryForInput(input, currentMeta, resolvedBySender)
                 }.sortedWith(THREAD_SUMMARY_COMPARATOR)
@@ -1273,6 +1382,30 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             sortedSummaries = sortedSummaries,
         )
         return sortedSummaries
+    }
+
+    private fun shouldQuarantineUnknownSenderInput(
+        input: ThreadSnapshotInput,
+        currentMeta: SummarySnapshotMeta,
+        resolvedBySender: Map<String, ContactSummary?>,
+    ): Boolean {
+        if (input.latestMessageId in currentMeta.restoredOverrideMessageIds) {
+            return false
+        }
+        if (!AndroidContactsResolver.isPhoneLookupCandidate(input.rawSender)) {
+            return false
+        }
+        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(input.rawSender)
+        if (normalizedSender.isNotBlank() && normalizedSender in currentMeta.trustedSenders) {
+            return false
+        }
+        val resolvedContact =
+            if (input.hasValidCachedContact) {
+                input.cachedContact
+            } else {
+                resolvedBySender[input.rawSender]
+            }
+        return resolvedContact == null
     }
 
     private fun prepareIncrementalSnapshotPlan(
@@ -1338,6 +1471,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         previousSortedSize: Int,
     ): Boolean {
         if (cachedSummariesByThreadKey.size != previousSortedSize) return false
+        if (previousMeta.quarantineUnknownSenders != currentMeta.quarantineUnknownSenders) return false
+        if (currentMeta.quarantineUnknownSenders) return false
+        if (previousMeta.restoredOverrideMessageIds != currentMeta.restoredOverrideMessageIds) return false
+        if (previousMeta.trustedSenders != currentMeta.trustedSenders) return false
         if (previousMeta.hasContactsPermission != currentMeta.hasContactsPermission) return false
         val contactsCompatible =
             !currentMeta.hasContactsPermission ||
@@ -1503,15 +1640,18 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             return emptyMap()
         }
         val resolvedBySender = HashMap<String, ContactSummary?>()
+        val missingSenders = LinkedHashSet<String>()
         for (input in snapshotInputs) {
             if (!input.hasValidCachedContact && !resolvedBySender.containsKey(input.rawSender)) {
-                resolvedBySender[input.rawSender] =
-                    if (passResolvedContacts.containsKey(input.rawSender)) {
-                        passResolvedContacts[input.rawSender]
-                    } else {
-                        contactsResolver.lookupByPhoneNumber(input.rawSender)
-                    }
+                if (passResolvedContacts.containsKey(input.rawSender)) {
+                    resolvedBySender[input.rawSender] = passResolvedContacts[input.rawSender]
+                } else {
+                    missingSenders += input.rawSender
+                }
             }
+        }
+        if (missingSenders.isNotEmpty()) {
+            resolvedBySender.putAll(contactsResolver.lookupBatchByPhoneNumbers(missingSenders))
         }
         return resolvedBySender
     }
@@ -2182,6 +2322,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private data class ThreadSnapshotInput(
         val threadKey: String,
         val threadId: Long,
+        val latestMessageId: String,
         val rawSender: String,
         val snippet: String,
         val isMms: Boolean,
@@ -2370,6 +2511,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             return ThreadSnapshotInput(
                 threadKey = threadKey,
                 threadId = latest.threadId,
+                latestMessageId = if (latest.isMms) "mms:${latest.rowId}" else "sms:${latest.rowId}",
                 rawSender = rawSender,
                 snippet = latest.snippet,
                 isMms = latest.isMms,
@@ -2735,6 +2877,7 @@ interface BackgroundInboxSorter {
 }
 
 @Singleton
+@Suppress("LongParameterList")
 class DefaultBackgroundInboxSorter(
     private val onboardingStateStore: OnboardingStateStore,
     private val smsRoleController: SmsRoleController,
@@ -2743,6 +2886,8 @@ class DefaultBackgroundInboxSorter(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val threadLoader: TelephonyInboxThreadLoader = EmptyTelephonyInboxThreadLoader,
     private val refreshDebounceMs: Long = DEFAULT_REFRESH_DEBOUNCE_MS,
+    private val appMetadataDaoLazy: Lazy<AppMetadataDao?> = Lazy { null },
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
 ) : BackgroundInboxSorter {
     @Inject
     constructor(
@@ -2751,6 +2896,8 @@ class DefaultBackgroundInboxSorter(
         accessGuard: TelephonyAccessGuard,
         inboxCounter: TelephonyInboxCounter,
         threadLoader: TelephonyInboxThreadLoader,
+        appMetadataDao: Lazy<AppMetadataDao>,
+        contactsResolver: ContactsResolver,
     ) : this(
         onboardingStateStore = onboardingStateStore,
         smsRoleController = smsRoleController,
@@ -2759,11 +2906,14 @@ class DefaultBackgroundInboxSorter(
         ioDispatcher = Dispatchers.IO,
         threadLoader = threadLoader,
         refreshDebounceMs = DEFAULT_REFRESH_DEBOUNCE_MS,
+        appMetadataDaoLazy = Lazy { appMetadataDao.get() },
+        contactsResolver = contactsResolver,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val refreshLock = Any()
     private val pendingRefresh = AtomicBoolean(false)
+    private val dynamicObserversStarted = AtomicBoolean(false)
     private var activeSortJob: Job? = null
     private var debounceJob: Job? = null
 
@@ -2804,6 +2954,15 @@ class DefaultBackgroundInboxSorter(
         if (!accessGuard.canReadHistoricalTelephony()) {
             syncAuthorizationState()
             return
+        }
+        if (dynamicObserversStarted.compareAndSet(false, true)) {
+            launchDynamicQuarantineAndContactsObservers(
+                scope = scope,
+                appMetadataDaoLazy = appMetadataDaoLazy,
+                contactsResolver = contactsResolver,
+                onQuarantinePreferenceChanged = ::refreshInboxIfAuthorized,
+                onContactsChanged = ::requestDebouncedRefreshIfAuthorized,
+            )
         }
         synchronized(refreshLock) {
             debounceJob?.cancel()
@@ -2888,6 +3047,15 @@ class DefaultBackgroundInboxSorter(
     override fun refreshInboxIfAuthorized() {
         if (!accessGuard.canReadHistoricalTelephony()) {
             return
+        }
+        if (dynamicObserversStarted.compareAndSet(false, true)) {
+            launchDynamicQuarantineAndContactsObservers(
+                scope = scope,
+                appMetadataDaoLazy = appMetadataDaoLazy,
+                contactsResolver = contactsResolver,
+                onQuarantinePreferenceChanged = ::refreshInboxIfAuthorized,
+                onContactsChanged = ::requestDebouncedRefreshIfAuthorized,
+            )
         }
         synchronized(refreshLock) {
             debounceJob?.cancel()
@@ -3004,5 +3172,36 @@ class DefaultBackgroundInboxSorter(
 
     companion object {
         const val DEFAULT_REFRESH_DEBOUNCE_MS = 250L
+    }
+}
+
+private fun launchDynamicQuarantineAndContactsObservers(
+    scope: CoroutineScope,
+    appMetadataDaoLazy: Lazy<AppMetadataDao?>,
+    contactsResolver: ContactsResolver,
+    onQuarantinePreferenceChanged: () -> Unit,
+    onContactsChanged: () -> Unit,
+) {
+    scope.launch {
+        runCatching {
+            appMetadataDaoLazy
+                .get()
+                ?.observeByKey(TelephonyMetadataPreferenceReader.KEY_QUARANTINE_UNKNOWN_SENDERS)
+                ?.map { it?.metadataValue }
+                ?.distinctUntilChanged()
+                ?.drop(1)
+                ?.collect {
+                    onQuarantinePreferenceChanged()
+                }
+        }
+    }
+    scope.launch {
+        runCatching {
+            contactsResolver.contactsChangeFlow
+                .drop(1)
+                .collect {
+                    onContactsChanged()
+                }
+        }
     }
 }

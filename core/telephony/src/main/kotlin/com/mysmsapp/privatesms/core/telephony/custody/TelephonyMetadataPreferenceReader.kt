@@ -27,6 +27,7 @@ class TelephonyMetadataPreferenceReader private constructor(
     private val mmsAutoDownloadOverride: (() -> Boolean)? = null,
     private val mmsAutoDownloadRoamingOverride: (() -> Boolean)? = null,
     private val otpClipboardAutoClearSecondsOverride: (() -> Int)? = null,
+    private val smsSimpleCharactersOverride: (() -> Boolean)? = null,
 ) {
     @Inject
     constructor(
@@ -62,6 +63,16 @@ class TelephonyMetadataPreferenceReader private constructor(
         deliveryReportsOverride?.let { override ->
             runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
         } ?: readBooleanSuspend(KEY_SMS_DELIVERY_REPORTS_ENABLED, DEFAULT_ENABLED)
+
+    fun isSmsSimpleCharactersEnabled(): Boolean =
+        smsSimpleCharactersOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
+        } ?: readBooleanBlocking(KEY_SMS_SIMPLE_CHARACTERS_ENABLED, DEFAULT_ENABLED)
+
+    suspend fun isSmsSimpleCharactersEnabledSuspend(): Boolean =
+        smsSimpleCharactersOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
+        } ?: readBooleanSuspend(KEY_SMS_SIMPLE_CHARACTERS_ENABLED, DEFAULT_ENABLED)
 
     fun isQuarantineUnknownSendersEnabled(): Boolean =
         quarantineUnknownSendersOverride?.let { override ->
@@ -206,6 +217,7 @@ class TelephonyMetadataPreferenceReader private constructor(
 
     companion object {
         const val KEY_SMS_DELIVERY_REPORTS_ENABLED = "sms_delivery_reports_enabled"
+        const val KEY_SMS_SIMPLE_CHARACTERS_ENABLED = "sms_simple_characters_enabled"
         const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
         const val KEY_MMS_AUTO_DOWNLOAD_ENABLED = "mms_auto_download_enabled"
         const val KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED = "mms_auto_download_roaming_enabled"
@@ -229,6 +241,7 @@ class TelephonyMetadataPreferenceReader private constructor(
             mmsAutoDownloadEnabled: Boolean = DEFAULT_MMS_AUTO_DOWNLOAD_ENABLED,
             mmsAutoDownloadRoamingEnabled: Boolean = DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
             otpClipboardAutoClearSeconds: Int = DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+            smsSimpleCharactersEnabled: Boolean = DEFAULT_ENABLED,
         ): TelephonyMetadataPreferenceReader =
             TelephonyMetadataPreferenceReader(
                 context = null,
@@ -238,6 +251,7 @@ class TelephonyMetadataPreferenceReader private constructor(
                 mmsAutoDownloadOverride = { mmsAutoDownloadEnabled },
                 mmsAutoDownloadRoamingOverride = { mmsAutoDownloadRoamingEnabled },
                 otpClipboardAutoClearSecondsOverride = { otpClipboardAutoClearSeconds },
+                smsSimpleCharactersOverride = { smsSimpleCharactersEnabled },
             )
     }
 }

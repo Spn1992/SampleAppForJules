@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
@@ -714,6 +715,7 @@ class ScheduledSmsRadioDispatcher(
             }
 
             val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+            val transliterateSimpleChars = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
             val effectiveSubId = current.message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
             val outboxUri =
                 prepareDueOutboxRow(
@@ -721,6 +723,7 @@ class ScheduledSmsRadioDispatcher(
                     message = current.message,
                     nowEpochMillis = nowEpochMillis,
                     requestDeliveryReport = requestDeliveryReport,
+                    transliterateSimpleChars = transliterateSimpleChars,
                 )
 
             // Persist SENDING + DISPATCHED_TO_RADIO on disk BEFORE invoking SmsManager
@@ -738,7 +741,15 @@ class ScheduledSmsRadioDispatcher(
             coordinatorProvider.get().updateArmedDirectBootCount(remainingCount)
             providerStore.refreshInboxIfAuthorized()
 
-            val partTexts = queuedParts.map { current.slicePartText(it) }
+            val partTexts =
+                queuedParts.map { part ->
+                    val rawPartText = current.slicePartText(part)
+                    if (transliterateSimpleChars) {
+                        SmsSimpleCharacterTransliterator.transliterate(rawPartText)
+                    } else {
+                        rawPartText
+                    }
+                }
             val sentIntents =
                 queuedParts.map { part ->
                     SmsSegmentSentIntentFactory.createSentPendingIntent(
@@ -835,12 +846,14 @@ class ScheduledSmsRadioDispatcher(
             }
 
             val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+            val transliterateSimpleChars = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
             val outboxUri =
                 prepareDueOutboxRow(
                     canonicalUuid = canonicalUuid,
                     message = current.message,
                     nowEpochMillis = nowEpochMillis,
                     requestDeliveryReport = requestDeliveryReport,
+                    transliterateSimpleChars = transliterateSimpleChars,
                 )
 
             // Persist SENDING + DISPATCHED_TO_RADIO strictly for FAILED part indices before radio call
@@ -871,11 +884,18 @@ class ScheduledSmsRadioDispatcher(
                     } else {
                         null
                     }
+                val rawRetryText = current.slicePartText(part)
+                val effectiveRetryText =
+                    if (transliterateSimpleChars) {
+                        SmsSimpleCharacterTransliterator.transliterate(rawRetryText)
+                    } else {
+                        rawRetryText
+                    }
                 try {
                     smsRadioTransport.sendSinglePart(
                         subId = current.message.subId,
                         recipientAddress = current.message.recipientAddress,
-                        text = current.slicePartText(part),
+                        text = effectiveRetryText,
                         sentIntent = sentIntent,
                         deliveryIntent = deliveryIntent,
                     )
@@ -1036,8 +1056,15 @@ class ScheduledSmsRadioDispatcher(
         message: ScheduledMessageEntity,
         nowEpochMillis: Long,
         requestDeliveryReport: Boolean,
+        transliterateSimpleChars: Boolean = false,
     ): Uri? {
         val effectiveSubId = message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val effectiveBody =
+            if (transliterateSimpleChars) {
+                SmsSimpleCharacterTransliterator.transliterate(message.bodyText)
+            } else {
+                message.bodyText
+            }
         val outboxUri =
             message.providerMessageUri
                 ?.let { existingUri ->
@@ -1052,7 +1079,7 @@ class ScheduledSmsRadioDispatcher(
                 }
                 ?: providerStore.insertOutboxRow(
                     recipient = message.recipientAddress,
-                    body = message.bodyText,
+                    body = effectiveBody,
                     subId = effectiveSubId,
                     timestampEpochMs = nowEpochMillis,
                     requestDeliveryReport = requestDeliveryReport,

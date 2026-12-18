@@ -301,6 +301,7 @@ class BlockingRepository internal constructor(
                 .take(scanConfig.maxMessagesToScan)
                 .map { it.senderAddress }
                 .filter { AndroidContactsResolver.isPhoneLookupCandidate(it) }
+                .distinct()
                 .toList()
         if (phoneSenders.isEmpty()) {
             return { false }
