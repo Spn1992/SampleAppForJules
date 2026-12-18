@@ -421,6 +421,53 @@ class WaveD10FinanceFixesTest {
         )
     }
 
+    @Test
+    fun ingestMessages_withDefaultDispatcher_notClobberedByInitialLocalMetadataEmission() {
+        val nov20Millis =
+            ZonedDateTime
+                .of(2026, 11, 20, 12, 0, 0, 0, java.time.ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        val vm =
+            PassbookViewModel(
+                initialReferenceTimeMillis = nov20Millis,
+                financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
+            )
+        runBlocking {
+            vm.ingestMessages(
+                messages =
+                    listOf(
+                        PassbookSmsRecord(
+                            smsId = "SMS-RACE-1",
+                            senderAddress = "AX-HDFCBK-S",
+                            body =
+                                "Rs 450.00 debited from A/c XX4821 on 20-11-26 to VPA swiggy@okaxis " +
+                                    "(UPI Ref No 501512345678). Avl Bal Rs 18,550.00.",
+                            timestampEpochMillis = nov20Millis - 60_000L,
+                        ),
+                    ),
+                referenceTimeMillis = nov20Millis,
+            )
+        }
+        val firstTxnId =
+            vm.uiState.value.summary.settledActivity
+                .first()
+                .id
+        vm.selectTransaction(firstTxnId)
+
+        // Allow Dispatchers.Default and Main looper to drain any queued init collectors.
+        Thread.sleep(50L)
+        ShadowLooper.idleMainLooper()
+
+        assertEquals(1, vm.uiState.value.summary.settledActivity.size)
+        assertNotNull(vm.uiState.value.selectedTransaction)
+        assertEquals(
+            firstTxnId,
+            vm.uiState.value.selectedTransaction
+                ?.id,
+        )
+    }
+
     private fun renderPassbook(vm: PassbookViewModel) {
         composeRule.setContent {
             val uiState by vm.uiState.collectAsState()
