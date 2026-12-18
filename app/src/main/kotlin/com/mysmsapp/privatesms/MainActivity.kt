@@ -590,6 +590,7 @@ class MainActivity : FragmentActivity() {
                 val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
                 val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+                val vaultInactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
                 val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
                 val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
                 val wholeAppFlagSecureEnabled by securityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
@@ -623,19 +624,19 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
-                // Foreground 1-second inactivity poller hoisted above NavHost while app lock or Vault is unlocked.
-                LaunchedEffect(isAppLockRequired, isAppUnlocked, isVaultUnlocked, authSessionManager) {
-                    while ((isAppLockRequired && isAppUnlocked) || isVaultUnlocked) {
-                        authSessionManager.checkAutoLockOnTimeout()
-                        val stillActive =
-                            (
-                                (authSessionManager.isAppLockEnabled.value || authSessionManager.hasPinStorageReadError.value) &&
-                                    authSessionManager.isAppUnlocked.value
-                            ) ||
-                                authSessionManager.isUnlocked.value
-                        if (!stillActive) break
-                        delay(1_000L)
-                    }
+                // Foreground inactivity deadline timer hoisted above NavHost while app lock or Vault is unlocked.
+                LaunchedEffect(
+                    isAppLockRequired,
+                    isAppUnlocked,
+                    isVaultUnlocked,
+                    vaultInactivityTimeoutMillis,
+                    authSessionManager,
+                ) {
+                    if (!((isAppLockRequired && isAppUnlocked) || isVaultUnlocked)) return@LaunchedEffect
+                    awaitAutoLockDeadline(
+                        nextDelayMillis = authSessionManager::nextAutoLockDelayMillis,
+                        checkAutoLockOnTimeout = authSessionManager::checkAutoLockOnTimeout,
+                    )
                 }
 
                 // Keep FLAG_SECURE active during hydration, whenever whole-app lock is enabled, on PIN storage
@@ -4274,38 +4275,8 @@ private fun InboxCategoryChip(
 
 internal const val SORTING_ANNOUNCEMENT_BATCH_SIZE = 50
 
-internal fun formatInboxSortingStatusText(
-    sortingState: InboxSortingState,
-    batchSize: Int = SORTING_ANNOUNCEMENT_BATCH_SIZE,
-): String =
-    when (sortingState) {
-        InboxSortingState.BlockedUntilOnboardingComplete ->
-            "Setup pending · Inbox sorting waits until default SMS setup completes."
-        InboxSortingState.PausedDefaultSmsRoleLost ->
-            "Background inbox sorting paused · Restore default SMS access in Settings."
-        is InboxSortingState.SortingInBackground -> {
-            val safeProcessed = sortingState.processedMessages.coerceAtLeast(0)
-            val safeTotal = sortingState.totalMessages.coerceAtLeast(0)
-            val safeBatch = batchSize.coerceAtLeast(1)
-            when {
-                safeTotal > 0 && safeProcessed >= safeTotal ->
-                    "Sorting inbox on-device · $safeTotal SMS & MMS scanned"
-                else -> {
-                    val milestone = (safeProcessed / safeBatch) * safeBatch
-                    if (milestone == 0) {
-                        "Sorting inbox on-device"
-                    } else {
-                        "Sorting inbox on-device · $milestone+ SMS & MMS scanned"
-                    }
-                }
-            }
-        }
-        is InboxSortingState.UpToDate ->
-            "Smart inbox up to date · ${sortingState.categorizedMessages} SMS & MMS stored in Android Telephony"
-    }
-
 @Composable
-private fun localizedInboxSortingStatusText(
+internal fun localizedInboxSortingStatusText(
     sortingState: InboxSortingState,
     batchSize: Int = SORTING_ANNOUNCEMENT_BATCH_SIZE,
 ): String =

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -21,6 +20,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -170,8 +170,8 @@ class AppLockAndRoutesWiringTest {
 
         composeRule.setContent {
             MySmsTheme {
-                val isAppLockEnabled by authSession.isAppLockEnabled.collectAsState()
-                val isAppUnlocked by authSession.isAppUnlocked.collectAsState()
+                val isAppLockEnabled by authSession.isAppLockEnabled.collectAsStateWithLifecycle()
+                val isAppUnlocked by authSession.isAppUnlocked.collectAsStateWithLifecycle()
                 val isAppLocked = isAppLockEnabled && !isAppUnlocked
 
                 FlagSecureScreenEffect(enabled = isAppLockEnabled)
@@ -361,10 +361,10 @@ private fun FailClosedStartupHarness(
     biometricAuthenticator: VaultBiometricAuthenticator,
 ) {
     MySmsTheme {
-        val isAuthStateHydrated by authSession.isAuthStateHydrated.collectAsState()
-        val isAppLockEnabled by authSession.isAppLockEnabled.collectAsState()
-        val hasPinStorageReadError by authSession.hasPinStorageReadError.collectAsState()
-        val isAppUnlocked by authSession.isAppUnlocked.collectAsState()
+        val isAuthStateHydrated by authSession.isAuthStateHydrated.collectAsStateWithLifecycle()
+        val isAppLockEnabled by authSession.isAppLockEnabled.collectAsStateWithLifecycle()
+        val hasPinStorageReadError by authSession.hasPinStorageReadError.collectAsStateWithLifecycle()
+        val isAppUnlocked by authSession.isAppUnlocked.collectAsStateWithLifecycle()
         val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
         val isAppLocked = isAppLockRequired && !isAppUnlocked
 

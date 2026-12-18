@@ -5,7 +5,6 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,6 +19,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -195,7 +195,7 @@ class WaveU1AppSecurityHardeningTest {
         var screenRequiresFlagSecure by mutableStateOf(false)
 
         composeRule.setContent {
-            val wholeAppEnabled by prefsStore.wholeAppFlagSecureEnabled.collectAsState()
+            val wholeAppEnabled by prefsStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
             FlagSecureScreenEffect(enabled = wholeAppEnabled)
             FlagSecureScreenEffect(enabled = screenRequiresFlagSecure)
         }

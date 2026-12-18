@@ -255,7 +255,6 @@ private fun swipeActionIconForThread(
  *   cleanly to `SwipeToDismissBoxValue.Settled` before list updates remove them from
  *   composition (preventing `SaveableStateHolder` from restoring a dismissed state).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun InboxSwipeableThreadRow(
     thread: InboxThreadSummary,
@@ -309,7 +308,6 @@ internal fun InboxSwipeableThreadRow(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun InboxSwipeActionBackground(
     direction: SwipeToDismissBoxValue,
