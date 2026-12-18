@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.compose
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContactPage
@@ -21,6 +23,8 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,8 +46,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
@@ -60,21 +69,36 @@ internal fun ComposeControlsAndCounterRow(
     onAttachContactClick: (() -> Unit)? = null,
     showQuickReplyTemplates: Boolean = false,
     onToggleQuickReplyTemplates: (() -> Unit)? = null,
+    onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
 ) {
     var attachMenuExpanded by remember { mutableStateOf(false) }
     val simOptions =
         remember(uiState.availableSims) {
             uiState.availableSims.map { SimSelectorOption(it.subscriptionId, it.chipLabel) }
         }
+    val combinedBodyWithSignature =
+        remember(uiState.body, uiState.activeSignature) {
+            SmsSignatureResolver.applySignatureToBody(
+                body = uiState.body,
+                activeSignature = uiState.activeSignature,
+            )
+        }
+    val showSimpleCharsChip =
+        onToggleSimpleCharacters != null &&
+            !uiState.isMmsMode &&
+            (
+                uiState.simpleCharactersEnabled ||
+                    SimpleCharacterConverter.hasConvertibleNonGsm7Chars(combinedBodyWithSignature)
+            )
 
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
             DualSimSelectorChip(
                 selectedSimLabel = uiState.selectedSimChipLabel,
@@ -106,6 +130,7 @@ internal fun ComposeControlsAndCounterRow(
                             .heightIn(min = 48.dp)
                             .testTag(ComposeTestTags.ATTACH_BUTTON),
                     shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 ) {
                     Icon(
@@ -138,7 +163,10 @@ internal fun ComposeControlsAndCounterRow(
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(ComposeTestTags.QUICK_REPLY_TOGGLE_BUTTON),
+                            .semantics {
+                                toggleableState =
+                                    if (showQuickReplyTemplates) ToggleableState.On else ToggleableState.Off
+                            }.testTag(ComposeTestTags.QUICK_REPLY_TOGGLE_BUTTON),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Bolt,
@@ -151,6 +179,46 @@ internal fun ComposeControlsAndCounterRow(
                             },
                     )
                 }
+            }
+
+            if (showSimpleCharsChip) {
+                val simpleCharsCd = stringResource(R.string.compose_simple_chars_cd)
+                val colors = MaterialTheme.colorScheme
+                FilterChip(
+                    selected = uiState.simpleCharactersEnabled,
+                    onClick = { onToggleSimpleCharacters.invoke(!uiState.simpleCharactersEnabled) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.compose_simple_chars_label),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                    leadingIcon =
+                        if (uiState.simpleCharactersEnabled) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    border =
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = uiState.simpleCharactersEnabled,
+                            borderColor = colors.outline,
+                            selectedBorderColor = colors.primary,
+                            selectedBorderWidth = 1.5.dp,
+                        ),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = simpleCharsCd }
+                            .testTag("compose_simple_chars_toggle"),
+                )
             }
         }
 
@@ -172,33 +240,57 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
         } else {
             null
         }
+    val segmentMetrics =
+        if (effectiveMmsBudget == null && !uiState.isMmsMode) {
+            remember(effectiveText) {
+                SmsSegmentCounter.calculate(effectiveText)
+            }
+        } else {
+            null
+        }
     val statusCounterText =
         when {
             effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
             uiState.isMmsMode -> stringResource(R.string.compose_group_mms_label)
-            else -> {
-                val segmentMetrics =
-                    remember(effectiveText) {
-                        SmsSegmentCounter.calculate(effectiveText)
-                    }
-                segmentMetrics.formatSummary()
-            }
+            else -> segmentMetrics?.formatSummary().orEmpty()
         }
-    val counterColor =
-        if (effectiveMmsBudget?.isOverBudget == true) {
-            MaterialTheme.colorScheme.error
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        }
+    val warningLevel = segmentMetrics?.let(::resolveSmsSegmentWarningLevel) ?: SmsSegmentWarningLevel.NONE
+    val (counterColor, counterFontWeight) =
+        resolveComposeStatusCounterStyle(
+            isOverMmsBudget = effectiveMmsBudget?.isOverBudget == true,
+            warningLevel = warningLevel,
+        )
     Text(
         text = statusCounterText,
         modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodySmall.copy(fontWeight = counterFontWeight),
         color = counterColor,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
     )
+}
+
+@Composable
+private fun resolveComposeStatusCounterStyle(
+    isOverMmsBudget: Boolean,
+    warningLevel: SmsSegmentWarningLevel,
+): Pair<androidx.compose.ui.graphics.Color, FontWeight> {
+    val colors = MaterialTheme.colorScheme
+    val color =
+        when {
+            isOverMmsBudget -> colors.error
+            warningLevel == SmsSegmentWarningLevel.UCS2 -> colors.error
+            warningLevel == SmsSegmentWarningLevel.MULTIPART -> colors.tertiary
+            else -> colors.onSurfaceVariant
+        }
+    val weight =
+        if (isOverMmsBudget || warningLevel != SmsSegmentWarningLevel.NONE) {
+            FontWeight.SemiBold
+        } else {
+            FontWeight.Normal
+        }
+    return color to weight
 }
 
 @Composable
@@ -314,7 +406,7 @@ internal fun ComposeAttachPickerMenu(
                     if (onAttachContactClick != null) {
                         stringResource(R.string.compose_attach_menu_files)
                     } else {
-                        "Audio & contact card"
+                        stringResource(R.string.compose_attach_menu_files_fallback)
                     },
                 )
             },
@@ -348,4 +440,33 @@ internal fun ComposeScheduleAttachmentsNote() {
                 .testTag(ComposeTestTags.SCHEDULE_ATTACHMENTS_NOTE)
                 .semantics { liveRegion = LiveRegionMode.Polite },
     )
+}
+
+@Composable
+internal fun ObserveComposeCompletionEffects(
+    uiState: ComposeUiState,
+    defaultSentConfirmation: String,
+    defaultScheduledConfirmation: String,
+    onMessageSent: () -> Unit,
+    onMessageSentWithConfirmation: ((String) -> Unit)?,
+    onMessageScheduled: (String) -> Unit,
+) {
+    LaunchedEffect(uiState.sentSuccessfully) {
+        if (uiState.sentSuccessfully) {
+            val confirmation = uiState.sentConfirmationMessage ?: uiState.statusMessage ?: defaultSentConfirmation
+            if (onMessageSentWithConfirmation != null) {
+                onMessageSentWithConfirmation(confirmation)
+            } else {
+                onMessageSent()
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.scheduledSuccessfully) {
+        if (uiState.scheduledSuccessfully) {
+            onMessageScheduled(
+                uiState.scheduledConfirmationMessage ?: uiState.statusMessage ?: defaultScheduledConfirmation,
+            )
+        }
+    }
 }

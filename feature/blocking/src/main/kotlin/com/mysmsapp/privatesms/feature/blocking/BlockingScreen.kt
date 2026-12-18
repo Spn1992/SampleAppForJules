@@ -138,7 +138,6 @@ fun BlockingRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList")
 @Composable
 fun BlockingScreen(

@@ -158,8 +158,6 @@ class WaveU1BatchIngestionAndSimTest {
                     scopedInboxRepository = ScopedInboxRepository(database = db, passbookRepository = passbookRepository),
                     offlinePassbookRepository = passbookRepository,
                     activeSimProvider = grantedProvider,
-                    classificationAuditDao = db.classificationAuditDao(),
-                    extractedOfferDao = db.extractedOfferDao(),
                 )
             ingestor.ingestBatch(
                 listOf(
@@ -282,14 +280,17 @@ class WaveU1BatchIngestionAndSimTest {
         nowMs: Long = 1_763_100_000_000L,
     ): SqlCipherTelephonySmsBatchIngestor =
         SqlCipherTelephonySmsBatchIngestor(
-            scopedInboxRepository = ScopedInboxRepository(database = db, scorer = scorer, passbookRepository = passbookRepository),
+            scopedInboxRepository =
+                ScopedInboxRepository(
+                    database = db,
+                    scorer = scorer,
+                    passbookRepository = passbookRepository,
+                    scamDetector = scamDetector,
+                    otpExtractor = DeterministicOtpExtractor(),
+                ),
             offlinePassbookRepository = passbookRepository,
-            scamDetector = scamDetector,
-            otpExtractor = DeterministicOtpExtractor(),
             clockMillis = { nowMs },
             contactsResolver = contactsResolver,
-            classificationAuditDao = db.classificationAuditDao(),
-            extractedOfferDao = db.extractedOfferDao(),
         )
 
     private fun keywordScamDetector(vararg markers: String): ScamSignalBoundary =

@@ -47,7 +47,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import javax.inject.Inject
+import kotlin.math.ceil
 
 data class SettingsUiState(
     val appName: String = AppBrandConfig.DEFAULT_APP_NAME,
@@ -92,6 +94,8 @@ data class SettingsUiState(
     val autoDownloadMmsWhenRoamingEnabled: Boolean = MmsAutoDownloadPreferencesStore.DEFAULT_AUTO_DOWNLOAD_MMS_ROAMING,
     val savedKeywordRules: List<SavedKeywordRuleSummary> = emptyList(),
     val isEraseAllAuthPending: Boolean = false,
+    val hasConfiguredPinForErasure: Boolean = false,
+    val eraseAllPinThrottledUntilMillis: Long = 0L,
     val hideNotificationPreviews: Boolean = false,
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
@@ -341,7 +345,6 @@ class SettingsViewModel private constructor(
     private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
     private val initialContactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
     private val initialTheme = themePreferenceStore.currentThemeStateSync()
-    private val initialRootTamperStatus = localRootTamperChecker?.evaluate() ?: RootTamperStatus()
 
     private val _uiState =
         MutableStateFlow(
@@ -358,7 +361,10 @@ class SettingsViewModel private constructor(
                 themePreference = initialTheme.themePreference,
                 dynamicColor = initialTheme.dynamicColor,
                 distributionFlavor = distributionFlavor,
-                rootTamperStatus = initialRootTamperStatus,
+                hasConfiguredPinForErasure =
+                    vaultAuthSessionManager?.isPinConfigured?.value == true ||
+                        financeAuthSessionManager?.isPinConfigured?.value == true,
+                eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
             ),
         )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -437,6 +443,56 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 wholeAppFlagSecurePreferencesStore.observeRootWarningDismissed().collect { dismissed ->
                     _uiState.update { it.copy(isRootWarningDismissed = dismissed) }
+                }
+            }
+        }
+        if (localRootTamperChecker != null) {
+            viewModelScope.launch {
+                val status = runCatching { localRootTamperChecker.evaluateAsync() }.getOrDefault(RootTamperStatus())
+                _uiState.update { it.copy(rootTamperStatus = status) }
+            }
+        }
+        if (vaultAuthSessionManager != null) {
+            viewModelScope.launch {
+                vaultAuthSessionManager.isPinConfigured.collect { configured ->
+                    _uiState.update {
+                        it.copy(
+                            hasConfiguredPinForErasure =
+                                configured || financeAuthSessionManager?.isPinConfigured?.value == true,
+                            eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                vaultAuthSessionManager.throttledUntilMillis.collect {
+                    _uiState.update {
+                        it.copy(
+                            eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
+                        )
+                    }
+                }
+            }
+        }
+        if (financeAuthSessionManager != null) {
+            viewModelScope.launch {
+                financeAuthSessionManager.isPinConfigured.collect { configured ->
+                    _uiState.update {
+                        it.copy(
+                            hasConfiguredPinForErasure =
+                                configured || vaultAuthSessionManager?.isPinConfigured?.value == true,
+                            eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                financeAuthSessionManager.throttledUntilMillis.collect {
+                    _uiState.update {
+                        it.copy(
+                            eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
+                        )
+                    }
                 }
             }
         }
@@ -953,6 +1009,76 @@ class SettingsViewModel private constructor(
 
     fun onEraseAllAppManagedDataConfirmed() {
         onRequestEraseAllAppManagedData(isBiometricAvailable = false)
+    }
+
+    fun verifyPinForDataErasure(pin: CharArray): Boolean {
+        val vaultManager = vaultAuthSessionManager
+        val financeManager = financeAuthSessionManager
+        val vaultPinConfigured = vaultManager?.isPinConfigured?.value == true
+        val financePinConfigured = financeManager?.isPinConfigured?.value == true
+        try {
+            if (vaultPinConfigured) {
+                return vaultManager.verifyPinForAction(pin)
+            }
+            if (financePinConfigured) {
+                return verifyFinancePinForDataErasure(financeManager, pin)
+            }
+            return false
+        } finally {
+            pin.fill('\u0000')
+        }
+    }
+
+    fun remainingEraseAllPinThrottleMillis(): Long {
+        val vaultManager = vaultAuthSessionManager
+        if (vaultManager?.isPinConfigured?.value == true) {
+            return vaultManager.remainingThrottleMillis()
+        }
+        val financeManager = financeAuthSessionManager
+        if (financeManager?.isPinConfigured?.value == true) {
+            return financeManager.remainingThrottleMillis()
+        }
+        return 0L
+    }
+
+    fun remainingEraseAllPinThrottleSeconds(): Long {
+        val remainingMs = remainingEraseAllPinThrottleMillis()
+        return if (remainingMs > 0L) {
+            ceil(remainingMs / 1000.0).toLong()
+        } else {
+            0L
+        }
+    }
+
+    private fun currentEraseAllPinThrottledUntilMillis(): Long {
+        val vaultManager = vaultAuthSessionManager
+        if (vaultManager?.isPinConfigured?.value == true) {
+            return vaultManager.throttledUntilMillis.value
+        }
+        val financeManager = financeAuthSessionManager
+        if (financeManager?.isPinConfigured?.value == true) {
+            return financeManager.throttledUntilMillis.value
+        }
+        return 0L
+    }
+
+    private fun verifyFinancePinForDataErasure(
+        financeManager: FinanceAuthSessionManager,
+        pin: CharArray,
+    ): Boolean {
+        val wasFinanceUnlocked = financeManager.isFinanceUnlocked.value
+        val wasFinanceLockEnabled = financeManager.isFinanceLockEnabled.value
+        val matched = financeManager.unlockWithPin(pin)
+        if (matched && !wasFinanceUnlocked) {
+            financeManager.lockSession()
+        } else if (!matched && wasFinanceUnlocked && !financeManager.isFinanceUnlocked.value) {
+            // Preserve an already-unlocked Finance session without clearing failedAttempts/throttle.
+            financeManager.setFinanceLockEnabled(
+                enabled = wasFinanceLockEnabled,
+                unlockCurrentSession = true,
+            )
+        }
+        return matched
     }
 
     private fun executeEraseAllAppManagedData() {
@@ -1538,7 +1664,7 @@ class SettingsViewModel private constructor(
         }
         val cleanedFolder = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
         val isEditing = !ruleId.isNullOrBlank()
-        val effectiveId = ruleId?.takeIf { it.isNotBlank() } ?: "kw_${System.currentTimeMillis()}"
+        val effectiveId = ruleId?.takeIf { it.isNotBlank() } ?: "kw_${UUID.randomUUID()}"
         val existingEnabled =
             if (isEditing) {
                 _uiState.value.savedKeywordRules

@@ -272,7 +272,7 @@ class PrivateSmsDatabaseMigrationTest {
                 val smsUuid = "22222222-3333-4444-8555-666666666666"
                 val req0 = PendingIntentRequestCodes.forSmsSegment(smsUuid, 0)
                 val req1 = PendingIntentRequestCodes.forSmsSegment(smsUuid, 1)
-                migratedDb.scheduledMessageLedgerDao().upsertMessageWithParts(
+                migratedDb.scheduledMessageLedgerDao().insertScheduledMessageWithParts(
                     message =
                         ScheduledMessageEntity(
                             scheduleUuid = smsUuid,

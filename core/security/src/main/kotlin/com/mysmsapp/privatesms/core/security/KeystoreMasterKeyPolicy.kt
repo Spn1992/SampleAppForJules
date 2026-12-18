@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.core.security
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import java.io.File
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -150,32 +149,5 @@ class EphemeralAesGcmKeyWrapper(
         cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
         cipher.updateAAD(associatedData)
         return cipher.doFinal(ciphertext)
-    }
-}
-
-/**
- * Manages the random 256-bit SQLCipher database encryption key persisted in app-private storage
- * wrapped by [MasterKeyWrapper] (Android Keystore AES-256-GCM in production).
- */
-class SqlCipherPassphraseManager(
-    private val storageDirectory: File,
-    private val keyWrapper: MasterKeyWrapper,
-    private val secureRandom: SecureRandom = SecureRandom(),
-) {
-    private val wrappedKeyFile = File(storageDirectory, "sqlcipher_db_key_v1.bin")
-    private val associatedData = "privatesms:sqlcipher:db-key:v1".encodeToByteArray()
-
-    @Synchronized
-    fun getOrCreateDatabaseKey(): ByteArray {
-        if (!storageDirectory.exists() && !storageDirectory.mkdirs()) {
-            throw IllegalStateException("Unable to create key storage directory.")
-        }
-        if (wrappedKeyFile.exists()) {
-            return keyWrapper.unwrap(wrappedKeyFile.readBytes(), associatedData)
-        }
-        val rawKey = ByteArray(32).also { secureRandom.nextBytes(it) }
-        val wrapped = keyWrapper.wrap(rawKey, associatedData)
-        writeBytesAtomically(wrappedKeyFile, wrapped, syncFd = true)
-        return rawKey
     }
 }

@@ -191,15 +191,6 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT * FROM sms_message_meta
-        WHERE category = :category
-        ORDER BY timestampEpochMillis DESC
-        """,
-    )
-    suspend fun getMessagesByCategorySnapshot(category: String): List<SmsMessageMetaEntity>
-
-    @Query(
-        """
         SELECT m.* FROM classification_audit_records AS a
         CROSS JOIN sms_message_meta AS m
             ON m.smsId = a.messageId
@@ -366,18 +357,6 @@ interface PassbookDao {
 
     @Query("DELETE FROM financial_accounts")
     suspend fun clearAccounts(): Int
-
-    @Query(
-        """
-        SELECT * FROM sms_message_meta
-        WHERE previewBody LIKE '%' || :query || '%' COLLATE NOCASE
-           OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
-           OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
-        ORDER BY timestampEpochMillis DESC
-        LIMIT 200
-        """,
-    )
-    fun searchMessages(query: String): Flow<List<SmsMessageMetaEntity>>
 
     @Query(
         """

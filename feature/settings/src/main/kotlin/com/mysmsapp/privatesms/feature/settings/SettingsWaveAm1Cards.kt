@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,9 +50,13 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object SettingsWaveAm1TestTags {
     const val MMS_AUTO_DOWNLOAD_CARD = "settings_mms_auto_download_card"
@@ -617,8 +622,8 @@ internal fun handleEraseAllBiometricResult(
 @Composable
 @Suppress("LongParameterList")
 internal fun SettingsEraseAllPinOverlay(
-    authSessionManager: VaultAuthSessionManager,
-    authOrchestrator: VaultAuthOrchestrator,
+    authSessionManager: VaultAuthSessionManager? = null,
+    authOrchestrator: VaultAuthOrchestrator? = null,
     isBiometricAvailable: Boolean,
     errorMessage: String?,
     failedMessage: String,
@@ -626,7 +631,13 @@ internal fun SettingsEraseAllPinOverlay(
     onRetryBiometric: () -> Unit,
     onAuthenticated: () -> Unit,
     onPinError: (String) -> Unit,
+    remainingThrottleSeconds: Long = authOrchestrator?.remainingThrottleSeconds ?: 0L,
+    verifyPin: (CharArray) -> Boolean = { candidate -> authSessionManager?.verifyPinForAction(candidate) ?: false },
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    var localIsBusy by remember { mutableStateOf(false) }
+    val effectiveIsBusy = authOrchestrator?.isBusy ?: localIsBusy
+
     FlagSecureScreenEffect(enabled = true)
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -636,20 +647,44 @@ internal fun SettingsEraseAllPinOverlay(
     ) {
         VaultPinSheet(
             isPinConfigured = true,
-            remainingThrottleSeconds = authOrchestrator.remainingThrottleSeconds,
+            remainingThrottleSeconds = remainingThrottleSeconds,
             errorMessage = errorMessage,
-            isBusy = authOrchestrator.isBusy,
+            isBusy = effectiveIsBusy,
             isBiometricAvailable = isBiometricAvailable,
             onClose = onDismiss,
             onRequestBiometricUnlock = onRetryBiometric,
             onRequestDeviceLockRecovery = onRetryBiometric,
             onSubmitPinForUnlock = { pin ->
-                authOrchestrator.submitPin(
-                    pin = pin,
-                    verify = { candidate -> authSessionManager.verifyPinForAction(candidate) },
-                    onSuccess = onAuthenticated,
-                    onFailure = { onPinError(failedMessage) },
-                )
+                if (authOrchestrator != null) {
+                    authOrchestrator.submitPin(
+                        pin = pin,
+                        verify = verifyPin,
+                        onSuccess = onAuthenticated,
+                        onFailure = { onPinError(failedMessage) },
+                    )
+                } else {
+                    if (localIsBusy) {
+                        SecretMemory.zeroize(pin)
+                        return@VaultPinSheet
+                    }
+                    localIsBusy = true
+                    coroutineScope.launch(Dispatchers.Main.immediate) {
+                        try {
+                            val matched =
+                                withContext(Dispatchers.Default) {
+                                    verifyPin(pin)
+                                }
+                            if (matched) {
+                                onAuthenticated()
+                            } else {
+                                onPinError(failedMessage)
+                            }
+                        } finally {
+                            SecretMemory.zeroize(pin)
+                            localIsBusy = false
+                        }
+                    }
+                }
             },
             onConfigureNewPin = { /* Only existing PIN verification is allowed for erasure */ },
         )
