@@ -125,6 +125,12 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun passbookCategoryOverrides(): Sequence<PassbookCategoryOverrideBackupRecord> = emptySequence()
 
+    fun trustedSenders(): Sequence<TrustedSenderBackupRecord> = emptySequence()
+
+    fun passbookMonthlyBudgets(): Sequence<PassbookMonthlyBudgetBackupRecord> = emptySequence()
+
+    fun savedOfferBookmarks(): Sequence<SavedOfferBookmarkBackupRecord> = emptySequence()
+
     fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> = emptySequence()
 
     fun vaultTrashMmsMessages(): Sequence<VaultTrashMmsBackupSource> = emptySequence()

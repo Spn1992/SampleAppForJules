@@ -94,6 +94,8 @@ interface BackupConfigRepository {
 
     fun consumeCredentialRecoveryNotice(): Boolean = false
 
+    fun clearAll() {}
+
     fun isUnmeteredWifiConnected(): Boolean
 
     fun isNetworkAvailable(): Boolean
@@ -368,6 +370,9 @@ class BackupOrchestrator
                                     for (customFolder in dataSource.customFolders()) {
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.CustomFolder(customFolder))
                                     }
+                                    for (trustedSender in dataSource.trustedSenders()) {
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.TrustedSender(trustedSender))
+                                    }
                                 }
                                 for (starred in starredMessages) {
                                     val enriched =
@@ -434,6 +439,9 @@ class BackupOrchestrator
                                 for (triageState in dataSource.threadTriageStates()) {
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.ThreadTriageState(triageState))
                                 }
+                                for (savedOffer in dataSource.savedOfferBookmarks()) {
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.SavedOfferBookmark(savedOffer))
+                                }
                                 if (contentSelection.includeReminders) {
                                     for (reminder in dataSource.reminders()) {
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.Reminder(reminder))
@@ -450,6 +458,9 @@ class BackupOrchestrator
                                     for (categoryOverride in dataSource.passbookCategoryOverrides()) {
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCategoryOverride(categoryOverride))
                                     }
+                                    for (monthlyBudget in dataSource.passbookMonthlyBudgets()) {
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookMonthlyBudget(monthlyBudget))
+                                    }
                                 }
                                 val vaultBlobDelta =
                                     writeVaultAndTrashRecords(
@@ -459,6 +470,7 @@ class BackupOrchestrator
                                         existingBlobRefs = existingBlobRefs,
                                         referencedBlobTable = referencedBlobTable,
                                         backupId = backupId,
+                                        includeMmsAttachments = contentSelection.includeMmsAttachments,
                                     )
                                 newBlobsEncrypted += vaultBlobDelta.newlyEncrypted
                                 existingBlobsSkipped += vaultBlobDelta.existingSkipped

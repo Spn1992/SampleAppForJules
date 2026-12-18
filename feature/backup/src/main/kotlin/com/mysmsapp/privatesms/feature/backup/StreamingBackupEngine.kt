@@ -332,17 +332,6 @@ class StreamingBackupEngine(
             zeroizeCredential = true,
         )
 
-    @Throws(IOException::class, GeneralSecurityException::class)
-    fun verifyBackupStream(
-        encryptedInputStream: InputStream,
-        credential: BackupUnlockCredential,
-    ): BackupVerificationResult =
-        verifyBackupStreamInternal(
-            encryptedInputStream = encryptedInputStream,
-            credential = credential,
-            zeroizeCredential = true,
-        )
-
     /**
      * Zero-disk-plaintext two-pass streaming restore:
      *
@@ -490,28 +479,6 @@ class StreamingBackupEngine(
             }
         }
     }
-
-    /**
-     * Suspending variant of [restoreBackup] allowing Pass 2 restorers to invoke suspending
-     * database and Telephony operations directly without `runBlocking`.
-     */
-    @Throws(IOException::class, GeneralSecurityException::class)
-    suspend fun <T> restoreBackupSuspend(
-        sourceStore: BackupArtifactStore,
-        credential: BackupUnlockCredential,
-        stagingDirectory: File,
-        expectedPlaintextSha256Hex: String? = null,
-        restorer: suspend (InputStream, RestoredBackupMetadata) -> T,
-    ): T =
-        beginRestorePass1Suspend(
-            sourceStore = sourceStore,
-            credential = credential,
-            stagingDirectory = stagingDirectory,
-            expectedPlaintextSha256Hex = expectedPlaintextSha256Hex,
-            pass1Scanner = { _, _ -> Unit },
-        ).use { prepared ->
-            prepared.executePass2Suspend(restorer)
-        }
 
     /**
      * Executes Pass 1 of a two-phase streaming restore: unlocks the envelope once, streams decrypted

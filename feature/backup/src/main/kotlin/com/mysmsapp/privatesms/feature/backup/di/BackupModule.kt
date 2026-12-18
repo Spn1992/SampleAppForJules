@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -68,11 +69,13 @@ object BackupModule {
         @ApplicationContext context: Context,
         credentialStore: BackupCredentialStore,
         payloadProvider: BackupPayloadProvider,
+        directBootTriggerIndexStore: DirectBootTriggerIndexStore,
     ): BackupConfigRepository =
         SharedPrefsBackupConfigRepository(
             context = context,
             credentialStore = credentialStore,
             payloadProvider = payloadProvider,
+            directBootTriggerIndexStore = directBootTriggerIndexStore,
         )
 
     @Provides
