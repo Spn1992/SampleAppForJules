@@ -10,7 +10,6 @@ import android.net.Uri
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
@@ -365,18 +364,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         return withContext(dispatcherProvider.io) {
             val now = System.currentTimeMillis()
             val dao = databaseProvider.get().appMetadataDao()
-            val entities =
-                allowed.map { (key, value) ->
-                    val existing = dao.getByKey(key)
-                    AppMetadataEntity(
-                        metadataKey = key,
-                        metadataValue = value,
-                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
-                        updatedAtEpochMillis = now,
-                    )
-                }
-            dao.upsertAll(entities)
-            entities.size
+            allowed.forEach { (key, value) ->
+                dao.upsertValue(
+                    key = key,
+                    value = value,
+                    nowMillis = now,
+                )
+            }
+            allowed.size
         }
     }
 

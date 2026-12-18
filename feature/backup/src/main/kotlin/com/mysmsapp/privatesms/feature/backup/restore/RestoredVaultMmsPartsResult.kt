@@ -38,9 +38,6 @@ internal data class RestoredVaultMmsPartsResult(
     val warnings: List<String>,
 )
 
-internal fun buildExistingProviderMmsFingerprints(gateway: TelephonyProviderGateway): MutableSet<String> =
-    buildExistingProviderMmsProviderIdsByFingerprint(gateway).keys.toMutableSet()
-
 internal fun buildExistingProviderMmsProviderIdsByFingerprint(gateway: TelephonyProviderGateway): MutableMap<String, Long> {
     val result = HashMap<String, Long>()
     runCatching {
