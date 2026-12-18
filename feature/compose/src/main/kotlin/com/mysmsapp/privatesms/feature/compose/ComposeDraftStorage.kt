@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import kotlinx.coroutines.CoroutineDispatcher
@@ -25,6 +24,7 @@ internal class ComposeDraftStorage(
     private val appMetadataDao: AppMetadataDao?,
     private val telephonyThreadRepository: TelephonyThreadRepository?,
     private val ioDispatcher: CoroutineDispatcher,
+    private val nowEpochMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private var lastPersistedSingleRecipient: String? = null
 
@@ -98,34 +98,25 @@ internal class ComposeDraftStorage(
         attachments: List<DraftMmsAttachment>,
     ) {
         val dao = appMetadataDao ?: return
-        val now = System.currentTimeMillis()
+        val now = nowEpochMillis()
         runCatching {
-            dao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_RECIPIENTS,
-                    metadataValue = recipients,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
-                ),
+            dao.upsertValue(
+                key = KEY_RECIPIENTS,
+                value = recipients,
+                nowMillis = now,
             )
-            dao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_BODY,
-                    metadataValue = body,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
-                ),
+            dao.upsertValue(
+                key = KEY_BODY,
+                value = body,
+                nowMillis = now,
             )
             if (attachments.isEmpty()) {
                 dao.deleteByKey(KEY_ATTACHMENTS)
             } else {
-                dao.upsert(
-                    AppMetadataEntity(
-                        metadataKey = KEY_ATTACHMENTS,
-                        metadataValue = encodeAttachments(attachments),
-                        createdAtEpochMillis = now,
-                        updatedAtEpochMillis = now,
-                    ),
+                dao.upsertValue(
+                    key = KEY_ATTACHMENTS,
+                    value = encodeAttachments(attachments),
+                    nowMillis = now,
                 )
             }
         }
