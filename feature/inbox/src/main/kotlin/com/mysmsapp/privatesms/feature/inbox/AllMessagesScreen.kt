@@ -23,11 +23,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 
@@ -115,7 +117,7 @@ fun AllMessagesScreen(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -129,6 +131,7 @@ fun AllMessagesScreen(
                         text = stringResource(R.string.all_messages_empty_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Text(
                         text = stringResource(R.string.all_messages_empty_body),
@@ -172,7 +175,7 @@ fun AllMessagesScreen(
                                     if (isHighlighted) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
-                                        MaterialTheme.colorScheme.outline
+                                        LocalPrivateSmsExtendedColors.current.controlBorder
                                     },
                             ),
                         modifier =

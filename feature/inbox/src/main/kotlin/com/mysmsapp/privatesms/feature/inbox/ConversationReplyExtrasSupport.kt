@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -102,7 +103,7 @@ internal fun ConversationReplyExtrasSection(
                 SuggestionChip(
                     onClick = { onSelectSmartReply(reply) },
                     label = { Text(reply) },
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)

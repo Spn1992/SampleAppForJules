@@ -27,7 +27,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
@@ -92,7 +92,7 @@ internal fun IncomingMmsDownloadStatusCard(
     Surface(
         color = colors.errorContainer,
         shape = shape,
-        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.25f)),
+        border = BorderStroke(1.dp, colors.error),
         modifier =
             Modifier
                 .widthIn(max = 315.dp)
@@ -134,11 +134,11 @@ internal fun IncomingMmsDownloadStatusCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                OutlinedButton(
+                PrivateSmsOutlinedButton(
                     onClick = onRetryMmsDownload,
                     enabled = canRetry,
+                    isError = true,
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, colors.error),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
                             containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
@@ -147,7 +147,6 @@ internal fun IncomingMmsDownloadStatusCard(
                         ),
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
                             .widthIn(min = 84.dp)
                             .testTag("retry_mms_download_${mmsMeta.mmsId}"),
                 ) {
@@ -197,7 +196,7 @@ internal fun IncomingBubbleFooter(
             Surface(
                 color = colors.surfaceContainerLowest.copy(alpha = 0.85f),
                 shape = CircleShape,
-                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             ) {
                 Text(
                     text = item.decision.category.displayName,
@@ -330,11 +329,11 @@ internal fun OutboundFailedFooter(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        OutlinedButton(
+        PrivateSmsOutlinedButton(
             onClick = onRetryClick,
             enabled = mmsError?.canRetry ?: true,
+            isError = true,
             shape = CircleShape,
-            border = BorderStroke(1.dp, colors.error),
             colors =
                 ButtonDefaults.outlinedButtonColors(
                     containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
@@ -343,7 +342,6 @@ internal fun OutboundFailedFooter(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             modifier =
                 Modifier
-                    .heightIn(min = 48.dp)
                     .widthIn(min = 64.dp)
                     .testTag("retry_sms_$messageId"),
         ) {

@@ -57,8 +57,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
@@ -379,9 +382,9 @@ internal fun ConversationThreadGalleryDialog(
                         Text(
                             text =
                                 if (content.media.isNotEmpty()) {
-                                    "Media (${content.media.size})"
+                                    stringResource(R.string.inbox_gallery_tab_media_count, content.media.size)
                                 } else {
-                                    "Media"
+                                    stringResource(R.string.inbox_gallery_tab_media)
                                 },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -399,9 +402,9 @@ internal fun ConversationThreadGalleryDialog(
                         Text(
                             text =
                                 if (content.links.isNotEmpty()) {
-                                    "Links (${content.links.size})"
+                                    stringResource(R.string.inbox_gallery_tab_links_count, content.links.size)
                                 } else {
-                                    "Links"
+                                    stringResource(R.string.inbox_gallery_tab_links)
                                 },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -419,9 +422,9 @@ internal fun ConversationThreadGalleryDialog(
                         Text(
                             text =
                                 if (content.files.isNotEmpty()) {
-                                    "Files (${content.files.size})"
+                                    stringResource(R.string.inbox_gallery_tab_files_count, content.files.size)
                                 } else {
-                                    "Files"
+                                    stringResource(R.string.inbox_gallery_tab_files)
                                 },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -548,10 +551,14 @@ private fun ThreadGalleryMediaTile(
             }
     }
 
+    val openMediaLabel =
+        item.part.filename ?: stringResource(
+            if (item.isVideo) R.string.inbox_gallery_open_video_action else R.string.inbox_gallery_open_photo_action,
+        )
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = colors.surfaceContainerHigh,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -559,7 +566,7 @@ private fun ThreadGalleryMediaTile(
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = item.part.filename ?: if (item.isVideo) "Open video" else "Open photo",
+                    onClickLabel = openMediaLabel,
                     onClick = onClick,
                 ).testTag("thread_gallery_media_item_$index"),
     ) {
@@ -567,14 +574,21 @@ private fun ThreadGalleryMediaTile(
             if (thumbnail != null) {
                 Image(
                     bitmap = thumbnail!!,
-                    contentDescription = item.part.filename ?: "Shared photo",
+                    contentDescription = item.part.filename ?: stringResource(R.string.inbox_gallery_shared_photo_cd),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 Icon(
                     imageVector = if (item.isVideo) Icons.Outlined.PlayCircleOutline else Icons.Outlined.BrokenImage,
-                    contentDescription = if (item.isVideo) "Video attachment" else "Photo preview unavailable",
+                    contentDescription =
+                        stringResource(
+                            if (item.isVideo) {
+                                R.string.inbox_gallery_video_attachment_cd
+                            } else {
+                                R.string.inbox_gallery_photo_unavailable_cd
+                            },
+                        ),
                     tint = colors.onSurfaceVariant,
                     modifier =
                         Modifier
@@ -595,7 +609,7 @@ private fun ThreadGalleryMediaTile(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.PlayCircleOutline,
-                            contentDescription = "Play video",
+                            contentDescription = stringResource(R.string.inbox_gallery_play_video_cd),
                             tint = Color.White,
                             modifier = Modifier.size(24.dp),
                         )
@@ -661,7 +675,7 @@ private fun ThreadGalleryLinksTab(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = colors.surfaceContainerLow,
-                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -673,7 +687,7 @@ private fun ThreadGalleryLinksTab(
                             .fillMaxWidth()
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = "Open link ${item.displayUrl}",
+                                onClickLabel = stringResource(R.string.inbox_gallery_open_link_action, item.displayUrl),
                                 onClick = { onLinkClick(item) },
                             ).padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -706,9 +720,9 @@ private fun ThreadGalleryLinksTab(
                         Text(
                             text =
                                 if (item.requiresConfirmation && dateText.isNotEmpty()) {
-                                    "$dateText · Verify before opening"
+                                    stringResource(R.string.inbox_gallery_verify_before_opening_dated, dateText)
                                 } else if (item.requiresConfirmation) {
-                                    "Verify before opening"
+                                    stringResource(R.string.inbox_gallery_verify_before_opening)
                                 } else {
                                     dateText
                                 },
@@ -761,7 +775,7 @@ private fun ThreadGalleryFilesTab(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = colors.surfaceContainerLow,
-                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -773,7 +787,7 @@ private fun ThreadGalleryFilesTab(
                             .fillMaxWidth()
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = "Open ${item.displayName}",
+                                onClickLabel = stringResource(R.string.inbox_gallery_open_file_action, item.displayName),
                                 onClick = { onFileClick(item) },
                             ).padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -836,8 +850,9 @@ private fun ThreadGalleryEmptyState(
         Column(
             modifier =
                 Modifier
-                    .semantics(mergeDescendants = true) {}
-                    .testTag(testTag),
+                    .semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }.testTag(testTag),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

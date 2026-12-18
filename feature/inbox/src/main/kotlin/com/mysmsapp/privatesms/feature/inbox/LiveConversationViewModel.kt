@@ -8,7 +8,6 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -278,14 +277,10 @@ class LiveConversationViewModel(
         val dao = appMetadataDao ?: return
         viewModelScope.launch {
             withContext(ioDispatcher) {
-                val now = System.currentTimeMillis()
-                dao.upsert(
-                    AppMetadataEntity(
-                        metadataKey = KEY_SIMPLE_CHARACTERS_ENABLED,
-                        metadataValue = enabled.toString(),
-                        createdAtEpochMillis = now,
-                        updatedAtEpochMillis = now,
-                    ),
+                dao.upsertValue(
+                    key = KEY_SIMPLE_CHARACTERS_ENABLED,
+                    value = enabled.toString(),
+                    nowMillis = System.currentTimeMillis(),
                 )
             }
         }
@@ -303,14 +298,10 @@ class LiveConversationViewModel(
                     delay(minOf(draftSaveDebounceMs, CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS))
                 }
                 withContext(ioDispatcher) {
-                    val now = System.currentTimeMillis()
-                    dao.upsert(
-                        AppMetadataEntity(
-                            metadataKey = KEY_CHAT_FONT_SCALE,
-                            metadataValue = clamped.toString(),
-                            createdAtEpochMillis = now,
-                            updatedAtEpochMillis = now,
-                        ),
+                    dao.upsertValue(
+                        key = KEY_CHAT_FONT_SCALE,
+                        value = clamped.toString(),
+                        nowMillis = System.currentTimeMillis(),
                     )
                 }
             }
@@ -1631,14 +1622,10 @@ class LiveConversationViewModel(
         val dao = appMetadataDao ?: return
         val key = threadSimMetadataKey(threadId = threadId, address = address) ?: return
         withContext(ioDispatcher) {
-            val now = System.currentTimeMillis()
-            dao.upsert(
-                AppMetadataEntity(
-                    metadataKey = key,
-                    metadataValue = subscriptionId.toString(),
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
-                ),
+            dao.upsertValue(
+                key = key,
+                value = subscriptionId.toString(),
+                nowMillis = System.currentTimeMillis(),
             )
         }
     }
@@ -1722,14 +1709,10 @@ class LiveConversationViewModel(
                         false
                     }
                 if (!savedToProvider && key != null && appMetadataDao != null) {
-                    val now = System.currentTimeMillis()
-                    appMetadataDao.upsert(
-                        AppMetadataEntity(
-                            metadataKey = key,
-                            metadataValue = draft,
-                            createdAtEpochMillis = now,
-                            updatedAtEpochMillis = now,
-                        ),
+                    appMetadataDao.upsertValue(
+                        key = key,
+                        value = draft,
+                        nowMillis = System.currentTimeMillis(),
                     )
                     true
                 } else {

@@ -99,7 +99,7 @@ fun DefaultSmsRoleBanner(
                     .testTag("role_banner_not_default"),
             shape = RoundedCornerShape(12.dp),
             color = extended.secondaryFixed.copy(alpha = 0.45f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+            border = BorderStroke(1.dp, extended.controlBorder),
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
@@ -171,10 +171,11 @@ fun DefaultSmsRoleBanner(
             modifier =
                 modifier
                     .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite }
                     .testTag("role_banner_offboarding_guard"),
             shape = RoundedCornerShape(12.dp),
             color = extended.secondaryFixed.copy(alpha = 0.35f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f)),
+            border = BorderStroke(1.dp, extended.controlBorder),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
