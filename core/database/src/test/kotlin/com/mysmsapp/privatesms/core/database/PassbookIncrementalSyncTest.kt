@@ -449,6 +449,11 @@ class PassbookIncrementalSyncTest {
             assertFalse("Must not SCAN financial_transactions, got: $plan", plan.contains("SCAN financial_transactions"))
         }
 
+    /**
+     * Wave D2 scope boundary: protects existing `app` module batch callers from overwriting
+     * reconciled `financial_accounts` rows until the follow-up `app` PR wires
+     * `persistDerivedLedger = false` in `SqlCipherTelephonySmsBatchIngestor`.
+     */
     @Test
     fun `syncDerivedSnapshot with clearExistingDerived false does not overwrite existing financial_accounts`() =
         runTest {
