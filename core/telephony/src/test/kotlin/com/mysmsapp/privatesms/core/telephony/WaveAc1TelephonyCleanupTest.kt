@@ -294,15 +294,15 @@ class WaveAc1TelephonyCleanupTest {
         }
 
     @Test
-    fun `TelephonySyncReconciler never calls getAllMessageMetas during collection reconciliation`() =
+    fun `TelephonySyncReconciler never calls getMessagesByState during collection reconciliation`() =
         runTest {
             val baseDao = database.vaultTrashDao()
             val getAllCalls = AtomicInteger(0)
             val guardedDao =
                 object : VaultTrashDao by baseDao {
-                    override suspend fun getAllMessageMetas(): List<MessageMetaEntity> {
+                    override suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity> {
                         getAllCalls.incrementAndGet()
-                        error("getAllMessageMetas must not be called during incremental reconciliation")
+                        error("getMessagesByState must not be called during incremental reconciliation")
                     }
                 }
             val provider = AospSimulatingTelephonyProvider(tempFolder.newFolder("reconciler_mms"))

@@ -23,11 +23,11 @@ import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
-import com.mysmsapp.privatesms.core.telephony.custody.evaluateInboundSmsSafety
-import com.mysmsapp.privatesms.core.telephony.custody.isThreadOrSenderMuted
+import com.mysmsapp.privatesms.core.telephony.custody.evaluateInboundSmsSafetySuspend
+import com.mysmsapp.privatesms.core.telephony.custody.isThreadOrSenderMutedSuspend
 import com.mysmsapp.privatesms.core.telephony.custody.resolveQuarantineSmsId
-import com.mysmsapp.privatesms.core.telephony.custody.routeUnknownSenderMessageToQuarantine
-import com.mysmsapp.privatesms.core.telephony.custody.shouldQuarantineUnknownSender
+import com.mysmsapp.privatesms.core.telephony.custody.routeUnknownSenderMessageToQuarantineSuspend
+import com.mysmsapp.privatesms.core.telephony.custody.shouldQuarantineUnknownSenderSuspend
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
@@ -225,9 +225,15 @@ data class OutboundMmsFailedEvent(
 interface MmsTransferLifecycleHooks {
     fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) = Unit
 
+    suspend fun onInboundMmsCompletedSuspend(event: InboundMmsCompletedEvent) = onInboundMmsCompleted(event)
+
     fun onInboundMmsDeferred(event: InboundMmsDeferredEvent) = Unit
 
+    suspend fun onInboundMmsDeferredSuspend(event: InboundMmsDeferredEvent) = onInboundMmsDeferred(event)
+
     fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) = Unit
+
+    suspend fun onInboundMmsDownloadFailedSuspend(event: InboundMmsDownloadFailedEvent) = onInboundMmsDownloadFailed(event)
 
     fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) = Unit
 }
@@ -240,7 +246,7 @@ object NoOpMmsTransferLifecycleHooks : MmsTransferLifecycleHooks
  * notifications, failed-message alerts, and debounced inbox refresh.
  */
 @Singleton
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 class DefaultMmsTransferLifecycleHooks private constructor(
     private val context: Context?,
     private val notificationDispatcher: SmsNotificationDispatcher,
@@ -334,10 +340,16 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     )
 
     override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {
-        reconcileVaultSafely(event.mmsUri)
+        runBlocking(Dispatchers.IO) {
+            onInboundMmsCompletedSuspend(event)
+        }
+    }
+
+    override suspend fun onInboundMmsCompletedSuspend(event: InboundMmsCompletedEvent) {
+        reconcileVaultSafelySuspend(event.mmsUri)
         val previewText = event.textSnippet ?: event.subject.orEmpty()
         val isQuarantined =
-            quarantineUnknownSenderIfNeeded(
+            quarantineUnknownSenderIfNeededSuspend(
                 mmsUri = event.mmsUri,
                 senderAddress = event.senderAddress,
                 previewBody = previewText,
@@ -346,14 +358,14 @@ class DefaultMmsTransferLifecycleHooks private constructor(
             )
         val allowNotification =
             !isQuarantined &&
-                shouldPostInboundNotification(
+                shouldPostInboundNotificationSuspend(
                     threadId = event.threadId,
                     senderAddress = event.senderAddress,
                     mmsUri = event.mmsUri,
                     messageBody = previewText,
                 )
         if (allowNotification) {
-            dispatchInboundMmsNotification(
+            dispatchInboundMmsNotificationSuspend(
                 InboundNotificationPayload(
                     mmsUri = event.mmsUri,
                     sender = event.senderAddress,
@@ -370,10 +382,16 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     }
 
     override fun onInboundMmsDeferred(event: InboundMmsDeferredEvent) {
-        reconcileVaultSafely(event.mmsUri)
+        runBlocking(Dispatchers.IO) {
+            onInboundMmsDeferredSuspend(event)
+        }
+    }
+
+    override suspend fun onInboundMmsDeferredSuspend(event: InboundMmsDeferredEvent) {
+        reconcileVaultSafelySuspend(event.mmsUri)
         val previewText = event.subject.orEmpty()
         val isQuarantined =
-            quarantineUnknownSenderIfNeeded(
+            quarantineUnknownSenderIfNeededSuspend(
                 mmsUri = event.mmsUri,
                 senderAddress = event.senderAddress,
                 previewBody = previewText,
@@ -382,14 +400,14 @@ class DefaultMmsTransferLifecycleHooks private constructor(
             )
         val allowNotification =
             !isQuarantined &&
-                shouldPostInboundNotification(
+                shouldPostInboundNotificationSuspend(
                     threadId = event.threadId,
                     senderAddress = event.senderAddress,
                     mmsUri = event.mmsUri,
                     messageBody = previewText,
                 )
         if (allowNotification) {
-            dispatchInboundMmsNotification(
+            dispatchInboundMmsNotificationSuspend(
                 InboundNotificationPayload(
                     mmsUri = event.mmsUri,
                     sender = event.senderAddress,
@@ -406,25 +424,32 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     }
 
     override fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) {
+        runBlocking(Dispatchers.IO) {
+            onInboundMmsDownloadFailedSuspend(event)
+        }
+    }
+
+    override suspend fun onInboundMmsDownloadFailedSuspend(event: InboundMmsDownloadFailedEvent) {
+        reconcileVaultSafelySuspend(event.mmsUri)
         val previewText = event.subject.orEmpty()
         val isQuarantined =
-            shouldQuarantineUnknownSender(
-                context = context,
-                preferenceReader = preferenceReader,
-                contactsResolver = contactsResolver,
+            quarantineUnknownSenderIfNeededSuspend(
+                mmsUri = event.mmsUri,
                 senderAddress = event.senderAddress,
-                trustedSenderDaoProvider = trustedSenderDaoProvider,
+                previewBody = previewText,
+                threadId = event.threadId,
+                receivedAtEpochMs = event.occurredAtEpochMs,
             )
         val allowNotification =
             !isQuarantined &&
-                shouldPostInboundNotification(
+                shouldPostInboundNotificationSuspend(
                     threadId = event.threadId,
                     senderAddress = event.senderAddress,
                     mmsUri = event.mmsUri,
                     messageBody = previewText,
                 )
         if (allowNotification) {
-            dispatchInboundMmsNotification(
+            dispatchInboundMmsNotificationSuspend(
                 InboundNotificationPayload(
                     mmsUri = event.mmsUri,
                     sender = event.senderAddress,
@@ -450,7 +475,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
     }
 
-    private fun quarantineUnknownSenderIfNeeded(
+    private suspend fun quarantineUnknownSenderIfNeededSuspend(
         mmsUri: Uri,
         senderAddress: String?,
         previewBody: String,
@@ -458,7 +483,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         receivedAtEpochMs: Long,
     ): Boolean {
         val isQuarantined =
-            shouldQuarantineUnknownSender(
+            shouldQuarantineUnknownSenderSuspend(
                 context = context,
                 preferenceReader = preferenceReader,
                 contactsResolver = contactsResolver,
@@ -468,7 +493,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         if (!isQuarantined) return false
         val mmsMetaId = resolveQuarantineSmsId(prefix = "mms", uri = mmsUri, fallbackEpochMs = receivedAtEpochMs)
         val evaluation =
-            evaluateInboundSmsSafety(
+            evaluateInboundSmsSafetySuspend(
                 scorer = smsScorer,
                 scamDetector = scamDetector,
                 sms =
@@ -484,7 +509,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                 singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
                 isUserUnlocked = isUserUnlocked,
             )
-        routeUnknownSenderMessageToQuarantine(
+        routeUnknownSenderMessageToQuarantineSuspend(
             passbookDaoProvider = passbookDaoProvider,
             threadTriageStateDaoProvider = threadTriageStateDaoProvider,
             smsId = mmsMetaId,
@@ -497,50 +522,47 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         return true
     }
 
-    private fun reconcileVaultSafely(mmsUri: Uri) {
+    private suspend fun reconcileVaultSafelySuspend(mmsUri: Uri) {
         telephonySyncReconcilerProvider?.let { provider ->
             runCatching {
                 provider.invoke()?.let { reconciler ->
-                    runBlocking(Dispatchers.IO) {
-                        reconciler.reconcileWithProvider(triggeredUri = mmsUri.toString())
-                    }
+                    reconciler.reconcileWithProvider(
+                        triggeredUri = mmsUri.toString(),
+                        includeHiddenCounts = false,
+                    )
                 }
             }
         }
     }
 
-    private fun shouldPostInboundNotification(
+    private suspend fun shouldPostInboundNotificationSuspend(
         threadId: Long?,
         senderAddress: String?,
         mmsUri: Uri,
         messageBody: String?,
     ): Boolean {
-        if (isThreadOrSenderMuted(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)) {
+        if (isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)) {
             return false
         }
         return notificationAllowPredicate?.let { predicate ->
             runCatching {
-                runBlocking(Dispatchers.IO) {
-                    predicate(threadId, senderAddress, mmsUri.toString())
-                }
+                predicate(threadId, senderAddress, mmsUri.toString())
             }.getOrDefault(false)
         } ?: notificationPrivacyFilterProvider?.let { provider ->
             runCatching {
                 provider.invoke()?.let { filter ->
-                    runBlocking(Dispatchers.IO) {
-                        filter.shouldPostIncomingNotification(
-                            threadId = threadId,
-                            senderAddress = senderAddress,
-                            providerMessageUri = mmsUri.toString(),
-                            messageBody = messageBody,
-                        )
-                    }
+                    filter.shouldPostIncomingNotification(
+                        threadId = threadId,
+                        senderAddress = senderAddress,
+                        providerMessageUri = mmsUri.toString(),
+                        messageBody = messageBody,
+                    )
                 }
             }.getOrNull()
         } ?: false
     }
 
-    private fun dispatchInboundMmsNotification(payload: InboundNotificationPayload) {
+    private suspend fun dispatchInboundMmsNotificationSuspend(payload: InboundNotificationPayload) {
         val resolvedContact =
             payload.sender?.takeIf { it.isNotBlank() }?.let { address ->
                 runCatching {
@@ -553,7 +575,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
             }
         val senderDisplayName = resolvedContact?.displayName?.trim()?.takeIf { it.isNotEmpty() }
         val evaluation =
-            evaluateInboundSmsSafety(
+            evaluateInboundSmsSafetySuspend(
                 scorer = smsScorer,
                 scamDetector = scamDetector,
                 sms =
@@ -572,10 +594,10 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         runCatching {
             val otpMetadata =
                 OtpNotificationMetadata(
-                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSeconds(),
+                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSecondsSuspend(),
                     receivedAtEpochMs = payload.timestampEpochMs,
                 )
-            notificationDispatcher.notifyIncomingMms(
+            notificationDispatcher.notifyIncomingMmsSuspend(
                 mmsUri = payload.mmsUri,
                 sender = payload.sender,
                 subject = payload.subject,
@@ -590,6 +612,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                     IncomingNotificationRoutingOptions(
                         categoryOverride = evaluation.categoryOverride,
                         phishingBanner = evaluation.phishingBanner,
+                        privacyFilterPreVerified = true,
                     ),
             )
         }

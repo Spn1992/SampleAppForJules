@@ -41,9 +41,6 @@ interface VaultTrashDao {
         providerMessageId: Long,
     ): MessageMetaEntity?
 
-    @Query("SELECT * FROM message_meta ORDER BY timestamp_millis DESC")
-    suspend fun getAllMessageMetas(): List<MessageMetaEntity>
-
     @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
     suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity>
 
@@ -434,19 +431,6 @@ interface VaultTrashDao {
         messageMetaId: Long,
         displayTitle: String,
     )
-
-    @Transaction
-    suspend fun updateProviderBackedDisplayTitleAndFts(
-        messageMetaId: Long,
-        displayTitle: String,
-        updatedAtMillis: Long,
-    ): Int {
-        val updated = updateProviderBackedDisplayTitle(messageMetaId, displayTitle, updatedAtMillis)
-        if (updated > 0) {
-            updateFtsDisplayTitle(messageMetaId, displayTitle)
-        }
-        return updated
-    }
 
     @Query("SELECT rowid AS message_meta_id, searchable_body FROM message_search_fts WHERE rowid IN (:messageMetaIds)")
     suspend fun getFtsSearchableBodiesByIdsChunk(messageMetaIds: List<Long>): List<FtsSearchableBodyProjection>

@@ -495,7 +495,12 @@ class NotificationActionReceiver(
             }
         var meta = vaultDao.findByProviderMessage(protocol, providerId)
         if (meta == null && reconciler != null) {
-            runCatching { reconciler.reconcileWithProvider(triggeredUri = messageUriString) }
+            runCatching {
+                reconciler.reconcileWithProvider(
+                    triggeredUri = messageUriString,
+                    includeHiddenCounts = false,
+                )
+            }
             meta = vaultDao.findByProviderMessage(protocol, providerId)
         }
         if (meta != null && meta.storageState == MessageStorageState.PROVIDER_BACKED) {

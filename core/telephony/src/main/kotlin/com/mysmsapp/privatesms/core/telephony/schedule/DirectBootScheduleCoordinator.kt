@@ -499,6 +499,55 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
+     * Permanently removes reminders derived from vaulted, trashed, or deleted SMS rows and
+     * cancels all associated OS alarms, WorkManager fallback jobs, Direct Boot trigger entries,
+     * and posted notifications.
+     */
+    suspend fun purgeRemindersForSourceMessageIds(
+        sourceMessageIds: Collection<Long>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int =
+        withContext(ioDispatcher) {
+            val uniqueIds = sourceMessageIds.filter { it > 0L }.distinct()
+            if (uniqueIds.isEmpty()) return@withContext 0
+            if (!userUnlockedChecker.isUserUnlocked()) return@withContext 0
+
+            val reminderDao = reminderDaoProvider.get()
+            var deletedCount = 0
+            val scheduleIdsToCancelNotifications = mutableListOf<String>()
+            var removedAnyDirectBootEntry = false
+
+            for (chunk in uniqueIds.chunked(SUPPRESSION_QUERY_CHUNK_SIZE)) {
+                val bundles = reminderDao.getRemindersWithSchedulesBySourceMessageIds(chunk)
+                for (bundle in bundles) {
+                    val itemType =
+                        runCatching { ReminderType.valueOf(bundle.reminder.reminderType) }
+                            .getOrDefault(ReminderType.CUSTOM)
+                            .toDirectBootItemType()
+                    cancelReminderScheduleAlarms(bundle.reminder.reminderType, bundle.schedules)
+                    for (schedule in bundle.schedules) {
+                        val canonicalId = schedule.scheduleId.lowercase()
+                        scheduleIdsToCancelNotifications += canonicalId
+                        directBootIndexStore.removeEntry(itemType, canonicalId, nowEpochMillis)
+                        removedAnyDirectBootEntry = true
+                    }
+                }
+                deletedCount += reminderDao.deleteRemindersBySourceMessageIds(chunk)
+            }
+
+            if (scheduleIdsToCancelNotifications.isNotEmpty()) {
+                notificationHelper.cancelReminderNotifications(scheduleIdsToCancelNotifications)
+            }
+            if (removedAnyDirectBootEntry) {
+                val remaining = runCatching { directBootIndexStore.readEntries().size }.getOrNull()
+                if (remaining != null) {
+                    _armedDirectBootCount.value = remaining
+                }
+            }
+            deletedCount
+        }
+
+    /**
      * Persists a batch of extracted smart-card reminders in a single Room write transaction with
      * one unlock check, one batched DB lookup, one exact-alarm capability refresh, and post-commit
      * Direct Boot index + `AlarmManager` arming for [ReminderStatus.ACTIVE] entries.
@@ -507,6 +556,7 @@ class DirectBootScheduleCoordinator(
      * `SUGGESTED` downgrade are preserved idempotently, and duplicate reminder IDs within the same
      * batch are deduplicated cleanly before persisting.
      */
+    @Suppress("LongMethod")
     suspend fun scheduleExtractedReminders(
         requests: List<ExtractedReminderRequest>,
         nowEpochMillis: Long = System.currentTimeMillis(),
@@ -514,12 +564,32 @@ class DirectBootScheduleCoordinator(
         if (requests.isEmpty()) return@withContext
         if (!userUnlockedChecker.isUserUnlocked()) return@withContext
 
+        val reminderDao = reminderDaoProvider.get()
+        val sourceMessageIds =
+            requests
+                .mapNotNull { it.sourceMessageId?.takeIf { id -> id > 0L } }
+                .distinct()
+        val suppressedSourceIds =
+            if (sourceMessageIds.isEmpty()) {
+                emptySet()
+            } else {
+                sourceMessageIds
+                    .chunked(SUPPRESSION_QUERY_CHUNK_SIZE)
+                    .flatMapTo(HashSet()) { chunk -> reminderDao.getSuppressedSourceMessageIds(chunk) }
+            }
+        val unsuppressedRequests =
+            if (suppressedSourceIds.isEmpty()) {
+                requests
+            } else {
+                requests.filterNot { it.sourceMessageId != null && it.sourceMessageId in suppressedSourceIds }
+            }
+        if (unsuppressedRequests.isEmpty()) return@withContext
+
         val canonicalizedRequests =
-            requests.map { request ->
+            unsuppressedRequests.map { request ->
                 request.copy(reminderId = UUID.fromString(request.reminderId).toString().lowercase())
             }
         val uniqueCanonicalIds = canonicalizedRequests.mapTo(HashSet(canonicalizedRequests.size)) { it.reminderId }
-        val reminderDao = reminderDaoProvider.get()
         val existingById = loadExistingRemindersById(reminderDao, uniqueCanonicalIds)
         val acceptedById = filterAndDeduplicateExtractedReminders(canonicalizedRequests, existingById)
         if (acceptedById.isEmpty()) return@withContext
@@ -1240,8 +1310,16 @@ class DirectBootScheduleCoordinator(
         nowEpochMillis: Long,
     ) {
         val reminderDao = reminderDaoProvider.get()
-        val schedule = reminderDao.getScheduleById(scheduleId) ?: return
-        val reminder = reminderDao.getReminderWithSchedules(schedule.reminderId)?.reminder ?: return
+        val schedule = reminderDao.getScheduleById(scheduleId)
+        if (schedule == null) {
+            notificationHelper.cancelReminderNotifications(listOf(scheduleId))
+            return
+        }
+        val reminder = reminderDao.getReminderWithSchedules(schedule.reminderId)?.reminder
+        if (reminder == null) {
+            notificationHelper.cancelReminderNotifications(listOf(schedule.scheduleId))
+            return
+        }
         val reminderType =
             runCatching { ReminderType.valueOf(reminder.reminderType) }
                 .getOrDefault(ReminderType.CUSTOM)
@@ -1336,6 +1414,7 @@ class DirectBootScheduleCoordinator(
 
     companion object {
         const val RADIO_CALLBACK_GRACE_WINDOW_MILLIS = 5 * 60 * 1_000L
+        private const val SUPPRESSION_QUERY_CHUNK_SIZE = 500
         private val DIRECT_BOOT_ENTRY_COMPARATOR: Comparator<DirectBootTriggerEntry> =
             compareBy(
                 { it.triggerEpochMillis },
