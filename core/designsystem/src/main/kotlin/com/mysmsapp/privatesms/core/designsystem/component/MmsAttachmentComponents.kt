@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,13 +168,15 @@ fun StagedAttachmentStrip(
                             tint = colors.primary,
                             modifier = Modifier.size(20.dp),
                         )
+                        val fontScale = LocalDensity.current.fontScale
+                        val chipTextMaxWidth = (140f * fontScale.coerceAtLeast(1f)).dp.coerceAtMost(240.dp)
                         Text(
                             text = attachment.displayName,
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.onSurface,
-                            maxLines = 1,
+                            maxLines = if (fontScale >= 1.5f) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 140.dp),
+                            modifier = Modifier.widthIn(max = chipTextMaxWidth),
                         )
                         IconButton(
                             onClick = { onRemoveAttachment(attachment.uri) },

@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -638,63 +639,99 @@ private fun ScheduleSendPresetRow(
         shape = RoundedCornerShape(12.dp),
         color = backgroundColor,
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        val fontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackTrailingTime = trailingTime.isNotBlank() && (fontScale >= 1.5f || maxWidth < 320.dp)
             Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.weight(1f),
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = label,
-                    style =
-                        MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                        ),
-                    color = colors.onSurface,
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (trailingTime.isNotBlank()) {
-                    Text(
-                        text = trailingTime,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) colors.primary else colors.onSurfaceVariant,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    ScheduleSendPresetRowLabel(
+                        label = label,
+                        trailingTime = trailingTime,
+                        selected = selected,
+                        stackTrailingTime = stackTrailingTime,
                     )
                 }
-                when {
-                    selected ->
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (trailingTime.isNotBlank() && !stackTrailingTime) {
+                        Text(
+                            text = trailingTime,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) colors.primary else colors.onSurfaceVariant,
                         )
-                    showChevron ->
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                    }
+                    when {
+                        selected ->
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        showChevron ->
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ScheduleSendPresetRowLabel(
+    label: String,
+    trailingTime: String,
+    selected: Boolean,
+    stackTrailingTime: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val labelStyle =
+        MaterialTheme.typography.bodyLarge.copy(
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        )
+    if (stackTrailingTime) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = label,
+                style = labelStyle,
+                color = colors.onSurface,
+            )
+            Text(
+                text = trailingTime,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) colors.primary else colors.onSurfaceVariant,
+            )
+        }
+    } else {
+        Text(
+            text = label,
+            style = labelStyle,
+            color = colors.onSurface,
+        )
     }
 }
 

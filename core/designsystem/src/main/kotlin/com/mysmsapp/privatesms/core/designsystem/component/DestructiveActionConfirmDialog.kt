@@ -67,6 +67,7 @@ fun DestructiveActionConfirmDialog(
             )
         },
         confirmButton = {
+            val confirmCd = stringResource(R.string.destructive_dialog_confirm_cd_format, confirmLabel, title)
             Button(
                 onClick = onConfirm,
                 shape = RoundedCornerShape(12.dp),
@@ -80,7 +81,7 @@ fun DestructiveActionConfirmDialog(
                         .heightIn(min = 48.dp)
                         .testTag(confirmTestTag)
                         .semantics {
-                            contentDescription = "$confirmLabel: $title"
+                            contentDescription = confirmCd
                         },
             ) {
                 Text(

@@ -1,11 +1,23 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -27,6 +39,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.OemSkin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -418,6 +431,189 @@ class WaveAk1ReflowAndDialogsA11yTest {
             .onNodeWithTag(ScheduleStatusTestTags.DIRECT_BOOT_STRIP)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun accessibleStatusBanner_reflowsTrailingContentAt320dpAnd200PercentScale() {
+        var clicked = false
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        AccessibleStatusBanner(
+                            message = "Default SMS access is required to send messages.",
+                            severity = AccessibleStatusBannerSeverity.Warning,
+                            liveRegionMode = LiveRegionMode.Polite,
+                            trailingContent = {
+                                TextButton(
+                                    onClick = { clicked = true },
+                                    modifier = Modifier.testTag("banner_trailing_action"),
+                                ) {
+                                    Text("Enable")
+                                }
+                            },
+                            modifier = Modifier.testTag("narrow_banner"),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("narrow_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag("banner_trailing_action", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(clicked)
+    }
+
+    @Test
+    fun accessibleStatusBanner_keepsTrailingInlineAt326dpDefaultScale_andStacksBelow300dpOrAt200PercentScale() {
+        val messageText = "Google Drive sign-in expires in 2 days."
+        var bannerWidthDp by mutableStateOf(326.dp)
+        var bannerFontScale by mutableStateOf(1.0f)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = bannerFontScale)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(bannerWidthDp)) {
+                        AccessibleStatusBanner(
+                            message = messageText,
+                            severity = AccessibleStatusBannerSeverity.Warning,
+                            trailingContent = {
+                                TextButton(onClick = {}, modifier = Modifier.testTag("threshold_trailing_action")) {
+                                    Text("Reconnect")
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        fun messageBounds() = composeRule.onNodeWithText(messageText, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        fun trailingBounds() =
+            composeRule.onNodeWithTag("threshold_trailing_action", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        // Standard 390dp phone inside padded card (~326dp) at 1.0f fontScale: trailing stays inline.
+        val inlineMsg = messageBounds()
+        val inlineTrailing = trailingBounds()
+        assertTrue(
+            "Expected inline trailing at 326.dp/1.0f (trailing=$inlineTrailing, message=$inlineMsg)",
+            inlineTrailing.left >= inlineMsg.right && inlineTrailing.top < inlineMsg.bottom,
+        )
+
+        // WCAG 320dp screen with 16dp horizontal padding (288dp inner width) at 1.0f fontScale: stacks below.
+        bannerWidthDp = 288.dp
+        composeRule.waitForIdle()
+        val narrowMsg = messageBounds()
+        val narrowTrailing = trailingBounds()
+        assertTrue(
+            "Expected stacked trailing at 288.dp (< 300.dp) (trailing=$narrowTrailing, message=$narrowMsg)",
+            narrowTrailing.top >= narrowMsg.bottom,
+        )
+
+        // 326dp width at 2.0f fontScale: stacks below.
+        bannerWidthDp = 326.dp
+        bannerFontScale = 2.0f
+        composeRule.waitForIdle()
+        val scaledMsg = messageBounds()
+        val scaledTrailing = trailingBounds()
+        assertTrue(
+            "Expected stacked trailing at fontScale 2.0f (trailing=$scaledTrailing, message=$scaledMsg)",
+            scaledTrailing.top >= scaledMsg.bottom,
+        )
+    }
+
+    @Test
+    fun signaturePreviewRow_andSelectionTopBar_reflowCleanlyAt320dpAnd200PercentScale() {
+        var disabledClicked = false
+        var deleteClicked = false
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    androidx.compose.foundation.layout.Column(modifier = Modifier.width(320.dp)) {
+                        PrivateSmsSelectionTopBar(
+                            selectedCount = 12,
+                            onCloseSelection = {},
+                            actions = {
+                                IconButton(
+                                    onClick = { deleteClicked = true },
+                                    modifier = Modifier.testTag("selection_delete_btn"),
+                                ) {
+                                    Icon(imageVector = Icons.Outlined.Delete, contentDescription = "Delete")
+                                }
+                            },
+                        )
+                        SignaturePreviewRow(
+                            previewText = "Sent from MySMSApp on my personal phone",
+                            disableActionLabel = "Hide",
+                            previewTestTag = "sig_preview_row",
+                            disableButtonTestTag = "sig_hide_btn",
+                            onDisableSignatureClick = { disabledClicked = true },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("12 selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("selection_delete_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sig_preview_row").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("sig_hide_btn")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertTrue(deleteClicked)
+        assertTrue(disabledClicked)
+    }
+
+    @Test
+    fun unlockGuideOemToggle_exposesStateDescriptionAndPlainLanguageLabel() {
+        composeRule.setContent {
+            var expanded by remember { mutableStateOf(false) }
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    RestrictedSettingsUnlockChecklistContent(
+                        appName = "MySMSApp",
+                        phase = UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS,
+                        selectedOemSkin = OemSkin.PIXEL,
+                        isOemGuideExpanded = expanded,
+                        statusAnnouncement = null,
+                        onToggleOemGuide = { expanded = !expanded },
+                        onSelectOemSkin = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val toggle = composeRule.onNodeWithTag(UnlockGuideTestTags.OEM_TOGGLE_BUTTON)
+        toggle
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        composeRule.onNodeWithText("Steps for your phone", substring = true).assertIsDisplayed()
+
+        toggle.performClick()
+        composeRule.waitForIdle()
+
+        toggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
     }
 
     private fun assertNodeCompliesWithLabelInName(node: SemanticsNode) {
