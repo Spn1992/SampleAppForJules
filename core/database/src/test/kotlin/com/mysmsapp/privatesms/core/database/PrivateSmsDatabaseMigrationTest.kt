@@ -1707,6 +1707,108 @@ class PrivateSmsDatabaseMigrationTest {
             }
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_16_17 creates conversation_notification_preferences without losing existing v16 rows`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v16DbName = "migration_v16_to_v17_test.db"
+            context.deleteDatabase(v16DbName)
+            val dbFile = context.getDatabasePath(v16DbName)
+            dbFile.parentFile?.mkdirs()
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v16DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(16) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                    DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                    DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                    DatabaseMigrations.MIGRATION_9_10.migrate(db)
+                                    DatabaseMigrations.MIGRATION_10_11.migrate(db)
+                                    DatabaseMigrations.MIGRATION_11_12.migrate(db)
+                                    DatabaseMigrations.MIGRATION_12_13.migrate(db)
+                                    DatabaseMigrations.MIGRATION_13_14.migrate(db)
+                                    DatabaseMigrations.MIGRATION_14_15.migrate(db)
+                                    DatabaseMigrations.MIGRATION_15_16.migrate(db)
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `app_metadata` (
+                                            `metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`
+                                        ) VALUES (
+                                            'v16_seed', 'preserved_across_v17', 1770000000000, 1770000000000
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v16DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                // 1. Existing v16 data survives intact
+                val seed = migratedDb.appMetadataDao().getByKey("v16_seed")
+                assertNotNull(seed)
+                assertEquals("preserved_across_v17", seed!!.metadataValue)
+
+                // 2. Verify v17 table indexes exist
+                val indexNames = queryAllIndexNames(migratedDb.openHelper.writableDatabase)
+                assertTrue(indexNames.contains("index_conversation_notification_preferences_is_muted"))
+                assertTrue(indexNames.contains("index_conversation_notification_preferences_alert_level"))
+                assertTrue(indexNames.contains("index_conversation_notification_preferences_updated_at_epoch_millis"))
+
+                // 3. Verify CRUD on conversation_notification_preferences
+                val dao = migratedDb.conversationNotificationPreferenceDao()
+                dao.upsert(
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = "thread:42",
+                        alertLevel = ConversationAlertLevel.HIGH_PRIORITY.name,
+                        isMuted = false,
+                        soundUri = "content://media/internal/audio/media/10",
+                        vibrationEnabled = true,
+                        bypassDnd = true,
+                        customChannelId = "thread_custom_0123456789abcdef",
+                        updatedAtEpochMillis = 1_771_000_000_000L,
+                    ),
+                )
+                val loaded = dao.getByThreadKey("thread:42")
+                assertNotNull(loaded)
+                assertEquals(ConversationAlertLevel.HIGH_PRIORITY, loaded!!.resolvedAlertLevel())
+                assertTrue(loaded.hasCustomChannelOverrides())
+                assertTrue(loaded.bypassDnd)
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v16DbName)
+            }
+        }
+
     private fun assertWaveAr1MessageMetaQueryPlans(sqliteDb: SupportSQLiteDatabase) {
         val providerQueries =
             listOf(

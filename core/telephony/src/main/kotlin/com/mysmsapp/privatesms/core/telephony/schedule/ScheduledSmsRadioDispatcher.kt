@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.R
 import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
@@ -1029,7 +1030,12 @@ class ScheduledSmsRadioDispatcher(
                         notificationHelper.postScheduledSmsOutcomeAlert(
                             scheduleUuid = scheduleUuid,
                             succeeded = true,
-                            summaryText = "All ${parts.size} SMS part(s) sent.",
+                            summaryText =
+                                context.resources.getQuantityString(
+                                    R.plurals.telephony_scheduled_sms_sent_summary,
+                                    parts.size,
+                                    parts.size,
+                                ),
                         )
                     }
                     ScheduledMessageState.NEEDS_ATTENTION,
@@ -1042,7 +1048,12 @@ class ScheduledSmsRadioDispatcher(
                         notificationHelper.postScheduledSmsOutcomeAlert(
                             scheduleUuid = scheduleUuid,
                             succeeded = false,
-                            summaryText = "$failedCount of ${parts.size} SMS part(s) failed — tap to retry failed part(s) only.",
+                            summaryText =
+                                context.getString(
+                                    R.string.telephony_scheduled_sms_failed_summary,
+                                    failedCount,
+                                    parts.size,
+                                ),
                         )
                     }
                     else -> Unit
@@ -1169,7 +1180,7 @@ class ScheduledSmsRadioDispatcher(
             notificationHelper.postScheduledSmsOutcomeAlert(
                 scheduleUuid = canonicalUuid,
                 succeeded = false,
-                summaryText = "$FAILURE_REASON_INACTIVE_SIM — edit the scheduled message to choose an active SIM.",
+                summaryText = context.getString(R.string.telephony_scheduled_sms_inactive_sim_summary),
             )
         }
     }

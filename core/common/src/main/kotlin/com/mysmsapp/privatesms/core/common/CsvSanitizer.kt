@@ -9,18 +9,23 @@ object CsvSanitizer {
     private val NON_WHITESPACE_FORMULA_TRIGGERS: Set<Char> = setOf('=', '+', '-', '@')
 
     /**
-     * Neutralizes any cell whose first character or first non-whitespace character is a
+     * Returns `true` if [value] begins with a spreadsheet formula trigger (`=`, `+`, `-`, `@`,
+     * `\t`, `\r`) or begins with leading whitespace / Unicode BOM (`\uFEFF`) followed by a
+     * formula trigger (`=`, `+`, `-`, `@`).
+     */
+    fun isFormulaTrigger(value: String): Boolean {
+        if (value.isEmpty()) return false
+        val firstChar = value[0]
+        if (firstChar in LEADING_FORMULA_TRIGGERS) return true
+        val firstContentChar = value.firstOrNull { !isIgnorableLeadingChar(it) }
+        return firstContentChar != null && firstContentChar in NON_WHITESPACE_FORMULA_TRIGGERS
+    }
+
+    /**
+     * Neutralizes any cell whose first character or first non-whitespace/non-BOM character is a
      * spreadsheet formula trigger (`=`, `+`, `-`, `@`, `\t`, `\r`) by prefixing a single quote (`'`).
      */
-    fun neutralizeFormula(value: String): String {
-        if (value.isEmpty()) return value
-        val firstChar = value[0]
-        val firstNonWhitespace = value.firstOrNull { !it.isWhitespace() }
-        val isTrigger =
-            firstChar in LEADING_FORMULA_TRIGGERS ||
-                (firstNonWhitespace != null && firstNonWhitespace in NON_WHITESPACE_FORMULA_TRIGGERS)
-        return if (isTrigger) "'$value" else value
-    }
+    fun neutralizeFormula(value: String): String = if (isFormulaTrigger(value)) "'$value" else value
 
     /**
      * Neutralizes leading formula triggers and then applies RFC 4180 double-quoting and embedded
@@ -35,6 +40,19 @@ object CsvSanitizer {
             neutralized
         }
     }
+
+    /**
+     * Sanitizes and RFC 4180-escapes each cell in [cells] and joins them with commas into a
+     * single CSV row (without a trailing line break).
+     */
+    fun escapeCsvRow(cells: Iterable<String>): String = cells.joinToString(separator = ",") { escapeCsvCell(it) }
+
+    /**
+     * Vararg convenience overload of [escapeCsvRow].
+     */
+    fun escapeCsvRow(vararg cells: String): String = cells.joinToString(separator = ",") { escapeCsvCell(it) }
+
+    private fun isIgnorableLeadingChar(ch: Char): Boolean = ch.isWhitespace() || ch == '\uFEFF'
 }
 
 /**
