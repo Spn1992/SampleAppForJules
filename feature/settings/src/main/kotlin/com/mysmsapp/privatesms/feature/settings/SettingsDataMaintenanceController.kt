@@ -100,13 +100,13 @@ class SettingsDataMaintenanceController
                         results.size == 1 && results.first().equals("ok", ignoreCase = true) ->
                             DbMaintenanceResult(
                                 status = DbMaintenanceStatus.PASS,
-                                message = "Encrypted database integrity check passed (ok).",
+                                message = "Encrypted database integrity check passed.",
                             )
 
                         results.isEmpty() ->
                             DbMaintenanceResult(
                                 status = DbMaintenanceStatus.WARNING,
-                                message = "Integrity check returned no rows.",
+                                message = "Integrity check could not verify the database.",
                             )
 
                         else ->

@@ -25,8 +25,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,7 +33,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -112,14 +109,6 @@ internal fun SettingsMmsAutoDownloadCard(
 ) {
     val autoDownloadSwitchCd = stringResource(R.string.settings_mms_auto_download_switch_cd)
     val roamingSwitchCd = stringResource(R.string.settings_mms_auto_download_roaming_switch_cd)
-    val switchColors =
-        SwitchDefaults.colors(
-            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-            checkedTrackColor = MaterialTheme.colorScheme.primary,
-            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        )
-
     Surface(
         modifier =
             modifier
@@ -143,92 +132,35 @@ internal fun SettingsMmsAutoDownloadCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Row(
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_mms_auto_download_title),
+                subtitle = stringResource(R.string.settings_mms_auto_download_subtitle),
+                checked = autoDownloadMms,
+                onCheckedChange = onToggleAutoDownloadMms,
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_mms_auto_download_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_mms_auto_download_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = autoDownloadMms,
-                    onCheckedChange = onToggleAutoDownloadMms,
-                    colors = switchColors,
-                    modifier =
-                        Modifier
-                            .testTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_SWITCH)
-                            .semantics { contentDescription = autoDownloadSwitchCd },
-                )
-            }
+                        .testTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_SWITCH)
+                        .semantics { contentDescription = autoDownloadSwitchCd },
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Row(
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_mms_auto_download_roaming_title),
+                subtitle =
+                    if (autoDownloadMms) {
+                        stringResource(R.string.settings_mms_auto_download_roaming_subtitle)
+                    } else {
+                        stringResource(R.string.settings_mms_auto_download_roaming_disabled_hint)
+                    },
+                checked = autoDownloadMms && autoDownloadMmsWhenRoaming,
+                onCheckedChange = onToggleAutoDownloadMmsWhenRoaming,
+                enabled = autoDownloadMms,
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_mms_auto_download_roaming_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color =
-                            if (autoDownloadMms) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                    )
-                    Text(
-                        text =
-                            if (autoDownloadMms) {
-                                stringResource(R.string.settings_mms_auto_download_roaming_subtitle)
-                            } else {
-                                stringResource(R.string.settings_mms_auto_download_roaming_disabled_hint)
-                            },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = autoDownloadMms && autoDownloadMmsWhenRoaming,
-                    onCheckedChange = onToggleAutoDownloadMmsWhenRoaming,
-                    enabled = autoDownloadMms,
-                    colors = switchColors,
-                    modifier =
-                        Modifier
-                            .testTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_ROAMING_SWITCH)
-                            .semantics { contentDescription = roamingSwitchCd },
-                )
-            }
+                        .testTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_ROAMING_SWITCH)
+                        .semantics { contentDescription = roamingSwitchCd },
+            )
         }
     }
 }

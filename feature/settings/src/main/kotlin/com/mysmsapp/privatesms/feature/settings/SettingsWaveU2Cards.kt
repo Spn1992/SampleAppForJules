@@ -24,8 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -114,11 +112,22 @@ internal fun SettingsRootTamperWarningBanner(
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
+            val indicatorSummary =
+                indicators
+                    .map { indicator ->
+                        when (indicator) {
+                            "su_binary_present" -> stringResource(R.string.settings_root_indicator_su_binary)
+                            "test_keys_build" -> stringResource(R.string.settings_root_indicator_test_keys)
+                            "debuggable_release_flag" -> stringResource(R.string.settings_root_indicator_debuggable)
+                            else -> stringResource(R.string.settings_root_indicator_unknown)
+                        }
+                    }.distinct()
+                    .joinToString(", ")
             Text(
                 text =
                     stringResource(
                         R.string.settings_root_warning_body,
-                        indicators.joinToString(", "),
+                        indicatorSummary,
                     ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer,
@@ -146,6 +155,7 @@ internal fun SettingsWholeAppFlagSecureCard(
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val switchCd = stringResource(R.string.settings_whole_app_flag_secure_switch_cd)
     Surface(
         modifier =
             modifier
@@ -154,52 +164,32 @@ internal fun SettingsWholeAppFlagSecureCard(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Security,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_whole_app_flag_secure_title),
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Filled.Security,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
                 Text(
-                    text = stringResource(R.string.settings_whole_app_flag_secure_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = stringResource(R.string.settings_whole_app_flag_secure_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            val switchCd = stringResource(R.string.settings_whole_app_flag_secure_switch_cd)
-            Switch(
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_whole_app_flag_secure_title),
+                subtitle = stringResource(R.string.settings_whole_app_flag_secure_body),
                 checked = enabled,
                 onCheckedChange = onToggle,
-                colors =
-                    SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    ),
                 modifier =
                     Modifier
                         .testTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_SWITCH)
