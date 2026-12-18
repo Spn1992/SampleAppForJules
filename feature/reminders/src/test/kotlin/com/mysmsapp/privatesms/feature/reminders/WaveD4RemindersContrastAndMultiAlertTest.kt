@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -13,8 +15,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -39,6 +44,7 @@ import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.schedule.AlarmTriggerIntentFactory
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
@@ -59,6 +65,8 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -66,6 +74,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileOutputStream
@@ -90,6 +99,11 @@ class WaveD4RemindersContrastAndMultiAlertTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        context
+            .createDeviceProtectedStorageContext()
+            .noBackupFilesDir
+            .listFiles()
+            ?.forEach { it.deleteRecursively() }
         testDispatcher = UnconfinedTestDispatcher()
         Dispatchers.setMain(testDispatcher)
         database =
@@ -278,6 +292,250 @@ class WaveD4RemindersContrastAndMultiAlertTest {
             viewModel.viewModelScope.cancel()
         }
 
+    @Test
+    fun remindersViewModel_editPreservesFiredAtAndDirectBootFlagWithoutRefiring() =
+        runBlocking {
+            val (viewModel, _) = buildViewModelWithIndexStore()
+            val notificationManager = context.getSystemService(NotificationManager::class.java)
+            val shadowNotifications = Shadows.shadowOf(notificationManager)
+            val now = System.currentTimeMillis()
+            val eventMillis = now + 7_200_000L
+            val pastTrigger = eventMillis - 86_400_000L
+            val futureTrigger = eventMillis - 3_600_000L
+            val originalFiredAt = pastTrigger + 5_000L
+            val reminderId = "12345678-2222-4333-8444-555555555555"
+
+            seedPartiallyFiredMultiAlertReminder(
+                reminderId = reminderId,
+                eventMillis = eventMillis,
+                pastTrigger = pastTrigger,
+                futureTrigger = futureTrigger,
+                originalFiredAt = originalFiredAt,
+                now = now,
+            )
+            notificationManager.cancelAll()
+
+            viewModel.onEditReminder(
+                reminderId = reminderId,
+                title = "Flight AI-101 (Gate B4)",
+                reminderType = ReminderType.TRAVEL,
+                triggerEpochMillis = eventMillis,
+            )
+
+            val updatedBundle =
+                awaitReminderSchedules(
+                    reminderId = reminderId,
+                    expectedTitle = "Flight AI-101 (Gate B4)",
+                    expectedTriggers = listOf(pastTrigger, futureTrigger),
+                )
+            val pastSchedule = updatedBundle.schedules.first { it.triggerEpochMillis == pastTrigger }
+            val futureSchedule = updatedBundle.schedules.first { it.triggerEpochMillis == futureTrigger }
+
+            assertEquals(originalFiredAt, pastSchedule.firedAtEpochMillis)
+            assertTrue("Expected firedInDirectBoot to be preserved", pastSchedule.firedInDirectBoot)
+            assertNull("Expected future schedule to remain unfired", futureSchedule.firedAtEpochMillis)
+            assertFalse(futureSchedule.firedInDirectBoot)
+            assertTrue(
+                "Editing must not re-fire already-fired schedules",
+                shadowNotifications.allNotifications.isEmpty(),
+            )
+            viewModel.viewModelScope.cancel()
+        }
+
+    @Suppress("LongParameterList")
+    private suspend fun seedPartiallyFiredMultiAlertReminder(
+        reminderId: String,
+        eventMillis: Long,
+        pastTrigger: Long,
+        futureTrigger: Long,
+        originalFiredAt: Long,
+        now: Long,
+    ) {
+        database.reminderScheduleDao().upsertReminder(
+            ReminderEntity(
+                reminderId = reminderId,
+                sourceMessageId = 9002L,
+                reminderType = ReminderType.TRAVEL.name,
+                title = "Flight AI-101",
+                eventEpochMillis = eventMillis,
+                status = ReminderStatus.ACTIVE.name,
+                createdAtEpochMillis = now - 90_000_000L,
+                updatedAtEpochMillis = now - 90_000_000L,
+            ),
+        )
+        database.reminderScheduleDao().upsertSchedules(
+            listOf(
+                ReminderScheduleEntity(
+                    scheduleId = ReminderAlertOffsetMath.deterministicScheduleId(reminderId, pastTrigger),
+                    reminderId = reminderId,
+                    triggerEpochMillis = pastTrigger,
+                    exactAlarmGranted = true,
+                    firedAtEpochMillis = originalFiredAt,
+                    firedInDirectBoot = true,
+                    createdAtEpochMillis = now - 90_000_000L,
+                    updatedAtEpochMillis = originalFiredAt,
+                ),
+                ReminderScheduleEntity(
+                    scheduleId = ReminderAlertOffsetMath.deterministicScheduleId(reminderId, futureTrigger),
+                    reminderId = reminderId,
+                    triggerEpochMillis = futureTrigger,
+                    exactAlarmGranted = true,
+                    firedAtEpochMillis = null,
+                    firedInDirectBoot = false,
+                    createdAtEpochMillis = now - 90_000_000L,
+                    updatedAtEpochMillis = now - 90_000_000L,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun remindersViewModel_createWithPastOffsetAndFutureTriggerMarksPastAsFiredWithoutImmediateNotification() =
+        runBlocking {
+            val (viewModel, indexStore) = buildViewModelWithIndexStore()
+            val notificationManager = context.getSystemService(NotificationManager::class.java)
+            val shadowNotifications = Shadows.shadowOf(notificationManager)
+            notificationManager.cancelAll()
+
+            val now = System.currentTimeMillis()
+            val eventMillis = now + 30L * 60_000L
+            val pastTrigger = eventMillis - 60L * 60_000L
+
+            viewModel.onCreateReminder(
+                title = "Dentist checkup",
+                reminderType = ReminderType.APPOINTMENT,
+                triggerEpochMillis = eventMillis,
+                alertOffsetsMillis = listOf(0L, 60L * 60_000L),
+            )
+
+            val created =
+                withTimeout(10_000L) {
+                    database
+                        .reminderScheduleDao()
+                        .observeNonDismissedRemindersWithSchedules()
+                        .first { list ->
+                            val match = list.firstOrNull { it.reminder.title == "Dentist checkup" }
+                            match != null && match.schedules.size == 2
+                        }.first { it.reminder.title == "Dentist checkup" }
+                }
+            val pastSchedule = created.schedules.first { it.triggerEpochMillis == pastTrigger }
+            val futureSchedule = created.schedules.first { it.triggerEpochMillis == eventMillis }
+
+            assertNotNull("Past offset must be marked fired on Save", pastSchedule.firedAtEpochMillis)
+            assertFalse(pastSchedule.firedInDirectBoot)
+            assertNull("Future trigger must remain unfired", futureSchedule.firedAtEpochMillis)
+            assertTrue(
+                "Creating a reminder with a past offset alongside a future trigger must not fire immediately",
+                shadowNotifications.allNotifications.isEmpty(),
+            )
+            val armedIds = indexStore.readEntries().map { it.scheduleUuid }
+            assertEquals(
+                listOf(ReminderAlertOffsetMath.deterministicScheduleId(created.reminder.reminderId, eventMillis)),
+                armedIds,
+            )
+            viewModel.viewModelScope.cancel()
+        }
+
+    @Test
+    fun remindersViewModel_singleOffsetCreateUsesDeterministicScheduleIdAndRecurrenceWithoutOrphanedAlarm() =
+        runBlocking {
+            val (viewModel, indexStore) = buildViewModelWithIndexStore()
+            val alarmManager = context.getSystemService(AlarmManager::class.java)
+            val shadowAlarmManager = Shadows.shadowOf(alarmManager)
+            shadowAlarmManager.scheduledAlarms.clear()
+
+            val eventMillis = System.currentTimeMillis() + 7_200_000L
+            val offsetMillis = 900_000L
+            val expectedTrigger = eventMillis - offsetMillis
+
+            viewModel.onCreateReminder(
+                title = "Weekly team standup",
+                reminderType = ReminderType.CUSTOM,
+                triggerEpochMillis = eventMillis,
+                recurrenceRule = "FREQ=WEEKLY;INTERVAL=1",
+                alertOffsetsMillis = listOf(offsetMillis),
+            )
+
+            val created =
+                withTimeout(10_000L) {
+                    database
+                        .reminderScheduleDao()
+                        .observeNonDismissedRemindersWithSchedules()
+                        .first { list -> list.any { it.reminder.title == "Weekly team standup" } }
+                        .first { it.reminder.title == "Weekly team standup" }
+                }
+            val expectedScheduleId =
+                ReminderAlertOffsetMath.deterministicScheduleId(created.reminder.reminderId, expectedTrigger)
+
+            assertEquals("FREQ=WEEKLY;INTERVAL=1", created.reminder.recurrenceRule)
+            assertEquals(1, created.schedules.size)
+            assertEquals(expectedScheduleId, created.schedules.first().scheduleId)
+            assertEquals(expectedTrigger, created.schedules.first().triggerEpochMillis)
+
+            val directBootIds = indexStore.readEntries().map { it.scheduleUuid }
+            assertEquals(listOf(expectedScheduleId), directBootIds)
+
+            val armedAlarmIds =
+                shadowAlarmManager.scheduledAlarms
+                    .mapNotNull { alarm ->
+                        Shadows
+                            .shadowOf(alarm.operation)
+                            .savedIntent
+                            ?.getStringExtra(AlarmTriggerIntentFactory.EXTRA_SCHEDULE_UUID)
+                    }.distinct()
+            assertEquals(listOf(expectedScheduleId), armedAlarmIds)
+            viewModel.viewModelScope.cancel()
+        }
+
+    @Test
+    fun reminderEditorBottomSheet_filtersPastAlertsInPreviewAndBlocksSavingAllPastAlerts() {
+        val fixedNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
+        val eventIn30Min = fixedNow + 30L * 60_000L
+        var savedCalled = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                ReminderEditorBottomSheet(
+                    sheetTitle = "New Reminder",
+                    initialTitle = "Call bank",
+                    initialType = ReminderType.CUSTOM,
+                    initialEventEpochMillis = eventIn30Min,
+                    initialAlertOffsetsMillis = listOf(0L),
+                    nowProvider = { fixedNow },
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _ -> savedCalled = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Add 1h before offset (which falls 30 min in the past while event time is still 30 min in the future)
+        composeRule.onNodeWithTag("new_reminder_alert_offset_1h").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val futureFormatted = formatReminderTriggerTimestamp(eventIn30Min)
+        composeRule
+            .onNodeWithTag("new_reminder_trigger_preview")
+            .performScrollTo()
+            .assertTextContains(futureFormatted, substring = true)
+            .assertTextContains("1 earlier already passed", substring = true)
+        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().assertIsEnabled()
+
+        // Remove At-event offset so only the past 1h-before alert remains
+        composeRule.onNodeWithTag("new_reminder_alert_offset_at_event").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("new_reminder_trigger_preview")
+            .performScrollTo()
+            .assertTextContains("All selected alert times are in the past", substring = true)
+        composeRule.onNodeWithTag("new_reminder_past_time_error").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("new_reminder_save_button").performClick()
+        composeRule.waitForIdle()
+        assertFalse("Save must not invoke callback when all alert triggers are in the past", savedCalled)
+    }
+
     private suspend fun seedExtractedMultiAlertReminder(
         extractedId: String,
         eventMillis: Long,
@@ -337,8 +595,10 @@ class WaveD4RemindersContrastAndMultiAlertTest {
         return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
     }
 
+    private fun buildViewModel(): RemindersViewModel = buildViewModelWithIndexStore().first
+
     @Suppress("LongMethod")
-    private fun buildViewModel(): RemindersViewModel {
+    private fun buildViewModelWithIndexStore(): Pair<RemindersViewModel, DirectBootTriggerIndexStore> {
         val wrappingKey: SecretKey =
             KeyGenerator
                 .getInstance("AES")
@@ -455,7 +715,7 @@ class WaveD4RemindersContrastAndMultiAlertTest {
             exactAlarmCapability = exactAlarmCapability,
             financeAuthSessionManager = FinanceAuthSessionManager(),
             dispatcherProvider = testDispatchers,
-        )
+        ) to indexStore
     }
 
     private fun saveAllRootViewsScreenshot(outputFile: File) {

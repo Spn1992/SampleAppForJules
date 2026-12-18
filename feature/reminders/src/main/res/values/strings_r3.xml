@@ -38,6 +38,9 @@
     <string name="reminder_alert_custom_minutes_error">Enter minutes between 1 and 43200.</string>
     <string name="reminder_alert_custom_add_confirm">Add alert</string>
     <string name="reminder_sheet_multi_alerts_format">%1$d alerts scheduled · First rings at %2$s · Works after restart</string>
+    <string name="reminder_sheet_single_upcoming_with_past_format">Rings at %1$s (%2$d earlier already passed) · Works after restart</string>
+    <string name="reminder_sheet_multi_upcoming_with_past_format">%1$d upcoming alerts · Next rings at %2$s (%3$d earlier already passed) · Works after restart</string>
+    <string name="reminder_sheet_all_alerts_past_preview">All selected alert times are in the past</string>
     <string name="reminder_snooze_title">Snooze reminder</string>
     <string name="reminder_snooze_15m">15 minutes</string>
     <string name="reminder_snooze_1h">1 hour</string>

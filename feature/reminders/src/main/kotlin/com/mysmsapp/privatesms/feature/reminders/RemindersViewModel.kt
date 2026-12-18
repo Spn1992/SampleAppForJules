@@ -280,27 +280,24 @@ class RemindersViewModel
                 )
             val reminderId = UUID.randomUUID().toString().lowercase()
             runMutation("Could not save reminder.", R.string.reminders_error_save) {
+                val now = System.currentTimeMillis()
+                val primaryTrigger = resolvedTriggers.firstOrNull { it > now } ?: resolvedTriggers.first()
                 coordinator.scheduleReminder(
                     reminderId = reminderId,
+                    scheduleId = ReminderAlertOffsetMath.deterministicScheduleId(reminderId, primaryTrigger),
                     reminderType = reminderType,
                     title = trimmedTitle,
                     providerName = providerName?.trim()?.takeIf { it.isNotBlank() },
                     eventEpochMillis = triggerEpochMillis,
-                    triggerEpochMillis = resolvedTriggers.first(),
+                    triggerEpochMillis = primaryTrigger,
+                    nowEpochMillis = now,
+                    recurrenceRule = normalizedRecurrenceRule,
                 )
-                if (normalizedRecurrenceRule != null) {
-                    withContext(dispatcherProvider.io) {
-                        reminderDao.getReminderWithSchedules(reminderId)?.reminder?.let { existing ->
-                            reminderDao.upsertReminder(
-                                existing.copy(recurrenceRule = normalizedRecurrenceRule),
-                            )
-                        }
-                    }
-                }
-                if (resolvedTriggers.size > 1 || resolvedTriggers.first() != triggerEpochMillis) {
+                if (resolvedTriggers.size > 1) {
                     persistReminderSchedulesAndReconcile(
                         reminderId = reminderId,
                         triggerEpochMillisList = resolvedTriggers,
+                        nowEpochMillis = now,
                     )
                 }
             }
@@ -454,17 +451,27 @@ class RemindersViewModel
             if (trimmedTitle.isEmpty()) return
             val normalizedRecurrenceRule = ReminderRecurrencePreset.normalizeRule(recurrenceRule)
             runMutation("Could not update reminder.", R.string.reminders_error_update) {
+                val existingBundle =
+                    withContext(dispatcherProvider.io) {
+                        reminderDao.getReminderWithSchedules(reminderId)
+                    }
+                val previouslyFiredTriggers: Map<Long, Pair<Long, Boolean>> =
+                    existingBundle
+                        ?.schedules
+                        ?.mapNotNull { schedule ->
+                            val firedAt = schedule.firedAtEpochMillis ?: return@mapNotNull null
+                            schedule.triggerEpochMillis to (firedAt to schedule.firedInDirectBoot)
+                        }?.toMap()
+                        .orEmpty()
                 val effectiveOffsets =
                     if (alertOffsetsMillis != null) {
                         ReminderAlertOffsetMath.normalizeOffsets(alertOffsetsMillis)
                     } else {
-                        withContext(dispatcherProvider.io) {
-                            reminderDao.getReminderWithSchedules(reminderId)?.let { existing ->
-                                ReminderAlertOffsetMath.extractOffsetsFromSchedules(
-                                    eventEpochMillis = existing.reminder.eventEpochMillis,
-                                    triggerEpochMillisList = existing.schedules.map { it.triggerEpochMillis },
-                                )
-                            }
+                        existingBundle?.let { existing ->
+                            ReminderAlertOffsetMath.extractOffsetsFromSchedules(
+                                eventEpochMillis = existing.reminder.eventEpochMillis,
+                                triggerEpochMillisList = existing.schedules.map { it.triggerEpochMillis },
+                            )
                         } ?: listOf(0L)
                     }
                 coordinator.updateReminder(
@@ -479,10 +486,15 @@ class RemindersViewModel
                         eventEpochMillis = triggerEpochMillis,
                         offsetsMillis = effectiveOffsets,
                     )
-                if (resolvedTriggers.size > 1 || resolvedTriggers.first() != triggerEpochMillis) {
+                if (
+                    resolvedTriggers.size > 1 ||
+                    resolvedTriggers.first() != triggerEpochMillis ||
+                    resolvedTriggers.any { it in previouslyFiredTriggers }
+                ) {
                     persistReminderSchedulesAndReconcile(
                         reminderId = reminderId,
                         triggerEpochMillisList = resolvedTriggers,
+                        previouslyFiredTriggers = previouslyFiredTriggers,
                     )
                 }
             }
@@ -491,25 +503,37 @@ class RemindersViewModel
         private suspend fun persistReminderSchedulesAndReconcile(
             reminderId: String,
             triggerEpochMillisList: List<Long>,
+            previouslyFiredTriggers: Map<Long, Pair<Long, Boolean>> = emptyMap(),
+            nowEpochMillis: Long = System.currentTimeMillis(),
         ) {
-            val now = System.currentTimeMillis()
             val exactAllowed = exactAlarmCapability.canScheduleExactAlarms()
+            val hasFutureTrigger = triggerEpochMillisList.any { it > nowEpochMillis }
             val schedules =
                 triggerEpochMillisList.map { trigger ->
+                    val previousFire = previouslyFiredTriggers[trigger]
+                    val firedAtEpochMillis =
+                        when {
+                            previousFire != null -> previousFire.first
+                            hasFutureTrigger && trigger <= nowEpochMillis -> nowEpochMillis
+                            else -> null
+                        }
+                    val firedInDirectBoot = previousFire?.second ?: false
                     ReminderScheduleEntity(
                         scheduleId = ReminderAlertOffsetMath.deterministicScheduleId(reminderId, trigger),
                         reminderId = reminderId,
                         triggerEpochMillis = trigger,
                         exactAlarmGranted = exactAllowed,
-                        createdAtEpochMillis = now,
-                        updatedAtEpochMillis = now,
+                        firedAtEpochMillis = firedAtEpochMillis,
+                        firedInDirectBoot = firedInDirectBoot,
+                        createdAtEpochMillis = nowEpochMillis,
+                        updatedAtEpochMillis = nowEpochMillis,
                     )
                 }
             withContext(dispatcherProvider.io) {
                 reminderDao.deleteSchedulesForReminder(reminderId)
                 reminderDao.upsertSchedules(schedules)
             }
-            coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = now)
+            coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
         }
 
         fun onRetryFailedSmsParts(scheduleUuid: String) {
