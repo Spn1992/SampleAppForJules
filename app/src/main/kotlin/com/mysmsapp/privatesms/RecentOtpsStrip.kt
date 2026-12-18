@@ -285,7 +285,6 @@ private fun OtpExpiryWindowPill(
                 .heightIn(min = 48.dp)
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = selectorCd,
                     onClick = onClick,
                 ).semantics { contentDescription = selectorCd }
                 .testTag(RecentOtpsTestTags.EXPIRY_SELECTOR)

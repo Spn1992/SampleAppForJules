@@ -49,11 +49,11 @@ internal enum class PassbookAuthMode {
     RECOVER_PIN,
     ;
 
-    fun applyPinUnlock(passbookViewModel: PassbookViewModel) {
+    fun applyPinUnlock(passbookViewModel: PassbookViewModel?) {
         when (this) {
-            DISABLE_LOCK -> passbookViewModel.setFinanceLockEnabled(enabled = false)
+            DISABLE_LOCK -> passbookViewModel?.setFinanceLockEnabled(enabled = false)
             ENABLE_LOCK ->
-                passbookViewModel.setFinanceLockEnabled(
+                passbookViewModel?.setFinanceLockEnabled(
                     enabled = true,
                     unlockCurrentSession = true,
                 )
@@ -218,7 +218,7 @@ private fun resolveFailedOutcome(
             )
     }
 
-private fun passbookBiometricPromptRequest(
+internal fun passbookBiometricPromptRequest(
     context: Context,
     mode: PassbookAuthMode,
     isFinancePinConfigured: Boolean,
@@ -258,7 +258,7 @@ private fun passbookBiometricPromptRequest(
     )
 }
 
-private fun remainingThrottleSeconds(manager: FinanceAuthSessionManager): Long {
+internal fun remainingThrottleSeconds(manager: FinanceAuthSessionManager): Long {
     val remainingMs = manager.remainingThrottleMillis()
     return if (remainingMs > 0L) ceil(remainingMs / 1000.0).toLong() else 0L
 }
@@ -357,6 +357,18 @@ internal fun FinancePassbookSection(
             onToggleAccountFilter = passbookViewModel::toggleAccountFilter,
             onOpenOffersClick = onOpenOffersClick,
             authFeedbackMessage = passbookAuthFeedback,
+            onPreviousMonthClick = passbookViewModel::previousMonth,
+            onNextMonthClick = passbookViewModel::nextMonth,
+            onSearchQueryChange = passbookViewModel::setSearchQuery,
+            onSelectDirectionFilter = passbookViewModel::setDirectionFilter,
+            onToggleCategoryFilter = passbookViewModel::toggleCategoryFilter,
+            onClearAllFilters = passbookViewModel::clearActivityFilters,
+            onRequestExportCsv = passbookViewModel::openExportCsvDialog,
+            onDismissExportCsvDialog = passbookViewModel::dismissExportCsvDialog,
+            onConfirmExportCsvToStream = passbookViewModel::exportCsvToStream,
+            onRetryLoad = passbookViewModel::retryLoad,
+            onDismissCsvExportFeedback = passbookViewModel::dismissCsvExportFeedback,
+            onSetCategoryOverride = passbookViewModel::setCategoryOverride,
         )
 
         val activeMode = passbookAuthMode
@@ -499,7 +511,7 @@ internal fun PassbookPinGateOverlay(
     isVerifyingPassbookPin: Boolean,
     authScope: CoroutineScope,
     financeAuthSessionManager: FinanceAuthSessionManager,
-    passbookViewModel: PassbookViewModel,
+    passbookViewModel: PassbookViewModel?,
     onDismiss: () -> Unit,
     onLaunchBiometric: (PassbookAuthMode) -> Unit,
     onVerifyingChanged: (Boolean) -> Unit,
@@ -582,7 +594,7 @@ internal fun PassbookPinGateOverlay(
                                 }
                             if (configured.isSuccess) {
                                 if (activeMode == PassbookAuthMode.ENABLE_LOCK) {
-                                    passbookViewModel.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+                                    passbookViewModel?.setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
                                 }
                                 onAuthSucceeded()
                             } else {
