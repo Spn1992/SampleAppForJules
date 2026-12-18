@@ -250,7 +250,23 @@ object NoOpTelephonySmsBatchIngestor : TelephonySmsBatchIngestor {
     override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> = emptyMap()
 }
 
+/**
+ * Snapshot of an unsent SMS draft (`Telephony.Sms.MESSAGE_TYPE_DRAFT`) associated with an inbox
+ * thread key, surfaced without mutating `core/model/InboxThreadSummary`.
+ */
+data class ThreadDraftSummary(
+    val threadKey: String,
+    val threadId: Long?,
+    val senderAddress: String,
+    val draftBody: String,
+    val timestampEpochMs: Long,
+    val draftRowId: Long,
+)
+
 interface TelephonyInboxThreadLoader {
+    val draftsByThreadKey: StateFlow<Map<String, ThreadDraftSummary>>
+        get() = MutableStateFlow(emptyMap())
+
     suspend fun loadThreadsReadOnly(onBatchProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }): List<InboxThreadSummary>
 
     fun invalidateCache() {}
@@ -355,6 +371,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
     private val threadCacheLock = Any()
     private val threadAccumulators = LinkedHashMap<String, ThreadAccumulator>()
+    private val draftByThreadKey = HashMap<String, ThreadDraftSummary>()
+    private val _draftsByThreadKey = MutableStateFlow<Map<String, ThreadDraftSummary>>(emptyMap())
+    override val draftsByThreadKey: StateFlow<Map<String, ThreadDraftSummary>> = _draftsByThreadKey.asStateFlow()
     private val trackedMessageIds = HashSet<String>()
     private val pendingPersistThreadKeys = HashSet<String>()
     private val mmsSenderCache = HashMap<MessageCacheKey, String>()
@@ -479,6 +498,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     override fun invalidateCache() {
         synchronized(threadCacheLock) {
             threadAccumulators.clear()
+            draftByThreadKey.clear()
             trackedMessageIds.clear()
             classificationCache.clear()
             pendingPersistThreadKeys.clear()
@@ -486,6 +506,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             cachedSortedSummaries = null
             accumulatorVersion += 1L
         }
+        _draftsByThreadKey.value = emptyMap()
         cachedTriageByThreadKey = emptyMap()
         lastAppliedRulesToken = null
         watermarkStore.reset()
@@ -509,6 +530,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             var processed = 0
             var estimatedTotal = 0
             var ingestedOrModifiedCount = 0
+            var passbookFinalizeRequired = false
             val passResolvedContacts = HashMap<String, ContactSummary?>()
 
             val smsCompleted =
@@ -519,7 +541,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     if (observedTotal > estimatedTotal) {
                         estimatedTotal = observedTotal
                     }
-                    ingestedOrModifiedCount +=
+                    val pageOutcome =
                         processPage(
                             page = page,
                             ingestIntoStore = true,
@@ -528,6 +550,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             dirtyThreadKeys = dirtyThreadKeys,
                             passResolvedContacts = passResolvedContacts,
                         )
+                    ingestedOrModifiedCount += pageOutcome.ingestedCount
+                    if (pageOutcome.passbookEligibleOrUnknown) {
+                        passbookFinalizeRequired = true
+                    }
                     val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
                     if (maxRowId > 0L) {
                         watermarkStore.setLastSmsId(maxRowId)
@@ -547,7 +573,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     if (observedTotal > estimatedTotal) {
                         estimatedTotal = observedTotal
                     }
-                    ingestedOrModifiedCount +=
+                    val pageOutcome =
                         processPage(
                             page = page,
                             ingestIntoStore = true,
@@ -556,6 +582,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             dirtyThreadKeys = dirtyThreadKeys,
                             passResolvedContacts = passResolvedContacts,
                         )
+                    ingestedOrModifiedCount += pageOutcome.ingestedCount
+                    if (pageOutcome.passbookEligibleOrUnknown) {
+                        passbookFinalizeRequired = true
+                    }
                     val maxRowId = page.maxOfOrNull { it.rowId } ?: 0L
                     if (maxRowId > 0L) {
                         watermarkStore.setLastMmsId(maxRowId)
@@ -597,9 +627,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 dirtyThreadKeys = dirtyThreadKeys,
             )
 
-            if (ingestedOrModifiedCount > 0 || prunedCount > 0) {
+            val shouldFinalizePassbook =
+                prunedCount > 0 ||
+                    (hydrationState.wasFullScan && ingestedOrModifiedCount > 0) ||
+                    (ingestedOrModifiedCount > 0 && passbookFinalizeRequired)
+            if (shouldFinalizePassbook) {
                 batchIngestorLazy.get().finalizePassbookSnapshot()
             }
+
+            _draftsByThreadKey.value = synchronized(threadCacheLock) { draftByThreadKey.toMap() }
 
             val unreadChangedKeys = refreshUnreadCountsFromProvider()
             dirtyThreadKeys.addAll(unreadChangedKeys)
@@ -756,6 +792,12 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
+    private data class PageProcessOutcome(
+        val ingestedCount: Int = 0,
+        val passbookEligibleOrUnknown: Boolean = false,
+    )
+
+    @Suppress("CyclomaticComplexMethod")
     private suspend fun processPage(
         page: List<RawProviderMessage>,
         ingestIntoStore: Boolean,
@@ -763,11 +805,20 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         nowMs: Long,
         dirtyThreadKeys: MutableSet<String>? = null,
         passResolvedContacts: MutableMap<String, ContactSummary?>? = null,
-    ): Int {
-        if (page.isEmpty()) return 0
-        val cachedDecisions = HashMap<String, ClassificationDecision>(page.size)
+    ): PageProcessOutcome {
+        if (page.isEmpty()) return PageProcessOutcome()
+        val draftMessages = page.filter { it.isDraft }
+        val regularMessages = if (draftMessages.isEmpty()) page else page.filterNot { it.isDraft }
+        if (draftMessages.isNotEmpty()) {
+            recordDraftMessages(draftMessages, dirtyThreadKeys)
+        }
+        if (regularMessages.isEmpty()) {
+            return PageProcessOutcome()
+        }
+
+        val cachedDecisions = HashMap<String, ClassificationDecision>(regularMessages.size)
         val uncachedMessages = ArrayList<RawProviderMessage>()
-        partitionCachedClassifications(page, cachedDecisions, uncachedMessages)
+        partitionCachedClassifications(regularMessages, cachedDecisions, uncachedMessages)
 
         val uncachedIngested = uncachedMessages.map { msg -> toIngestedMessage(msg, nowMs) }
         val persistedDecisions =
@@ -779,7 +830,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 else -> emptyMap()
             }
 
-        val pageDecisions = HashMap<String, ClassificationDecision>(page.size)
+        val pageDecisions = HashMap<String, ClassificationDecision>(regularMessages.size)
         pageDecisions.putAll(cachedDecisions)
         val newCacheEntries =
             resolveUncachedDecisions(
@@ -790,13 +841,54 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 passResolvedContacts = passResolvedContacts,
             )
 
-        mergePageIntoAccumulators(page, pageDecisions, newCacheEntries)
+        mergePageIntoAccumulators(regularMessages, pageDecisions, newCacheEntries)
         if (dirtyThreadKeys != null) {
-            for (msg in page) {
+            for (msg in regularMessages) {
                 dirtyThreadKeys += msg.groupingKey
             }
         }
-        return uncachedMessages.size
+        val passbookEligibleOrUnknown =
+            uncachedMessages.isNotEmpty() &&
+                (
+                    persistedDecisions.isEmpty() ||
+                        persistedDecisions.values.any { decision ->
+                            decision.passbookEligible || decision.category == SmsCategory.TRANSACTIONS
+                        }
+                )
+        return PageProcessOutcome(
+            ingestedCount = uncachedMessages.size,
+            passbookEligibleOrUnknown = passbookEligibleOrUnknown,
+        )
+    }
+
+    private fun recordDraftMessages(
+        draftMessages: List<RawProviderMessage>,
+        dirtyThreadKeys: MutableSet<String>?,
+    ) {
+        synchronized(threadCacheLock) {
+            for (draft in draftMessages) {
+                val threadKey = draft.groupingKey
+                val existingDraft = draftByThreadKey[threadKey]
+                if (existingDraft == null || draft.timestampEpochMs >= existingDraft.timestampEpochMs) {
+                    draftByThreadKey[threadKey] =
+                        ThreadDraftSummary(
+                            threadKey = threadKey,
+                            threadId = draft.threadId.takeIf { it > 0L },
+                            senderAddress = draft.sender,
+                            draftBody = draft.snippet,
+                            timestampEpochMs = draft.timestampEpochMs,
+                            draftRowId = draft.rowId,
+                        )
+                }
+                if (!threadAccumulators.containsKey(threadKey)) {
+                    val acc = ThreadAccumulator(threadKey = threadKey)
+                    acc.merge(draft, decision = null)
+                    threadAccumulators[threadKey] = acc
+                    dirtyThreadKeys?.add(threadKey)
+                }
+            }
+            accumulatorVersion += 1L
+        }
     }
 
     private fun partitionCachedClassifications(
@@ -918,6 +1010,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     ) {
         synchronized(threadCacheLock) {
             threadAccumulators.clear()
+            draftByThreadKey.clear()
             trackedMessageIds.clear()
             classificationCache.clear()
             cachedSortedSummaries = null
@@ -980,14 +1073,19 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             context.contentResolver
                 .query(
                     Telephony.Sms.CONTENT_URI,
-                    arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.READ),
-                    "${Telephony.Sms.READ} = 0",
+                    arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.READ, Telephony.Sms.TYPE),
+                    "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} != ${Telephony.Sms.MESSAGE_TYPE_DRAFT}",
                     null,
                     null,
                 )?.use { cursor ->
                     queried = true
                     while (cursor.moveToNext()) {
                         if (cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0) continue
+                        if (cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX) ==
+                            Telephony.Sms.MESSAGE_TYPE_DRAFT
+                        ) {
+                            continue
+                        }
                         val tid = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
                         val addr = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
                         val key =
@@ -1288,7 +1386,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                         } else {
                             timestamps.dateSent.value
                         }
-                    val readFlag = c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
+                    val smsType = c.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+                    val isDraft = smsType == Telephony.Sms.MESSAGE_TYPE_DRAFT
+                    val readFlag = if (isDraft) true else c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
                     val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
                     currentBatch +=
                         RawProviderMessage(
@@ -1301,6 +1401,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             subId = subId,
                             isMms = false,
                             mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
+                            isDraft = isDraft,
                         )
                     matchedRows += 1
                     if (currentBatch.size >= pageSize) {
@@ -2084,6 +2185,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val subId: Int,
         val isMms: Boolean,
         val mmsDownloadState: MmsDownloadState,
+        val isDraft: Boolean = false,
     ) {
         val groupingKey: String
             get() =
@@ -2252,6 +2354,8 @@ interface BackgroundInboxSorter {
     val sortingState: StateFlow<InboxSortingState>
     val threads: StateFlow<List<InboxThreadSummary>>
         get() = MutableStateFlow(emptyList())
+    val draftsByThreadKey: StateFlow<Map<String, ThreadDraftSummary>>
+        get() = MutableStateFlow(emptyMap())
 
     fun syncAuthorizationState()
 
@@ -2316,6 +2420,8 @@ class DefaultBackgroundInboxSorter(
 
     private val _threads = MutableStateFlow<List<InboxThreadSummary>>(emptyList())
     override val threads: StateFlow<List<InboxThreadSummary>> = _threads.asStateFlow()
+    override val draftsByThreadKey: StateFlow<Map<String, ThreadDraftSummary>>
+        get() = threadLoader.draftsByThreadKey
 
     override fun syncAuthorizationState() {
         if (!onboardingStateStore.isOnboardingCompletedSync()) {

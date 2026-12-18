@@ -93,7 +93,7 @@ class ContactLookupLockDecouplingTest {
             assertEquals("Contact 1", firstPass.first { it.threadId == 1L }.displayTitle)
             assertEquals("Contact 600", firstPass.first { it.threadId == 600L }.displayTitle)
             val queriesAfterFirstPass = contactsProvider.queryCount
-            assertEquals(600, queriesAfterFirstPass)
+            assertEquals(12, queriesAfterFirstPass)
 
             val secondPass = loader.loadThreadsReadOnly()
             assertEquals(600, secondPass.size)
@@ -147,7 +147,7 @@ class ContactLookupLockDecouplingTest {
             val firstPass = loader.loadThreadsReadOnly()
             assertEquals(1000, firstPass.size)
             val queriesAfterFirstPass = contactsProvider.queryCount
-            assertEquals(1000, queriesAfterFirstPass)
+            assertEquals(20, queriesAfterFirstPass)
 
             val secondPass = loader.loadThreadsReadOnly()
             assertEquals(1000, secondPass.size)

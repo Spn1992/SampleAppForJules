@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 data class SyncReconciliationReport(
     val importedProviderMessages: Int,
@@ -49,14 +50,17 @@ class TelephonySyncReconciler(
     private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
     private val collectionWatermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
 ) {
-    private val syncMutex = Mutex()
+    private val collectionSyncMutex = Mutex()
+    private val contactRefreshMutex = Mutex()
+    private val simBackfillMutex = Mutex()
+    private val perRowMutexes = ConcurrentHashMap<String, Mutex>()
     private var lastRefreshedContactsPermission: Boolean? = null
     private var lastRefreshedContactsGeneration: Long = -1L
     private var hasHydratedBaseline: Boolean = false
     private var lastSyncedSmsProviderId: Long = 0L
     private var lastSyncedMmsProviderId: Long = 0L
-    private val trackedSmsMetaByProviderId = LinkedHashMap<Long, Long>()
-    private val trackedMmsMetaByProviderId = LinkedHashMap<Long, Long>()
+    private val trackedSmsMetaByProviderId = ConcurrentHashMap<Long, Long>()
+    private val trackedMmsMetaByProviderId = ConcurrentHashMap<Long, Long>()
     private var smsDeletionVerifyOffset: Int = 0
     private var mmsDeletionVerifyOffset: Int = 0
     private var lastDeletionVerificationAtMillis: Long = Long.MIN_VALUE
@@ -69,12 +73,17 @@ class TelephonySyncReconciler(
             runInTransaction = runInTransaction,
         )
 
+    private fun perRowMutex(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): Mutex = perRowMutexes.computeIfAbsent("${protocol.name}:$providerId") { Mutex() }
+
     suspend fun refreshContactDisplayTitlesIfNeeded(force: Boolean = false): Int {
         val dispatcher = ioDispatcher
         return if (dispatcher != null) {
-            withContext(dispatcher) { syncMutex.withLock { refreshContactDisplayTitlesLocked(force) } }
+            withContext(dispatcher) { contactRefreshMutex.withLock { refreshContactDisplayTitlesLocked(force) } }
         } else {
-            syncMutex.withLock { refreshContactDisplayTitlesLocked(force) }
+            contactRefreshMutex.withLock { refreshContactDisplayTitlesLocked(force) }
         }
     }
 
@@ -265,35 +274,41 @@ class TelephonySyncReconciler(
     suspend fun backfillSimMetadataIfNeeded(): Int {
         val dispatcher = ioDispatcher
         return if (dispatcher != null) {
-            withContext(dispatcher) { syncMutex.withLock { simMetadataHelper.backfillMissingMetadata() } }
+            withContext(dispatcher) { simBackfillMutex.withLock { simMetadataHelper.backfillMissingMetadata() } }
         } else {
-            syncMutex.withLock { simMetadataHelper.backfillMissingMetadata() }
+            simBackfillMutex.withLock { simMetadataHelper.backfillMissingMetadata() }
         }
     }
 
     suspend fun reconcileWithProvider(triggeredUri: String? = null): SyncReconciliationReport {
         val dispatcher = ioDispatcher
         return if (dispatcher != null) {
-            withContext(dispatcher) { reconcileLocked(triggeredUri) }
+            withContext(dispatcher) { reconcileDispatched(triggeredUri) }
         } else {
-            reconcileLocked(triggeredUri)
+            reconcileDispatched(triggeredUri)
         }
     }
 
-    private suspend fun reconcileLocked(triggeredUri: String?): SyncReconciliationReport =
-        syncMutex.withLock {
-            val singleRowTarget = parseSingleRowUri(triggeredUri)
-            if (singleRowTarget != null && triggeredUri != null) {
-                reconcileSingleRowLocked(triggeredUri, singleRowTarget)
-            } else {
+    private suspend fun reconcileDispatched(triggeredUri: String?): SyncReconciliationReport {
+        val singleRowTarget = parseSingleRowUri(triggeredUri)
+        if (singleRowTarget != null && triggeredUri != null) {
+            return reconcileSingleRow(triggeredUri, singleRowTarget)
+        }
+        val (report, pendingAutoVaultIds) =
+            collectionSyncMutex.withLock {
                 reconcileCollectionLocked(triggeredUri)
             }
+        if (pendingAutoVaultIds.isNotEmpty()) {
+            stateMachine.lockToVault(pendingAutoVaultIds)
         }
+        return report
+    }
 
     private data class SingleRowOutcome(
         val imported: Int = 0,
         val autoVaulted: Int = 0,
         val pruned: Int = 0,
+        val pendingAutoVaultId: Long? = null,
     )
 
     private data class HiddenStateCounts(
@@ -336,7 +351,7 @@ class TelephonySyncReconciler(
         return HiddenStateCounts(vaultOwned = vaultOwned, trashOwned = trashOwned)
     }
 
-    private suspend fun reconcileSingleRowLocked(
+    private suspend fun reconcileSingleRow(
         triggeredUri: String,
         target: ParsedSingleRowUri,
     ): SyncReconciliationReport {
@@ -348,11 +363,6 @@ class TelephonySyncReconciler(
             return noOpSingleRowReport(hiddenCounts, suppressedTombstones = 1)
         }
 
-        val existingMeta = dao.findByProviderMessage(target.protocol, target.providerId)
-        if (existingMeta != null && existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
-            return noOpSingleRowReport(hiddenCounts, suppressedTombstones = 0)
-        }
-
         val vaultedThreads = dao.getAllVaultedThreads()
         val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
         val vaultedAddresses = normalizeVaultedAddresses(vaultedThreads)
@@ -361,23 +371,25 @@ class TelephonySyncReconciler(
         val outcome =
             when (target.protocol) {
                 MessageProtocol.SMS ->
-                    reconcileSingleSmsLocked(
+                    reconcileSingleSms(
                         providerId = target.providerId,
-                        existingMeta = existingMeta,
                         now = now,
                         vaultedThreadsById = vaultedThreadsById,
                         vaultedAddresses = vaultedAddresses,
                     )
 
                 MessageProtocol.MMS ->
-                    reconcileSingleMmsLocked(
+                    reconcileSingleMms(
                         providerId = target.providerId,
-                        existingMeta = existingMeta,
                         now = now,
                         vaultedThreadsById = vaultedThreadsById,
                         vaultedAddresses = vaultedAddresses,
                     )
             }
+
+        outcome.pendingAutoVaultId?.let { metaId ->
+            stateMachine.lockToVault(listOf(metaId))
+        }
 
         return SyncReconciliationReport(
             importedProviderMessages = outcome.imported,
@@ -402,113 +414,126 @@ class TelephonySyncReconciler(
             suppressedTombstoneMatches = suppressedTombstones,
         )
 
-    private suspend fun reconcileSingleSmsLocked(
+    private suspend fun reconcileSingleSms(
         providerId: Long,
-        existingMeta: MessageMetaEntity?,
         now: Long,
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
     ): SingleRowOutcome {
         val sms = providerGateway.readSmsEnvelope(providerId)
-        if (sms == null) {
-            return pruneExistingMetaIfPresent(existingMeta)
-        }
-        if (existingMeta == null) {
-            val autoVaulted = importSmsEnvelope(sms, now, vaultedThreadsById, vaultedAddresses)
-            if (!autoVaulted) {
-                dao.findByProviderMessage(MessageProtocol.SMS, sms.originalProviderId)?.let {
-                    trackedSmsMetaByProviderId[sms.originalProviderId] = it.messageMetaId
-                }
+        val displayTitle = sms?.let { resolveSmsDisplayTitle(it.address) }
+        val rowLock = perRowMutex(MessageProtocol.SMS, providerId)
+        return rowLock.withLock {
+            val existingMeta = dao.findByProviderMessage(MessageProtocol.SMS, providerId)
+            if (existingMeta != null && existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
+                return@withLock SingleRowOutcome()
             }
-            return SingleRowOutcome(imported = 1, autoVaulted = if (autoVaulted) 1 else 0)
-        }
-        val updatedMeta =
-            existingMeta.copy(
-                threadId = sms.originalThreadId,
-                address = sms.address,
-                timestampMillis = sms.dateMillis,
-                isRead = sms.read,
-                displayTitle = resolveSmsDisplayTitle(sms.address),
-                previewSummary = sms.body.take(120),
-                updatedAtMillis = now,
-            )
-        if (updatedMeta != existingMeta) {
-            runInTransaction {
-                dao.updateMessageMeta(updatedMeta)
-                dao.upsertFtsEntry(
-                    MessageSearchFtsEntity(
-                        rowId = existingMeta.messageMetaId,
-                        senderAddress = sms.address,
-                        displayTitle = updatedMeta.displayTitle,
-                        searchableBody = sms.body,
-                    ),
+            if (sms == null) {
+                return@withLock pruneExistingMetaIfPresent(existingMeta)
+            }
+            if (existingMeta == null) {
+                val (insertedId, shouldAutoVault) =
+                    insertSingleSmsEnvelope(sms, now, vaultedThreadsById, vaultedAddresses)
+                if (!shouldAutoVault) {
+                    trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
+                }
+                return@withLock SingleRowOutcome(
+                    imported = 1,
+                    autoVaulted = if (shouldAutoVault) 1 else 0,
+                    pendingAutoVaultId = if (shouldAutoVault) insertedId else null,
                 )
             }
-        }
-        val autoVaulted =
-            if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
-                stateMachine.lockToVault(listOf(existingMeta.messageMetaId))
-                1
-            } else {
-                0
+            val updatedMeta =
+                existingMeta.copy(
+                    threadId = sms.originalThreadId,
+                    address = sms.address,
+                    timestampMillis = sms.dateMillis,
+                    isRead = sms.read,
+                    displayTitle = displayTitle ?: existingMeta.displayTitle,
+                    previewSummary = sms.body.take(120),
+                    updatedAtMillis = now,
+                )
+            if (updatedMeta != existingMeta) {
+                runInTransaction {
+                    dao.updateMessageMeta(updatedMeta)
+                    dao.upsertFtsEntry(
+                        MessageSearchFtsEntity(
+                            rowId = existingMeta.messageMetaId,
+                            senderAddress = sms.address,
+                            displayTitle = updatedMeta.displayTitle,
+                            searchableBody = sms.body,
+                        ),
+                    )
+                }
             }
-        return SingleRowOutcome(autoVaulted = autoVaulted)
+            val shouldAutoVault = isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)
+            SingleRowOutcome(
+                autoVaulted = if (shouldAutoVault) 1 else 0,
+                pendingAutoVaultId = if (shouldAutoVault) existingMeta.messageMetaId else null,
+            )
+        }
     }
 
-    private suspend fun reconcileSingleMmsLocked(
+    private suspend fun reconcileSingleMms(
         providerId: Long,
-        existingMeta: MessageMetaEntity?,
         now: Long,
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
     ): SingleRowOutcome {
         val mms = providerGateway.readMmsRecord(providerId)
-        if (mms == null) {
-            return pruneExistingMetaIfPresent(existingMeta)
-        }
-        if (existingMeta == null) {
-            val autoVaulted = importMmsRecord(mms, now, vaultedThreadsById, vaultedAddresses)
-            if (!autoVaulted) {
-                dao.findByProviderMessage(MessageProtocol.MMS, mms.pdu.originalPduId)?.let {
-                    trackedMmsMetaByProviderId[mms.pdu.originalPduId] = it.messageMetaId
-                }
+        val parsed = mms?.let { buildMmsMetaFields(it) }
+        val rowLock = perRowMutex(MessageProtocol.MMS, providerId)
+        return rowLock.withLock {
+            val existingMeta = dao.findByProviderMessage(MessageProtocol.MMS, providerId)
+            if (existingMeta != null && existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
+                return@withLock SingleRowOutcome()
             }
-            return SingleRowOutcome(imported = 1, autoVaulted = if (autoVaulted) 1 else 0)
-        }
-        val parsed = buildMmsMetaFields(mms)
-        val updatedMeta =
-            existingMeta.copy(
-                threadId = mms.pdu.originalThreadId,
-                address = parsed.allParticipantDisplay,
-                timestampMillis = parsed.timestampMillis,
-                isRead = mms.pdu.read,
-                displayTitle = parsed.displayTitle,
-                previewSummary = parsed.previewSummary,
-                attachmentCount = parsed.binaryParts,
-                mmsPhotoCount = parsed.imageParts,
-                updatedAtMillis = now,
-            )
-        if (updatedMeta != existingMeta) {
-            runInTransaction {
-                dao.updateMessageMeta(updatedMeta)
-                dao.upsertFtsEntry(
-                    MessageSearchFtsEntity(
-                        rowId = existingMeta.messageMetaId,
-                        senderAddress = parsed.allParticipantDisplay,
-                        displayTitle = parsed.displayTitle,
-                        searchableBody = parsed.searchableBody,
-                    ),
+            if (mms == null || parsed == null) {
+                return@withLock pruneExistingMetaIfPresent(existingMeta)
+            }
+            if (existingMeta == null) {
+                val (insertedId, shouldAutoVault) =
+                    insertSingleMmsRecord(mms, parsed, now, vaultedThreadsById, vaultedAddresses)
+                if (!shouldAutoVault) {
+                    trackedMmsMetaByProviderId[mms.pdu.originalPduId] = insertedId
+                }
+                return@withLock SingleRowOutcome(
+                    imported = 1,
+                    autoVaulted = if (shouldAutoVault) 1 else 0,
+                    pendingAutoVaultId = if (shouldAutoVault) insertedId else null,
                 )
             }
-        }
-        val autoVaulted =
-            if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
-                stateMachine.lockToVault(listOf(existingMeta.messageMetaId))
-                1
-            } else {
-                0
+            val updatedMeta =
+                existingMeta.copy(
+                    threadId = mms.pdu.originalThreadId,
+                    address = parsed.allParticipantDisplay,
+                    timestampMillis = parsed.timestampMillis,
+                    isRead = mms.pdu.read,
+                    displayTitle = parsed.displayTitle,
+                    previewSummary = parsed.previewSummary,
+                    attachmentCount = parsed.binaryParts,
+                    mmsPhotoCount = parsed.imageParts,
+                    updatedAtMillis = now,
+                )
+            if (updatedMeta != existingMeta) {
+                runInTransaction {
+                    dao.updateMessageMeta(updatedMeta)
+                    dao.upsertFtsEntry(
+                        MessageSearchFtsEntity(
+                            rowId = existingMeta.messageMetaId,
+                            senderAddress = parsed.allParticipantDisplay,
+                            displayTitle = parsed.displayTitle,
+                            searchableBody = parsed.searchableBody,
+                        ),
+                    )
+                }
             }
-        return SingleRowOutcome(autoVaulted = autoVaulted)
+            val shouldAutoVault = isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)
+            SingleRowOutcome(
+                autoVaulted = if (shouldAutoVault) 1 else 0,
+                pendingAutoVaultId = if (shouldAutoVault) existingMeta.messageMetaId else null,
+            )
+        }
     }
 
     private suspend fun pruneExistingMetaIfPresent(existingMeta: MessageMetaEntity?): SingleRowOutcome {
@@ -559,7 +584,8 @@ class TelephonySyncReconciler(
         }
     }
 
-    private suspend fun reconcileCollectionLocked(triggeredUri: String?): SyncReconciliationReport {
+    @Suppress("LongMethod")
+    private suspend fun reconcileCollectionLocked(triggeredUri: String?): Pair<SyncReconciliationReport, List<Long>> {
         ensureBaselineHydrated()
         val diffState = CollectionDiffState()
         if (triggeredUri != null && dao.findTombstoneByUri(triggeredUri) != null) {
@@ -630,6 +656,7 @@ class TelephonySyncReconciler(
         }
         flushPendingReconciliationWrites(diffState)
 
+        val pendingAutoVaultIds = ArrayList<Long>()
         val (importedCount, autoVaultedCount) =
             importNewProviderMessages(
                 newSmsIds = smsDelta.newProviderIds,
@@ -638,18 +665,21 @@ class TelephonySyncReconciler(
                 vaultedThreadsById = vaultedThreadsById,
                 vaultedAddresses = vaultedAddresses,
                 slotBySubId = slotBySubId,
+                pendingAutoVaultIds = pendingAutoVaultIds,
             )
         setWatermark(MessageProtocol.SMS, smsDelta.nextWatermark)
         setWatermark(MessageProtocol.MMS, mmsDelta.nextWatermark)
 
-        return SyncReconciliationReport(
-            importedProviderMessages = importedCount,
-            autoVaultedIncomingMessages = autoVaultedCount,
-            prunedExternallyDeletedProviderMessages = diffState.prunedCount,
-            preservedVaultMessages = hiddenCounts.vaultOwned + autoVaultedCount,
-            preservedTrashMessages = hiddenCounts.trashOwned,
-            suppressedTombstoneMatches = diffState.suppressedMatches,
-        )
+        val report =
+            SyncReconciliationReport(
+                importedProviderMessages = importedCount,
+                autoVaultedIncomingMessages = autoVaultedCount,
+                prunedExternallyDeletedProviderMessages = diffState.prunedCount,
+                preservedVaultMessages = hiddenCounts.vaultOwned + autoVaultedCount,
+                preservedTrashMessages = hiddenCounts.trashOwned,
+                suppressedTombstoneMatches = diffState.suppressedMatches,
+            )
+        return report to pendingAutoVaultIds
     }
 
     private fun pullProtocolDelta(
@@ -889,6 +919,7 @@ class TelephonySyncReconciler(
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
         slotBySubId: Map<Int, Int>,
+        pendingAutoVaultIds: MutableList<Long>,
     ): Pair<Int, Int> {
         val hasContactsPermission =
             isUserUnlocked() && runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
@@ -903,6 +934,7 @@ class TelephonySyncReconciler(
                 slotBySubId = slotBySubId,
                 hasContactsPermission = hasContactsPermission,
                 perPassContactCache = perPassContactCache,
+                pendingAutoVaultIds = pendingAutoVaultIds,
             )
         val (mmsImported, mmsAutoVaulted) =
             importNewMmsBatches(
@@ -913,6 +945,7 @@ class TelephonySyncReconciler(
                 slotBySubId = slotBySubId,
                 hasContactsPermission = hasContactsPermission,
                 perPassContactCache = perPassContactCache,
+                pendingAutoVaultIds = pendingAutoVaultIds,
             )
         return (smsImported + mmsImported) to (smsAutoVaulted + mmsAutoVaulted)
     }
@@ -926,15 +959,21 @@ class TelephonySyncReconciler(
         slotBySubId: Map<Int, Int>,
         hasContactsPermission: Boolean,
         perPassContactCache: MutableMap<String, String?>,
+        pendingAutoVaultIds: MutableList<Long>,
     ): Pair<Int, Int> {
         var importedCount = 0
         var autoVaultedCount = 0
         for (smsIdChunk in newSmsIds.chunked(IMPORT_BATCH_SIZE)) {
             val envelopes = providerGateway.readSmsEnvelopesByIds(smsIdChunk)
             for (writeChunk in envelopes.chunked(WRITE_BATCH_CHUNK_SIZE)) {
-                val autoVaultIds = ArrayList<Long>()
                 runInTransaction {
                     for (sms in writeChunk) {
+                        if (
+                            trackedSmsMetaByProviderId.containsKey(sms.originalProviderId) ||
+                            dao.findByProviderMessage(MessageProtocol.SMS, sms.originalProviderId) != null
+                        ) {
+                            continue
+                        }
                         val insertedId =
                             insertSmsMetaAndFts(
                                 sms = sms,
@@ -945,15 +984,12 @@ class TelephonySyncReconciler(
                             )
                         importedCount += 1
                         if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
-                            autoVaultIds += insertedId
+                            pendingAutoVaultIds += insertedId
+                            autoVaultedCount += 1
                         } else {
                             trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
                         }
                     }
-                }
-                if (autoVaultIds.isNotEmpty()) {
-                    stateMachine.lockToVault(autoVaultIds)
-                    autoVaultedCount += autoVaultIds.size
                 }
             }
         }
@@ -969,15 +1005,21 @@ class TelephonySyncReconciler(
         slotBySubId: Map<Int, Int>,
         hasContactsPermission: Boolean,
         perPassContactCache: MutableMap<String, String?>,
+        pendingAutoVaultIds: MutableList<Long>,
     ): Pair<Int, Int> {
         var importedCount = 0
         var autoVaultedCount = 0
         for (mmsIdChunk in newMmsIds.chunked(IMPORT_BATCH_SIZE)) {
             val records = providerGateway.readMmsRecordsByIds(mmsIdChunk)
             for (writeChunk in records.chunked(WRITE_BATCH_CHUNK_SIZE)) {
-                val autoVaultIds = ArrayList<Long>()
                 runInTransaction {
                     for (mms in writeChunk) {
+                        if (
+                            trackedMmsMetaByProviderId.containsKey(mms.pdu.originalPduId) ||
+                            dao.findByProviderMessage(MessageProtocol.MMS, mms.pdu.originalPduId) != null
+                        ) {
+                            continue
+                        }
                         val parsed = buildMmsMetaFields(mms, hasContactsPermission, perPassContactCache)
                         val insertedId =
                             insertMmsMetaAndFts(
@@ -988,15 +1030,12 @@ class TelephonySyncReconciler(
                             )
                         importedCount += 1
                         if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
-                            autoVaultIds += insertedId
+                            pendingAutoVaultIds += insertedId
+                            autoVaultedCount += 1
                         } else {
                             trackedMmsMetaByProviderId[mms.pdu.originalPduId] = insertedId
                         }
                     }
-                }
-                if (autoVaultIds.isNotEmpty()) {
-                    stateMachine.lockToVault(autoVaultIds)
-                    autoVaultedCount += autoVaultIds.size
                 }
             }
         }
@@ -1078,12 +1117,12 @@ class TelephonySyncReconciler(
         return insertedId
     }
 
-    private suspend fun importSmsEnvelope(
+    private suspend fun insertSingleSmsEnvelope(
         sms: com.mysmsapp.privatesms.core.model.SmsEnvelope,
         now: Long,
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
-    ): Boolean {
+    ): Pair<Long, Boolean> {
         val slotBySubId = simMetadataHelper.activeSimSlotMap()
         val hasContactsPermission =
             isUserUnlocked() && runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
@@ -1098,20 +1137,16 @@ class TelephonySyncReconciler(
                     perPassContactCache = null,
                 )
         }
-        if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
-            stateMachine.lockToVault(listOf(insertedId))
-            return true
-        }
-        return false
+        return insertedId to isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)
     }
 
-    private suspend fun importMmsRecord(
+    private suspend fun insertSingleMmsRecord(
         mms: ProviderMmsRecord,
+        parsed: ParsedMmsMetaFields,
         now: Long,
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
-    ): Boolean {
-        val parsed = buildMmsMetaFields(mms)
+    ): Pair<Long, Boolean> {
         val slotBySubId = simMetadataHelper.activeSimSlotMap()
         var insertedId = 0L
         runInTransaction {
@@ -1123,11 +1158,7 @@ class TelephonySyncReconciler(
                     slotBySubId = slotBySubId,
                 )
         }
-        if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
-            stateMachine.lockToVault(listOf(insertedId))
-            return true
-        }
-        return false
+        return insertedId to isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)
     }
 
     private data class ParsedMmsMetaFields(

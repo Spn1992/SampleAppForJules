@@ -15,11 +15,11 @@ dependencies {
     implementation(project(":core:notifications"))
     implementation(project(":core:logging"))
     implementation(project(":intelligence:rules"))
+    implementation(project(":intelligence:scam"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.datastore.preferences)
     api(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(project(":intelligence:extractors"))
     testImplementation(libs.androidx.test.core)
