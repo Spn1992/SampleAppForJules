@@ -4,13 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
-import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -58,6 +58,7 @@ class PassbookDerivedCache {
     private data class CategoryCacheEntry(
         val summary: MonthlyPassbookSummary,
         val overrides: Map<String, PassbookExpenseCategory>,
+        val manualCategories: Map<String, PassbookExpenseCategory>,
         val categoriesByTxnId: ConcurrentHashMap<String, PassbookExpenseCategory> = ConcurrentHashMap(),
     )
 
@@ -68,6 +69,8 @@ class PassbookDerivedCache {
         val directionFilter: PassbookDirectionFilter,
         val selectedCategory: PassbookExpenseCategory?,
         val categoryOverrides: Map<String, PassbookExpenseCategory>,
+        val manualCategories: Map<String, PassbookExpenseCategory>,
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
     )
 
     private data class FilteredResult(
@@ -80,6 +83,7 @@ class PassbookDerivedCache {
         val summary: MonthlyPassbookSummary,
         val selectedAccountId: String?,
         val categoryOverrides: Map<String, PassbookExpenseCategory>,
+        val manualCategories: Map<String, PassbookExpenseCategory>,
     )
 
     private data class CategoryTotalsResult(
@@ -91,6 +95,7 @@ class PassbookDerivedCache {
         val summary: MonthlyPassbookSummary,
         val selectedAccountId: String?,
         val categoryOverrides: Map<String, PassbookExpenseCategory>,
+        val manualCategories: Map<String, PassbookExpenseCategory>,
         val budgetConfigs: List<PassbookBudgetConfig>,
     )
 
@@ -152,23 +157,34 @@ class PassbookDerivedCache {
     internal fun categorize(
         summary: MonthlyPassbookSummary,
         categoryOverrides: Map<String, PassbookExpenseCategory>,
+        manualCategories: Map<String, PassbookExpenseCategory>,
         txn: FinancialTransaction,
     ): PassbookExpenseCategory {
         val current = cachedCategoryEntry
+        val isSameInput =
+            current != null &&
+                current.summary === summary &&
+                current.overrides == categoryOverrides
         val entry =
-            if (current != null && current.summary === summary && current.overrides == categoryOverrides) {
+            if (isSameInput && current!!.manualCategories == manualCategories) {
                 current
             } else {
-                CategoryCacheEntry(summary = summary, overrides = categoryOverrides).also {
+                CategoryCacheEntry(
+                    summary = summary,
+                    overrides = categoryOverrides,
+                    manualCategories = manualCategories,
+                ).also {
                     cachedCategoryEntry = it
                 }
             }
         return entry.categoriesByTxnId.computeIfAbsent(txn.id) {
-            PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id])
+            val effectiveOverride = categoryOverrides[txn.id] ?: manualCategories[txn.id]
+            PassbookExpenseCategorizer.categorize(txn, effectiveOverride)
         }
     }
 
     private fun filteredResult(state: PassbookUiState): FilteredResult {
+        val manualCategories = state.manualCashCategories
         val key =
             FilterKey(
                 summary = state.summary,
@@ -177,6 +193,8 @@ class PassbookDerivedCache {
                 directionFilter = state.directionFilter,
                 selectedCategory = state.selectedCategory,
                 categoryOverrides = state.categoryOverrides,
+                manualCategories = manualCategories,
+                transactionAnnotations = state.transactionAnnotations,
             )
         cachedFilteredResult?.takeIf { it.key == key }?.let { return it }
         val meta = monthMetadata(state.summary)
@@ -193,6 +211,8 @@ class PassbookDerivedCache {
                 selectedCategory = state.selectedCategory,
                 trimmedQuery = trimmedQuery,
                 categoryOverrides = state.categoryOverrides,
+                manualCategories = manualCategories,
+                transactionAnnotations = state.transactionAnnotations,
             )
         val mandateCaps =
             filterList(
@@ -204,6 +224,8 @@ class PassbookDerivedCache {
                 selectedCategory = state.selectedCategory,
                 trimmedQuery = trimmedQuery,
                 categoryOverrides = state.categoryOverrides,
+                manualCategories = manualCategories,
+                transactionAnnotations = state.transactionAnnotations,
             )
         return FilteredResult(key = key, settled = settled, mandateCaps = mandateCaps).also {
             cachedFilteredResult = it
@@ -215,11 +237,13 @@ class PassbookDerivedCache {
     internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).mandateCaps
 
     internal fun categoryTotalsPaise(state: PassbookUiState): Map<PassbookExpenseCategory, Long> {
+        val manualCategories = state.manualCashCategories
         val key =
             CategoryTotalsKey(
                 summary = state.summary,
                 selectedAccountId = state.selectedAccountId,
                 categoryOverrides = state.categoryOverrides,
+                manualCategories = manualCategories,
             )
         cachedCategoryTotals?.takeIf { it.key == key }?.let { return it.totals }
         val meta = monthMetadata(state.summary)
@@ -233,7 +257,7 @@ class PassbookDerivedCache {
             if (!inMonth) return@forEach
             val matchesAccount = state.selectedAccountId == null || txn.accountId == state.selectedAccountId
             if (!matchesAccount || !txn.countsTowardMonthlySpend) return@forEach
-            val category = categorize(state.summary, state.categoryOverrides, txn)
+            val category = categorize(state.summary, state.categoryOverrides, manualCategories, txn)
             totals[category] = (totals[category] ?: 0L) + txn.amountPaise
         }
         cachedCategoryTotals = CategoryTotalsResult(key = key, totals = totals)
@@ -241,11 +265,13 @@ class PassbookDerivedCache {
     }
 
     internal fun budgetSummary(state: PassbookUiState): PassbookBudgetSummary {
+        val manualCategories = state.manualCashCategories
         val key =
             BudgetSummaryKey(
                 summary = state.summary,
                 selectedAccountId = state.selectedAccountId,
                 categoryOverrides = state.categoryOverrides,
+                manualCategories = manualCategories,
                 budgetConfigs = state.budgetConfigs,
             )
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
@@ -270,6 +296,8 @@ class PassbookDerivedCache {
         selectedCategory: PassbookExpenseCategory?,
         trimmedQuery: String,
         categoryOverrides: Map<String, PassbookExpenseCategory>,
+        manualCategories: Map<String, PassbookExpenseCategory>,
+        transactionAnnotations: Map<String, TransactionAnnotation>,
     ): List<FinancialTransaction> =
         source.filter { txn ->
             if (!matchesCheapTransactionFilters(txn, monthBounds, selectedAccountId, directionFilter)) {
@@ -280,16 +308,16 @@ class PassbookDerivedCache {
             }
             val cachedCategory =
                 if (selectedCategory != null) {
-                    categorize(summary, categoryOverrides, txn).also { resolved ->
+                    categorize(summary, categoryOverrides, manualCategories, txn).also { resolved ->
                         if (resolved != selectedCategory) return@filter false
                     }
                 } else {
                     null
                 }
-            if (trimmedQuery.isEmpty() || matchesCheapSearchFields(txn, trimmedQuery)) {
+            if (trimmedQuery.isEmpty() || matchesCheapSearchFields(txn, trimmedQuery, transactionAnnotations[txn.id])) {
                 return@filter true
             }
-            val effectiveCategory = cachedCategory ?: categorize(summary, categoryOverrides, txn)
+            val effectiveCategory = cachedCategory ?: categorize(summary, categoryOverrides, manualCategories, txn)
             effectiveCategory.label.contains(trimmedQuery, ignoreCase = true)
         }
 
@@ -320,12 +348,15 @@ private fun matchesCheapTransactionFilters(
 private fun matchesCheapSearchFields(
     txn: FinancialTransaction,
     query: String,
+    annotation: TransactionAnnotation?,
 ): Boolean =
     txn.merchantDisplayName.contains(query, ignoreCase = true) ||
         txn.merchantRaw.contains(query, ignoreCase = true) ||
         txn.institution.contains(query, ignoreCase = true) ||
         txn.last4.contains(query, ignoreCase = true) ||
-        txn.rrn?.contains(query, ignoreCase = true) == true
+        txn.rrn?.contains(query, ignoreCase = true) == true ||
+        annotation?.note?.contains(query, ignoreCase = true) == true ||
+        annotation?.tags?.any { it.contains(query, ignoreCase = true) } == true
 
 data class PassbookUiState(
     val messages: List<PassbookSmsRecord>,
@@ -340,6 +371,8 @@ data class PassbookUiState(
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
     val categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
+    val manualCashExpenses: List<ManualCashExpense> = emptyList(),
+    val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
@@ -351,6 +384,9 @@ data class PassbookUiState(
     val loadErrorMessage: String? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
+    internal val manualCashCategories: Map<String, PassbookExpenseCategory> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        manualCashExpenses.associate { it.id to it.category }
+    }
     val selectedAccount: FinancialAccountRef? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedAccountId?.let { targetId ->
             summary.accounts.firstOrNull { it.accountId == targetId }
@@ -455,6 +491,7 @@ class PassbookViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val categoryOverrideStore: PassbookCategoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
     private val budgetStore: PassbookBudgetStore = InMemoryPassbookBudgetStore(),
+    private val localMetadataStore: PassbookLocalMetadataStore = InMemoryPassbookLocalMetadataStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -463,6 +500,7 @@ class PassbookViewModel(
         financeAuthSessionManager: FinanceAuthSessionManager,
         categoryOverrideStore: PassbookCategoryOverrideStore,
         budgetStore: PassbookBudgetStore,
+        localMetadataStore: PassbookLocalMetadataStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -472,10 +510,11 @@ class PassbookViewModel(
         ioDispatcher = Dispatchers.IO,
         categoryOverrideStore = categoryOverrideStore,
         budgetStore = budgetStore,
+        localMetadataStore = localMetadataStore,
     )
 
     private data class ComputedLedgerUpdate(
-        val summary: MonthlyPassbookSummary,
+        val baseSummary: MonthlyPassbookSummary,
         val referenceTimeMillis: Long,
         val overrides: Map<String, UserTransactionOverride>,
     )
@@ -485,6 +524,9 @@ class PassbookViewModel(
 
     @Volatile
     private var latestPersistedSnapshot: PersistedLedgerSnapshot? = null
+
+    @Volatile
+    private var latestBaseSummary: MonthlyPassbookSummary = PassbookUiState.empty().summary
     private var ledgerLoadJob: Job? = null
     private var sourceSmsLookupJob: Job? = null
     private var allMessagesLoadJob: Job? = null
@@ -498,16 +540,28 @@ class PassbookViewModel(
                 val initialLocked =
                     !initialHydrated || (initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value)
                 val effectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
-                PassbookUiState
-                    .empty(
+                val baseEmpty =
+                    PassbookUiState.empty(
                         referenceTimeMillis = effectiveRefTime,
                         isFinanceLockEnabled = initialLockEnabled,
                         isFinanceLocked = initialLocked,
                         isLoading = repository != null,
-                    ).copy(
-                        categoryOverrides = categoryOverrideStore.overrides.value,
-                        budgetConfigs = budgetStore.budgets.value,
                     )
+                val initialManualExpenses = localMetadataStore.manualCashExpenses.value
+                val mergedSummary =
+                    mergeManualCashIntoSummary(
+                        baseSummary = baseEmpty.summary,
+                        manualExpenses = initialManualExpenses,
+                        referenceTimeMillis = effectiveRefTime,
+                        monthLabelOverride = null,
+                    )
+                baseEmpty.copy(
+                    summary = mergedSummary,
+                    categoryOverrides = categoryOverrideStore.overrides.value,
+                    budgetConfigs = budgetStore.budgets.value,
+                    manualCashExpenses = initialManualExpenses,
+                    transactionAnnotations = localMetadataStore.annotations.value,
+                )
             },
         )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
@@ -564,6 +618,40 @@ class PassbookViewModel(
             }
         }
 
+        viewModelScope.launch {
+            localMetadataStore.manualCashExpenses.collect { expenses ->
+                _uiState.update { current ->
+                    val mergedSummary =
+                        mergeManualCashIntoSummary(
+                            baseSummary = latestBaseSummary,
+                            manualExpenses = expenses,
+                            referenceTimeMillis = current.referenceTimeMillis,
+                            monthLabelOverride = monthLabelOverrideFlow.value,
+                        )
+                    if (current.manualCashExpenses == expenses && current.summary == mergedSummary) {
+                        current
+                    } else {
+                        current.copy(
+                            manualCashExpenses = expenses,
+                            summary = mergedSummary,
+                        )
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            localMetadataStore.annotations.collect { annotations ->
+                _uiState.update { current ->
+                    if (current.transactionAnnotations == annotations) {
+                        current
+                    } else {
+                        current.copy(transactionAnnotations = annotations)
+                    }
+                }
+            }
+        }
+
         if (repository != null) {
             startObservingLedger()
         }
@@ -600,13 +688,21 @@ class PassbookViewModel(
                             )
                         }
                     }.collectLatest { update ->
+                        latestBaseSummary = update.baseSummary
                         _uiState.update { current ->
+                            val mergedSummary =
+                                mergeManualCashIntoSummary(
+                                    baseSummary = update.baseSummary,
+                                    manualExpenses = current.manualCashExpenses,
+                                    referenceTimeMillis = update.referenceTimeMillis,
+                                    monthLabelOverride = monthLabelOverrideFlow.value,
+                                )
                             val stillValidAccountId =
                                 current.selectedAccountId?.takeIf { selectedId ->
-                                    update.summary.accounts.any { it.accountId == selectedId }
+                                    mergedSummary.accounts.any { it.accountId == selectedId }
                                 }
                             current.copy(
-                                summary = update.summary,
+                                summary = mergedSummary,
                                 selectedAccountId = stillValidAccountId,
                                 referenceTimeMillis = update.referenceTimeMillis,
                                 userOverrides = update.overrides,
@@ -638,7 +734,7 @@ class PassbookViewModel(
                 monthLabelOverride = monthOverride,
             )
         return ComputedLedgerUpdate(
-            summary = summary,
+            baseSummary = summary,
             referenceTimeMillis = effectiveRefTime,
             overrides = persisted.overrides,
         )
@@ -716,61 +812,47 @@ class PassbookViewModel(
         setCategoryOverride(transactionId, null)
     }
 
-    fun setMonthlyBudget(
-        category: PassbookExpenseCategory?,
-        limitPaise: Long,
-        monthSpecific: Boolean = false,
-    ) {
-        if (limitPaise <= 0L) return
-        val scopeKey =
-            category?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
-                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
-        val yearMonth =
-            if (monthSpecific) {
-                _uiState.value.selectedYearMonth
-                    ?.toString()
-                    .orEmpty()
-            } else {
-                PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
-            }
-        budgetStore.setBudget(scopeKey = scopeKey, yearMonth = yearMonth, limitPaise = limitPaise)
-        val latest = budgetStore.budgets.value
-        _uiState.update { current ->
-            if (current.budgetConfigs == latest) current else current.copy(budgetConfigs = latest)
-        }
+    fun upsertManualCashExpense(expense: ManualCashExpense) {
+        localMetadataStore.upsertManualCashExpense(expense)
+        syncLocalMetadataState()
     }
 
-    fun clearMonthlyBudget(
-        category: PassbookExpenseCategory?,
-        monthSpecific: Boolean = false,
-    ) {
-        val scopeKey =
-            category?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
-                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
-        val yearMonth =
-            if (monthSpecific) {
-                _uiState.value.selectedYearMonth
-                    ?.toString()
-                    .orEmpty()
-            } else {
-                PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
-            }
-        budgetStore.clearBudget(scopeKey = scopeKey, yearMonth = yearMonth)
-        val latest = budgetStore.budgets.value
-        _uiState.update { current ->
-            if (current.budgetConfigs == latest) current else current.copy(budgetConfigs = latest)
-        }
+    fun deleteManualCashExpense(expenseId: String) {
+        localMetadataStore.deleteManualCashExpense(expenseId)
+        syncLocalMetadataState(deletedManualId = expenseId)
     }
 
-    fun dismissBudgetAlert(
-        scopeKey: String,
-        yearMonth: String,
-        level: BudgetAlertLevel,
+    fun setTransactionAnnotation(
+        transactionId: String,
+        note: String,
+        tags: List<String>,
     ) {
-        budgetStore.dismissAlert(scopeKey = scopeKey, yearMonth = yearMonth, level = level)
-        val latest = budgetStore.budgets.value
+        localMetadataStore.setAnnotation(transactionId = transactionId, note = note, tags = tags)
+        syncLocalMetadataState()
+    }
+
+    private fun syncLocalMetadataState(deletedManualId: String? = null) {
+        val latestExpenses = localMetadataStore.manualCashExpenses.value
+        val latestAnnotations = localMetadataStore.annotations.value
         _uiState.update { current ->
-            if (current.budgetConfigs == latest) current else current.copy(budgetConfigs = latest)
+            val mergedSummary =
+                mergeManualCashIntoSummary(
+                    baseSummary = latestBaseSummary,
+                    manualExpenses = latestExpenses,
+                    referenceTimeMillis = current.referenceTimeMillis,
+                    monthLabelOverride = monthLabelOverrideFlow.value,
+                )
+            current.copy(
+                summary = mergedSummary,
+                manualCashExpenses = latestExpenses,
+                transactionAnnotations = latestAnnotations,
+                selectedTransactionId =
+                    if (deletedManualId != null && current.selectedTransactionId == deletedManualId) {
+                        null
+                    } else {
+                        current.selectedTransactionId
+                    },
+            )
         }
     }
 
@@ -797,11 +879,6 @@ class PassbookViewModel(
         val idx = state.selectedMonthIndex
         if (idx < 0 || idx >= state.availableYearMonths.lastIndex) return
         selectYearMonth(state.availableYearMonths[idx + 1])
-    }
-
-    fun selectMonth(monthLabel: String) {
-        val target = SmsDateFormatter.parseMonthYearOrNull(monthLabel) ?: return
-        selectYearMonth(target)
     }
 
     private fun selectYearMonth(target: YearMonth) {
@@ -848,12 +925,15 @@ class PassbookViewModel(
             )
         }
         val repo = repository
-        if (txn != null && repo != null && _uiState.value.loadedSelectedSourceSms == null) {
+        val isSmsTxn = txn != null && !isManualCashTransaction(txn)
+        val needsLookup = isSmsTxn && repo != null && _uiState.value.loadedSelectedSourceSms == null
+        if (needsLookup) {
+            val smsId = txn!!.sourceSmsId
             sourceSmsLookupJob =
                 viewModelScope.launch {
                     val loaded =
                         withContext(ioDispatcher) {
-                            repo.getSmsById(txn.sourceSmsId)
+                            repo!!.getSmsById(smsId)
                         }
                     _uiState.update { current ->
                         if (!current.isFinanceLocked && current.selectedTransactionId == transactionId) {
@@ -931,10 +1011,18 @@ class PassbookViewModel(
                         referenceTimeEpochMillis = epochMillis,
                         monthLabelOverride = monthLabelOverride,
                     )
+                latestBaseSummary = recomputed
                 _uiState.update { state ->
+                    val mergedSummary =
+                        mergeManualCashIntoSummary(
+                            baseSummary = recomputed,
+                            manualExpenses = state.manualCashExpenses,
+                            referenceTimeMillis = epochMillis,
+                            monthLabelOverride = monthLabelOverride,
+                        )
                     state.copy(
                         referenceTimeMillis = epochMillis,
-                        summary = recomputed,
+                        summary = mergedSummary,
                     )
                 }
             }
@@ -975,10 +1063,18 @@ class PassbookViewModel(
                     overrides = overrides,
                 )
         }
+        latestBaseSummary = summary
         _uiState.update { current ->
+            val mergedSummary =
+                mergeManualCashIntoSummary(
+                    baseSummary = summary,
+                    manualExpenses = current.manualCashExpenses,
+                    referenceTimeMillis = referenceTimeMillis,
+                    monthLabelOverride = monthLabelOverride,
+                )
             current.copy(
                 messages = if (repository == null || current.highlightedSmsId != null) messages else current.messages,
-                summary = summary,
+                summary = mergedSummary,
                 referenceTimeMillis = referenceTimeMillis,
                 userOverrides = overrides,
                 isLoading = false,
@@ -1061,61 +1157,97 @@ class PassbookViewModel(
         newState: FinancialTransactionState,
         newMerchantName: String?,
     ) {
+        if (isManualCashTransactionId(transactionId)) {
+            applyManualCashMerchantRename(transactionId, newMerchantName)
+            return
+        }
         viewModelScope.launch(defaultDispatcher) {
-            val current = _uiState.value
-            val now = current.referenceTimeMillis
-            val override =
-                UserTransactionOverride(
-                    transactionId = transactionId,
-                    overriddenState = newState,
-                    overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
-                    updatedAtEpochMillis = now,
+            applySmsTransactionOverride(transactionId, newState, newMerchantName)
+        }
+    }
+
+    private fun applyManualCashMerchantRename(
+        transactionId: String,
+        newMerchantName: String?,
+    ) {
+        val existing =
+            localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == transactionId }
+                ?: return
+        val trimmedMerchant = newMerchantName?.trim()?.takeIf { it.isNotEmpty() } ?: existing.merchantName
+        upsertManualCashExpense(existing.copy(merchantName = trimmedMerchant))
+    }
+
+    private suspend fun applySmsTransactionOverride(
+        transactionId: String,
+        newState: FinancialTransactionState,
+        newMerchantName: String?,
+    ) {
+        val current = _uiState.value
+        val now = current.referenceTimeMillis
+        val override =
+            UserTransactionOverride(
+                transactionId = transactionId,
+                overriddenState = newState,
+                overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
+                updatedAtEpochMillis = now,
+            )
+        val nextOverrides = current.userOverrides + (transactionId to override)
+        val repo = repository
+        val validSnapshot = latestPersistedSnapshot?.takeIf { it.transactions.isNotEmpty() || current.summary.allTransactions.isEmpty() }
+        val overrideResult =
+            computeOverriddenSummary(
+                repo = repo,
+                engine = engine,
+                ioDispatcher = ioDispatcher,
+                snapshot = validSnapshot,
+                current = current,
+                nextOverrides = nextOverrides,
+                now = now,
+                monthLabelOverride = monthLabelOverrideFlow.value,
+            )
+        val nextBaseSummary = overrideResult.summary
+        latestBaseSummary = nextBaseSummary
+        if (repo != null) {
+            latestPersistedSnapshot =
+                PersistedLedgerSnapshot(
+                    transactions = nextBaseSummary.allTransactions,
+                    accounts = nextBaseSummary.accounts,
+                    reminders = nextBaseSummary.syncedReminders,
+                    overrides = nextOverrides,
                 )
-            val nextOverrides = current.userOverrides + (transactionId to override)
-            val repo = repository
-            val overrideResult =
-                computeOverriddenSummary(
-                    repo = repo,
-                    engine = engine,
-                    ioDispatcher = ioDispatcher,
-                    snapshot =
-                        latestPersistedSnapshot?.takeIf {
-                            it.transactions.isNotEmpty() || current.summary.allTransactions.isEmpty()
-                        },
-                    current = current,
-                    nextOverrides = nextOverrides,
-                    now = now,
+        }
+        _uiState.update { state ->
+            val mergedSummary =
+                mergeManualCashIntoSummary(
+                    baseSummary = nextBaseSummary,
+                    manualExpenses = state.manualCashExpenses,
+                    referenceTimeMillis = state.referenceTimeMillis,
                     monthLabelOverride = monthLabelOverrideFlow.value,
                 )
-            val nextSummary = overrideResult.summary
-            if (repo != null) {
-                latestPersistedSnapshot =
-                    PersistedLedgerSnapshot(
-                        transactions = nextSummary.allTransactions,
-                        accounts = nextSummary.accounts,
-                        reminders = nextSummary.syncedReminders,
-                        overrides = nextOverrides,
-                    )
-            }
-            _uiState.update { state ->
-                state.copy(
-                    userOverrides = nextOverrides,
-                    summary = nextSummary,
-                )
-            }
+            state.copy(userOverrides = nextOverrides, summary = mergedSummary)
+        }
+        persistSmsOverrideIfNeeded(repo, transactionId, newState, newMerchantName, now, overrideResult, nextBaseSummary)
+    }
 
-            if (repo != null) {
-                withContext(ioDispatcher) {
-                    repo.saveUserOverride(transactionId, newState, newMerchantName, now)
-                    if (nextSummary.allTransactions.isNotEmpty()) {
-                        persistOverrideDelta(
-                            repo = repo,
-                            previous = overrideResult.previousSnapshot,
-                            nextSummary = nextSummary,
-                            nowMillis = now,
-                        )
-                    }
-                }
+    private suspend fun persistSmsOverrideIfNeeded(
+        repo: OfflinePassbookRepository?,
+        transactionId: String,
+        newState: FinancialTransactionState,
+        newMerchantName: String?,
+        now: Long,
+        overrideResult: OverriddenSummaryResult,
+        nextBaseSummary: MonthlyPassbookSummary,
+    ) {
+        if (repo == null) return
+        withContext(ioDispatcher) {
+            repo.saveUserOverride(transactionId, newState, newMerchantName, now)
+            if (nextBaseSummary.allTransactions.isNotEmpty()) {
+                persistOverrideDelta(
+                    repo = repo,
+                    previous = overrideResult.previousSnapshot,
+                    nextSummary = nextBaseSummary,
+                    nowMillis = now,
+                )
             }
         }
     }
@@ -1207,7 +1339,9 @@ private suspend fun computeOverriddenSummary(
     }
     val sourceTransactions =
         snapshot?.transactions?.takeIf { it.isNotEmpty() }
-            ?: current.summary.allTransactions.takeIf { it.isNotEmpty() }
+            ?: current.summary.allTransactions
+                .filterNot(::isManualCashTransaction)
+                .takeIf { it.isNotEmpty() }
             ?: withContext(ioDispatcher) { repo.getTransactionsSnapshot() }
     val sourceAccounts =
         snapshot?.accounts?.takeIf { it.isNotEmpty() }
@@ -1234,4 +1368,77 @@ private suspend fun computeOverriddenSummary(
                 overrides = current.userOverrides,
             ),
     )
+}
+
+internal fun mergeManualCashIntoSummary(
+    baseSummary: MonthlyPassbookSummary,
+    manualExpenses: List<ManualCashExpense>,
+    referenceTimeMillis: Long,
+    monthLabelOverride: String?,
+): MonthlyPassbookSummary {
+    if (manualExpenses.isEmpty()) return baseSummary
+    val manualTxns = manualExpenses.map { it.toFinancialTransaction() }
+    val effectiveMonthLabel =
+        monthLabelOverride?.takeIf { it.isNotBlank() }
+            ?: baseSummary.monthLabel.takeIf { it.isNotBlank() }
+            ?: SmsDateFormatter.formatMonthYear(
+                manualExpenses.maxOfOrNull { it.occurredAtEpochMillis } ?: referenceTimeMillis,
+            )
+    val targetYearMonth =
+        SmsDateFormatter.parseMonthYearOrNull(effectiveMonthLabel)
+            ?: SmsDateFormatter.yearMonthOf(referenceTimeMillis)
+    val (monthStartInclusive, nextMonthStartExclusive) = SmsDateFormatter.monthEpochBounds(targetYearMonth)
+
+    var inMonthManualSpendPaise = 0L
+    var inMonthManualCount = 0
+    for (txn in manualTxns) {
+        val inMonth = txn.occurredAtEpochMillis in monthStartInclusive until nextMonthStartExclusive
+        if (inMonth && txn.countsTowardMonthlySpend) {
+            inMonthManualSpendPaise += txn.amountPaise
+            inMonthManualCount += 1
+        }
+    }
+    val nextNetSpendPaise = baseSummary.netSpendPaise + inMonthManualSpendPaise
+    val nextSettledExpenseCount = baseSummary.settledExpenseCount + inMonthManualCount
+    val mergedAll = (baseSummary.allTransactions + manualTxns).sortedByDescending { it.occurredAtEpochMillis }
+    val mergedSettled = (baseSummary.settledActivity + manualTxns).sortedByDescending { it.occurredAtEpochMillis }
+    val updatedBuckets =
+        buildMergedSpendBuckets(
+            baseBuckets = baseSummary.spendChartBuckets,
+            inMonthManualSpendPaise = inMonthManualSpendPaise,
+            nextNetSpendPaise = nextNetSpendPaise,
+        )
+    return baseSummary.copy(
+        monthLabel = effectiveMonthLabel,
+        netSpendPaise = nextNetSpendPaise,
+        settledExpenseCount = nextSettledExpenseCount,
+        settledActivity = mergedSettled,
+        allTransactions = mergedAll,
+        spendChartBuckets = updatedBuckets,
+    )
+}
+
+private fun buildMergedSpendBuckets(
+    baseBuckets: List<SpendBreakdownBucket>,
+    inMonthManualSpendPaise: Long,
+    nextNetSpendPaise: Long,
+): List<SpendBreakdownBucket> {
+    if (nextNetSpendPaise <= 0L) return emptyList()
+    val rescaled =
+        baseBuckets
+            .filter { it.key != "manual_cash" && it.amountPaise > 0L }
+            .map { bucket ->
+                bucket.copy(shareFraction = bucket.amountPaise.toFloat() / nextNetSpendPaise.toFloat())
+            }
+    return if (inMonthManualSpendPaise > 0L) {
+        rescaled +
+            SpendBreakdownBucket(
+                key = "manual_cash",
+                label = "Cash",
+                amountPaise = inMonthManualSpendPaise,
+                shareFraction = inMonthManualSpendPaise.toFloat() / nextNetSpendPaise.toFloat(),
+            )
+    } else {
+        rescaled
+    }
 }

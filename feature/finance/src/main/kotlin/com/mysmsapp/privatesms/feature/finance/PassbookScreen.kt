@@ -146,6 +146,9 @@ fun PassbookScreen(
     onSaveBudget: ((PassbookExpenseCategory?, Long, Boolean) -> Unit)? = null,
     onClearBudget: ((PassbookExpenseCategory?, Boolean) -> Unit)? = null,
     onDismissBudgetAlert: ((String, String, BudgetAlertLevel) -> Unit)? = null,
+    onSaveManualCashExpense: ((ManualCashExpense) -> Unit)? = null,
+    onDeleteManualCashExpense: ((String) -> Unit)? = null,
+    onSaveTransactionAnnotation: ((String, String, List<String>) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -176,8 +179,22 @@ fun PassbookScreen(
         onDismissBudgetAlert ?: { scopeKey, yearMonth, level ->
             PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(scopeKey, yearMonth, level)
         }
+    val effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit =
+        onSaveManualCashExpense ?: { expense ->
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).upsertManualCashExpense(expense)
+        }
+    val effectiveOnDeleteManualCashExpense: (String) -> Unit =
+        onDeleteManualCashExpense ?: { expenseId ->
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).deleteManualCashExpense(expenseId)
+        }
+    val effectiveOnSaveTransactionAnnotation: (String, String, List<String>) -> Unit =
+        onSaveTransactionAnnotation ?: { txnId, note, tags ->
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).setAnnotation(txnId, note, tags)
+        }
     var showBudgetEditor by remember { mutableStateOf(false) }
     var budgetEditorInitialCategory by remember { mutableStateOf<PassbookExpenseCategory?>(null) }
+    var showManualCashEditor by remember { mutableStateOf(false) }
+    var editingManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
@@ -192,6 +209,8 @@ fun PassbookScreen(
             state.directionFilter,
             state.selectedCategory,
             state.categoryOverrides,
+            state.manualCashExpenses,
+            state.transactionAnnotations,
         ) { state.filteredSettledActivity }
     val createCsvDocumentLauncher =
         rememberLauncherForActivityResult(
@@ -250,6 +269,8 @@ fun PassbookScreen(
             state.directionFilter,
             state.selectedCategory,
             state.categoryOverrides,
+            state.manualCashExpenses,
+            state.transactionAnnotations,
         ) { state.filteredMandateCaps }
     val combinedSettledActivity =
         remember(filteredSettledActivity, filteredMandateCaps) {
@@ -424,6 +445,20 @@ fun PassbookScreen(
                     }
                 }
 
+                if (state.isExportingCsv) {
+                    item(key = "csv_exporting_banner") {
+                        AccessibleStatusBanner(
+                            message = stringResource(R.string.passbook_csv_exporting),
+                            severity = AccessibleStatusBannerSeverity.Progress,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .testTag("passbook_csv_exporting_banner"),
+                        )
+                    }
+                }
+
                 if (!effectiveCsvFeedback.isNullOrBlank()) {
                     item(key = "csv_export_feedback") {
                         Surface(
@@ -565,6 +600,7 @@ fun PassbookScreen(
                     directionFilter = state.directionFilter,
                     selectedCategory = state.selectedCategory,
                     categoryOverrides = state.categoryOverrides,
+                    transactionAnnotations = state.transactionAnnotations,
                     hasActiveFilters = state.hasActiveActivityFilters,
                     onSearchQueryChange = onSearchQueryChange,
                     onSelectDirectionFilter = onSelectDirectionFilter,
@@ -573,6 +609,10 @@ fun PassbookScreen(
                         state.selectedAccountId?.let(onToggleAccountFilter)
                     },
                     onClearAllFilters = onClearAllFilters,
+                    onAddManualCashClick = {
+                        editingManualCashExpense = null
+                        showManualCashEditor = true
+                    },
                     onExportCsvClick = {
                         if (onRequestExportCsv != null) {
                             onRequestExportCsv()
@@ -615,14 +655,61 @@ fun PassbookScreen(
             )
         }
 
+        if (showManualCashEditor && !state.isFinanceLocked) {
+            PassbookManualCashEditorSheet(
+                existingExpense = editingManualCashExpense,
+                defaultEpochMillis = state.referenceTimeMillis,
+                onDismiss = {
+                    showManualCashEditor = false
+                    editingManualCashExpense = null
+                },
+                onSave = { expense ->
+                    effectiveOnSaveManualCashExpense(expense)
+                },
+                onDelete =
+                    editingManualCashExpense?.let {
+                        { expenseId ->
+                            effectiveOnDeleteManualCashExpense(expenseId)
+                            if (state.selectedTransactionId == expenseId) {
+                                onSelectTransaction(null)
+                            }
+                        }
+                    },
+            )
+        }
+
         if (selectedTxn != null && !state.isFinanceLocked) {
+            val selectedManualExpense =
+                remember(state.manualCashExpenses, selectedTxn.id) {
+                    state.manualCashExpenses.firstOrNull { it.id == selectedTxn.id }
+                }
             TransactionDetailOverlay(
                 transaction = selectedTxn,
                 sourceSms = state.selectedSourceSms,
-                currentCategoryOverride = state.categoryOverrides[selectedTxn.id],
+                currentCategoryOverride = state.categoryOverrides[selectedTxn.id] ?: selectedManualExpense?.category,
+                annotation = state.transactionAnnotations[selectedTxn.id],
+                manualCashExpense = selectedManualExpense,
                 onSelectCategoryOverride = { category ->
                     effectiveOnSetCategoryOverride(selectedTxn.id, category)
                 },
+                onSaveAnnotation = { note, tags ->
+                    effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
+                },
+                onEditManualCash =
+                    selectedManualExpense?.let { expense ->
+                        {
+                            onSelectTransaction(null)
+                            editingManualCashExpense = expense
+                            showManualCashEditor = true
+                        }
+                    },
+                onDeleteManualCash =
+                    selectedManualExpense?.let { expense ->
+                        {
+                            effectiveOnDeleteManualCashExpense(expense.id)
+                            onSelectTransaction(null)
+                        }
+                    },
                 onDismiss = { onSelectTransaction(null) },
                 onSaveOverride = { newState, newMerchant ->
                     onApplyOverride(selectedTxn.id, newState, newMerchant)
@@ -677,66 +764,23 @@ private fun PassbookHeader(
                     }
                 }
             }
-            val isLockActive = isLocked || isLockEnabled
-            val lockContentDescription =
-                when {
-                    isLocked -> stringResource(R.string.passbook_lock_cd_locked)
-                    isLockEnabled -> stringResource(R.string.passbook_lock_cd_enabled)
-                    else -> stringResource(R.string.passbook_lock_cd_disabled)
-                }
-            val lockStateDescription =
-                when {
-                    isLocked -> stringResource(R.string.passbook_lock_state_locked)
-                    isLockEnabled -> stringResource(R.string.passbook_lock_state_enabled)
-                    else -> stringResource(R.string.passbook_lock_state_unlocked)
-                }
-            IconButton(
+            PassbookLockHeaderButton(
+                isLocked = isLocked,
+                isLockEnabled = isLockEnabled,
                 onClick = onHeaderLockClick,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics {
-                            contentDescription = lockContentDescription
-                            stateDescription = lockStateDescription
-                        }.testTag("toggle_finance_lock"),
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color =
-                        if (isLockActive) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
-                        },
-                    border =
-                        if (isLockActive) {
-                            null
-                        } else {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        },
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isLockActive) Icons.Filled.Lock else Icons.Outlined.LockOpen,
-                            contentDescription = null,
-                            tint =
-                                if (isLockActive) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
+            )
+            val balancesStateDescription =
+                stringResource(
+                    if (hideBalances) R.string.passbook_balances_state_hidden else R.string.passbook_balances_state_visible,
+                )
             IconButton(
                 onClick = onToggleHideBalances,
                 modifier =
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("toggle_hide_balances"),
+                        .semantics {
+                            stateDescription = balancesStateDescription
+                        }.testTag("toggle_hide_balances"),
             ) {
                 Surface(
                     shape = CircleShape,
@@ -772,7 +816,9 @@ private fun FinanceLockActiveBanner(modifier: Modifier = Modifier) {
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag("finance_lock_active_banner"),
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag("finance_lock_active_banner"),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1154,6 +1200,7 @@ private fun UpcomingAutoPayBanner(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("upcoming_autopay_banner"),
     ) {
         Column(
@@ -1235,6 +1282,7 @@ internal fun ActivityTransactionRow(
     hideBalances: Boolean,
     onClick: () -> Unit,
     categoryOverride: PassbookExpenseCategory? = null,
+    annotation: TransactionAnnotation? = null,
 ) {
     val subtitle = formatActivityTransactionSubtitle(txn = txn, hideBalances = hideBalances)
 
@@ -1271,6 +1319,15 @@ internal fun ActivityTransactionRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+
+                if (isManualCashTransaction(txn)) {
+                    StateBadgePill(
+                        text = stringResource(R.string.passbook_badge_cash),
+                        backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        textColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.testTag("txn_cash_badge_${txn.id}"),
+                    )
+                }
 
                 when {
                     txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
@@ -1328,6 +1385,11 @@ internal fun ActivityTransactionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            ActivityTransactionAnnotationSection(
+                transactionId = txn.id,
+                annotation = annotation,
+            )
         }
 
         Spacer(modifier = Modifier.width(10.dp))
@@ -1374,18 +1436,28 @@ fun StateBadgePill(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun TransactionDetailOverlay(
     transaction: FinancialTransaction,
     sourceSms: PassbookSmsRecord?,
     currentCategoryOverride: PassbookExpenseCategory?,
+    annotation: TransactionAnnotation? = null,
+    manualCashExpense: ManualCashExpense? = null,
     onSelectCategoryOverride: (PassbookExpenseCategory?) -> Unit,
+    onSaveAnnotation: (String, List<String>) -> Unit = { _, _ -> },
+    onEditManualCash: (() -> Unit)? = null,
+    onDeleteManualCash: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
     onOpenSourceSms: (String) -> Unit,
 ) {
     var selectedState by remember(transaction.id) { mutableStateOf(transaction.state) }
     var merchantInput by remember(transaction.id) { mutableStateOf(transaction.merchantDisplayName) }
+    var noteInput by remember(transaction.id, annotation?.note) { mutableStateOf(annotation?.note.orEmpty()) }
+    var tagsInput by remember(transaction.id, annotation?.tags) {
+        mutableStateOf(annotation?.tags?.let(::formatTransactionTags).orEmpty())
+    }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1415,10 +1487,19 @@ private fun TransactionDetailOverlay(
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    val headerSubtitle =
+                        if (isManualCashTransaction(transaction)) {
+                            "${stringResource(
+                                R.string.passbook_subtitle_manual_cash,
+                                SmsDateFormatter.formatDayMonth(transaction.occurredAtEpochMillis),
+                            )} · ${InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise)}"
+                        } else {
+                            "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(
+                                transaction.amountPaise,
+                            )}"
+                        }
                     Text(
-                        text = "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(
-                            transaction.amountPaise,
-                        )}",
+                        text = headerSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1431,6 +1512,55 @@ private fun TransactionDetailOverlay(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.passbook_detail_close_cd),
                     )
+                }
+            }
+
+            if (manualCashExpense != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_detail_cash_entry_header),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onEditManualCash != null) {
+                            TextButton(
+                                onClick = onEditManualCash,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("detail_edit_cash_button"),
+                            ) {
+                                Text(stringResource(R.string.passbook_detail_edit_cash_button))
+                            }
+                        }
+                        if (onDeleteManualCash != null) {
+                            TextButton(
+                                onClick = onDeleteManualCash,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("detail_delete_cash_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.passbook_detail_delete_cash_button),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1534,8 +1664,35 @@ private fun TransactionDetailOverlay(
                 onSelectCategoryOverride = onSelectCategoryOverride,
             )
 
+            PrivateSmsLabeledTextField(
+                value = noteInput,
+                onValueChange = { noteInput = it },
+                label = stringResource(R.string.passbook_detail_note_label),
+                placeholder = stringResource(R.string.passbook_detail_note_placeholder),
+                singleLine = true,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_note_input"),
+            )
+
+            PrivateSmsLabeledTextField(
+                value = tagsInput,
+                onValueChange = { tagsInput = it },
+                label = stringResource(R.string.passbook_detail_tags_label),
+                placeholder = stringResource(R.string.passbook_detail_tags_placeholder),
+                singleLine = true,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_tags_input"),
+            )
+
             Button(
-                onClick = { onSaveOverride(selectedState, merchantInput) },
+                onClick = {
+                    onSaveAnnotation(noteInput, parseTransactionTags(tagsInput))
+                    onSaveOverride(selectedState, merchantInput)
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 modifier =
                     Modifier
@@ -1697,4 +1854,94 @@ private fun PassbookCsvExportDialog(
             }
         },
     )
+}
+
+@Composable
+private fun PassbookLockHeaderButton(
+    isLocked: Boolean,
+    isLockEnabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val isLockActive = isLocked || isLockEnabled
+    val lockContentDescription =
+        when {
+            isLocked -> stringResource(R.string.passbook_lock_cd_locked)
+            isLockEnabled -> stringResource(R.string.passbook_lock_cd_enabled)
+            else -> stringResource(R.string.passbook_lock_cd_disabled)
+        }
+    val lockStateDescription =
+        when {
+            isLocked -> stringResource(R.string.passbook_lock_state_locked)
+            isLockEnabled -> stringResource(R.string.passbook_lock_state_enabled)
+            else -> stringResource(R.string.passbook_lock_state_unlocked)
+        }
+    IconButton(
+        onClick = onClick,
+        modifier =
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics {
+                    contentDescription = lockContentDescription
+                    stateDescription = lockStateDescription
+                }.testTag("toggle_finance_lock"),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color =
+                if (isLockActive) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLowest
+                },
+            border = if (isLockActive) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.size(44.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isLockActive) Icons.Filled.Lock else Icons.Outlined.LockOpen,
+                    contentDescription = null,
+                    tint =
+                        if (isLockActive) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityTransactionAnnotationSection(
+    transactionId: String,
+    annotation: TransactionAnnotation?,
+) {
+    if (annotation == null || annotation.isEmpty) return
+    if (annotation.note.isNotBlank()) {
+        Text(
+            text = annotation.note,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("txn_note_$transactionId"),
+        )
+    }
+    if (annotation.tags.isNotEmpty()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            annotation.tags.forEach { tag ->
+                StateBadgePill(
+                    text = "#$tag",
+                    backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("txn_tag_${transactionId}_$tag"),
+                )
+            }
+        }
+    }
 }

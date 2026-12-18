@@ -9,15 +9,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -34,9 +39,11 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -238,6 +245,127 @@ class WaveAt3FinanceA11yAndCleanupTest {
             .performScrollTo()
             .assertIsDisplayed()
     }
+
+    @Test
+    fun budgetEditorDialog_monthOnlyCheckbox_exposesSingleToggleableRowWithCheckboxRoleAndState() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetEditorDialog(
+                    initialCategory = null,
+                    monthLabel = "Nov 2026",
+                    activeYearMonth = "2026-11",
+                    existingBudgets = emptyList(),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onSave = { _, _, _ -> },
+                    onClear = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val checkboxRow = composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_MONTH_ONLY_CHECKBOX)
+        checkboxRow
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertIsOff()
+
+        val nodeText =
+            checkboxRow
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString(" ") { it.text }
+        assertTrue("Expected merged month-only label text, got: $nodeText", nodeText.contains("Apply to Nov 2026 only"))
+
+        // Verify there is no nested duplicate toggleable Checkbox child inside the row
+        val nestedToggleables =
+            composeRule
+                .onAllNodes(
+                    isToggleable() and hasAnyAncestor(hasTestTag(PassbookBudgetTestTags.BUDGET_MONTH_ONLY_CHECKBOX)),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+        assertEquals("Checkbox child must be non-interactive (onCheckedChange = null)", 0, nestedToggleables.size)
+
+        checkboxRow.performClick()
+        composeRule.waitForIdle()
+        checkboxRow
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+    }
+
+    @Test
+    fun passbookScreen_statusBannersAndBalanceToggle_exposePoliteLiveRegionsAndStateDescription() {
+        val summaryWithMandate = sampleSummary().copy(openUpcomingMandates = listOf(sampleUpcomingMandate()))
+
+        composeRule.setContent {
+            var hideBalances by remember { mutableStateOf(false) }
+            MySmsTheme {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = emptyList(),
+                            summary = summaryWithMandate,
+                            hideBalances = hideBalances,
+                            isFinanceLockEnabled = true,
+                            isFinanceLocked = false,
+                            isExportingCsv = true,
+                        ),
+                    onToggleHideBalances = { hideBalances = !hideBalances },
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("finance_lock_active_banner")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag("passbook_csv_exporting_banner")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("upcoming_autopay_banner"))
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("upcoming_autopay_banner")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        val hideBtn = composeRule.onNodeWithTag("toggle_hide_balances")
+        assertEquals("Balances visible", hideBtn.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        hideBtn.performClick()
+        composeRule.waitForIdle()
+        assertEquals("Balances hidden", hideBtn.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+    }
+
+    private fun sampleUpcomingMandate(): FinancialTransaction =
+        FinancialTransaction(
+            id = "mandate-a11y",
+            sourceSmsId = "SMS-M-A11Y",
+            accountId = "acct-hdfc-1234",
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "1234",
+            state = FinancialTransactionState.UPCOMING_MANDATE,
+            mandateStatus = MandateLifecycleStatus.OPEN,
+            umnOrMandateRef = "netflix@hdfcbank",
+            merchantRaw = "NETFLIX",
+            merchantNormalized = "netflix",
+            merchantDisplayName = "Netflix",
+            amountPaise = 64_900L,
+            scheduledDebitEpochMillis = 1_764_586_400_000L,
+            occurredAtEpochMillis = 1_764_500_000_000L,
+            paymentRail = PaymentRail.UPI_AUTOPAY,
+            direction = TransactionDirection.NOTICE,
+        )
 
     @Test
     fun csvExporter_usesRootLocaleDecimalFormatRegardlessOfDefaultLocale() {
