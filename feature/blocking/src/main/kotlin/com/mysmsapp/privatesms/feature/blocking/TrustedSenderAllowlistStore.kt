@@ -15,8 +15,35 @@ import org.json.JSONArray
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Immutable pre-normalized index of trusted sender comparison keys for O(1) lookup.
+ */
+class CompiledTrustedSenders internal constructor(
+    internal val normalizedKeys: Set<String>,
+) {
+    val isEmpty: Boolean
+        get() = normalizedKeys.isEmpty()
+
+    val size: Int
+        get() = normalizedKeys.size
+
+    fun isTrusted(senderAddress: String?): Boolean {
+        if (normalizedKeys.isEmpty() || senderAddress.isNullOrBlank()) return false
+        val candidateKey = TrustedSenderMatcher.normalizeComparisonKey(senderAddress)
+        if (candidateKey.isEmpty()) return false
+        if (candidateKey in normalizedKeys) return true
+        val candidateHeaderSuffix = TrustedSenderMatcher.extractHeaderSuffix(senderAddress)
+        return candidateHeaderSuffix != null && candidateHeaderSuffix in normalizedKeys
+    }
+
+    companion object {
+        val EMPTY = CompiledTrustedSenders(emptySet())
+    }
+}
 
 /**
  * Pure matching helper for Trusted Senders Allowlist.
@@ -24,21 +51,58 @@ import javax.inject.Singleton
  * Trusted senders bypass block rules, spam classification, and unknown-sender quarantine.
  */
 object TrustedSenderMatcher {
+    private data class CachedSnapshot(
+        val source: List<String>,
+        val compiled: CompiledTrustedSenders,
+    )
+
+    private val cachedSnapshot = AtomicReference<CachedSnapshot?>(null)
+
     fun normalizeForStorage(raw: String): String = raw.trim()
 
     fun normalizeComparisonKey(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
-        val digitsOnly = trimmed.filter { it.isDigit() }
-        val hasLetters = trimmed.any { it.isLetter() }
-        if (!hasLetters && digitsOnly.isNotEmpty()) {
+        var hasLetters = false
+        val digits = StringBuilder(trimmed.length)
+        for (index in trimmed.indices) {
+            val ch = trimmed[index]
+            if (ch.isLetter()) {
+                hasLetters = true
+                break
+            }
+            if (ch.isDigit()) {
+                digits.append(ch)
+            }
+        }
+        if (!hasLetters && digits.isNotEmpty()) {
+            val digitsOnly = digits.toString()
             return if (digitsOnly.length >= 10) {
                 digitsOnly.takeLast(10)
             } else {
                 digitsOnly
             }
         }
-        return trimmed.replace(Regex("\\s+"), "").uppercase(Locale.ROOT)
+        val compact = StringBuilder(trimmed.length)
+        for (index in trimmed.indices) {
+            val ch = trimmed[index]
+            if (!ch.isWhitespace()) {
+                compact.append(ch)
+            }
+        }
+        return compact.toString().uppercase(Locale.ROOT)
+    }
+
+    fun compile(trustedSenders: Collection<String>): CompiledTrustedSenders {
+        if (trustedSenders.isEmpty()) return CompiledTrustedSenders.EMPTY
+        val keys = HashSet<String>(trustedSenders.size)
+        for (trusted in trustedSenders) {
+            val key = normalizeComparisonKey(trusted)
+            if (key.isNotEmpty()) {
+                keys.add(key)
+            }
+        }
+        return if (keys.isEmpty()) CompiledTrustedSenders.EMPTY else CompiledTrustedSenders(keys)
     }
 
     fun isTrusted(
@@ -46,22 +110,37 @@ object TrustedSenderMatcher {
         trustedSenders: Collection<String>,
     ): Boolean {
         if (senderAddress.isNullOrBlank() || trustedSenders.isEmpty()) return false
-        val candidateKey = normalizeComparisonKey(senderAddress)
-        if (candidateKey.isEmpty()) return false
-        val candidateHeaderSuffix = extractHeaderSuffix(senderAddress)
-        return trustedSenders.any { trusted ->
-            val trustedKey = normalizeComparisonKey(trusted)
-            if (trustedKey.isEmpty()) {
-                false
-            } else if (trustedKey == candidateKey) {
-                true
-            } else {
-                candidateHeaderSuffix != null && trustedKey == candidateHeaderSuffix
-            }
-        }
+        return getOrCompile(trustedSenders).isTrusted(senderAddress)
     }
 
-    private fun extractHeaderSuffix(senderAddress: String): String? {
+    private fun getOrCompile(trustedSenders: Collection<String>): CompiledTrustedSenders {
+        val cached = cachedSnapshot.get()
+        if (cached != null && matchesSnapshot(cached.source, trustedSenders)) {
+            return cached.compiled
+        }
+        val snapshot = trustedSenders.toList()
+        val compiled = compile(snapshot)
+        cachedSnapshot.set(CachedSnapshot(source = snapshot, compiled = compiled))
+        return compiled
+    }
+
+    private fun matchesSnapshot(
+        cachedSource: List<String>,
+        candidate: Collection<String>,
+    ): Boolean {
+        if (cachedSource.size != candidate.size) return false
+        if (candidate is List<String>) {
+            return cachedSource == candidate
+        }
+        var index = 0
+        for (item in candidate) {
+            if (cachedSource[index] != item) return false
+            index++
+        }
+        return true
+    }
+
+    internal fun extractHeaderSuffix(senderAddress: String): String? {
         val dashIndex = senderAddress.indexOf('-')
         if (dashIndex < 0 || dashIndex >= senderAddress.lastIndex) return null
         val suffix = senderAddress.substring(dashIndex + 1).trim()
