@@ -37,7 +37,6 @@ import com.mysmsapp.privatesms.feature.finance.PassbookScreen
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.ceil
@@ -434,10 +433,11 @@ private fun FinancePassbookLifecycleEffects(
     }
 
     LaunchedEffect(isFinanceUnlocked, isFinanceLockEnabled, financeAuthSessionManager) {
-        while (isFinanceUnlocked && isFinanceLockEnabled) {
-            financeAuthSessionManager.checkAutoLockOnTimeout()
-            delay(1_000L)
-        }
+        if (!isFinanceUnlocked || !isFinanceLockEnabled) return@LaunchedEffect
+        awaitAutoLockDeadline(
+            nextDelayMillis = financeAuthSessionManager::nextAutoLockDelayMillis,
+            checkAutoLockOnTimeout = financeAuthSessionManager::checkAutoLockOnTimeout,
+        )
     }
 
     var wasFinanceUnlocked by remember { mutableStateOf(isFinanceUnlocked) }
@@ -450,12 +450,10 @@ private fun FinancePassbookLifecycleEffects(
     }
 
     LaunchedEffect(financeThrottledUntilMillis, financeAuthSessionManager) {
-        while (true) {
-            val seconds = remainingThrottleSeconds(financeAuthSessionManager)
-            onThrottleSecondsChanged(seconds)
-            if (seconds <= 0L) break
-            delay(250L)
-        }
+        awaitThrottleCountdown(
+            remainingThrottleMillis = financeAuthSessionManager::remainingThrottleMillis,
+            onSecondsChanged = onThrottleSecondsChanged,
+        )
     }
 }
 

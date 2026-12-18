@@ -182,6 +182,83 @@ class ThemeContrastTest {
     }
 
     @Test
+    fun `privateSmsFilterChip states meet WCAG 2_2 contrast across Light, Dark, and AMOLED`() {
+        val matrices =
+            listOf(
+                Triple("Light", LightColors, LightExtendedColors),
+                Triple("Dark", DarkColors, DarkExtendedColors),
+                Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+            )
+        matrices.forEach { (name, scheme, extended) ->
+            listOf(
+                "surface" to scheme.surface,
+                "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                "surfaceContainerLow" to scheme.surfaceContainerLow,
+                "surfaceContainer" to scheme.surfaceContainer,
+                "secondaryContainer" to scheme.secondaryContainer,
+            ).forEach { (bgName, bg) ->
+                assertContrastAtLeast(
+                    "$name: PrivateSmsFilterChip selected border (primary) on $bgName",
+                    scheme.primary,
+                    bg,
+                    WCAG_AA_NON_TEXT,
+                )
+            }
+
+            listOf(
+                "surface" to scheme.surface,
+                "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                "surfaceContainerLow" to scheme.surfaceContainerLow,
+                "surfaceContainer" to scheme.surfaceContainer,
+            ).forEach { (bgName, bg) ->
+                assertContrastAtLeast(
+                    "$name: PrivateSmsFilterChip unselected border (controlBorder) on $bgName",
+                    extended.controlBorder,
+                    bg,
+                    WCAG_AA_NON_TEXT,
+                )
+            }
+
+            assertContrastAtLeast(
+                "$name: PrivateSmsFilterChip selected content (onSecondaryContainer on secondaryContainer)",
+                scheme.onSecondaryContainer,
+                scheme.secondaryContainer,
+                WCAG_AA_NORMAL_TEXT,
+            )
+        }
+    }
+
+    @Test
+    fun `privateSmsSwitch states meet WCAG 2_2 contrast across Light, Dark, and AMOLED`() {
+        val matrices =
+            listOf(
+                Triple("Light", LightColors, LightExtendedColors),
+                Triple("Dark", DarkColors, DarkExtendedColors),
+                Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+            )
+        matrices.forEach { (name, scheme, extended) ->
+            assertContrastAtLeast(
+                "$name: PrivateSmsSwitch checked thumb on checked track",
+                extended.primaryAction.content,
+                extended.primaryAction.container,
+                WCAG_AA_NON_TEXT,
+            )
+            assertContrastAtLeast(
+                "$name: PrivateSmsSwitch unchecked thumb (outline) on unchecked track (surfaceContainerHighest)",
+                scheme.outline,
+                scheme.surfaceContainerHighest,
+                WCAG_AA_NON_TEXT,
+            )
+            assertContrastAtLeast(
+                "$name: PrivateSmsSwitch unchecked border (outline) on surface",
+                scheme.outline,
+                scheme.surface,
+                WCAG_AA_NON_TEXT,
+            )
+        }
+    }
+
+    @Test
     fun `resolveUseDarkTheme resolves every ThemePreference accurately`() {
         assertFalse(resolveUseDarkTheme(ThemePreference.SYSTEM, systemDark = false))
         assertTrue(resolveUseDarkTheme(ThemePreference.SYSTEM, systemDark = true))

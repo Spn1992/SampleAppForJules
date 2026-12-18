@@ -190,7 +190,12 @@ class MessageNotificationPrivacyFilter private constructor(
             if (!entity.isMuted) return@any false
             val rawKey = entity.threadKey.trim()
             if (rawKey.startsWith("thread:", ignoreCase = true)) return@any false
-            val candidateSender = rawKey.removePrefix("sender:").trim()
+            val candidateSender =
+                if (rawKey.startsWith("sender:", ignoreCase = true)) {
+                    rawKey.substring("sender:".length).trim()
+                } else {
+                    rawKey
+                }
             if (candidateSender.isEmpty()) return@any false
             if (candidateSender.equals(lowerSender, ignoreCase = true)) return@any true
             if (normalizedSender.isEmpty()) return@any false

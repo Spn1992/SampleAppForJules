@@ -5,10 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -27,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -100,74 +97,6 @@ fun SelectableRadioRow(
                 )
             }
         }
-    }
-}
-
-/**
- * Shared accessible toggle row exposing a single [Role.Switch] toggleable semantics node
- * with a non-interactive [PrivateSmsSwitch] (`onCheckedChange = null`) and guaranteed `48.dp`
- * minimum height so TalkBack visits each setting row once (WCAG 2.2 SC 4.1.2).
- */
-@Composable
-fun PrivateSmsToggleRow(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    title: String? = null,
-    titleContent: (@Composable () -> Unit)? = null,
-    subtitle: String? = null,
-    leadingIcon: (@Composable () -> Unit)? = null,
-    enabled: Boolean = true,
-    testTag: String? = null,
-    thumbContent: (@Composable () -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
-) {
-    val rowModifier =
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .let { base -> if (testTag != null) base.testTag(testTag) else base }
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            ).padding(contentPadding)
-    Row(
-        modifier = rowModifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (leadingIcon != null) {
-            leadingIcon()
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            if (titleContent != null) {
-                titleContent()
-            } else if (!title.isNullOrBlank()) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        PrivateSmsSwitch(
-            checked = checked,
-            onCheckedChange = null,
-            enabled = enabled,
-            thumbContent = thumbContent,
-        )
     }
 }
 

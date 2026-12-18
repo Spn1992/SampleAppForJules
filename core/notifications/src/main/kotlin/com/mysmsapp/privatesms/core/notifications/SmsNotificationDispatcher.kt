@@ -125,18 +125,22 @@ interface SmsNotificationDispatcher {
         smartRepliesEnabled: Boolean = true,
         isScamFlagged: Boolean = false,
         routingOptions: IncomingNotificationRoutingOptions,
-    ) = notifyIncomingSms(
-        messageUri = messageUri,
-        sender = sender,
-        body = body,
-        subId = subId,
-        threadId = threadId,
-        senderDisplayName = senderDisplayName,
-        category = routingOptions.categoryOverride ?: category,
-        otpMetadata = otpMetadata,
-        smartRepliesEnabled = smartRepliesEnabled,
-        isScamFlagged = isScamFlagged || routingOptions.phishingBanner != null,
-    )
+    ) {
+        if (routingOptions.isMutedSender) return
+        val effectiveScamFlag = isScamFlagged || routingOptions.phishingBanner != null
+        notifyIncomingSms(
+            messageUri = messageUri,
+            sender = sender,
+            body = body,
+            subId = subId,
+            threadId = threadId,
+            senderDisplayName = senderDisplayName,
+            category = routingOptions.categoryOverride ?: category,
+            otpMetadata = otpMetadata,
+            smartRepliesEnabled = smartRepliesEnabled && !effectiveScamFlag,
+            isScamFlagged = effectiveScamFlag,
+        )
+    }
 
     fun notifyIncomingMms(
         mmsUri: Uri?,
@@ -201,17 +205,20 @@ interface SmsNotificationDispatcher {
         otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
         isScamFlagged: Boolean = false,
         routingOptions: IncomingNotificationRoutingOptions,
-    ) = notifyIncomingMms(
-        mmsUri = mmsUri,
-        sender = sender,
-        subject = subject,
-        retryableDownloadPending = retryableDownloadPending,
-        subId = subId,
-        threadId = threadId,
-        senderDisplayName = senderDisplayName,
-        category = routingOptions.categoryOverride ?: category,
-        otpMetadata = otpMetadata,
-    )
+    ) {
+        if (routingOptions.isMutedSender) return
+        notifyIncomingMms(
+            mmsUri = mmsUri,
+            sender = sender,
+            subject = subject,
+            retryableDownloadPending = retryableDownloadPending,
+            subId = subId,
+            threadId = threadId,
+            senderDisplayName = senderDisplayName,
+            category = routingOptions.categoryOverride ?: category,
+            otpMetadata = otpMetadata,
+        )
+    }
 
     fun notifyFailedMessage(
         messageUri: Uri?,
@@ -331,6 +338,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val threadId: Long?,
         val subId: Int,
         val messages: List<ThreadMessageEntry> = emptyList(),
+        val isScamOrPhishing: Boolean = false,
     )
 
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
@@ -562,6 +570,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                         timestampMs = nowEpochMs,
                         senderName = displayTitle,
                     ),
+                isScamOrPhishing = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
             )
 
         val isPersonalReplyEligible =
@@ -755,6 +764,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                         timestampMs = nowEpochMs,
                         senderName = displayTitle,
                     ),
+                isScamOrPhishing = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
             )
 
         val notification =
@@ -845,6 +855,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 entries = entries,
                 otpCode = null,
                 silentOverride = true,
+                suppressReplyAction = existing?.isScamOrPhishing == true,
                 previewPrivacyMode = previewPrivacyMode,
             )
 
@@ -1247,6 +1258,9 @@ class AndroidSmsNotificationDispatcher private constructor(
         if (channelId != NotificationChannelRouter.CHANNEL_PERSONAL) {
             return emptyList()
         }
+        if (category != null && category != SmsCategory.PERSONAL) {
+            return emptyList()
+        }
         return smartReplyGenerator.generateReplies(
             SmartReplyContext(
                 body = body,
@@ -1496,6 +1510,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         subId: Int,
         entry: ThreadMessageEntry,
+        isScamOrPhishing: Boolean = false,
     ): List<ThreadMessageEntry> {
         pruneInactiveThreadStates()
         val state =
@@ -1510,6 +1525,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     threadId = threadId?.takeIf { it > 0L } ?: existing.threadId,
                     subId = if (subId >= 0) subId else existing.subId,
                     messages = updatedMessages,
+                    isScamOrPhishing = existing.isScamOrPhishing || isScamOrPhishing,
                 ) ?: ThreadNotificationState(
                     channelId = channelId,
                     sender = sender,
@@ -1517,6 +1533,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     threadId = threadId?.takeIf { it > 0L },
                     subId = subId,
                     messages = updatedMessages,
+                    isScamOrPhishing = isScamOrPhishing,
                 )
             }
         return state?.messages ?: listOf(entry)

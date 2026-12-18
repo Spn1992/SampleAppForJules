@@ -6,10 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -19,9 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 
@@ -43,24 +39,12 @@ internal fun ComposeScreenDialogs(
         )
     }
     if (uiState.showContactsPermissionRationale) {
-        AlertDialog(
+        PrivateSmsAlertDialog(
             onDismissRequest = onDismissContactsPermissionRationale,
             modifier = Modifier.testTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG),
-            title = {
-                Text(
-                    text = stringResource(R.string.compose_contacts_rationale_title),
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = stringResource(R.string.compose_contacts_rationale_title),
             text = {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(stringResource(R.string.compose_contacts_rationale_body))
-                }
+                Text(stringResource(R.string.compose_contacts_rationale_body))
             },
             confirmButton = {
                 TextButton(
@@ -83,22 +67,13 @@ internal fun ComposeScreenDialogs(
     if (uiState.multiNumberContactChoices.isNotEmpty()) {
         val contactName = uiState.multiNumberContactChoices.first().displayName
         val fallbackTitle = stringResource(R.string.compose_choose_phone_number_title)
-        AlertDialog(
+        PrivateSmsAlertDialog(
             onDismissRequest = onDismissMultiNumberContactDialog,
             modifier = Modifier.testTag(ComposeTestTags.MULTI_NUMBER_PICKER_DIALOG),
-            title = {
-                Text(
-                    text = contactName.ifBlank { fallbackTitle },
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = contactName.ifBlank { fallbackTitle },
             text = {
                 Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     uiState.multiNumberContactChoices.forEachIndexed { index, choice ->

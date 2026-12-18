@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -124,7 +124,7 @@ class WaveW1OtpExpiryAndGreyedChipsTest {
             )
 
         composeRule.setContent {
-            val expiryMinutes by prefsStore.expiryMinutes.collectAsState()
+            val expiryMinutes by prefsStore.expiryMinutes.collectAsStateWithLifecycle()
             MySmsTheme(darkTheme = false) {
                 InboxHomeScreen(
                     appName = "MySMSApp",

@@ -13,6 +13,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":feature:compose"))
     implementation(project(":core:logging"))
     implementation(project(":core:database"))
     implementation(project(":core:telephony"))

@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseResetResult
@@ -153,7 +153,7 @@ class WaveAj1AppWiringTest {
         var vaultTokenActive by mutableStateOf(false)
 
         composeRule.setContent {
-            val wholeAppEnabled by prefsStore.wholeAppFlagSecureEnabled.collectAsState()
+            val wholeAppEnabled by prefsStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
             FlagSecureScreenEffect(enabled = wholeAppEnabled)
             FlagSecureScreenEffect(enabled = vaultTokenActive)
         }

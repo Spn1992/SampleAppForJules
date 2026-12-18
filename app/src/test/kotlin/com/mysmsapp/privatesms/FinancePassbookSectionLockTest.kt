@@ -101,9 +101,9 @@ class FinancePassbookSectionLockTest {
         assertTrue(financeAuth.isFinanceUnlocked.value)
         assertFalse(viewModel.uiState.value.isFinanceLocked)
 
-        // Advance clock past 5-minute timeout -> periodic LaunchedEffect polling auto-locks session
+        // Advance clock past 5-minute timeout -> deadline-driven LaunchedEffect timer auto-locks session
         now += timeout + 1L
-        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.mainClock.advanceTimeBy(timeout + 1L)
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             !financeAuth.isFinanceUnlocked.value && viewModel.uiState.value.isFinanceLocked
         }
