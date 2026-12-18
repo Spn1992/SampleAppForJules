@@ -99,34 +99,38 @@ class RetentionPreferencesStore
         suspend fun setOtpRetention(
             window: OtpRetentionWindow,
             nowMillis: Long = System.currentTimeMillis(),
-        ) = upsertMetadata(KEY_RETENTION_OTP, window.name, nowMillis)
+        ) = appMetadataDao.upsertValue(
+            key = KEY_RETENTION_OTP,
+            value = window.name,
+            nowMillis = nowMillis,
+        )
 
         suspend fun setPromotionsRetention(
             window: FolderRetentionWindow,
             nowMillis: Long = System.currentTimeMillis(),
-        ) = upsertMetadata(KEY_RETENTION_PROMOTIONS, window.name, nowMillis)
+        ) = appMetadataDao.upsertValue(
+            key = KEY_RETENTION_PROMOTIONS,
+            value = window.name,
+            nowMillis = nowMillis,
+        )
 
         suspend fun setBlockedRetention(
             window: FolderRetentionWindow,
             nowMillis: Long = System.currentTimeMillis(),
-        ) = upsertMetadata(KEY_RETENTION_BLOCKED, window.name, nowMillis)
+        ) = appMetadataDao.upsertValue(
+            key = KEY_RETENTION_BLOCKED,
+            value = window.name,
+            nowMillis = nowMillis,
+        )
 
         suspend fun setSpamRetention(
             window: FolderRetentionWindow,
             nowMillis: Long = System.currentTimeMillis(),
-        ) = upsertMetadata(KEY_RETENTION_SPAM, window.name, nowMillis)
-
-        private suspend fun upsertMetadata(
-            key: String,
-            value: String,
-            nowMillis: Long,
-        ) {
-            appMetadataDao.upsertValue(
-                key = key,
-                value = value,
-                nowMillis = nowMillis,
-            )
-        }
+        ) = appMetadataDao.upsertValue(
+            key = KEY_RETENTION_SPAM,
+            value = window.name,
+            nowMillis = nowMillis,
+        )
 
         companion object {
             const val KEY_RETENTION_OTP = "retention_otp_window"
