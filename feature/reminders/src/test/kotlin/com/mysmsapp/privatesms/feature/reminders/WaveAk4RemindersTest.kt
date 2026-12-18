@@ -11,12 +11,15 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -217,9 +220,24 @@ class WaveAk4RemindersTest {
         }
 
         composeRule.onNodeWithText("Maa", substring = true).assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag("reminders_filter_ALL")),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
 
         composeRule.onNodeWithTag("reminders_filter_BILLS").performClick()
         composeRule.waitForIdle()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag("reminders_filter_BILLS")),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag("reminders_filter_ALL")),
+                useUnmergedTree = true,
+            ).assertDoesNotExist()
         composeRule.onNodeWithText("Maa", substring = true).assertDoesNotExist()
     }
 
@@ -246,6 +264,11 @@ class WaveAk4RemindersTest {
         // Select Custom time (seeded to initialTrigger = +5m), then advance live clock past it
         composeRule.onNodeWithTag("new_reminder_preset_CUSTOM").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag("new_reminder_preset_CUSTOM")),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
         currentNow = Instant.parse("2026-05-15T10:10:00Z").toEpochMilli()
         composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
         composeRule.waitForIdle()

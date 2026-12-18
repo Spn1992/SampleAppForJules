@@ -81,6 +81,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import kotlinx.coroutines.CancellationException
 
 /**
  * Typed navigation destination descriptor and Stitch-verified screen entrypoint for `:feature:scheduler`.
@@ -196,6 +197,7 @@ fun SchedulerRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val exactAlarmSettingsError = stringResource(R.string.scheduler_error_exact_alarm_settings)
 
     var pendingCancelUuid by remember { mutableStateOf<String?>(null) }
     var needsAttentionSheetUuid by remember { mutableStateOf<String?>(null) }
@@ -227,7 +229,13 @@ fun SchedulerRoute(
                 )
             },
             onCancelScheduledSmsClick = { uuid -> pendingCancelUuid = uuid },
-            onAllowExactTimingClick = { launchExactAlarmSettings(context, viewModel) },
+            onAllowExactTimingClick = {
+                launchExactAlarmSettings(
+                    context = context,
+                    viewModel = viewModel,
+                    errorMessage = exactAlarmSettingsError,
+                )
+            },
             onRetryFailedPartsClick = viewModel::onRetryFailedParts,
             onEditOrCancelClick = { uuid -> needsAttentionSheetUuid = uuid },
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
@@ -237,6 +245,7 @@ fun SchedulerRoute(
             initialSelectedScheduleUuid = initialSelectedScheduleUuid,
             showBottomNavBar = showBottomNavBar,
             useInternalActionSheetOnCardTap = false,
+            confirmCancelInActionSheet = false,
         )
 
         val attentionUuid = needsAttentionSheetUuid
@@ -399,14 +408,18 @@ private fun NeedsAttentionActionSheet(
 private fun launchExactAlarmSettings(
     context: Context,
     viewModel: SchedulerViewModel,
+    errorMessage: String,
 ) {
     runCatching {
         context.startActivity(viewModel.createRequestExactAlarmIntent())
+    }.onFailure { error ->
+        if (error is CancellationException) throw error
+        viewModel.onExactAlarmSettingsLaunchFailed(errorMessage)
     }
 }
 
 @Composable
-@Suppress("CyclomaticComplexMethod")
+@Suppress("CyclomaticComplexMethod", "LongParameterList")
 fun SchedulerScreen(
     state: SchedulerUiState,
     onBackClick: () -> Unit = {},
@@ -422,6 +435,7 @@ fun SchedulerScreen(
     initialSelectedScheduleUuid: String? = null,
     showBottomNavBar: Boolean = false,
     useInternalActionSheetOnCardTap: Boolean = true,
+    confirmCancelInActionSheet: Boolean = true,
     modifier: Modifier = Modifier,
     onSaveScheduledSmsEditWithDetails: (
         (
@@ -705,6 +719,7 @@ fun SchedulerScreen(
             ScheduledMessageActionSheet(
                 target = activeSheetTarget,
                 availableSims = state.availableSims,
+                confirmCancelInternally = confirmCancelInActionSheet,
                 onDismiss = { activeSheetUuid = null },
                 onConfirmCancel = { uuid ->
                     onCancelScheduledSmsClick?.invoke(uuid)

@@ -246,6 +246,11 @@ class SchedulerViewModel
             errorMessageState.value = null
         }
 
+        fun onExactAlarmSettingsLaunchFailed(message: String) {
+            lastFailedAction = null
+            errorMessageState.value = message
+        }
+
         fun onDismissStatusMessage() {
             transientStatusMessage.value = null
         }

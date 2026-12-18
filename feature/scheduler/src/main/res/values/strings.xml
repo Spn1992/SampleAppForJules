@@ -63,4 +63,10 @@
     <string name="scheduler_sheet_adjust_plus_1m">+1m</string>
     <string name="scheduler_error_retry_cta">Retry</string>
     <string name="scheduler_error_dismiss_cta">Dismiss</string>
+    <string name="scheduler_sheet_pick_date">Pick date</string>
+    <string name="scheduler_sheet_pick_time">Pick time</string>
+    <string name="scheduler_sheet_select_time">Select time</string>
+    <string name="scheduler_dialog_ok">OK</string>
+    <string name="scheduler_dialog_cancel">Cancel</string>
+    <string name="scheduler_error_exact_alarm_settings">Could not open Exact Alarm settings on this device.</string>
 </resources>

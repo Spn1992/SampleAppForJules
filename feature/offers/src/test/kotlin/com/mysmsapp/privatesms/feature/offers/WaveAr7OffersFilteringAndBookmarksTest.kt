@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.offers
 import android.app.Application
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +16,7 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -119,6 +122,11 @@ class WaveAr7OffersFilteringAndBookmarksTest {
                     .map { it.offerId } == listOf("offer-swiggy")
         }
         composeRule.waitForIdle()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(OffersTestTags.FILTER_SAVED)),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
         composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
         composeRule.onNodeWithText("Myntra").assertDoesNotExist()
 
@@ -132,6 +140,12 @@ class WaveAr7OffersFilteringAndBookmarksTest {
                     .map { it.offerId } == listOf("offer-uber")
         }
         composeRule.waitForIdle()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag(OffersTestTags.categoryFilterChip(OfferCategory.TRAVEL))),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
         composeRule.onNodeWithText("Uber").assertIsDisplayed()
         composeRule.onNodeWithText("Swiggy").assertDoesNotExist()
 
@@ -148,6 +162,11 @@ class WaveAr7OffersFilteringAndBookmarksTest {
                     .map { it.offerId } == listOf("offer-myntra")
         }
         composeRule.waitForIdle()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(OffersTestTags.BRAND_FILTER_CHIP)),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
         composeRule.onNodeWithText("Myntra").assertIsDisplayed()
         composeRule.onNodeWithText("Uber").assertDoesNotExist()
     }

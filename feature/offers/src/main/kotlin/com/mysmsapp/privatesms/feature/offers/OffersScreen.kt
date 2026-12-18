@@ -35,13 +35,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -83,6 +81,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -461,24 +460,13 @@ private fun OffersFilterRow(
                     OfferFilterTab.SAVED -> OffersTestTags.FILTER_SAVED
                     OfferFilterTab.USED -> OffersTestTags.FILTER_USED
                 }
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = isSelected,
                 onClick = { onSelectFilter(tab) },
                 shape = CircleShape,
                 leadingIcon =
-                    when {
-                        isSelected -> {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = extendedColors.primaryAction.content,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-
-                        tab == OfferFilterTab.EXPIRING_SOON -> {
+                    when (tab) {
+                        OfferFilterTab.EXPIRING_SOON -> {
                             {
                                 Icon(
                                     imageVector = Icons.Outlined.Schedule,
@@ -489,7 +477,7 @@ private fun OffersFilterRow(
                             }
                         }
 
-                        tab == OfferFilterTab.SAVED -> {
+                        OfferFilterTab.SAVED -> {
                             {
                                 Icon(
                                     imageVector = Icons.Outlined.BookmarkBorder,
@@ -514,6 +502,7 @@ private fun OffersFilterRow(
                     FilterChipDefaults.filterChipColors(
                         selectedContainerColor = extendedColors.primaryAction.container,
                         selectedLabelColor = extendedColors.primaryAction.content,
+                        selectedLeadingIconColor = extendedColors.primaryAction.content,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                         labelColor = MaterialTheme.colorScheme.onSurface,
                     ),
@@ -526,7 +515,6 @@ private fun OffersFilterRow(
                     ),
                 modifier =
                     Modifier
-                        .heightIn(min = 48.dp)
                         .semantics {
                             selected = isSelected
                             contentDescription = filterCd
