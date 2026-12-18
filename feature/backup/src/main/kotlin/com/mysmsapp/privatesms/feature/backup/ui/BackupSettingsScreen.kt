@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -199,6 +200,7 @@ fun BackupSettingsRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
+    val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val authOrchestrator =
         rememberVaultAuthOrchestrator(
@@ -356,7 +358,7 @@ fun BackupSettingsRoute(
                 isCreatingPinForRecovery = false
                 awaitingFinancePinForAction = true
                 offerPinSetupInBanner = false
-                recoveryAuthError = context.getString(R.string.backup_auth_enter_finance_pin)
+                recoveryAuthError = resources.getString(R.string.backup_auth_enter_finance_pin)
                 showRecoveryPinSheet = true
             }
             allowPinBootstrapOnMissingPin -> {
@@ -377,25 +379,25 @@ fun BackupSettingsRoute(
     fun launchBackupAuth(action: PendingBackupAuthAction) {
         pendingAuthAction = action
         awaitingFinancePinForAction = false
-        val actionDescription = context.getString(action.actionDescriptionRes)
+        val actionDescription = resources.getString(action.actionDescriptionRes)
         authOrchestrator.authenticateWithBiometrics(
             request =
                 VaultBiometricPromptRequest(
-                    title = context.getString(action.promptTitleRes),
-                    subtitle = context.getString(action.promptSubtitleRes),
-                    negativeButtonText = context.getString(R.string.backup_auth_use_vault_pin),
+                    title = resources.getString(action.promptTitleRes),
+                    subtitle = resources.getString(action.promptSubtitleRes),
+                    negativeButtonText = resources.getString(R.string.backup_auth_use_vault_pin),
                     allowDeviceCredentialFallback = true,
                 ),
             onActivityUnavailable = {
                 val noPinMessage =
                     if (canBootstrapInitialPin && !needsFinanceVerification(action)) {
-                        context.getString(R.string.backup_auth_unavailable_setup_pin, actionDescription)
+                        resources.getString(R.string.backup_auth_unavailable_setup_pin, actionDescription)
                     } else {
-                        context.getString(R.string.backup_auth_verification_required, actionDescription)
+                        resources.getString(R.string.backup_auth_verification_required, actionDescription)
                     }
                 fallbackToPinOrReportError(
                     action = action,
-                    vaultPinPromptMessage = context.getString(R.string.backup_auth_biometrics_unavailable_use_pin),
+                    vaultPinPromptMessage = resources.getString(R.string.backup_auth_biometrics_unavailable_use_pin),
                     noPinMessage = noPinMessage,
                     allowPinBootstrapOnMissingPin = true,
                 )
@@ -411,13 +413,13 @@ fun BackupSettingsRoute(
                     VaultBiometricAuthResult.Unavailable -> {
                         val noPinMessage =
                             if (canBootstrapInitialPin && !needsFinanceVerification(action)) {
-                                context.getString(R.string.backup_auth_lock_unavailable_setup_pin, actionDescription)
+                                resources.getString(R.string.backup_auth_lock_unavailable_setup_pin, actionDescription)
                             } else {
-                                context.getString(R.string.backup_auth_lock_unavailable)
+                                resources.getString(R.string.backup_auth_lock_unavailable)
                             }
                         fallbackToPinOrReportError(
                             action = action,
-                            vaultPinPromptMessage = context.getString(R.string.backup_auth_biometrics_unavailable_enter_pin),
+                            vaultPinPromptMessage = resources.getString(R.string.backup_auth_biometrics_unavailable_enter_pin),
                             noPinMessage = noPinMessage,
                             allowPinBootstrapOnMissingPin = true,
                         )
@@ -426,8 +428,8 @@ fun BackupSettingsRoute(
                     VaultBiometricAuthResult.Cancelled -> {
                         fallbackToPinOrReportError(
                             action = action,
-                            vaultPinPromptMessage = context.getString(R.string.backup_auth_cancelled_enter_pin),
-                            noPinMessage = context.getString(R.string.backup_auth_cancelled_verify, actionDescription),
+                            vaultPinPromptMessage = resources.getString(R.string.backup_auth_cancelled_enter_pin),
+                            noPinMessage = resources.getString(R.string.backup_auth_cancelled_verify, actionDescription),
                             allowPinBootstrapOnMissingPin = false,
                         )
                     }
@@ -435,8 +437,8 @@ fun BackupSettingsRoute(
                     is VaultBiometricAuthResult.Failed -> {
                         fallbackToPinOrReportError(
                             action = action,
-                            vaultPinPromptMessage = context.getString(R.string.backup_auth_failed_enter_pin),
-                            noPinMessage = context.getString(R.string.backup_auth_failed_verify, actionDescription),
+                            vaultPinPromptMessage = resources.getString(R.string.backup_auth_failed_enter_pin),
+                            noPinMessage = resources.getString(R.string.backup_auth_failed_verify, actionDescription),
                             allowPinBootstrapOnMissingPin = false,
                         )
                     }
@@ -563,7 +565,7 @@ fun BackupSettingsRoute(
                 context.startActivity(intent)
             } catch (_: ActivityNotFoundException) {
                 viewModel.onDriveOAuthBrowserLaunchFailed(
-                    context.getString(R.string.backup_drive_no_browser_error),
+                    resources.getString(R.string.backup_drive_no_browser_error),
                 )
             }
         }
@@ -769,7 +771,7 @@ fun BackupSettingsRoute(
                                         } else {
                                             0L
                                         }
-                                    recoveryAuthError = context.getString(R.string.backup_auth_incorrect_finance_pin)
+                                    recoveryAuthError = resources.getString(R.string.backup_auth_incorrect_finance_pin)
                                 },
                             )
                         } else {
@@ -781,11 +783,11 @@ fun BackupSettingsRoute(
                                         if (needsFinanceVerification(targetAction)) {
                                             if (isFinancePinConfigured) {
                                                 awaitingFinancePinForAction = true
-                                                recoveryAuthError = context.getString(R.string.backup_auth_enter_finance_pin)
+                                                recoveryAuthError = resources.getString(R.string.backup_auth_enter_finance_pin)
                                             } else {
                                                 dismissRecoveryPinSheet()
                                                 recoveryAuthError =
-                                                    context.getString(R.string.backup_auth_biometric_required_for_finance)
+                                                    resources.getString(R.string.backup_auth_biometric_required_for_finance)
                                             }
                                         } else {
                                             completeAuthenticatedAction(targetAction)
@@ -796,7 +798,7 @@ fun BackupSettingsRoute(
                                     }
                                 },
                                 onFailure = {
-                                    recoveryAuthError = context.getString(R.string.backup_auth_incorrect_vault_pin)
+                                    recoveryAuthError = resources.getString(R.string.backup_auth_incorrect_vault_pin)
                                 },
                             )
                         }
@@ -819,7 +821,7 @@ fun BackupSettingsRoute(
                                 }
                             },
                             onFailure = {
-                                recoveryAuthError = context.getString(R.string.backup_auth_verify_before_setting_pin)
+                                recoveryAuthError = resources.getString(R.string.backup_auth_verify_before_setting_pin)
                             },
                         )
                     },
