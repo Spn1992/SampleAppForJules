@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -245,21 +246,39 @@ fun PassbookScreen(
                                 }
                             }.fold(
                                 onSuccess = { count ->
-                                    resources.getString(
-                                        R.string.passbook_csv_export_success,
+                                    resources.getQuantityString(
+                                        R.plurals.passbook_csv_export_success_plural,
+                                        count,
                                         count,
                                         resources.getString(scope.labelResId),
                                     )
                                 },
-                                onFailure = { err ->
-                                    err.message ?: resources.getString(R.string.passbook_csv_export_failed)
+                                onFailure = {
+                                    resources.getString(R.string.passbook_csv_export_failed)
                                 },
                             )
                     }
                 }
             }
         }
-    val effectiveCsvFeedback = state.csvExportFeedbackMessage ?: localCsvFeedback
+    val resolvedLoadErrorMessage =
+        state.loadErrorMessageRes?.let { stringResource(it) } ?: state.loadErrorMessage
+    val resolvedCsvFeedback =
+        when (val feedback = state.csvExportFeedback) {
+            is PassbookCsvExportFeedback.Success ->
+                pluralStringResource(
+                    R.plurals.passbook_csv_export_success_plural,
+                    feedback.exportedCount,
+                    feedback.exportedCount,
+                    stringResource(feedback.scope.labelResId),
+                )
+            PassbookCsvExportFeedback.OpenFileError ->
+                stringResource(R.string.passbook_csv_export_open_error)
+            PassbookCsvExportFeedback.Failed ->
+                stringResource(R.string.passbook_csv_export_failed)
+            null -> state.csvExportFeedbackMessage
+        }
+    val effectiveCsvFeedback = resolvedCsvFeedback ?: localCsvFeedback
     val showExportCsvDialog = state.showExportCsvDialog || showLocalExportDialog
     val filteredMandateCaps =
         remember(
@@ -339,7 +358,7 @@ fun PassbookScreen(
                             .testTag("passbook_loading_state"),
                 )
             }
-        } else if (state.loadErrorMessage != null && summary.allTransactions.isEmpty() && summary.accounts.isEmpty()) {
+        } else if (resolvedLoadErrorMessage != null && summary.allTransactions.isEmpty() && summary.accounts.isEmpty()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 PassbookHeader(
                     hideBalances = hideBalances,
@@ -351,7 +370,7 @@ fun PassbookScreen(
                 )
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Error,
-                    message = state.loadErrorMessage,
+                    message = resolvedLoadErrorMessage,
                     icon = Icons.Outlined.ErrorOutline,
                     actionLabel = stringResource(R.string.passbook_retry),
                     onActionClick = onRetryLoad,
@@ -387,17 +406,17 @@ fun PassbookScreen(
                     )
                 }
 
-                if (state.loadErrorMessage != null) {
+                if (resolvedLoadErrorMessage != null) {
                     item(key = "passbook_load_error_banner") {
                         AccessibleStatusBanner(
-                            message = state.loadErrorMessage,
+                            message = resolvedLoadErrorMessage,
                             severity = AccessibleStatusBannerSeverity.Error,
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 4.dp)
                                     .testTag("passbook_error_state"),
-                            trailingContent = {
+                            actionsContent = {
                                 Button(
                                     onClick = onRetryLoad,
                                     modifier =
@@ -850,7 +869,7 @@ private fun LockedPassbookCard(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             modifier
                 .fillMaxWidth()
@@ -1054,7 +1073,7 @@ private fun NetSpendHeroCard(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()

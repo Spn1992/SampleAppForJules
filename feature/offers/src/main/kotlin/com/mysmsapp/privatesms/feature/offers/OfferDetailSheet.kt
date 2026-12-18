@@ -85,7 +85,7 @@ internal fun OfferDetailSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "${offer.senderAddress} · ${offer.expiryLabel}",
+                        text = "${offer.senderAddress} · ${resolveOfferExpiryLabel(offer)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

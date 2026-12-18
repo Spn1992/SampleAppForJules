@@ -675,8 +675,8 @@ class MessageSearchRepository private constructor(
         val tokens =
             rawQuery
                 .trim()
-                .split(Regex("\\s+"))
-                .map { it.replace(Regex("[^\\p{L}\\p{N}_+-]"), "") }
+                .split(FTS_WHITESPACE_REGEX)
+                .map { it.replace(FTS_DISALLOWED_TOKEN_CHARS_REGEX, "") }
                 .filter { it.isNotBlank() }
         if (tokens.isEmpty()) return null
         return tokens.joinToString(" ") { "$it*" }
@@ -940,6 +940,8 @@ class MessageSearchRepository private constructor(
         const val MAX_RECENT_QUERIES = 10
         const val MMS_VIDEO_MARKER = "mms video"
         const val VIDEO_MIME_PREFIX = "video/"
+        val FTS_WHITESPACE_REGEX = Regex("\\s+")
+        val FTS_DISALLOWED_TOKEN_CHARS_REGEX = Regex("[^\\p{L}\\p{N}_+-]")
         val VIDEO_FILE_EXTENSION_REGEX = Regex("""(?i)\b\S+\.(?:mp4|mov|mkv|webm|3gp|m4v)\b""")
         val AMOUNT_REGEX =
             Regex(

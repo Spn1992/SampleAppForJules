@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
@@ -32,7 +33,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import java.io.OutputStream
 import java.time.YearMonth
 import java.util.concurrent.ConcurrentHashMap
@@ -358,6 +358,17 @@ private fun matchesCheapSearchFields(
         annotation?.note?.contains(query, ignoreCase = true) == true ||
         annotation?.tags?.any { it.contains(query, ignoreCase = true) } == true
 
+sealed interface PassbookCsvExportFeedback {
+    data class Success(
+        val exportedCount: Int,
+        val scope: PassbookCsvExportScope,
+    ) : PassbookCsvExportFeedback
+
+    data object OpenFileError : PassbookCsvExportFeedback
+
+    data object Failed : PassbookCsvExportFeedback
+}
+
 data class PassbookUiState(
     val messages: List<PassbookSmsRecord>,
     val summary: MonthlyPassbookSummary,
@@ -380,8 +391,10 @@ data class PassbookUiState(
     val showExportCsvDialog: Boolean = false,
     val isExportingCsv: Boolean = false,
     val csvExportFeedbackMessage: String? = null,
+    val csvExportFeedback: PassbookCsvExportFeedback? = null,
     val isLoading: Boolean = false,
     val loadErrorMessage: String? = null,
+    @StringRes val loadErrorMessageRes: Int? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
     internal val manualCashCategories: Map<String, PassbookExpenseCategory> by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -660,7 +673,7 @@ class PassbookViewModel(
     private fun startObservingLedger() {
         val repo = repository ?: return
         ledgerLoadJob?.cancel()
-        _uiState.update { it.copy(isLoading = true, loadErrorMessage = null) }
+        _uiState.update { it.copy(isLoading = true, loadErrorMessage = null, loadErrorMessageRes = null) }
         ledgerLoadJob =
             viewModelScope.launch {
                 val persistedFlow =
@@ -680,11 +693,12 @@ class PassbookViewModel(
                     computeLedgerUpdate(persisted, pinnedRefTime, monthOverride)
                 }.flowOn(defaultDispatcher)
                     .catch { err ->
+                        if (err is CancellationException) throw err
                         _uiState.update { current ->
                             current.copy(
                                 isLoading = false,
-                                loadErrorMessage =
-                                    err.message?.takeIf { it.isNotBlank() } ?: LOAD_ERROR_MESSAGE,
+                                loadErrorMessage = LOAD_ERROR_MESSAGE,
+                                loadErrorMessageRes = R.string.passbook_error_load,
                             )
                         }
                     }.collectLatest { update ->
@@ -708,6 +722,7 @@ class PassbookViewModel(
                                 userOverrides = update.overrides,
                                 isLoading = false,
                                 loadErrorMessage = null,
+                                loadErrorMessageRes = null,
                             )
                         }
                     }
@@ -1085,7 +1100,13 @@ class PassbookViewModel(
 
     fun openExportCsvDialog() {
         if (_uiState.value.isFinanceLocked) return
-        _uiState.update { it.copy(showExportCsvDialog = true, csvExportFeedbackMessage = null) }
+        _uiState.update {
+            it.copy(
+                showExportCsvDialog = true,
+                csvExportFeedbackMessage = null,
+                csvExportFeedback = null,
+            )
+        }
     }
 
     fun dismissExportCsvDialog() {
@@ -1093,7 +1114,7 @@ class PassbookViewModel(
     }
 
     fun dismissCsvExportFeedback() {
-        _uiState.update { it.copy(csvExportFeedbackMessage = null) }
+        _uiState.update { it.copy(csvExportFeedbackMessage = null, csvExportFeedback = null) }
     }
 
     fun transactionsForCsvExport(scope: PassbookCsvExportScope): List<FinancialTransaction> {
@@ -1117,13 +1138,17 @@ class PassbookViewModel(
                 showExportCsvDialog = false,
                 isExportingCsv = true,
                 csvExportFeedbackMessage = null,
+                csvExportFeedback = null,
             )
         }
         viewModelScope.launch {
             try {
                 val exportedCount =
                     withContext(ioDispatcher) {
-                        val output = openOutputStream() ?: throw IOException("Could not open CSV export file")
+                        val output = openOutputStream()
+                        if (output == null) {
+                            return@withContext null
+                        }
                         output.use { stream ->
                             PassbookCsvExporter.writeTransactionsToStream(
                                 transactions = transactions,
@@ -1132,20 +1157,32 @@ class PassbookViewModel(
                             )
                         }
                     }
-                _uiState.update {
-                    it.copy(
-                        isExportingCsv = false,
-                        csvExportFeedbackMessage =
-                            "Exported $exportedCount settled transaction(s) to unencrypted CSV (${scope.label}).",
-                    )
+                if (exportedCount == null) {
+                    _uiState.update {
+                        it.copy(
+                            isExportingCsv = false,
+                            csvExportFeedbackMessage = "Could not open CSV export file",
+                            csvExportFeedback = PassbookCsvExportFeedback.OpenFileError,
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isExportingCsv = false,
+                            csvExportFeedbackMessage =
+                                "Exported $exportedCount settled transaction(s) to unencrypted CSV (${scope.label}).",
+                            csvExportFeedback = PassbookCsvExportFeedback.Success(exportedCount, scope),
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 _uiState.update {
                     it.copy(
                         isExportingCsv = false,
-                        csvExportFeedbackMessage = e.message ?: "CSV export failed",
+                        csvExportFeedbackMessage = "CSV export failed",
+                        csvExportFeedback = PassbookCsvExportFeedback.Failed,
                     )
                 }
             }

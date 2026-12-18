@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 internal val BlockRuleType.labelRes: Int
     get() =
@@ -106,6 +107,14 @@ internal fun BlockingTextResource.resolve(): String =
         }
     }
 
+private const val QUARANTINE_TIMESTAMP_PATTERN = "MMM d · h:mm a"
+private val QUARANTINE_TIMESTAMP_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+internal fun quarantineTimestampFormatter(locale: Locale = Locale.getDefault()): DateTimeFormatter =
+    QUARANTINE_TIMESTAMP_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+        DateTimeFormatter.ofPattern(QUARANTINE_TIMESTAMP_PATTERN, targetLocale)
+    }
+
 internal fun formatQuarantineTimestamp(
     epochMillis: Long,
     locale: Locale = Locale.getDefault(),
@@ -114,7 +123,7 @@ internal fun formatQuarantineTimestamp(
     Instant
         .ofEpochMilli(epochMillis)
         .atZone(zoneId)
-        .format(DateTimeFormatter.ofPattern("MMM d · h:mm a", locale))
+        .format(quarantineTimestampFormatter(locale))
 
 @Composable
 internal fun ConfirmDeleteRuleDialog(
