@@ -104,31 +104,6 @@ class CoreModelsTest {
     }
 
     @Test
-    fun `InboxSwipeAction supports OFF and PIN with expected labels, defaults, and storage parsing`() {
-        assertEquals("Off", InboxSwipeAction.OFF.label)
-        assertEquals("Pin / Unpin", InboxSwipeAction.PIN.label)
-        assertFalse(InboxSwipeAction.OFF.requiresDefaultSmsRole)
-        assertFalse(InboxSwipeAction.PIN.requiresDefaultSmsRole)
-        assertTrue(InboxSwipeAction.MARK_READ_UNREAD.requiresDefaultSmsRole)
-        assertTrue(InboxSwipeAction.MOVE_TO_TRASH.requiresDefaultSmsRole)
-        assertEquals(InboxSwipeAction.MARK_READ_UNREAD, InboxSwipeAction.DEFAULT_LEFT)
-        assertEquals(InboxSwipeAction.MOVE_TO, InboxSwipeAction.DEFAULT_RIGHT)
-
-        assertEquals(
-            InboxSwipeAction.OFF,
-            InboxSwipeAction.fromStorageName("off", InboxSwipeAction.DEFAULT_LEFT),
-        )
-        assertEquals(
-            InboxSwipeAction.PIN,
-            InboxSwipeAction.fromStorageName("PIN", InboxSwipeAction.DEFAULT_RIGHT),
-        )
-        assertEquals(
-            InboxSwipeAction.DEFAULT_LEFT,
-            InboxSwipeAction.fromStorageName("UNKNOWN", InboxSwipeAction.DEFAULT_LEFT),
-        )
-    }
-
-    @Test
     fun `InboxThreadSummary draft fields default safely and derive hasDraft from draftPreview`() {
         val baseThread =
             InboxThreadSummary(

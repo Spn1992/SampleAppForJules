@@ -34,8 +34,6 @@ enum class InboxFilterTab(
 enum class InboxSwipeAction(
     val label: String,
 ) {
-    OFF("Off"),
-    PIN("Pin / Unpin"),
     MARK_READ_UNREAD("Mark read / unread"),
     ARCHIVE("Archive"),
     MOVE_TO("Move to"),
