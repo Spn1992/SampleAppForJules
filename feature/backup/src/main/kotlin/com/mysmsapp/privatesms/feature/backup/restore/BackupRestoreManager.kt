@@ -35,6 +35,8 @@ import com.mysmsapp.privatesms.feature.backup.MmsFingerprintInput
 import com.mysmsapp.privatesms.feature.backup.MmsPartDigest
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
+import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
@@ -432,6 +434,10 @@ interface SmsRestoreStore {
     ): Int = 0
 
     suspend fun restoreThreadTriageStatesBatch(states: List<ThreadTriageStateBackupRecord>): Int = 0
+
+    suspend fun restorePassbookTransactionOverridesBatch(overrides: List<PassbookTransactionOverrideBackupRecord>): Int = 0
+
+    suspend fun restorePassbookCategoryOverridesBatch(overrides: List<PassbookCategoryOverrideBackupRecord>): Int = 0
 }
 
 private object NullOutputStream : OutputStream() {
@@ -468,6 +474,8 @@ class InMemorySmsRestoreStore(
     private val starredMessages = mutableListOf<StarredMessageBackupRecord>()
     private val singleMessageOverrides = mutableListOf<SingleMessageOverrideBackupRecord>()
     private val threadTriageStates = mutableListOf<ThreadTriageStateBackupRecord>()
+    private val passbookTransactionOverrides = mutableListOf<PassbookTransactionOverrideBackupRecord>()
+    private val passbookCategoryOverrides = mutableListOf<PassbookCategoryOverrideBackupRecord>()
 
     override suspend fun currentMessages(): List<SmsMessageRecord> = messages.toList()
 
@@ -629,7 +637,21 @@ class InMemorySmsRestoreStore(
         return states.size
     }
 
+    override suspend fun restorePassbookTransactionOverridesBatch(overrides: List<PassbookTransactionOverrideBackupRecord>): Int {
+        passbookTransactionOverrides.addAll(overrides)
+        return overrides.size
+    }
+
+    override suspend fun restorePassbookCategoryOverridesBatch(overrides: List<PassbookCategoryOverrideBackupRecord>): Int {
+        passbookCategoryOverrides.addAll(overrides)
+        return overrides.size
+    }
+
     fun restoredSettings(): Map<String, String> = settings.toMap()
+
+    fun restoredPassbookTransactionOverrides(): List<PassbookTransactionOverrideBackupRecord> = passbookTransactionOverrides.toList()
+
+    fun restoredPassbookCategoryOverrides(): List<PassbookCategoryOverrideBackupRecord> = passbookCategoryOverrides.toList()
 
     fun restoredScopedSenderRules(): List<ScopedSenderRuleBackupRecord> = scopedRules.toList()
 
@@ -1144,6 +1166,8 @@ class BackupRestoreManager(
                     "singleMessageOverridesRestored" to orgCounts.singleMessageOverridesRestored.toString(),
                     "threadTriageStatesRestored" to orgCounts.threadTriageStatesRestored.toString(),
                     "settingsRestored" to orgCounts.settingsRestored.toString(),
+                    "passbookTransactionOverridesRestored" to orgCounts.passbookTransactionOverridesRestored.toString(),
+                    "passbookCategoryOverridesRestored" to orgCounts.passbookCategoryOverridesRestored.toString(),
                     "schemaVersion" to schemaVersion.toString(),
                 ),
         )
@@ -1231,6 +1255,8 @@ class BackupRestoreManager(
             is NdjsonArchiveRecord.StarredMessage,
             is NdjsonArchiveRecord.SingleMessageOverride,
             is NdjsonArchiveRecord.ThreadTriageState,
+            is NdjsonArchiveRecord.PassbookTransactionOverride,
+            is NdjsonArchiveRecord.PassbookCategoryOverride,
             -> processOrganizationStreamingRecord(record, acc)
             is NdjsonArchiveRecord.BlobRef -> Unit
         }
@@ -1264,6 +1290,8 @@ class BackupRestoreManager(
                     acc.threadTriageBuffer.clear()
                 }
             }
+            is NdjsonArchiveRecord.PassbookTransactionOverride -> acc.passbookTransactionOverrideBuffer.add(record.record)
+            is NdjsonArchiveRecord.PassbookCategoryOverride -> acc.passbookCategoryOverrideBuffer.add(record.record)
             else -> Unit
         }
     }
@@ -1414,12 +1442,16 @@ private class StreamingApplyAccumulator(
     val starredMessageBuffer = ArrayList<StarredMessageBackupRecord>()
     val singleMessageOverrideBuffer = ArrayList<SingleMessageOverrideBackupRecord>()
     val threadTriageBuffer = ArrayList<ThreadTriageStateBackupRecord>()
+    val passbookTransactionOverrideBuffer = ArrayList<PassbookTransactionOverrideBackupRecord>()
+    val passbookCategoryOverrideBuffer = ArrayList<PassbookCategoryOverrideBackupRecord>()
 
     var blockRulesRestored = 0
     var customFoldersRestored = 0
     var starredMessagesRestored = 0
     var singleMessageOverridesRestored = 0
     var threadTriageStatesRestored = 0
+    var passbookTransactionOverridesRestored = 0
+    var passbookCategoryOverridesRestored = 0
 
     fun applyVaultTrashBatchResult(result: VaultTrashBatchRestoreResult) {
         vaultItemsRestored += result.vaultItemsRestored
@@ -1530,6 +1562,18 @@ private suspend fun flushOrganizationRecords(
         } else {
             0
         }
+    if (acc.passbookTransactionOverrideBuffer.isNotEmpty()) {
+        for (chunk in acc.passbookTransactionOverrideBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            acc.passbookTransactionOverridesRestored += store.restorePassbookTransactionOverridesBatch(chunk)
+        }
+        acc.passbookTransactionOverrideBuffer.clear()
+    }
+    if (acc.passbookCategoryOverrideBuffer.isNotEmpty()) {
+        for (chunk in acc.passbookCategoryOverrideBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            acc.passbookCategoryOverridesRestored += store.restorePassbookCategoryOverridesBatch(chunk)
+        }
+        acc.passbookCategoryOverrideBuffer.clear()
+    }
     return RestoredOrganizationCounts(
         blockRulesRestored = acc.blockRulesRestored,
         customFoldersRestored = acc.customFoldersRestored,
@@ -1537,6 +1581,8 @@ private suspend fun flushOrganizationRecords(
         singleMessageOverridesRestored = acc.singleMessageOverridesRestored,
         threadTriageStatesRestored = acc.threadTriageStatesRestored,
         settingsRestored = settingsRestored,
+        passbookTransactionOverridesRestored = acc.passbookTransactionOverridesRestored,
+        passbookCategoryOverridesRestored = acc.passbookCategoryOverridesRestored,
     )
 }
 

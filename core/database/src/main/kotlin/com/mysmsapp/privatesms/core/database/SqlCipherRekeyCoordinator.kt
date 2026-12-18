@@ -21,34 +21,6 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * Formats 256-bit raw SQLCipher keys into standard SQLCipher hex-key pragma literals
- * (`x'<64 lowercase hex chars>'`).
- *
- * Security guardrail: NEVER log the returned SQL or hex string.
- */
-object SqlCipherHexKeyFormatter {
-    private val HEX_CHARS = "0123456789abcdef".toCharArray()
-
-    fun formatRawHexLiteral(rawKey: ByteArray): String {
-        require(rawKey.size == DatabaseMasterKeyPolicy.RAW_DB_KEY_BYTES) {
-            "SQLCipher raw key must be exactly ${DatabaseMasterKeyPolicy.RAW_DB_KEY_BYTES} bytes."
-        }
-        val chars = CharArray(3 + rawKey.size * 2)
-        chars[0] = 'x'
-        chars[1] = '\''
-        for (i in rawKey.indices) {
-            val value = rawKey[i].toInt() and 0xFF
-            chars[2 + i * 2] = HEX_CHARS[value ushr 4]
-            chars[2 + i * 2 + 1] = HEX_CHARS[value and 0x0F]
-        }
-        chars[chars.lastIndex] = '\''
-        return String(chars).also { SecretMemory.zeroize(chars) }
-    }
-
-    fun buildRekeyPragmaSql(rawKey: ByteArray): String = "PRAGMA rekey = \"${formatRawHexLiteral(rawKey)}\""
-}
-
-/**
  * Re-keys an open SQLCipher database using the supplied 256-bit key material.
  *
  * Security guardrail: NEVER log [newKeyBytes] or embed key material in exception messages.

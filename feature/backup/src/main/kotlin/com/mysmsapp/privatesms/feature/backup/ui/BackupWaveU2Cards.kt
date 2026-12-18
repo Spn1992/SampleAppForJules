@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,14 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -46,6 +42,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -189,7 +186,6 @@ private fun ContentToggleRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BackupImportAndPlaintextExportCard(
     isImportingXml: Boolean,
@@ -318,18 +314,12 @@ internal fun PlaintextExportConfirmationDialog(
     var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
     var includeVaultAndTrash by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    PrivateSmsAlertDialog(
         modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_DIALOG),
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.backup_export_plaintext_dialog_title),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.backup_export_plaintext_dialog_title),
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -442,19 +432,12 @@ internal fun DeleteAllCloudBackupsDialog(
             DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> stringResource(R.string.backup_drive_scope_visible_title)
             DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> stringResource(R.string.backup_drive_scope_hidden_title)
         }
-    AlertDialog(
+    PrivateSmsAlertDialog(
         modifier = Modifier.testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_DIALOG),
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.backup_delete_all_cloud_title),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.backup_delete_all_cloud_title),
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(stringResource(R.string.backup_delete_all_cloud_body, scopeLabel))
-            }
+            Text(stringResource(R.string.backup_delete_all_cloud_body, scopeLabel))
         },
         confirmButton = {
             TextButton(

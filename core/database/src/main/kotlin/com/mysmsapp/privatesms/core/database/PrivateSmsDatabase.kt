@@ -64,6 +64,23 @@ interface AppMetadataDao {
     suspend fun upsert(entity: AppMetadataEntity)
 
     @Transaction
+    suspend fun upsertValue(
+        key: String,
+        value: String,
+        nowMillis: Long,
+    ) {
+        val existing = getByKey(key)
+        upsert(
+            AppMetadataEntity(
+                metadataKey = key,
+                metadataValue = value,
+                createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
+                updatedAtEpochMillis = nowMillis,
+            ),
+        )
+    }
+
+    @Transaction
     suspend fun upsertAll(entities: List<AppMetadataEntity>) {
         entities.forEach { upsert(it) }
     }
@@ -1181,6 +1198,95 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v15 -> v16 migration consolidating:
+     * - Composite index `message_meta(storage_state, message_meta_id)` for keyset pagination
+     * - `trusted_senders` allowlist table with unique `normalized_address` index
+     * - `extracted_offers` category & bookmark columns (`category`, `is_saved`, `saved_at_epoch_millis`),
+     *   supporting indexes, and deterministic brand category backfill.
+     */
+    val MIGRATION_15_16: Migration =
+        object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_message_meta_id` " +
+                        "ON `message_meta` (`storage_state`, `message_meta_id`)",
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trusted_senders` (
+                        `trusted_id` TEXT NOT NULL,
+                        `display_address` TEXT NOT NULL,
+                        `normalized_address` TEXT NOT NULL,
+                        `note` TEXT,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`trusted_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_trusted_senders_normalized_address` " +
+                        "ON `trusted_senders` (`normalized_address`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_trusted_senders_created_at_epoch_millis` " +
+                        "ON `trusted_senders` (`created_at_epoch_millis`)",
+                )
+
+                db.execSQL(
+                    "ALTER TABLE `extracted_offers` ADD COLUMN `category` TEXT NOT NULL DEFAULT 'OTHER'",
+                )
+                db.execSQL(
+                    "ALTER TABLE `extracted_offers` ADD COLUMN `is_saved` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE `extracted_offers` ADD COLUMN `saved_at_epoch_millis` INTEGER",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_category` " +
+                        "ON `extracted_offers` (`category`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_is_saved_saved_at_epoch_millis` " +
+                        "ON `extracted_offers` (`is_saved`, `saved_at_epoch_millis`)",
+                )
+
+                db.execSQL(
+                    """
+                    UPDATE `extracted_offers`
+                    SET `category` = CASE LOWER(`merchant_normalized`)
+                        WHEN 'swiggy' THEN 'FOOD'
+                        WHEN 'zomato' THEN 'FOOD'
+                        WHEN 'dominos' THEN 'FOOD'
+                        WHEN 'bigbasket' THEN 'GROCERY'
+                        WHEN 'blinkit' THEN 'GROCERY'
+                        WHEN 'zepto' THEN 'GROCERY'
+                        WHEN 'myntra' THEN 'SHOPPING'
+                        WHEN 'ajio' THEN 'SHOPPING'
+                        WHEN 'amazon' THEN 'SHOPPING'
+                        WHEN 'flipkart' THEN 'SHOPPING'
+                        WHEN 'nykaa' THEN 'SHOPPING'
+                        WHEN 'lenskart' THEN 'SHOPPING'
+                        WHEN 'meesho' THEN 'SHOPPING'
+                        WHEN 'uber' THEN 'TRAVEL'
+                        WHEN 'ola' THEN 'TRAVEL'
+                        WHEN 'makemytrip' THEN 'TRAVEL'
+                        WHEN 'bookmyshow' THEN 'ENTERTAINMENT'
+                        WHEN 'pharmeasy' THEN 'HEALTH'
+                        WHEN 'tata_1mg' THEN 'HEALTH'
+                        WHEN 'paytm' THEN 'FINANCE'
+                        WHEN 'phonepe' THEN 'FINANCE'
+                        WHEN 'cred' THEN 'FINANCE'
+                        ELSE 'OTHER'
+                    END
+                    WHERE `category` = 'OTHER'
+                    """.trimIndent(),
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1197,6 +1303,7 @@ object DatabaseMigrations {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
+            MIGRATION_15_16,
         )
 }
 
@@ -1233,8 +1340,9 @@ object DatabaseMigrations {
         PassbookCategoryOverrideEntity::class,
         PassbookMonthlyBudgetEntity::class,
         KeywordSortingRuleEntity::class,
+        TrustedSenderEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -1270,7 +1378,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     abstract fun inboxThreadSummaryDao(): InboxThreadSummaryDao
 
-    abstract fun extractedOfferDao(): ExtractedOfferDao
+    internal abstract fun roomExtractedOfferDao(): RoomExtractedOfferDao
+
+    open fun extractedOfferDao(): ExtractedOfferDao = roomExtractedOfferDao()
 
     abstract fun boundedMessageQueryDao(): BoundedMessageQueryDao
 
@@ -1279,6 +1389,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun passbookMonthlyBudgetDao(): PassbookMonthlyBudgetDao
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
+
+    abstract fun trustedSenderDao(): TrustedSenderDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -1523,19 +1635,37 @@ object DatabaseModule {
     fun provideKeywordSortingRuleDao(database: PrivateSmsDatabase): KeywordSortingRuleDao = database.keywordSortingRuleDao()
 
     @Provides
+    fun provideTrustedSenderDao(database: PrivateSmsDatabase): TrustedSenderDao = database.trustedSenderDao()
+
+    @Provides
+    @Singleton
+    fun provideMessageEnrichmentPipeline(
+        classificationAuditDao: ClassificationAuditDao,
+        extractedOfferDao: ExtractedOfferDao,
+        passbookRepository: OfflinePassbookRepository,
+        scamDetector: DeterministicScamDetector,
+        otpExtractor: DeterministicOtpExtractor,
+    ): MessageEnrichmentPipeline =
+        MessageEnrichmentPipeline(
+            classificationAuditDao = classificationAuditDao,
+            extractedOfferDao = extractedOfferDao,
+            passbookRepository = passbookRepository,
+            scamDetector = scamDetector,
+            otpExtractor = otpExtractor,
+        )
+
+    @Provides
     @Singleton
     fun provideScopedInboxRepository(
         database: PrivateSmsDatabase,
         diagnosticLogger: DiagnosticLogger,
         passbookRepository: OfflinePassbookRepository,
-        scamDetector: DeterministicScamDetector,
-        otpExtractor: DeterministicOtpExtractor,
+        enrichmentPipeline: MessageEnrichmentPipeline,
     ): ScopedInboxRepository =
         ScopedInboxRepository(
             database = database,
             diagnosticLogger = diagnosticLogger,
             passbookRepository = passbookRepository,
-            scamDetector = scamDetector,
-            otpExtractor = otpExtractor,
+            enrichmentPipeline = enrichmentPipeline,
         )
 }

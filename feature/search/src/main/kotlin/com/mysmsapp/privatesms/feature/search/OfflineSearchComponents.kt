@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CurrencyRupee
 import androidx.compose.material.icons.outlined.Image
@@ -63,10 +63,11 @@ import java.util.Locale
 @Composable
 internal fun OfflineSearchHeader() {
     val colors = MaterialTheme.colorScheme
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = stringResource(R.string.offline_search_title),
@@ -77,7 +78,7 @@ internal fun OfflineSearchHeader() {
         Surface(
             color = colors.surfaceContainerLow,
             shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+            border = BorderStroke(1.dp, colors.outline),
             modifier = Modifier.testTag("offline_search_local_badge"),
         ) {
             Row(
@@ -168,7 +169,7 @@ internal fun OfflineSearchFilterRow(
                     ),
                 leadingIcon = {
                     Icon(
-                        imageVector = if (filters.starredOnly) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        imageVector = if (filters.starredOnly) Icons.Default.Check else Icons.Outlined.StarOutline,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -208,7 +209,7 @@ internal fun OfflineSearchFilterRow(
                     ),
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.MarkEmailUnread,
+                        imageVector = if (filters.unreadOnly) Icons.Default.Check else Icons.Outlined.MarkEmailUnread,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -278,7 +279,12 @@ private fun OfflineSearchAttributeFilterRow(
                 ),
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Outlined.Image,
+                    imageVector =
+                        if (filters.mediaFilter != SearchMediaFilter.ANY) {
+                            Icons.Default.Check
+                        } else {
+                            Icons.Outlined.Image
+                        },
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -310,7 +316,12 @@ private fun OfflineSearchAttributeFilterRow(
                 ),
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Outlined.CalendarToday,
+                    imageVector =
+                        if (filters.dateRange != SearchDateRange.ANY) {
+                            Icons.Default.Check
+                        } else {
+                            Icons.Outlined.CalendarToday
+                        },
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -381,7 +392,12 @@ private fun OfflineSearchAttributeFilterRow(
                 ),
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Outlined.Person,
+                    imageVector =
+                        if (filters.contactFilter.isNotBlank() || isContactFilterExpanded) {
+                            Icons.Default.Check
+                        } else {
+                            Icons.Outlined.Person
+                        },
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -412,7 +428,7 @@ private fun OfflineSearchAttributeFilterRow(
                 ),
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Outlined.Link,
+                    imageVector = if (filters.linksOnly) Icons.Default.Check else Icons.Outlined.Link,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -434,7 +450,7 @@ private fun OfflineSearchAttributeFilterRow(
                 ),
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Outlined.CurrencyRupee,
+                    imageVector = if (filters.amountOnly) Icons.Default.Check else Icons.Outlined.CurrencyRupee,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -617,16 +633,17 @@ internal fun OfflineSearchResultCard(
                 overflow = TextOverflow.Ellipsis,
             )
             if (item.simSlot != null || category != null) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     item.simSlot?.let { slot ->
                         SearchMetadataBadge(
                             label = stringResource(R.string.offline_search_sim_badge, slot),
                             containerColor = colors.surface,
                             contentColor = colors.onSurfaceVariant,
-                            borderColor = colors.outlineVariant,
+                            borderColor = colors.outline,
                             testTag = "offline_search_result_sim_${item.messageMetaId}",
                         )
                     }

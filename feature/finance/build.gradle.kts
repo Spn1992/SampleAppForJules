@@ -18,8 +18,6 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":intelligence:extractors"))
 
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-
     testImplementation(project(":feature:reminders"))
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

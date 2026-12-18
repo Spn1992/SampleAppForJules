@@ -30,6 +30,8 @@ import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
+import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
@@ -69,6 +71,7 @@ internal class StreamingDeviceBackupDataSource(
                     collected[key] = value
                 }
             }
+            collectDynamicSimSignatureSettings(database, collected)
             BackupSettingsAllowlist.filterAllowed(collected)
         }
     }
@@ -187,6 +190,29 @@ internal class StreamingDeviceBackupDataSource(
             database.passbookDao().getTransactionsSnapshot().map { it.toFinanceTransactionRecord() }
         }.asSequence()
 
+    override fun passbookTransactionOverrides(): Sequence<PassbookTransactionOverrideBackupRecord> =
+        runBlocking {
+            database.passbookDao().getOverridesSnapshot().map { entity ->
+                PassbookTransactionOverrideBackupRecord(
+                    transactionId = entity.transactionId,
+                    overriddenState = entity.overriddenState?.name,
+                    overriddenMerchantName = entity.overriddenMerchantName,
+                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                )
+            }
+        }.asSequence()
+
+    override fun passbookCategoryOverrides(): Sequence<PassbookCategoryOverrideBackupRecord> =
+        runBlocking {
+            database.passbookCategoryOverrideDao().getAllSnapshot().map { entity ->
+                PassbookCategoryOverrideBackupRecord(
+                    transactionId = entity.transactionId,
+                    categoryName = entity.categoryName,
+                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                )
+            }
+        }.asSequence()
+
     override fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> =
         sequence {
             val dao = database.vaultTrashDao()
@@ -239,6 +265,27 @@ internal class StreamingDeviceBackupDataSource(
     companion object {
         private const val HIDDEN_PAGE_SIZE = 100
         private const val SMS_AUDIT_BATCH_SIZE = 250
+    }
+}
+
+private fun collectDynamicSimSignatureSettings(
+    database: PrivateSmsDatabase,
+    destination: MutableMap<String, String>,
+) {
+    runCatching {
+        database.openHelper.readableDatabase
+            .query(
+                "SELECT metadata_key, metadata_value FROM app_metadata WHERE metadata_key LIKE ?",
+                arrayOf("${BackupSettingsAllowlist.SIM_SIGNATURE_KEY_PREFIX}%"),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val key = cursor.getString(0) ?: continue
+                    val value = cursor.getString(1) ?: continue
+                    if (BackupSettingsAllowlist.isAllowedKey(key)) {
+                        destination[key] = value
+                    }
+                }
+            }
     }
 }
 

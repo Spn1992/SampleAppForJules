@@ -105,9 +105,14 @@ fun VaultAndRecycleBinStatefulRoute(
         remember(authSessionManager) {
             authSessionManager.isUnlocked.map { unlocked -> !unlocked }
         }
-    val inventory by stateMachine.observeInventory(biometricLockedFlow).collectAsState(
-        initial =
-            VaultTrashInventory(
+    val inventoryFlow =
+        remember(stateMachine, biometricLockedFlow) {
+            stateMachine.observeInventory(biometricLockedFlow)
+        }
+    val inventoryState by inventoryFlow.collectAsState(initial = null)
+    val inventory =
+        inventoryState
+            ?: VaultTrashInventory(
                 vaultConversationCount = 0,
                 vaultMessageCount = 0,
                 vaultMmsPhotoCount = 0,
@@ -116,16 +121,17 @@ fun VaultAndRecycleBinStatefulRoute(
                 recycleBinMmsCount = 0,
                 recycleBinLeadItemTitle = null,
                 hiddenThreads = emptyList(),
-            ),
-    )
-    val vaultEntitiesState by dao
-        .observeMessagesByState(MessageStorageState.VAULT_OWNED)
-        .collectAsState(initial = null)
-    val trashEntitiesState by dao
-        .observeMessagesByState(MessageStorageState.TRASH_OWNED)
-        .collectAsState(initial = null)
-    val vaultEntities = vaultEntitiesState.orEmpty()
-    val trashEntities = trashEntitiesState.orEmpty()
+            )
+    val vaultEntitiesFlow =
+        remember(dao) {
+            dao.observeMessagesByState(MessageStorageState.VAULT_OWNED)
+        }
+    val vaultEntities by vaultEntitiesFlow.collectAsState(initial = emptyList())
+    val trashEntitiesFlow =
+        remember(dao) {
+            dao.observeMessagesByState(MessageStorageState.TRASH_OWNED)
+        }
+    val trashEntities by trashEntitiesFlow.collectAsState(initial = emptyList())
 
     // Auto-lock immediately when host lifecycle enters ON_STOP; re-check timeout on ON_RESUME.
     DisposableEffect(lifecycleOwner, authSessionManager) {
@@ -176,9 +182,14 @@ fun VaultAndRecycleBinStatefulRoute(
 
     fun canOpenEnterPinSheetWhileLocked(): Boolean = isPinConfigured && !hasPinStorageReadError
 
-    fun hasExistingProtectedVaultItemsFromObservedState(): Boolean =
-        vaultEntitiesState.hasExistingProtectedVaultItems() ||
-            trashEntitiesState.hasExistingProtectedVaultItems()
+    fun hasExistingProtectedVaultItemsFromObservedState(): Boolean {
+        val currentInventory = inventoryState ?: return true
+        return currentInventory.vaultConversationCount > 0 ||
+            currentInventory.vaultMessageCount > 0 ||
+            currentInventory.hiddenThreads.any {
+                it.storageState == MessageStorageState.VAULT_OWNED || it.hasVaultOrigin
+            }
+    }
 
     fun canBootstrapInitialPin(): Boolean =
         isAuthStateHydrated &&

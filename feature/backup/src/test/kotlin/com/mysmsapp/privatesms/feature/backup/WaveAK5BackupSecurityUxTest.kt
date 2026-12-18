@@ -68,6 +68,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupWaveU2TestTags
 import com.mysmsapp.privatesms.feature.backup.ui.formatDriveArchiveMetadata
 import com.mysmsapp.privatesms.feature.backup.ui.formatSafMetadata
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -569,7 +570,11 @@ class WaveAK5BackupSecurityUxTest {
                 restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
                 driveSyncClient = driveSyncClient,
                 financeAuthSessionManager = financeAuthSessionManager,
-                options = BackupSettingsViewModelOptions(isDriveSupportedOverride = true),
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = true,
+                        ioDispatcher = Dispatchers.Unconfined,
+                    ),
             )
         return viewModel to repo
     }

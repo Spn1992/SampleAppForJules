@@ -308,7 +308,7 @@ class ContactsResolverTest {
             selection: String?,
             selectionArgs: Array<out String>?,
             sortOrder: String?,
-        ): Cursor {
+        ): Cursor? {
             queryCount += 1
             val uriStr = uri.toString()
             return when {
@@ -320,7 +320,11 @@ class ContactsResolverTest {
                 ) ->
                     queryPhoneData(selection, selectionArgs)
                 uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) ->
-                    queryContactById(uri)
+                    if (selection?.contains(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP) == true) {
+                        null
+                    } else {
+                        queryContactById(uri)
+                    }
                 else -> MatrixCursor(projection ?: arrayOf("_id"))
             }
         }
@@ -361,13 +365,29 @@ class ContactsResolverTest {
                     ),
                 )
             val filtered =
-                if (selection?.contains(ContactsContract.CommonDataKinds.Phone.CONTACT_ID) == true &&
-                    !selectionArgs.isNullOrEmpty()
-                ) {
-                    val targetId = selectionArgs[0]
-                    phoneRows.filter { it.contactId == targetId }
-                } else {
-                    phoneRows
+                when {
+                    selection?.contains(ContactsContract.CommonDataKinds.Phone.CONTACT_ID) == true &&
+                        !selectionArgs.isNullOrEmpty() -> {
+                        val targetId = selectionArgs[0]
+                        phoneRows.filter { it.contactId == targetId }
+                    }
+                    selection?.contains(" IN (") == true && !selectionArgs.isNullOrEmpty() -> {
+                        val argDigits =
+                            selectionArgs
+                                .mapNotNull { arg -> arg.filter { it.isDigit() }.takeLast(10).takeIf { it.isNotEmpty() } }
+                                .toSet()
+                        val allRows =
+                            if (phoneRows.isNotEmpty()) {
+                                phoneRows + phoneLookupEntries.values
+                            } else {
+                                phoneLookupEntries.values.toList()
+                            }
+                        allRows.filter { row ->
+                            val rowDigits = row.number.filter { it.isDigit() }.takeLast(10)
+                            rowDigits in argDigits
+                        }
+                    }
+                    else -> phoneRows
                 }
             for (row in filtered) {
                 cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.type, null, row.lookupKey))

@@ -20,5 +20,4 @@ dependencies {
     implementation(project(":intelligence:rules"))
 
     testImplementation(libs.org.json)
-    testImplementation(libs.kotlinx.serialization.json)
 }

@@ -9,7 +9,6 @@ android {
 dependencies {
     api(project(":core:telephony"))
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
 
     testImplementation(libs.androidx.test.core)

@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
@@ -24,6 +25,7 @@ import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
@@ -55,6 +57,8 @@ import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
@@ -1122,6 +1126,67 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             if (parentSmsMeta.isNotEmpty()) dao.insertSmsMessagesIgnore(parentSmsMeta)
             if (accountEntities.isNotEmpty()) dao.upsertAccounts(accountEntities)
             if (entities.isNotEmpty()) dao.upsertTransactions(entities)
+        }
+    }
+
+    override suspend fun restorePassbookTransactionOverridesBatch(overrides: List<PassbookTransactionOverrideBackupRecord>): Int {
+        if (overrides.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().passbookDao()
+            val existingByTxId = dao.getOverridesSnapshot().associateBy { it.transactionId }
+            val entities =
+                overrides.mapNotNull { record ->
+                    val txId = record.transactionId.trim()
+                    if (txId.isEmpty()) return@mapNotNull null
+                    val existing = existingByTxId[txId]
+                    if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+                        return@mapNotNull null
+                    }
+                    val parsedState =
+                        record.overriddenState
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.let { raw ->
+                                FinancialTransactionState.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                            }
+                    UserTransactionOverrideEntity(
+                        transactionId = txId,
+                        overriddenState = parsedState,
+                        overriddenMerchantName = record.overriddenMerchantName,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    )
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertUserOverrides(chunk)
+            }
+            entities.size
+        }
+    }
+
+    override suspend fun restorePassbookCategoryOverridesBatch(overrides: List<PassbookCategoryOverrideBackupRecord>): Int {
+        if (overrides.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().passbookCategoryOverrideDao()
+            val existingByTxId = dao.getAllSnapshot().associateBy { it.transactionId }
+            val entities =
+                overrides.mapNotNull { record ->
+                    val txId = record.transactionId.trim()
+                    val category = record.categoryName.trim()
+                    if (txId.isEmpty() || category.isEmpty()) return@mapNotNull null
+                    val existing = existingByTxId[txId]
+                    if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+                        return@mapNotNull null
+                    }
+                    PassbookCategoryOverrideEntity(
+                        transactionId = txId,
+                        categoryName = category,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    )
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
+            }
+            entities.size
         }
     }
 

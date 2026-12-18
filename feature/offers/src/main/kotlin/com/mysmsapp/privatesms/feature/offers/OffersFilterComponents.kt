@@ -1,0 +1,272 @@
+package com.mysmsapp.privatesms.feature.offers
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun OffersEventEffect(
+    events: Flow<OffersUiEvent>,
+    snackbarHostState: SnackbarHostState,
+    scope: CoroutineScope,
+    onReplaceSnackbarJob: (Job) -> Unit,
+    onUndoStatusChange: (offerId: String, previousStatus: String) -> Unit,
+) {
+    val dismissedSnackbarMessage = stringResource(R.string.offers_dismissed_snackbar)
+    val markedUsedSnackbarMessage = stringResource(R.string.offers_marked_used_snackbar)
+    val undoLabel = stringResource(R.string.offers_dismissed_undo)
+    val latestUndoStatusChange by rememberUpdatedState(onUndoStatusChange)
+    val latestReplaceJob by rememberUpdatedState(onReplaceSnackbarJob)
+
+    LaunchedEffect(events) {
+        events.collect { event ->
+            when (event) {
+                is OffersUiEvent.ShowStatusUndoSnackbar -> {
+                    val message =
+                        when (event.action) {
+                            UndoableOfferAction.MARKED_USED -> markedUsedSnackbarMessage
+                            UndoableOfferAction.DISMISSED -> dismissedSnackbarMessage
+                        }
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val job =
+                        scope.launch {
+                            val result =
+                                snackbarHostState.showSnackbar(
+                                    message = message,
+                                    actionLabel = undoLabel,
+                                    duration = SnackbarDuration.Long,
+                                )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                latestUndoStatusChange(event.offerId, event.previousStatus)
+                            }
+                        }
+                    latestReplaceJob(job)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OffersSecondaryFilterRow(
+    brands: List<OfferBrandOption>,
+    selectedBrand: String?,
+    onOpenBrandPicker: () -> Unit,
+    categories: List<OfferCategory>,
+    selectedCategory: OfferCategory?,
+    onSelectCategory: (OfferCategory?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val selectedBrandDisplayName =
+        brands.firstOrNull { it.normalizedKey == selectedBrand }?.displayName
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup()
+                .testTag(OffersTestTags.CATEGORY_FILTERS_ROW),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (brands.isNotEmpty()) {
+            val brandChipLabel =
+                if (selectedBrandDisplayName != null) {
+                    stringResource(R.string.offers_filter_brand_selected, selectedBrandDisplayName)
+                } else {
+                    stringResource(R.string.offers_filter_brand_chip)
+                }
+            PrivateSmsFilterChip(
+                selected = selectedBrand != null,
+                onClick = onOpenBrandPicker,
+                label = {
+                    Text(
+                        text = brandChipLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                modifier = Modifier.testTag(OffersTestTags.BRAND_FILTER_CHIP),
+            )
+        }
+        categories.forEach { category ->
+            val isSelected = selectedCategory == category
+            val label = offerCategoryLabel(category)
+            PrivateSmsFilterChip(
+                selected = isSelected,
+                onClick = { onSelectCategory(category) },
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                modifier = Modifier.testTag(OffersTestTags.categoryFilterChip(category)),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun OffersBrandFilterSheet(
+    brands: List<OfferBrandOption>,
+    selectedBrand: String?,
+    onSelectBrand: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = OffersTestTags.BRAND_FILTER_SHEET,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.offers_filter_brand_sheet_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            BrandSheetOptionRow(
+                label = stringResource(R.string.offers_filter_all_brands),
+                selected = selectedBrand == null,
+                onClick = { onSelectBrand(null) },
+                testTag = OffersTestTags.brandFilterChip("all"),
+            )
+            brands.forEach { brand ->
+                BrandSheetOptionRow(
+                    label = brand.displayName,
+                    selected = selectedBrand == brand.normalizedKey,
+                    onClick = { onSelectBrand(brand.normalizedKey) },
+                    testTag = OffersTestTags.brandFilterChip(brand.normalizedKey),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrandSheetOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color =
+            if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            },
+        border =
+            BorderStroke(
+                width = if (selected) 1.5.dp else 1.dp,
+                color =
+                    if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        LocalPrivateSmsExtendedColors.current.controlBorder
+                    },
+            ),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.RadioButton, onClick = onClick)
+                .semantics { this.selected = selected }
+                .testTag(testTag),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                color =
+                    if (selected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                modifier = Modifier.weight(1f),
+            )
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun offerCategoryLabel(category: OfferCategory): String =
+    when (category) {
+        OfferCategory.FOOD_AND_DINING -> stringResource(R.string.offers_category_food)
+        OfferCategory.SHOPPING -> stringResource(R.string.offers_category_shopping)
+        OfferCategory.TRAVEL -> stringResource(R.string.offers_category_travel)
+        OfferCategory.ELECTRONICS -> stringResource(R.string.offers_category_electronics)
+        OfferCategory.ENTERTAINMENT -> stringResource(R.string.offers_category_entertainment)
+        OfferCategory.OTHER -> stringResource(R.string.offers_category_other)
+    }

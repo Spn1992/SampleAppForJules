@@ -113,11 +113,17 @@ class FinancePinStoreAndAuthSessionTest {
         assertTrue(session.isFinanceLockEnabled.value)
 
         // Re-unlock via biometrics and verify 5-minute inactivity timeout
+        assertEquals(null, session.nextAutoLockDelayMillis())
         session.unlockWithBiometricSuccess()
         assertTrue(session.isFinanceUnlocked.value)
-        now += 5L * 60L * 1000L + 1L
+        assertEquals(5L * 60L * 1000L, session.nextAutoLockDelayMillis())
+        now += 60_000L
+        assertEquals(4L * 60L * 1000L, session.nextAutoLockDelayMillis())
+        now += 4L * 60L * 1000L + 1L
+        assertEquals(0L, session.nextAutoLockDelayMillis())
         session.checkAutoLockOnTimeout()
         assertFalse(session.isFinanceUnlocked.value)
+        assertEquals(null, session.nextAutoLockDelayMillis())
 
         // Tampering with encrypted state file fails AEAD verification
         val stateFile = File(tempDir, KeystoreFinancePinStore.ENCRYPTED_STATE_FILE_NAME)

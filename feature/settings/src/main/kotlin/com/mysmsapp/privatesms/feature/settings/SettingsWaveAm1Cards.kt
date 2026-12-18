@@ -1,10 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +12,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,16 +33,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,7 +46,6 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -234,7 +225,7 @@ internal fun SettingsMmsAutoDownloadCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongParameterList")
 internal fun KeywordRuleEditorSheet(
@@ -298,6 +289,13 @@ internal fun KeywordRuleEditorSheet(
                 },
                 label = stringResource(R.string.settings_keyword_rule_input_label),
                 placeholder = stringResource(R.string.settings_keyword_rule_input_placeholder),
+                isError = showValidationError,
+                supportingText =
+                    if (showValidationError) {
+                        stringResource(R.string.settings_keyword_rule_min_length_error)
+                    } else {
+                        null
+                    },
                 singleLine = true,
                 modifier =
                     Modifier
@@ -407,7 +405,7 @@ internal fun KeywordRuleEditorSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EditMoveRuleSheet(
     rule: SavedMoveRuleSummary,
@@ -525,7 +523,6 @@ internal fun EditMoveRuleSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RuleDestinationSelector(
     selectedCategory: SmsCategory,
@@ -577,54 +574,12 @@ private fun RuleEditorPill(
     onClick: () -> Unit,
     testTag: String,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .clip(CircleShape)
-                .selectable(
-                    selected = isSelected,
-                    role = Role.RadioButton,
-                    onClick = onClick,
-                ).testTag(testTag)
-                .semantics {
-                    role = Role.RadioButton
-                    selected = isSelected
-                },
-        shape = CircleShape,
-        color =
-            if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-        border =
-            if (isSelected) {
-                null
-            } else {
-                BorderStroke(1.dp, extended.controlBorder)
-            },
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                style =
-                    MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                color =
-                    if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-            )
-        }
-    }
+    SettingsSelectablePill(
+        label = label,
+        selected = isSelected,
+        onClick = onClick,
+        testTag = testTag,
+    )
 }
 
 @Suppress("LongParameterList")

@@ -87,6 +87,15 @@
     <string name="backup_drive_restore_continue">Continue to unlock</string>
     <string name="backup_drive_restore_local_instead">Restore from local file instead</string>
     <string name="backup_drive_restore_latest">Latest</string>
+    <string name="backup_drive_scope_visible_short">Visible folder</string>
+    <string name="backup_drive_scope_hidden_short">Hidden app storage</string>
+    <string name="backup_saf_restore_picker_title">Choose a backup snapshot</string>
+    <string name="backup_saf_restore_picker_subtitle">Select a backup from your folder to unlock and restore messages and media attachments</string>
+    <string name="backup_saf_restore_picker_loading_cd">Loading backups from folder</string>
+    <string name="backup_saf_restore_picker_loading">Loading backups from folder…</string>
+    <string name="backup_saf_restore_picker_empty">No encrypted backups found in this folder.</string>
+    <string name="backup_saf_restore_browse_folder_btn">Browse folder snapshots</string>
+    <string name="backup_saf_restore_choose_other_folder_btn">Choose another folder</string>
     <string name="backup_drive_delete_single_title">Delete cloud backup?</string>
     <string name="backup_drive_delete_single_body">Permanently delete %1$s from Google Drive? Unused cloud media attachments will only be removed if all remaining cloud backups verify cleanly.</string>
     <string name="backup_drive_delete_single_cd">Delete %1$s from Google Drive</string>

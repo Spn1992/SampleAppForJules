@@ -106,10 +106,14 @@ data class BlockingUiState(
     val statusBannerMessage: String? = null,
     val statusBannerIsError: Boolean = false,
     val quarantineUnknownSenders: Boolean = false,
+    val isContactsPermissionGranted: Boolean = true,
+    val trustedSenders: List<String> = emptyList(),
+    val trustedSenderInput: String = "",
+    val trustedSenderInputError: String? = null,
 )
 
 @HiltViewModel
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class BlockingViewModel(
     private val repository: BlockingRepository,
     private val report1909Dispatcher: Report1909Dispatcher,
@@ -131,12 +135,90 @@ class BlockingViewModel(
     private var observeJob: Job? = null
     private var observeQuarantinedJob: Job? = null
     private var observeUnknownSenderPolicyJob: Job? = null
+    private var observeTrustedSendersJob: Job? = null
     private var allRules: List<BlockRuleItem> = emptyList()
 
     init {
+        _uiState.update {
+            it.copy(isContactsPermissionGranted = repository.hasContactsPermission())
+        }
         startObservingRules()
         startObservingQuarantinedMessages()
         startObservingUnknownSenderPolicy()
+        startObservingTrustedSenders()
+    }
+
+    private fun startObservingTrustedSenders() {
+        observeTrustedSendersJob?.cancel()
+        observeTrustedSendersJob =
+            viewModelScope.launch {
+                repository
+                    .observeTrustedSenders()
+                    .catch { /* keep last known allowlist */ }
+                    .collect { senders ->
+                        _uiState.update { it.copy(trustedSenders = senders) }
+                    }
+            }
+    }
+
+    fun updateTrustedSenderInput(value: String) {
+        _uiState.update {
+            it.copy(
+                trustedSenderInput = value,
+                trustedSenderInputError = null,
+            )
+        }
+    }
+
+    fun addTrustedSender() {
+        val raw = _uiState.value.trustedSenderInput.trim()
+        if (raw.length < 2) {
+            _uiState.update {
+                it.copy(trustedSenderInputError = "Enter a valid phone number or sender ID.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val added =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        repository.addTrustedSender(raw)
+                    }
+                }.getOrDefault(false)
+            if (added) {
+                _uiState.update {
+                    it.copy(
+                        trustedSenderInput = "",
+                        trustedSenderInputError = null,
+                        statusBannerMessage = "Added $raw to trusted senders.",
+                        statusBannerIsError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(trustedSenderInputError = "This sender is already in your trusted list.")
+                }
+            }
+        }
+    }
+
+    fun removeTrustedSender(sender: String) {
+        viewModelScope.launch {
+            val removed =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        repository.removeTrustedSender(sender)
+                    }
+                }.getOrDefault(false)
+            if (removed) {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Removed $sender from trusted senders.",
+                        statusBannerIsError = false,
+                    )
+                }
+            }
+        }
     }
 
     private fun startObservingUnknownSenderPolicy() {
@@ -153,6 +235,7 @@ class BlockingViewModel(
     }
 
     fun setQuarantineUnknownSenders(enabled: Boolean) {
+        val hasContacts = repository.hasContactsPermission()
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -162,13 +245,15 @@ class BlockingViewModel(
                 _uiState.update {
                     it.copy(
                         quarantineUnknownSenders = enabled,
+                        isContactsPermissionGranted = hasContacts,
                         statusBannerMessage =
-                            if (enabled) {
-                                "Unknown senders will be quarantined for review."
-                            } else {
-                                "Unknown-sender quarantine turned off."
+                            when {
+                                !enabled -> "Unknown-sender quarantine turned off."
+                                !hasContacts ->
+                                    "Unknown-sender quarantine saved, but Contacts permission is required before unsaved senders can be quarantined."
+                                else -> "Unknown senders will be quarantined for review."
                             },
-                        statusBannerIsError = false,
+                        statusBannerIsError = enabled && !hasContacts,
                     )
                 }
             }.onFailure {

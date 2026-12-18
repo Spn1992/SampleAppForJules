@@ -45,6 +45,8 @@ internal fun formatOrganizationCountsDetail(counts: RestoredOrganizationCounts?)
     if (counts.singleMessageOverridesRestored > 0) orgParts.add("${counts.singleMessageOverridesRestored} overrides")
     if (counts.threadTriageStatesRestored > 0) orgParts.add("${counts.threadTriageStatesRestored} thread states")
     if (counts.settingsRestored > 0) orgParts.add("${counts.settingsRestored} settings")
+    val passbookOverrides = counts.passbookTransactionOverridesRestored + counts.passbookCategoryOverridesRestored
+    if (passbookOverrides > 0) orgParts.add("$passbookOverrides passbook overrides")
     return orgParts.takeIf { it.isNotEmpty() }?.joinToString(", ")
 }
 
@@ -86,18 +88,33 @@ internal fun matchesSafArchiveUri(
 }
 
 @Suppress("TooGenericExceptionCaught")
-internal suspend fun loadLatestSafFolderArchive(
+internal suspend fun loadSafFolderArchives(
     safStorage: SafBackupStorage,
     treeUri: String,
     ioDispatcher: CoroutineDispatcher,
-): Result<SafArchiveEntry?> =
+): Result<List<SafArchiveEntry>> =
     try {
-        Result.success(withContext(ioDispatcher) { safStorage.listBackups(treeUri).firstOrNull() })
+        Result.success(withContext(ioDispatcher) { safStorage.listBackups(treeUri) })
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Result.failure(e)
     }
+
+internal fun BackupSettingsUiState.withSelectedSafArchive(
+    entry: SafArchiveEntry,
+    treeUri: String,
+): BackupSettingsUiState =
+    copy(
+        showSafRestorePickerSheet = false,
+        isLoadingSafArchives = false,
+        safArchivePickerError = null,
+    ).withSelectedArchiveUri(
+        uriString = entry.uriString,
+        displayName = entry.name,
+        sizeBytes = entry.sizeBytes,
+        blobTreeUri = treeUri,
+    )
 
 internal fun BackupSettingsUiState.withSelectedArchiveUri(
     uriString: String,

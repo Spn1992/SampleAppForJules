@@ -4,7 +4,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -568,7 +567,6 @@ private fun SheetHeaderRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReminderTypeChipRow(
     selectedType: ReminderType,
@@ -599,7 +597,6 @@ private fun ReminderTypeChipRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReminderPresetChipRow(
     presets: List<ReminderTimePreset>,
@@ -626,7 +623,6 @@ private fun ReminderPresetChipRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomDateTimeControls(
     customEpochDay: Long,

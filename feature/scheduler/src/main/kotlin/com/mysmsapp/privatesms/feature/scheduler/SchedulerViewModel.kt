@@ -26,13 +26,16 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatch
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -44,6 +47,7 @@ import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
+@Suppress("TooManyFunctions")
 class SchedulerViewModel
     @Inject
     @Suppress("LongParameterList")
@@ -59,12 +63,17 @@ class SchedulerViewModel
         private val transientStatusMessage = MutableStateFlow<String?>(null)
         private val errorMessageState = MutableStateFlow<String?>(null)
         private val streamRetryTrigger = MutableStateFlow(0)
+        private val simRefreshTrigger = MutableStateFlow(0)
+        private val contactsRefreshTrigger = MutableStateFlow(0)
+
+        @Volatile
+        private var lastObservedContactsPermission: Boolean? = null
         private var lastFailedAction: (() -> Unit)? = null
         private val contactDisplayNameCache = SchedulerContactDisplayNameCache(MAX_CONTACT_CACHE_SIZE)
 
-        private val observedMessages =
+        private val observedMessages: Flow<List<ScheduledMessageWithParts>> =
             streamRetryTrigger.flatMapLatest {
-                ledgerDao.observeAllWithParts().catch { error ->
+                ledgerDao.observeAllWithParts().distinctUntilChanged().catch { error ->
                     lastFailedAction = { streamRetryTrigger.value += 1 }
                     errorMessageState.value =
                         error.message?.takeIf { it.isNotBlank() }
@@ -73,38 +82,66 @@ class SchedulerViewModel
                 }
             }
 
-        val uiState: StateFlow<SchedulerUiState> =
+        private val activeSimsFlow: Flow<List<ActiveSimSlot>> =
+            combine(simRefreshTrigger, streamRetryTrigger) { simTick, retryTick -> simTick to retryTick }
+                .map {
+                    runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
+                }.distinctUntilChanged()
+                .flowOn(dispatcherProvider.io)
+
+        private val baseRefreshSignal: Flow<Pair<Int, Int>> =
+            combine(simRefreshTrigger, contactsRefreshTrigger) { simTick, contactsTick ->
+                simTick to contactsTick
+            }
+
+        private val baseUiStateFlow: Flow<SchedulerUiState> =
             combine(
                 observedMessages,
                 coordinator.canScheduleExactAlarms,
                 coordinator.armedDirectBootCount,
-                transientStatusMessage,
-                errorMessageState,
-            ) { allMessages, canExact, armedCount, statusMsg, errorMsg ->
+                activeSimsFlow,
+                baseRefreshSignal,
+            ) { allMessages, canExact, armedCount, availableSims, _ ->
+                lastObservedContactsPermission =
+                    runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
                 buildSchedulerUiState(
                     allMessages = allMessages,
                     canScheduleExactAlarms = canExact,
                     armedDirectBootCount = armedCount,
-                    statusMessage = statusMsg,
-                    errorMessage = errorMsg,
-                    canRetryError = errorMsg != null && lastFailedAction != null,
-                    availableSims = runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList()),
+                    statusMessage = null,
+                    errorMessage = null,
+                    canRetryError = false,
+                    availableSims = availableSims,
                     contactsResolver = contactsResolver,
                     contactDisplayNameCache = contactDisplayNameCache,
                 )
             }.flowOn(dispatcherProvider.io)
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5_000),
-                    initialValue =
-                        SchedulerUiState(
-                            isLoading = true,
-                            canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
-                        ),
+
+        val uiState: StateFlow<SchedulerUiState> =
+            combine(
+                baseUiStateFlow,
+                transientStatusMessage,
+                errorMessageState,
+            ) { baseState, statusMsg, errorMsg ->
+                syncContactsPermissionIfChanged()
+                baseState.copy(
+                    statusMessage = statusMsg,
+                    errorMessage = errorMsg,
+                    canRetryError = errorMsg != null && lastFailedAction != null,
                 )
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue =
+                    SchedulerUiState(
+                        isLoading = true,
+                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
+                    ),
+            )
 
         fun onForegroundResume() {
             contactDisplayNameCache.clear()
+            simRefreshTrigger.value += 1
             runAction(
                 fallbackError = "Unable to refresh scheduled messages.",
                 retry = { onForegroundResume() },
@@ -217,6 +254,18 @@ class SchedulerViewModel
         }
 
         fun createRequestExactAlarmIntent(): Intent = exactAlarmCapability.createRequestExactAlarmIntent()
+
+        private fun syncContactsPermissionIfChanged() {
+            val hasPermission = runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+            val previous = lastObservedContactsPermission
+            if (previous != null && previous != hasPermission) {
+                lastObservedContactsPermission = hasPermission
+                if (!hasPermission) {
+                    contactDisplayNameCache.clear()
+                }
+                contactsRefreshTrigger.value += 1
+            }
+        }
 
         private fun runAction(
             fallbackError: String,

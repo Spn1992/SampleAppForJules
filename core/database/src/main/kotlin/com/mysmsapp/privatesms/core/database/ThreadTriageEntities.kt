@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import kotlinx.coroutines.flow.Flow
@@ -64,6 +65,37 @@ interface ThreadTriageStateDao {
 
     @Query("DELETE FROM thread_triage_state WHERE thread_key = :threadKey")
     suspend fun deleteByThreadKey(threadKey: String)
+
+    @Query(
+        """
+        UPDATE thread_triage_state
+        SET is_archived = 0,
+            updated_at_millis = :updatedAtMillis
+        WHERE thread_key IN (:threadKeys)
+          AND is_archived = 1
+        """,
+    )
+    suspend fun clearArchivedForThreadKeysChunk(
+        threadKeys: List<String>,
+        updatedAtMillis: Long,
+    ): Int
+
+    @Transaction
+    suspend fun clearArchivedForThreadKeys(
+        threadKeys: List<String>,
+        updatedAtMillis: Long,
+    ): Int {
+        if (threadKeys.isEmpty()) return 0
+        var updatedRows = 0
+        for (chunk in threadKeys.distinct().chunked(UNARCHIVE_CHUNK_SIZE)) {
+            updatedRows += clearArchivedForThreadKeysChunk(chunk, updatedAtMillis)
+        }
+        return updatedRows
+    }
+
+    companion object {
+        private const val UNARCHIVE_CHUNK_SIZE = 500
+    }
 }
 
 data class SwipeGesturePreferences(
@@ -112,14 +144,10 @@ class SwipeGesturePreferencesStore
             action: InboxSwipeAction,
             nowMillis: Long = System.currentTimeMillis(),
         ) {
-            val existing = appMetadataDao.getByKey(KEY_SWIPE_LEFT_ACTION)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_SWIPE_LEFT_ACTION,
-                    metadataValue = action.name,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = KEY_SWIPE_LEFT_ACTION,
+                value = action.name,
+                nowMillis = nowMillis,
             )
         }
 
@@ -127,14 +155,10 @@ class SwipeGesturePreferencesStore
             action: InboxSwipeAction,
             nowMillis: Long = System.currentTimeMillis(),
         ) {
-            val existing = appMetadataDao.getByKey(KEY_SWIPE_RIGHT_ACTION)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_SWIPE_RIGHT_ACTION,
-                    metadataValue = action.name,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = KEY_SWIPE_RIGHT_ACTION,
+                value = action.name,
+                nowMillis = nowMillis,
             )
         }
 
