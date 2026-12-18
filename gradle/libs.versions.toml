@@ -32,7 +32,7 @@ bouncycastle = "1.87"
 litert = "2.4.2"
 biometric = "1.1.0"
 okhttp = "4.12.0"
-playServicesAuth = "21.3.0"
+playServicesAuth = "22.0.0"
 javaxInject = "1"
 
 junit4 = "4.13.2"
