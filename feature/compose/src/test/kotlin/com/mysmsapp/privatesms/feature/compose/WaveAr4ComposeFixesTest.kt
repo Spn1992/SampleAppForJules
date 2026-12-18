@@ -402,4 +402,163 @@ class WaveAr4ComposeFixesTest {
 
             assertTrue(viewModel.uiState.value.simpleCharactersEnabled)
         }
+
+    @Test
+    fun composeViewModel_setSimpleCharactersEnabled_usesUpsertValueAndPreservesCreatedAt() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val entries =
+                MutableStateFlow(
+                    mapOf(
+                        KEY_SIMPLE_CHARACTERS_ENABLED to
+                            AppMetadataEntity(
+                                metadataKey = KEY_SIMPLE_CHARACTERS_ENABLED,
+                                metadataValue = "false",
+                                createdAtEpochMillis = 1_000L,
+                                updatedAtEpochMillis = 1_000L,
+                            ),
+                    ),
+                )
+            val upsertValueCalls = mutableListOf<Pair<String, String>>()
+            val dao =
+                object : AppMetadataDao {
+                    override fun observeByKey(key: String): Flow<AppMetadataEntity?> = flowOf(entries.value[key])
+
+                    override suspend fun getByKey(key: String): AppMetadataEntity? = entries.value[key]
+
+                    override suspend fun upsert(entity: AppMetadataEntity) {
+                        entries.value = entries.value + (entity.metadataKey to entity)
+                    }
+
+                    override suspend fun upsertValue(
+                        key: String,
+                        value: String,
+                        nowMillis: Long,
+                    ) {
+                        upsertValueCalls += key to value
+                        super.upsertValue(key, value, nowMillis)
+                    }
+
+                    override suspend fun deleteByKey(key: String) {
+                        entries.value = entries.value - key
+                    }
+                }
+            val viewModel =
+                createComposeViewModelForSimpleCharsTest(
+                    context = context,
+                    dao = dao,
+                )
+
+            viewModel.setSimpleCharactersEnabled(true)
+            composeRule.waitForIdle()
+
+            assertEquals(listOf(KEY_SIMPLE_CHARACTERS_ENABLED to "true"), upsertValueCalls)
+            val afterEnable = dao.getByKey(KEY_SIMPLE_CHARACTERS_ENABLED)
+            assertEquals("true", afterEnable?.metadataValue)
+            assertEquals(1_000L, afterEnable?.createdAtEpochMillis)
+            assertTrue((afterEnable?.updatedAtEpochMillis ?: 0L) >= 1_000L)
+
+            viewModel.setSimpleCharactersEnabled(false)
+            composeRule.waitForIdle()
+
+            assertEquals(
+                listOf(
+                    KEY_SIMPLE_CHARACTERS_ENABLED to "true",
+                    KEY_SIMPLE_CHARACTERS_ENABLED to "false",
+                ),
+                upsertValueCalls,
+            )
+            val afterDisable = dao.getByKey(KEY_SIMPLE_CHARACTERS_ENABLED)
+            assertEquals("false", afterDisable?.metadataValue)
+            assertEquals(1_000L, afterDisable?.createdAtEpochMillis)
+            assertTrue((afterDisable?.updatedAtEpochMillis ?: 0L) >= (afterEnable?.updatedAtEpochMillis ?: 0L))
+        }
+
+    private fun createComposeViewModelForSimpleCharsTest(
+        context: Context,
+        dao: AppMetadataDao,
+    ): ComposeViewModel {
+        val noOpGateway =
+            object : SmsTransportGateway {
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntent: PendingIntent?,
+                ) = Unit
+
+                override fun downloadMultimediaMessage(
+                    subId: Int,
+                    contentLocation: String,
+                    destinationContentUri: Uri,
+                    downloadedIntent: PendingIntent?,
+                ) = Unit
+            }
+        val noOpNotifications =
+            object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+
+                override fun notifyIncomingSms(
+                    messageUri: Uri?,
+                    sender: String,
+                    body: String,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyIncomingMms(
+                    mmsUri: Uri?,
+                    sender: String?,
+                    subject: String?,
+                    retryableDownloadPending: Boolean,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyFailedMessage(
+                    messageUri: Uri?,
+                    recipient: String,
+                ) = Unit
+            }
+        val noOpSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+
+                override fun refreshInboxIfAuthorized() = Unit
+            }
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            }
+        val custody =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway = noOpGateway,
+                notificationDispatcher = noOpNotifications,
+                backgroundInboxSorter = noOpSorter,
+            )
+        return ComposeViewModel(
+            savedStateHandle = SavedStateHandle(),
+            smsRoleController = roleController,
+            outboundSmsCustodyHandler = custody,
+            appMetadataDao = dao,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+    }
 }

@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
@@ -247,14 +246,10 @@ class TrustedSenderAllowlistStore private constructor(
         val encoded = encodeList(senders)
         val dao = appMetadataDao
         if (dao != null) {
-            val existing = dao.getByKey(KEY_TRUSTED_SENDERS)
-            dao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_TRUSTED_SENDERS,
-                    metadataValue = encoded,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
-                    updatedAtEpochMillis = nowEpochMillis,
-                ),
+            dao.upsertValue(
+                key = KEY_TRUSTED_SENDERS,
+                value = encoded,
+                nowMillis = nowEpochMillis,
             )
         }
         fallbackSenders.value = senders

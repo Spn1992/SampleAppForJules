@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -229,14 +228,10 @@ class BlockingRepository internal constructor(
     ) {
         val dao = appMetadataDao
         if (dao != null) {
-            val existing = dao.getByKey(KEY_QUARANTINE_UNKNOWN_SENDERS)
-            dao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_QUARANTINE_UNKNOWN_SENDERS,
-                    metadataValue = enabled.toString(),
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
-                    updatedAtEpochMillis = nowEpochMillis,
-                ),
+            dao.upsertValue(
+                key = KEY_QUARANTINE_UNKNOWN_SENDERS,
+                value = enabled.toString(),
+                nowMillis = nowEpochMillis,
             )
         }
         fallbackQuarantineUnknownSenders.value = enabled
