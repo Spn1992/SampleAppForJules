@@ -17,6 +17,7 @@ import androidx.core.app.PendingIntentCompat
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
@@ -306,7 +307,9 @@ class InboundSmsPersistenceHandler private constructor(
     private val threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
     private val scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)?,
     private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)?,
+    private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
+    private val isUserUnlocked: () -> Boolean,
 ) {
     @Inject
     constructor(
@@ -323,6 +326,7 @@ class InboundSmsPersistenceHandler private constructor(
         threadTriageStateDao: Lazy<ThreadTriageStateDao>,
         scopedMoveRuleDao: Lazy<ScopedMoveRuleDao>,
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
+        singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
     ) : this(
         context = context,
@@ -339,7 +343,9 @@ class InboundSmsPersistenceHandler private constructor(
         threadTriageStateDaoProvider = { threadTriageStateDao.get() },
         scopedMoveRuleDaoProvider = { scopedMoveRuleDao.get() },
         keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
+        singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         trustedSenderDaoProvider = { trustedSenderDao.get() },
+        isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )
 
     constructor(
@@ -358,6 +364,8 @@ class InboundSmsPersistenceHandler private constructor(
         scopedMoveRuleDao: ScopedMoveRuleDao? = null,
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
         trustedSenderDao: TrustedSenderDao? = null,
+        singleMessageOverrideDao: SingleMessageOverrideDao? = null,
+        isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
     ) : this(
         context = context,
         notificationDispatcher = notificationDispatcher,
@@ -373,7 +381,9 @@ class InboundSmsPersistenceHandler private constructor(
         threadTriageStateDaoProvider = threadTriageStateDao?.let { dao -> { dao } },
         scopedMoveRuleDaoProvider = scopedMoveRuleDao?.let { dao -> { dao } },
         keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
+        singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
+        isUserUnlocked = isUserUnlocked,
     )
 
     @Suppress("CyclomaticComplexMethod", "LongMethod")
@@ -462,6 +472,8 @@ class InboundSmsPersistenceHandler private constructor(
                         ),
                     scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
                     keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
+                    singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+                    isUserUnlocked = isUserUnlocked,
                 )
             routeUnknownSenderMessageToQuarantine(
                 passbookDaoProvider = passbookDaoProvider,
@@ -480,6 +492,7 @@ class InboundSmsPersistenceHandler private constructor(
                     threadTriageStateDaoProvider = threadTriageStateDaoProvider,
                     threadId = resolvedThreadId,
                     senderAddress = sender,
+                    isUserUnlocked = isUserUnlocked,
                 ) &&
                 shouldAllowIncomingNotification(
                     threadId = resolvedThreadId,
@@ -504,6 +517,8 @@ class InboundSmsPersistenceHandler private constructor(
                         ),
                     scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
                     keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
+                    singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+                    isUserUnlocked = isUserUnlocked,
                 )
             val otpMetadata =
                 OtpNotificationMetadata(
@@ -593,7 +608,9 @@ class InboundMmsPersistenceHandler private constructor(
     private val threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
     private val scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)?,
     private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)?,
+    private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
+    private val isUserUnlocked: () -> Boolean,
 ) {
     @Inject
     constructor(
@@ -612,6 +629,7 @@ class InboundMmsPersistenceHandler private constructor(
         threadTriageStateDao: Lazy<ThreadTriageStateDao>,
         scopedMoveRuleDao: Lazy<ScopedMoveRuleDao>,
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
+        singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
     ) : this(
         context = context,
@@ -630,7 +648,9 @@ class InboundMmsPersistenceHandler private constructor(
         threadTriageStateDaoProvider = { threadTriageStateDao.get() },
         scopedMoveRuleDaoProvider = { scopedMoveRuleDao.get() },
         keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
+        singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         trustedSenderDaoProvider = { trustedSenderDao.get() },
+        isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )
 
     constructor(
@@ -651,6 +671,8 @@ class InboundMmsPersistenceHandler private constructor(
         scopedMoveRuleDao: ScopedMoveRuleDao? = null,
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
         trustedSenderDao: TrustedSenderDao? = null,
+        singleMessageOverrideDao: SingleMessageOverrideDao? = null,
+        isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -668,7 +690,9 @@ class InboundMmsPersistenceHandler private constructor(
         threadTriageStateDaoProvider = threadTriageStateDao?.let { dao -> { dao } },
         scopedMoveRuleDaoProvider = scopedMoveRuleDao?.let { dao -> { dao } },
         keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
+        singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
+        isUserUnlocked = isUserUnlocked,
     )
 
     @Suppress("LongMethod", "CyclomaticComplexMethod")
@@ -821,6 +845,8 @@ class InboundMmsPersistenceHandler private constructor(
                         ),
                     scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
                     keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
+                    singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+                    isUserUnlocked = isUserUnlocked,
                 )
             routeUnknownSenderMessageToQuarantine(
                 passbookDaoProvider = passbookDaoProvider,
@@ -839,6 +865,7 @@ class InboundMmsPersistenceHandler private constructor(
                     threadTriageStateDaoProvider = threadTriageStateDaoProvider,
                     threadId = threadId,
                     senderAddress = parsed.fromAddress,
+                    isUserUnlocked = isUserUnlocked,
                 ) &&
                 (
                     notificationPrivacyFilterProvider?.let { provider ->
@@ -874,6 +901,8 @@ class InboundMmsPersistenceHandler private constructor(
                         ),
                     scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
                     keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
+                    singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+                    isUserUnlocked = isUserUnlocked,
                 )
             val otpMetadata =
                 OtpNotificationMetadata(
@@ -1587,23 +1616,34 @@ internal data class InboundSmsSafetyEvaluation(
     val categoryOverride: SmsCategory? = null,
 )
 
+@Suppress("LongParameterList")
 internal fun evaluateInboundSmsSafety(
     scorer: JointSmsScorer,
     scamDetector: ScamSignalBoundary,
     sms: IncomingSms,
     scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)? = null,
     keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)? = null,
+    singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)? = null,
+    isUserUnlocked: () -> Boolean = { true },
 ): InboundSmsSafetyEvaluation {
     if (sms.sender.isBlank() && sms.body.isBlank()) {
         return InboundSmsSafetyEvaluation(category = null, isScamFlagged = false)
     }
-    val scopedRules = loadScopedRulesForSender(scopedMoveRuleDaoProvider, sms.sender)
-    val keywordRules = loadEnabledKeywordRules(keywordSortingRuleDaoProvider)
+    val unlocked = runCatching { isUserUnlocked() }.getOrDefault(false)
+    val scopedRules = if (unlocked) loadScopedRulesForSender(scopedMoveRuleDaoProvider, sms.sender) else emptyList()
+    val keywordRules = if (unlocked) loadEnabledKeywordRules(keywordSortingRuleDaoProvider) else emptyList()
+    val singleOverrides =
+        if (unlocked) {
+            loadSingleMessageOverridesForMessage(singleMessageOverrideDaoProvider, sms.messageId)
+        } else {
+            emptyMap()
+        }
     val decision =
         runCatching {
             scorer.classify(
                 sms = sms,
                 scopedRules = scopedRules,
+                singleMessageOverrides = singleOverrides,
                 includeTemplateHash = false,
                 keywordRules = keywordRules,
             )
@@ -1618,6 +1658,7 @@ internal fun evaluateInboundSmsSafety(
         decision != null &&
             (
                 decision.whyIsThisHere.appliedScopedRule != null ||
+                    singleOverrides.containsKey(sms.messageId) ||
                     keywordRules.any { it.ruleId == decision.winningRuleId }
             )
     return InboundSmsSafetyEvaluation(
@@ -1626,6 +1667,23 @@ internal fun evaluateInboundSmsSafety(
         phishingBanner = phishingBanner,
         categoryOverride = if (matchedUserRule) decision?.category else null,
     )
+}
+
+private fun loadSingleMessageOverridesForMessage(
+    singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
+    messageId: String,
+): Map<String, com.mysmsapp.privatesms.core.model.SingleMessageOverride> {
+    if (messageId.isBlank()) return emptyMap()
+    val dao = singleMessageOverrideDaoProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return emptyMap()
+    return runCatching {
+        runBlocking(Dispatchers.IO) {
+            dao
+                .getAllOverrides()
+                .firstOrNull { it.messageId == messageId }
+                ?.let { mapOf(it.messageId to it.toModel()) }
+                ?: emptyMap()
+        }
+    }.getOrDefault(emptyMap())
 }
 
 private fun loadScopedRulesForSender(
@@ -1654,11 +1712,23 @@ private fun loadEnabledKeywordRules(
     }.getOrDefault(emptyList())
 }
 
+internal object DirectBootGuard {
+    fun isUserUnlocked(context: Context?): Boolean {
+        if (context == null) return true
+        return runCatching {
+            val userManager = context.getSystemService(UserManager::class.java)
+            userManager == null || userManager.isUserUnlocked
+        }.getOrDefault(false)
+    }
+}
+
 internal fun isThreadOrSenderMuted(
     threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
     threadId: Long?,
     senderAddress: String?,
+    isUserUnlocked: () -> Boolean = { true },
 ): Boolean {
+    if (!runCatching { isUserUnlocked() }.getOrDefault(false)) return false
     val triageDao = threadTriageStateDaoProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return false
     return runCatching {
         runBlocking(Dispatchers.IO) {

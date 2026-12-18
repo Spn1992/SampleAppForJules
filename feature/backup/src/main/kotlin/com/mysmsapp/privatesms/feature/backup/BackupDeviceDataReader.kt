@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.database.Cursor
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
@@ -230,6 +231,19 @@ internal fun ScopedMoveRuleEntity.toScopedSenderRuleBackupRecord(): ScopedSender
         normalizedTemplateHash = normalizedTemplateHash,
         scopedCompositeKey = scopedCompositeKey,
         intentLabelsCsv = intentLabelsCsv,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+
+internal fun KeywordSortingRuleEntity.toKeywordSortingRuleBackupRecord(): KeywordSortingRuleBackupRecord =
+    KeywordSortingRuleBackupRecord(
+        ruleId = ruleId,
+        keyword = keyword,
+        targetCategory = targetCategory,
+        customFolderName = customFolderName,
+        matchMode = matchMode,
+        isEnabled = isEnabled,
+        priority = priority,
         createdAtEpochMs = createdAtEpochMs,
         updatedAtEpochMs = updatedAtEpochMs,
     )

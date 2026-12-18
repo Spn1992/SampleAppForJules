@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
@@ -56,6 +57,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
@@ -392,6 +394,31 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 }
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
                 dao.upsertRulesInTransaction(chunk)
+            }
+            entities.size
+        }
+    }
+
+    override suspend fun restoreKeywordSortingRulesBatch(rules: List<KeywordSortingRuleBackupRecord>): Int {
+        if (rules.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().keywordSortingRuleDao()
+            val entities =
+                rules.map { record ->
+                    KeywordSortingRuleEntity(
+                        ruleId = record.ruleId,
+                        keyword = record.keyword,
+                        targetCategory = record.targetCategory,
+                        customFolderName = record.customFolderName,
+                        matchMode = record.matchMode,
+                        isEnabled = record.isEnabled,
+                        priority = record.priority,
+                        createdAtEpochMs = record.createdAtEpochMs,
+                        updatedAtEpochMs = record.updatedAtEpochMs,
+                    )
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
             }
             entities.size
         }

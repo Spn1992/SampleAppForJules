@@ -2516,7 +2516,7 @@ private fun ConversationTopBar(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Move to Trash") },
+                                text = { Text(stringResource(R.string.inbox_message_actions_move_to_trash)) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,

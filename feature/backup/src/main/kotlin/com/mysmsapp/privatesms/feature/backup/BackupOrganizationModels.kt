@@ -68,6 +68,19 @@ data class BlockRuleBackupRecord(
 )
 
 @Serializable
+data class KeywordSortingRuleBackupRecord(
+    val ruleId: String,
+    val keyword: String,
+    val targetCategory: String,
+    val customFolderName: String? = null,
+    val matchMode: String,
+    val isEnabled: Boolean = true,
+    val priority: Int = 0,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Serializable
 data class CustomFolderBackupRecord(
     val folderId: String,
     val displayName: String,
@@ -122,6 +135,7 @@ data class PassbookCategoryOverrideBackupRecord(
 
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
+    val keywordSortingRulesRestored: Int = 0,
     val customFoldersRestored: Int = 0,
     val starredMessagesRestored: Int = 0,
     val singleMessageOverridesRestored: Int = 0,
@@ -133,6 +147,7 @@ data class RestoredOrganizationCounts(
     val totalItems: Int
         get() =
             blockRulesRestored +
+                keywordSortingRulesRestored +
                 customFoldersRestored +
                 starredMessagesRestored +
                 singleMessageOverridesRestored +

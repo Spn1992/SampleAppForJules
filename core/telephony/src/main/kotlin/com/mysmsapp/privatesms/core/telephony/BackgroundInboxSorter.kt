@@ -9,6 +9,7 @@ import androidx.annotation.VisibleForTesting
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
@@ -22,8 +23,10 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
+import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
+import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -310,6 +313,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val preferenceReader: TelephonyMetadataPreferenceReader,
     private val singleMessageOverrideDaoLazy: Lazy<SingleMessageOverrideDao?>,
     private val trustedSenderDaoLazy: Lazy<TrustedSenderDao?>,
+    private val keywordSortingRuleDaoLazy: Lazy<KeywordSortingRuleDao?>,
 ) : TelephonyInboxThreadLoader {
     constructor(
         context: Context,
@@ -326,6 +330,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
         trustedSenderDao: TrustedSenderDao? = null,
+        keywordSortingRuleDao: KeywordSortingRuleDao? = null,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -341,6 +346,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         preferenceReader = preferenceReader,
         singleMessageOverrideDaoLazy = Lazy { singleMessageOverrideDao },
         trustedSenderDaoLazy = Lazy { trustedSenderDao },
+        keywordSortingRuleDaoLazy = Lazy { keywordSortingRuleDao },
     )
 
     constructor(
@@ -366,6 +372,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         preferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
         singleMessageOverrideDaoLazy = Lazy { null },
         trustedSenderDaoLazy = Lazy { null },
+        keywordSortingRuleDaoLazy = Lazy { null },
     )
 
     @Inject
@@ -381,6 +388,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         preferenceReader: TelephonyMetadataPreferenceReader,
         singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
+        keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -396,6 +404,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         preferenceReader = preferenceReader,
         singleMessageOverrideDaoLazy = Lazy { singleMessageOverrideDao.get() },
         trustedSenderDaoLazy = Lazy { trustedSenderDao.get() },
+        keywordSortingRuleDaoLazy = Lazy { keywordSortingRuleDao.get() },
     )
 
     private val threadCacheLock = Any()
@@ -1043,7 +1052,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             isMms = msg.isMms,
         )
 
-    private fun resolveUncachedDecisions(
+    private suspend fun resolveUncachedDecisions(
         uncachedMessages: List<RawProviderMessage>,
         uncachedIngested: List<IngestedTelephonyMessage>,
         persistedDecisions: Map<String, ClassificationDecision>,
@@ -1055,6 +1064,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 .filter { item -> !persistedDecisions.containsKey(item.smsId) }
                 .map { it.senderAddress }
                 .distinct()
+        val activeKeywordRules = loadActiveKeywordRules(sendersToResolve.isNotEmpty())
         val missingSenders =
             if (passResolvedContacts == null) {
                 sendersToResolve
@@ -1093,11 +1103,25 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             isSavedContact = resolvedContact != null,
                         ),
                     includeTemplateHash = false,
+                    keywordRules = activeKeywordRules,
                 )
             pageDecisions[item.smsId] = decision
             newCacheEntries += msg.cacheKey to decision
         }
         return newCacheEntries
+    }
+
+    private suspend fun loadActiveKeywordRules(hasUnclassifiedSenders: Boolean): List<KeywordRuleMatchSpec> {
+        if (!hasUnclassifiedSenders || !DirectBootGuard.isUserUnlocked(context)) {
+            return emptyList()
+        }
+        return runCatching {
+            keywordSortingRuleDaoLazy
+                .get()
+                ?.getEnabledSnapshot()
+                ?.map { it.toMatchSpec() }
+                .orEmpty()
+        }.getOrDefault(emptyList())
     }
 
     private fun mergePageIntoAccumulators(
@@ -2817,10 +2841,11 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
             val msgDate: LocalDate = msgZoned.toLocalDate()
 
+            val locale = Locale.getDefault()
             return when {
-                msgDate == today -> msgZoned.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+                msgDate == today -> msgZoned.format(DateTimeFormatter.ofPattern("h:mm a", locale))
                 msgDate == today.minusDays(1) -> "Yesterday"
-                else -> msgZoned.format(DateTimeFormatter.ofPattern("d MMM", Locale.US))
+                else -> msgZoned.format(DateTimeFormatter.ofPattern("d MMM", locale))
             }
         }
     }
