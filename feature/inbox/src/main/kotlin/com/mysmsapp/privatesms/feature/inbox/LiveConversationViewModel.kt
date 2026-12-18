@@ -1137,16 +1137,23 @@ class LiveConversationViewModel(
                 threadRecords
                     .filter { it.isOutbound }
                     .mapTo(HashSet()) { it.stableMessageId }
+            val activeSims = _uiState.value.availableSims
             val incomingModels =
                 threadRecords.mapIndexed { index, rec ->
                     val effectiveSender = effectiveSenders[index]
+                    val resolvedSimSlot =
+                        if (rec.subId >= 0) {
+                            activeSims.firstOrNull { it.subscriptionId == rec.subId }?.slotNumber ?: 0
+                        } else {
+                            0
+                        }
                     IncomingSms(
                         messageId = rec.stableMessageId,
                         sender = effectiveSender,
                         body = rec.body,
                         timestampEpochMs = rec.timestampEpochMs,
                         formattedTime = formatBubbleTime(rec.timestampEpochMs),
-                        simSlot = if (rec.subId >= 0) rec.subId else 0,
+                        simSlot = resolvedSimSlot,
                         isSavedContact = savedStatusBySender[effectiveSender] == true,
                     )
                 }

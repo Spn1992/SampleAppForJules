@@ -38,6 +38,7 @@
     <string name="inbox_attach_menu_contact">Contact</string>
     <string name="inbox_attach_menu_files">Audio &amp; files</string>
     <string name="inbox_attach_contact_vcard_error">Could not attach the selected contact card.</string>
+    <string name="inbox_attach_contact_permission_denied">Allow Contacts access to attach a contact card.</string>
     <string name="inbox_smart_replies_cd">Suggested replies</string>
     <string name="inbox_message_details_title">Message details</string>
     <string name="inbox_message_details_type">Type</string>

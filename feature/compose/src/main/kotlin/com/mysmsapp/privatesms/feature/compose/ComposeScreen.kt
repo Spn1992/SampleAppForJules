@@ -124,6 +124,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -132,6 +133,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -550,7 +552,10 @@ class ComposeViewModel(
             viewModelScope.launch {
                 val recent =
                     withContext(ioDispatcher) {
-                        val threads = runCatching { dao.getAll() }.getOrDefault(emptyList())
+                        val threads =
+                            runCatching { dao.getAll() }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrDefault(emptyList())
                         val candidateAddresses = ArrayList<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
                         val seenKeys = HashSet<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
                         for (thread in threads) {
@@ -958,25 +963,25 @@ class ComposeViewModel(
         scheduleDraftPersist()
     }
 
-    private fun commitPendingRecipientQueryIfPresent(): ComposeUiState {
-        val current = _uiState.value
-        val pending = current.recipientQuery.trim()
-        if (pending.isEmpty() || current.isEditingScheduledSms) return current
-        val nextChips =
-            ComposeRecipientChipHelpers.addChipIfAbsent(
-                current.selectedRecipients,
-                SelectedRecipientChip(phoneNumber = pending),
-            )
-        val updated =
-            current.copy(
-                selectedRecipients = nextChips,
-                recipientQuery = "",
-                recipients = ComposeRecipientChipHelpers.formatRecipientsString(nextChips, ""),
-                contactSuggestions = emptyList(),
-            )
-        _uiState.value = updated
-        return updated
-    }
+    private fun commitPendingRecipientQueryIfPresent(): ComposeUiState =
+        _uiState.updateAndGet { current ->
+            val pending = current.recipientQuery.trim()
+            if (pending.isEmpty() || current.isEditingScheduledSms) {
+                current
+            } else {
+                val nextChips =
+                    ComposeRecipientChipHelpers.addChipIfAbsent(
+                        current.selectedRecipients,
+                        SelectedRecipientChip(phoneNumber = pending),
+                    )
+                current.copy(
+                    selectedRecipients = nextChips,
+                    recipientQuery = "",
+                    recipients = ComposeRecipientChipHelpers.formatRecipientsString(nextChips, ""),
+                    contactSuggestions = emptyList(),
+                )
+            }
+        }
 
     fun onRequestContactsPermissionRationale() {
         _uiState.update { it.copy(showContactsPermissionRationale = true) }

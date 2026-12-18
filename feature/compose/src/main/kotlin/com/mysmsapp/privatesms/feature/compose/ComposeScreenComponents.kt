@@ -289,23 +289,25 @@ internal fun ComposeAttachPickerMenu(
                     .heightIn(min = 48.dp)
                     .testTag(ComposeTestTags.ATTACH_MENU_MEDIA),
         )
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.compose_attach_menu_contact)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.ContactPage,
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onDismissRequest()
-                (onAttachContactClick ?: onFallbackAttachClick).invoke()
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ComposeTestTags.ATTACH_MENU_CONTACT),
-        )
+        if (onAttachContactClick != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.compose_attach_menu_contact)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.ContactPage,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onAttachContactClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ComposeTestTags.ATTACH_MENU_CONTACT),
+            )
+        }
         DropdownMenuItem(
             text = {
                 Text(
