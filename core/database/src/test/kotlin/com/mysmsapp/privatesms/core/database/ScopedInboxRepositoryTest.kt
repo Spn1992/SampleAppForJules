@@ -542,6 +542,130 @@ class ScopedInboxRepositoryTest {
             assertEquals(SmsCategory.TRANSACTIONS, similarDecision.category)
             assertTrue(MessageLabel.OTP in similarDecision.labels)
         }
+
+    @Test
+    fun `evaluateAndPersistBatch does not overwrite existing reconciled account timestamps or balances`() =
+        runTest {
+            val baseTime = 1_764_935_000_000L
+            val hourMs = 60L * 60L * 1000L
+            val newerDebit =
+                IncomingSms(
+                    messageId = "sms:acct-newer",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 1,500.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. " +
+                            "UPI Ref 634011229901. Avl Bal: INR 48,500.00.",
+                    timestampEpochMs = baseTime + 2 * hourMs,
+                )
+            repository.evaluateAndPersistBatch(listOf(newerDebit), nowEpochMs = baseTime + 2 * hourMs)
+            val initialAccount = db.passbookDao().getAccountsSnapshot().single()
+            assertEquals(4_850_000L, initialAccount.reportedBalancePaise)
+            assertEquals(baseTime + 2 * hourMs, initialAccount.lastSmsTimestampMillis)
+
+            // Re-evaluating an older SMS without balance must NOT regress lastSmsTimestampMillis or wipe balance
+            val olderDebitNoBalance =
+                IncomingSms(
+                    messageId = "sms:acct-older",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 250.00 debited from HDFC Bank A/c XX4821 to Zomato via UPI. " +
+                            "UPI Ref 634011229902.",
+                    timestampEpochMs = baseTime,
+                )
+            repository.evaluateAndPersistBatch(listOf(olderDebitNoBalance), nowEpochMs = baseTime + 3 * hourMs)
+
+            val persistedAccount = db.passbookDao().getAccountsSnapshot().single()
+            assertEquals(4_850_000L, persistedAccount.reportedBalancePaise)
+            assertEquals(baseTime + 2 * hourMs, persistedAccount.lastSmsTimestampMillis)
+            assertEquals("sms:acct-newer", persistedAccount.lastSmsId)
+
+            // Opt-in persistDerivedLedger = false persists sms_message_meta & audit without writing derived tables
+            val thirdSms =
+                IncomingSms(
+                    messageId = "sms:acct-meta-only",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 500.00 debited from ICICI Bank A/c XX7788 to Uber via UPI. " +
+                            "UPI Ref 634011229903. Avl Bal: INR 12,000.00.",
+                    timestampEpochMs = baseTime + 4 * hourMs,
+                )
+            val evalMetaOnly =
+                repository.evaluateAndPersistBatch(
+                    messages = listOf(thirdSms),
+                    nowEpochMs = baseTime + 4 * hourMs,
+                    persistDerivedLedger = false,
+                )
+            assertNotNull(evalMetaOnly.single().financialTransaction)
+            assertNotNull(db.passbookDao().getSmsById("sms:acct-meta-only"))
+            assertNotNull(db.classificationAuditDao().getByMessageId("sms:acct-meta-only"))
+            assertTrue(
+                "persistDerivedLedger=false must not write unreconciled accounts",
+                db.passbookDao().getAccountsSnapshot().none { it.last4 == "7788" },
+            )
+        }
+
+    @Test
+    fun `non-transaction demotions prune smart_reminders and delete orphaned or recompute surviving accounts`() =
+        runTest {
+            val baseTime = 1_764_936_000_000L
+            val hourMs = 60L * 60L * 1000L
+            val mandateSms =
+                IncomingSms(
+                    messageId = "sms:demote-mandate",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 499.00 will be debited from HDFC Bank A/c XX9101 on 10-Dec-2026 " +
+                            "for Netflix AutoPay mandate. UMN: nf9101@hdfcbank.",
+                    timestampEpochMs = baseTime,
+                )
+            repository.evaluateAndPersistBatch(listOf(mandateSms), nowEpochMs = baseTime)
+            assertEquals(1, db.passbookDao().getTransactionsSnapshot().size)
+            assertEquals(1, db.passbookDao().getAccountsSnapshot().size)
+            assertEquals(1, db.passbookDao().getRemindersSnapshot().size)
+
+            // Demote the mandate SMS to a non-transaction -> transaction, smart_reminder, AND orphaned account must be pruned
+            repository.evaluateAndPersistBatch(
+                listOf(mandateSms.copy(body = "Thank you for contacting HDFC Bank support.")),
+                nowEpochMs = baseTime + hourMs,
+            )
+            assertTrue(db.passbookDao().getTransactionsSnapshot().isEmpty())
+            assertTrue(db.passbookDao().getRemindersSnapshot().isEmpty())
+            assertTrue(db.passbookDao().getAccountsSnapshot().isEmpty())
+
+            // Now test surviving account recomputation: two transactions on the same account, demote the newer one
+            val olderDebit =
+                IncomingSms(
+                    messageId = "sms:survive-1",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 1,000.00 debited from HDFC Bank A/c XX9102 to Swiggy via UPI. " +
+                            "UPI Ref 634011229911. Avl Bal: INR 50,000.00.",
+                    timestampEpochMs = baseTime,
+                )
+            val newerDebit =
+                IncomingSms(
+                    messageId = "sms:survive-2",
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 2,000.00 debited from HDFC Bank A/c XX9102 to Zomato via UPI. " +
+                            "UPI Ref 634011229912. Avl Bal: INR 48,000.00.",
+                    timestampEpochMs = baseTime + hourMs,
+                )
+            repository.evaluateAndPersistBatch(listOf(olderDebit, newerDebit), nowEpochMs = baseTime + hourMs)
+            val accountBeforeDemotion = db.passbookDao().getAccountsSnapshot().single()
+            assertEquals(4_800_000L, accountBeforeDemotion.reportedBalancePaise)
+            assertEquals("sms:survive-2", accountBeforeDemotion.lastSmsId)
+
+            // Demote newerDebit -> account must survive and be recomputed back to olderDebit's balance & timestamp
+            repository.evaluateAndPersistBatch(
+                listOf(newerDebit.copy(body = "Regular informational message without transaction.")),
+                nowEpochMs = baseTime + 2 * hourMs,
+            )
+            val accountAfterDemotion = db.passbookDao().getAccountsSnapshot().single()
+            assertEquals(5_000_000L, accountAfterDemotion.reportedBalancePaise)
+            assertEquals(baseTime, accountAfterDemotion.lastSmsTimestampMillis)
+            assertEquals("sms:survive-1", accountAfterDemotion.lastSmsId)
+        }
 }
 
 private suspend fun PrivateSmsDatabase.getAllPassbookTransactions(): List<FinancialTransaction> =

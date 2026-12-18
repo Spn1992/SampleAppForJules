@@ -133,6 +133,18 @@ class OfflinePassbookRepository
 
         suspend fun getOpenUpcomingMandates(): List<FinancialTransaction> = dao.getOpenUpcomingMandates().map { it.toDomain() }
 
+        suspend fun getReconcilableUpcomingMandates(): List<FinancialTransaction> =
+            dao.getReconcilableUpcomingMandates().map { it.toDomain() }
+
+        suspend fun getMaxPersistedTransactionTimestampMillis(excludeSourceSmsIds: Collection<String> = emptyList()): Long {
+            val distinctExcluded = excludeSourceSmsIds.filter { it.isNotBlank() }.distinct()
+            return if (distinctExcluded.isEmpty() || distinctExcluded.size > DEFAULT_QUERY_CHUNK_SIZE) {
+                dao.getMaxTransactionTimestampMillis()
+            } else {
+                dao.getMaxTransactionTimestampExcludingSourceSmsIds(distinctExcluded)
+            }
+        }
+
         suspend fun getTransactionsByAccountIds(accountIds: Collection<String>): List<FinancialTransaction> {
             val distinctAccountIds = accountIds.filter { it.isNotBlank() }.distinct()
             if (distinctAccountIds.isEmpty()) return emptyList()
@@ -249,6 +261,11 @@ class OfflinePassbookRepository
             for (chunk in sourceSmsIds.distinct().chunked(DEFAULT_DELETE_CHUNK_SIZE)) {
                 dao.deleteTransactionsByPrimarySourceSmsIds(chunk)
             }
+        }
+
+        suspend fun pruneNonTransactionDerivedRowsByPrimarySourceSmsIds(sourceSmsIds: List<String>): List<String> {
+            if (sourceSmsIds.isEmpty()) return emptyList()
+            return dao.pruneNonTransactionDerivedRowsByPrimarySourceSmsIds(sourceSmsIds)
         }
 
         suspend fun persistDerivedLedgerOnly(

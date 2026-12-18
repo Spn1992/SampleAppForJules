@@ -369,6 +369,141 @@ class PassbookIncrementalSyncTest {
             assertEquals(490_000L, persistedAcct1.reportedBalancePaise)
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `getReconcilableUpcomingMandates returns OPEN and unsuperseded EXPIRED mandates using composite index`() =
+        runTest {
+            val baseTime = 1_764_000_000_000L
+            val hourMs = 60L * 60L * 1000L
+            database.passbookDao().upsertSmsMessages(
+                (1..4).map { idx -> smsMeta("sms:m$idx", baseTime + idx * hourMs) },
+            )
+            val txns =
+                listOf(
+                    sampleTxn(
+                        id = "txn_open",
+                        sourceSmsId = "sms:m1",
+                        accountId = "acct_1",
+                        state = FinancialTransactionState.UPCOMING_MANDATE,
+                        mandateStatus = MandateLifecycleStatus.OPEN,
+                        occurredAt = baseTime + hourMs,
+                    ),
+                    sampleTxn(
+                        id = "txn_expired_unsuperseded",
+                        sourceSmsId = "sms:m2",
+                        accountId = "acct_1",
+                        state = FinancialTransactionState.UPCOMING_MANDATE,
+                        mandateStatus = MandateLifecycleStatus.EXPIRED,
+                        occurredAt = baseTime + 2 * hourMs,
+                    ),
+                    sampleTxn(
+                        id = "txn_expired_superseded",
+                        sourceSmsId = "sms:m3",
+                        accountId = "acct_1",
+                        state = FinancialTransactionState.UPCOMING_MANDATE,
+                        mandateStatus = MandateLifecycleStatus.EXPIRED,
+                        occurredAt = baseTime + 3 * hourMs,
+                    ).copy(supersededByTransactionId = "txn_settled_1"),
+                    sampleTxn(
+                        id = "txn_superseded",
+                        sourceSmsId = "sms:m4",
+                        accountId = "acct_1",
+                        state = FinancialTransactionState.UPCOMING_MANDATE,
+                        mandateStatus = MandateLifecycleStatus.SUPERSEDED,
+                        occurredAt = baseTime + 4 * hourMs,
+                    ).copy(supersededByTransactionId = "txn_settled_2"),
+                )
+            repository.persistDerivedLedgerDelta(
+                transactions = txns,
+                nowMillis = baseTime,
+                pruneHiddenSuppressed = false,
+            )
+
+            assertEquals(listOf("txn_open"), repository.getOpenUpcomingMandates().map { it.id })
+            assertEquals(
+                listOf("txn_open", "txn_expired_unsuperseded"),
+                repository.getReconcilableUpcomingMandates().map { it.id },
+            )
+            assertEquals(
+                baseTime + 4 * hourMs,
+                repository.getMaxPersistedTransactionTimestampMillis(),
+            )
+            assertEquals(
+                baseTime + 2 * hourMs,
+                repository.getMaxPersistedTransactionTimestampMillis(excludeSourceSmsIds = listOf("sms:m3", "sms:m4")),
+            )
+
+            val sqliteDb = database.openHelper.writableDatabase
+            val plan =
+                explainQueryPlan(
+                    sqliteDb,
+                    "SELECT * FROM financial_transactions " +
+                        "WHERE state = 'UPCOMING_MANDATE' " +
+                        "AND mandateStatus IN ('OPEN', 'EXPIRED') " +
+                        "AND (mandateStatus = 'OPEN' OR supersededByTransactionId IS NULL)",
+                )
+            assertTrue(
+                "Expected state+mandateStatus index seek, got: $plan",
+                plan.contains("index_financial_transactions_state_mandateStatus"),
+            )
+            assertFalse("Must not SCAN financial_transactions, got: $plan", plan.contains("SCAN financial_transactions"))
+        }
+
+    @Test
+    fun `syncDerivedSnapshot with clearExistingDerived false does not overwrite existing financial_accounts`() =
+        runTest {
+            val t1 = 1_764_000_000_000L
+            val t2 = t1 + 3_600_000L
+            val t3 = t2 + 3_600_000L
+            database.passbookDao().upsertSmsMessages(
+                listOf(smsMeta("sms:1", t1), smsMeta("sms:2", t2), smsMeta("sms:3", t3)),
+            )
+            val reconciledAccount =
+                sampleAccount(
+                    accountId = "acct_1",
+                    last4 = "1234",
+                    balancePaise = 500_000L,
+                    lastSmsId = "sms:2",
+                    ts = t2,
+                )
+            repository.persistDerivedLedgerDelta(
+                accounts = listOf(reconciledAccount),
+                transactions = listOf(sampleTxn("txn_2", "sms:2", "acct_1", occurredAt = t2)),
+                nowMillis = t2,
+                pruneHiddenSuppressed = false,
+            )
+
+            // Unreconciled single-batch write with an older timestamp and stale balance must NOT overwrite acct_1
+            val olderSingleBatchAccount =
+                FinancialAccountEntity(
+                    accountId = "acct_1",
+                    institution = "HDFC Bank",
+                    displayName = "HDFC Bank ··1234",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "1234",
+                    reportedBalancePaise = null,
+                    availableCreditLimitPaise = null,
+                    cycleUpiSpendPaise = 0L,
+                    lastSmsTimestampMillis = t1,
+                    lastSmsId = "sms:1",
+                    createdAt = t3,
+                    updatedAt = t3,
+                )
+            database.passbookDao().syncDerivedSnapshot(
+                messages = emptyList(),
+                accounts = listOf(olderSingleBatchAccount),
+                transactions = emptyList(),
+                reminders = emptyList(),
+                clearExistingDerived = false,
+                pruneHiddenSuppressed = false,
+            )
+
+            val persisted = database.passbookDao().getAccountsByIds(listOf("acct_1")).single()
+            assertEquals("Existing account balance must be preserved", 500_000L, persisted.reportedBalancePaise)
+            assertEquals("Existing account lastSmsTimestampMillis must not regress", t2, persisted.lastSmsTimestampMillis)
+            assertEquals("Existing account lastSmsId must be preserved", "sms:2", persisted.lastSmsId)
+        }
+
     private fun smsMeta(
         smsId: String,
         timestampMillis: Long,
