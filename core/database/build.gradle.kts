@@ -13,7 +13,6 @@ dependencies {
     api(libs.androidx.room.runtime)
     api(libs.androidx.room.ktx)
     api(libs.androidx.sqlite.ktx)
-    implementation(libs.androidx.sqlite.framework)
     implementation(project(":core:security"))
     implementation(project(":core:logging"))
     implementation(project(":intelligence:rules"))
@@ -21,7 +20,7 @@ dependencies {
     api(project(":intelligence:scam"))
     implementation(libs.kotlinx.coroutines.core)
 
+    testImplementation(libs.androidx.sqlite.framework)
     testImplementation(libs.androidx.test.core)
-    testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.robolectric)
 }

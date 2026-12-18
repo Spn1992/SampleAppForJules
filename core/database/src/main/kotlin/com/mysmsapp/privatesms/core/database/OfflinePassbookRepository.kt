@@ -67,9 +67,6 @@ class OfflinePassbookRepository
 
         suspend fun getAllMessagesSnapshot(): List<PassbookSmsRecord> = dao.getAllMessagesSnapshot().map { it.toDomain() }
 
-        suspend fun getFinancialMessagesSnapshot(financialCategory: String = FINANCIAL_CATEGORY_NAME): List<PassbookSmsRecord> =
-            dao.getMessagesByCategorySnapshot(financialCategory).map { it.toDomain() }
-
         suspend fun getFinancialEligibleMessagesSnapshot(): List<PassbookSmsRecord> =
             dao.getFinancialEligibleMessagesSnapshot().map { it.toDomain() }
 
