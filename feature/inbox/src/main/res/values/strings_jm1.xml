@@ -43,16 +43,22 @@
     <string name="inbox_feedback_reminder_set_format">Reminder set for %1$s</string>
     <string name="inbox_menu_empty_spam">Empty spam</string>
     <string name="inbox_empty_spam_dialog_title">Empty spam?</string>
-    <string name="inbox_empty_spam_dialog_body_single">1 spam or quarantined message will be permanently cleared from this view.</string>
-    <string name="inbox_empty_spam_dialog_body_plural">%1$d spam or quarantined messages will be permanently cleared from this view.</string>
+    <plurals name="inbox_empty_spam_dialog_body">
+        <item quantity="one">1 spam or quarantined message will be permanently cleared from this view.</item>
+        <item quantity="other">%1$d spam or quarantined messages will be permanently cleared from this view.</item>
+    </plurals>
     <string name="inbox_empty_spam_confirm_cta">Empty spam</string>
-    <string name="inbox_spam_cleanup_banner_single">1 spam or blocked message found</string>
-    <string name="inbox_spam_cleanup_banner_plural">%1$d spam or blocked messages found</string>
+    <plurals name="inbox_spam_cleanup_banner">
+        <item quantity="one">1 spam or blocked message found</item>
+        <item quantity="other">%1$d spam or blocked messages found</item>
+    </plurals>
     <string name="inbox_spam_cleanup_select_cta">Select</string>
     <string name="inbox_spam_cleanup_delete_selected_cta">Delete selected (%1$d)</string>
     <string name="inbox_feedback_spam_cleared">Spam cleared</string>
-    <string name="inbox_all_messages_bulk_delete_title_single">Delete 1 selected message?</string>
-    <string name="inbox_all_messages_bulk_delete_title_plural">Delete %1$d selected messages?</string>
+    <plurals name="inbox_all_messages_bulk_delete_title">
+        <item quantity="one">Delete 1 selected message?</item>
+        <item quantity="other">Delete %1$d selected messages?</item>
+    </plurals>
     <string name="inbox_all_messages_bulk_delete_body">Selected messages will be removed from this list.</string>
     <string name="inbox_all_messages_select_cancel_cta">Done</string>
     <string name="inbox_custom_folder_name_input_cd">Custom folder name input</string>

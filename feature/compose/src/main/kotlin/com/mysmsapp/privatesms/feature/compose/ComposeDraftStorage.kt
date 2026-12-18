@@ -216,35 +216,4 @@ internal object ComposeRecipientHelpers {
             }
         return tail.trim()
     }
-
-    fun mergeRecipientNumber(
-        currentRecipients: String,
-        newNumber: String,
-        replaceTrailingToken: Boolean,
-    ): String {
-        val cleanedNew = newNumber.trim()
-        if (cleanedNew.isEmpty()) return currentRecipients
-        val existingTokens =
-            currentRecipients
-                .split(',', ';')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .toMutableList()
-
-        if (replaceTrailingToken && existingTokens.isNotEmpty()) {
-            existingTokens.removeAt(existingTokens.lastIndex)
-        }
-
-        val normalizedNew = normalizeRecipientForDedupe(cleanedNew)
-        val alreadyPresent = existingTokens.any { normalizeRecipientForDedupe(it) == normalizedNew }
-        if (!alreadyPresent) {
-            existingTokens += cleanedNew
-        }
-        return existingTokens.joinToString(", ")
-    }
-
-    private fun normalizeRecipientForDedupe(value: String): String {
-        val digits = value.filter { it.isDigit() }
-        return if (digits.length >= 7) digits.takeLast(10) else value.trim().lowercase(java.util.Locale.ROOT)
-    }
 }

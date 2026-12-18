@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -40,6 +41,7 @@ import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import java.lang.ref.WeakReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -84,6 +86,8 @@ interface MmsTransferJournal {
     fun listOlderThan(cutoffEpochMs: Long): List<MmsTransferMetadata>
 
     fun listAll(): List<MmsTransferMetadata>
+
+    fun clearAll() = Unit
 }
 
 /**
@@ -98,6 +102,13 @@ class SharedPreferencesMmsTransferJournal
     ) : MmsTransferJournal {
         private val prefs: SharedPreferences by lazy {
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }
+
+        init {
+            val weakSelf = WeakReference(this)
+            DatabaseDataErasureNotifier.registerListener {
+                weakSelf.get()?.clearAll()
+            }
         }
 
         override fun record(metadata: MmsTransferMetadata) {
@@ -134,6 +145,12 @@ class SharedPreferencesMmsTransferJournal
                 val raw = value as? String ?: return@mapNotNull null
                 decode(transferId, raw)
             }
+
+        override fun clearAll() {
+            runCatching {
+                prefs.edit().clear().commit()
+            }
+        }
 
         private fun keyFor(transferId: String): String = "$ENTRY_KEY_PREFIX$transferId"
 

@@ -3,12 +3,14 @@ package com.mysmsapp.privatesms.core.telephony.mms.staging
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecoderLimits
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
@@ -44,6 +46,7 @@ data class ExportedMmsMediaSlot(
  * - Files are removed immediately upon `PendingIntent` completion, with orphaned files swept by [MmsStagedFilePruneWorker].
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class MmsPduStagingStore(
     private val context: Context,
     private val uriResolver: (Context, File) -> Uri,
@@ -59,6 +62,13 @@ class MmsPduStagingStore(
         },
         clockEpochMs = System::currentTimeMillis,
     )
+
+    init {
+        val weakSelf = WeakReference(this)
+        DatabaseDataErasureNotifier.registerListener {
+            weakSelf.get()?.clearAllStagedAndExportedFiles()
+        }
+    }
 
     fun stagingDirectory(): File {
         val dir = File(context.cacheDir, STAGING_SUBDIR)
@@ -237,6 +247,17 @@ class MmsPduStagingStore(
         val stagingPruned = pruneConfinedDirectory(File(context.cacheDir, STAGING_SUBDIR), maxAgeMillis, nowEpochMs)
         val exportPruned = pruneConfinedDirectory(File(context.cacheDir, MEDIA_EXPORT_SUBDIR), maxAgeMillis, nowEpochMs)
         return stagingPruned + exportPruned
+    }
+
+    /**
+     * Immediately deletes all staged MMS PDU files and exported MMS media files from app-private
+     * cache regardless of age. Called during full app data erasure.
+     */
+    fun clearAllStagedAndExportedFiles(): Int {
+        val stagingCleared = pruneConfinedDirectory(File(context.cacheDir, STAGING_SUBDIR), maxAgeMillis = 0L, nowEpochMs = Long.MAX_VALUE)
+        val exportCleared =
+            pruneConfinedDirectory(File(context.cacheDir, MEDIA_EXPORT_SUBDIR), maxAgeMillis = 0L, nowEpochMs = Long.MAX_VALUE)
+        return stagingCleared + exportCleared
     }
 
     internal fun resolveConfinedFile(slotId: String): File {

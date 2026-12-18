@@ -14,6 +14,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
@@ -29,6 +30,7 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.telephony.R
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.EntryPoint
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -262,6 +265,13 @@ class DirectBootScheduleCoordinator(
 
     private val _armedDirectBootCount = MutableStateFlow(0)
     val armedDirectBootCount: StateFlow<Int> = _armedDirectBootCount.asStateFlow()
+
+    init {
+        val weakSelf = WeakReference(this)
+        DatabaseDataErasureNotifier.registerListener {
+            weakSelf.get()?.clearAllScheduledTriggersAndAlarms()
+        }
+    }
 
     fun refreshExactAlarmCapabilityState(): Boolean {
         val exactAllowed = exactAlarmCapability.canScheduleExactAlarms()
@@ -1009,6 +1019,29 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
+     * Cancels all armed Direct Boot alarms and fallback work, then clears the encrypted Direct Boot
+     * trigger index. Invoked during full app data erasure.
+     */
+    fun clearAllScheduledTriggersAndAlarms(): Int {
+        val entries = runCatching { directBootIndexStore.readEntries() }.getOrDefault(emptyList())
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        for (entry in entries) {
+            val pendingIntent =
+                AlarmTriggerIntentFactory.createAlarmPendingIntent(
+                    context = context,
+                    itemType = entry.itemType,
+                    scheduleUuid = entry.scheduleUuid,
+                )
+            runCatching { alarmManager?.cancel(pendingIntent) }
+            runCatching { pendingIntent.cancel() }
+            fallbackWorkScheduler.cancelInexactFallbackWork("${entry.itemType.name}:${entry.scheduleUuid}")
+        }
+        runCatching { directBootIndexStore.clear() }
+        _armedDirectBootCount.value = 0
+        return entries.size
+    }
+
+    /**
      * Reconciles exact-alarm permission state, Direct Boot triggers, pre-unlock notifications,
      * post-unlock card hydration, and due/stuck scheduled SMS messages.
      */
@@ -1240,6 +1273,7 @@ class DirectBootScheduleCoordinator(
      *   `DISPATCHED_TO_RADIO` so `SmsManager` `PendingIntent` delivery updates completed segments
      *   to `SENT` instead of flagging `NEEDS_ATTENTION`.
      */
+    @Suppress("LongMethod")
     private suspend fun reconcileInFlightRadioMessages(
         ledgerDao: ScheduledMessageLedgerDao,
         reason: ReconcileReason,
@@ -1298,7 +1332,12 @@ class DirectBootScheduleCoordinator(
                 notificationHelper.postScheduledSmsOutcomeAlert(
                     scheduleUuid = bundle.message.scheduleUuid,
                     succeeded = false,
-                    summaryText = "$failedCount of $totalParts SMS part(s) interrupted — tap to retry failed part(s) only.",
+                    summaryText =
+                        context.getString(
+                            R.string.telephony_scheduled_sms_interrupted_summary,
+                            failedCount,
+                            totalParts,
+                        ),
                 )
             }
         }

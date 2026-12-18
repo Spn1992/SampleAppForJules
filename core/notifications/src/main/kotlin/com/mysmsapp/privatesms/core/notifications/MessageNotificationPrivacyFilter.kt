@@ -4,7 +4,9 @@ import android.content.ContentUris
 import android.net.Uri
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -34,9 +36,23 @@ class MessageNotificationPrivacyFilter private constructor(
     private val dao: VaultTrashDao,
     private val threadTriageStateDao: ThreadTriageStateDao?,
     private val blockRuleMatcher: BlockRuleMatcher?,
+    private val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
+    constructor(
+        dao: VaultTrashDao,
+        threadTriageStateDao: ThreadTriageStateDao,
+        blockRuleMatcher: BlockRuleMatcher,
+        conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+    ) : this(
+        dao = dao,
+        threadTriageStateDao = threadTriageStateDao,
+        blockRuleMatcher = blockRuleMatcher,
+        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+        internalMarker = 0,
+    )
+
     constructor(
         dao: VaultTrashDao,
         threadTriageStateDao: ThreadTriageStateDao,
@@ -45,6 +61,7 @@ class MessageNotificationPrivacyFilter private constructor(
         dao = dao,
         threadTriageStateDao = threadTriageStateDao,
         blockRuleMatcher = blockRuleMatcher,
+        conversationNotificationPreferenceDao = null,
         internalMarker = 0,
     )
 
@@ -52,6 +69,7 @@ class MessageNotificationPrivacyFilter private constructor(
         dao = dao,
         threadTriageStateDao = null,
         blockRuleMatcher = null,
+        conversationNotificationPreferenceDao = null,
         internalMarker = 0,
     )
 
@@ -63,6 +81,7 @@ class MessageNotificationPrivacyFilter private constructor(
         dao = dao,
         threadTriageStateDao = threadTriageStateDao,
         blockRuleMatcher = blockRuleDao?.let(::BlockRuleMatcher),
+        conversationNotificationPreferenceDao = null,
         internalMarker = 0,
     )
 
@@ -143,14 +162,67 @@ class MessageNotificationPrivacyFilter private constructor(
         return true
     }
 
+    @Suppress("CyclomaticComplexMethod")
     suspend fun filterEligibleNotifications(candidates: List<NotificationPayloadCandidate>): List<NotificationPayloadCandidate> {
+        if (candidates.isEmpty()) return emptyList()
         val vaultedThreadIds = dao.getAllVaultedThreads().map { it.threadId }.toSet()
-        return candidates.filter { candidate ->
-            candidate.storageState == MessageStorageState.PROVIDER_BACKED &&
-                candidate.threadId !in vaultedThreadIds &&
-                !isThreadOrSenderMuted(candidate.threadId, candidate.senderDisplay) &&
-                blockRuleMatcher?.isBlocked(candidate.senderDisplay, candidate.bodyPreview) != true &&
-                dao.getMessageMetaById(candidate.messageMetaId)?.storageState == MessageStorageState.PROVIDER_BACKED
+        val preFiltered =
+            candidates.filter { candidate ->
+                candidate.storageState == MessageStorageState.PROVIDER_BACKED &&
+                    candidate.threadId !in vaultedThreadIds
+            }
+        if (preFiltered.isEmpty()) return emptyList()
+
+        val persistedById =
+            dao
+                .getMessageMetasByIds(preFiltered.map { it.messageMetaId })
+                .associateBy { it.messageMetaId }
+
+        val candidateKeysByItem =
+            preFiltered.map { candidate ->
+                PerThreadNotificationChannelManager.candidateThreadKeys(
+                    threadId = candidate.threadId,
+                    sender = candidate.senderDisplay,
+                )
+            }
+        val allLookupKeys = candidateKeysByItem.flatten().distinct()
+        val triageByKey =
+            if (threadTriageStateDao != null && allLookupKeys.isNotEmpty()) {
+                threadTriageStateDao.getByThreadKeysMap(allLookupKeys)
+            } else {
+                emptyMap()
+            }
+        val prefByKey =
+            if (conversationNotificationPreferenceDao != null && allLookupKeys.isNotEmpty()) {
+                conversationNotificationPreferenceDao.getByThreadKeys(allLookupKeys).associateBy { it.threadKey }
+            } else {
+                emptyMap()
+            }
+        var cachedMutedSenderRows: List<ThreadTriageStateEntity>? = null
+
+        return preFiltered.filterIndexed { index, candidate ->
+            if (persistedById[candidate.messageMetaId]?.storageState != MessageStorageState.PROVIDER_BACKED) {
+                return@filterIndexed false
+            }
+            val keys = candidateKeysByItem[index]
+            if (keys.any { key -> triageByKey[key]?.isMuted == true || prefByKey[key]?.isEffectivelyMuted() == true }) {
+                return@filterIndexed false
+            }
+            if (threadTriageStateDao != null) {
+                val trimmedSender = candidate.senderDisplay.trim()
+                if (trimmedSender.isNotEmpty()) {
+                    val lowerSender = trimmedSender.lowercase(Locale.ROOT)
+                    val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+                    val mutedRows =
+                        cachedMutedSenderRows ?: threadTriageStateDao.getMutedSenderStatesBounded().also {
+                            cachedMutedSenderRows = it
+                        }
+                    if (matchesMutedSenderRows(mutedRows, lowerSender, normalizedSender)) {
+                        return@filterIndexed false
+                    }
+                }
+            }
+            blockRuleMatcher?.isBlocked(candidate.senderDisplay, candidate.bodyPreview) != true
         }
     }
 
@@ -158,35 +230,40 @@ class MessageNotificationPrivacyFilter private constructor(
         threadId: Long?,
         senderAddress: String?,
     ): Boolean {
-        val triageDao = threadTriageStateDao ?: return false
-        if (threadId != null && threadId > 0L) {
-            if (triageDao.getByThreadKey("thread:$threadId")?.isMuted == true) {
-                return true
-            }
+        val candidateKeys =
+            PerThreadNotificationChannelManager.candidateThreadKeys(
+                threadId = threadId,
+                sender = senderAddress,
+            )
+        if (candidateKeys.isEmpty()) return false
+
+        val prefDao = conversationNotificationPreferenceDao
+        if (prefDao != null && prefDao.getByThreadKeys(candidateKeys).any { it.isEffectivelyMuted() }) {
+            return true
         }
+
+        val triageDao = threadTriageStateDao ?: return false
+        if (candidateKeys.any { key -> triageDao.getByThreadKey(key)?.isMuted == true }) {
+            return true
+        }
+
         val trimmedSender = senderAddress.orEmpty().trim()
         if (trimmedSender.isEmpty()) return false
         val lowerSender = trimmedSender.lowercase(Locale.ROOT)
-        val lowerSenderKey = "sender:$lowerSender"
-        if (triageDao.getByThreadKey(lowerSenderKey)?.isMuted == true) {
-            return true
-        }
         val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-        if (normalizedSender.isNotEmpty()) {
-            val normalizedKey = "sender:$normalizedSender"
-            if (normalizedKey != lowerSenderKey && triageDao.getByThreadKey(normalizedKey)?.isMuted == true) {
-                return true
-            }
-        }
-        return matchesAnyMutedSenderRow(triageDao, lowerSender, normalizedSender)
+        return matchesMutedSenderRows(
+            mutedSenderRows = triageDao.getMutedStates(),
+            lowerSender = lowerSender,
+            normalizedSender = normalizedSender,
+        )
     }
 
-    private suspend fun matchesAnyMutedSenderRow(
-        triageDao: ThreadTriageStateDao,
+    private fun matchesMutedSenderRows(
+        mutedSenderRows: List<ThreadTriageStateEntity>,
         lowerSender: String,
         normalizedSender: String,
     ): Boolean =
-        triageDao.getMutedStates().any { entity ->
+        mutedSenderRows.any { entity ->
             if (!entity.isMuted) return@any false
             val rawKey = entity.threadKey.trim()
             if (rawKey.startsWith("thread:", ignoreCase = true)) return@any false

@@ -81,6 +81,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -371,7 +372,7 @@ private fun MmsPhotoViewerPage(
         when (val current = photoState) {
             PhotoLoadState.Loading -> {
                 AccessibleProgressIndicator(
-                    contentDescription = "Loading photo",
+                    contentDescription = stringResource(R.string.inbox_photo_viewer_loading_cd),
                     color = Color.White,
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -451,7 +452,7 @@ private fun MmsPhotoViewerPageNavButtons(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = "Previous photo",
+                    contentDescription = stringResource(R.string.inbox_photo_viewer_previous_cd),
                     tint = if (canGoPrevious) Color.White else Color.White.copy(alpha = 0.35f),
                 )
             }
@@ -475,7 +476,7 @@ private fun MmsPhotoViewerPageNavButtons(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Next photo",
+                    contentDescription = stringResource(R.string.inbox_photo_viewer_next_cd),
                     tint = if (canGoNext) Color.White else Color.White.copy(alpha = 0.35f),
                 )
             }
@@ -516,7 +517,7 @@ private fun MmsPhotoViewerTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "Close photo viewer",
+                    contentDescription = stringResource(R.string.inbox_photo_viewer_close_cd),
                     tint = Color.White,
                 )
             }
@@ -569,7 +570,7 @@ private fun MmsPhotoViewerTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Download,
-                            contentDescription = "Save photo",
+                            contentDescription = stringResource(R.string.inbox_photo_viewer_save_cd),
                             tint = Color.White,
                         )
                     }
@@ -589,7 +590,7 @@ private fun MmsPhotoViewerTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Share,
-                        contentDescription = "Share photo",
+                        contentDescription = stringResource(R.string.inbox_photo_viewer_share_cd),
                         tint = Color.White,
                     )
                 }
@@ -639,7 +640,7 @@ private fun MmsPhotoViewerBottomControls(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ZoomOut,
-                    contentDescription = "Zoom out",
+                    contentDescription = stringResource(R.string.inbox_photo_viewer_zoom_out_cd),
                     tint = if (isZoomed) Color.White else Color.White.copy(alpha = 0.38f),
                 )
             }
@@ -665,7 +666,7 @@ private fun MmsPhotoViewerBottomControls(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.CenterFocusStrong,
-                    contentDescription = "Reset zoom",
+                    contentDescription = stringResource(R.string.inbox_photo_viewer_reset_zoom_cd),
                     tint = if (isZoomed) Color.White else Color.White.copy(alpha = 0.38f),
                 )
             }
@@ -680,7 +681,7 @@ private fun MmsPhotoViewerBottomControls(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ZoomIn,
-                    contentDescription = "Zoom in",
+                    contentDescription = stringResource(R.string.inbox_photo_viewer_zoom_in_cd),
                     tint = if (canZoomIn) Color.White else Color.White.copy(alpha = 0.38f),
                 )
             }
@@ -695,7 +696,7 @@ private fun MmsPhotoViewerBottomControls(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "Pan left",
+                        contentDescription = stringResource(R.string.inbox_photo_viewer_pan_left_cd),
                         tint = Color.White,
                     )
                 }
@@ -708,7 +709,7 @@ private fun MmsPhotoViewerBottomControls(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowUp,
-                        contentDescription = "Pan up",
+                        contentDescription = stringResource(R.string.inbox_photo_viewer_pan_up_cd),
                         tint = Color.White,
                     )
                 }
@@ -721,7 +722,7 @@ private fun MmsPhotoViewerBottomControls(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "Pan down",
+                        contentDescription = stringResource(R.string.inbox_photo_viewer_pan_down_cd),
                         tint = Color.White,
                     )
                 }
@@ -734,7 +735,7 @@ private fun MmsPhotoViewerBottomControls(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Pan right",
+                        contentDescription = stringResource(R.string.inbox_photo_viewer_pan_right_cd),
                         tint = Color.White,
                     )
                 }

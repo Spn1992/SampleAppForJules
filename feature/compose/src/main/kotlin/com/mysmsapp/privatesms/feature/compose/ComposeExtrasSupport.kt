@@ -13,7 +13,7 @@ internal sealed interface AttachmentValidationResult {
     data object Valid : AttachmentValidationResult
 
     data class Invalid(
-        val errorMessage: String,
+        val errorText: ComposeUiText,
     ) : AttachmentValidationResult
 }
 
@@ -22,7 +22,7 @@ internal sealed interface RecipientValidationResult {
 
     data class Invalid(
         val invalidRecipients: List<String>,
-        val errorMessage: String,
+        val errorText: ComposeUiText,
     ) : RecipientValidationResult
 }
 
@@ -43,7 +43,7 @@ internal object ComposeRecipientValidator {
         if (recipients.isEmpty()) {
             return RecipientValidationResult.Invalid(
                 invalidRecipients = emptyList(),
-                errorMessage = "Enter at least one valid phone number before sending.",
+                errorText = ComposeUiText.Resource(R.string.compose_recipient_empty_error),
             )
         }
         val invalid = recipients.filterNot(::isValidRecipient)
@@ -51,7 +51,7 @@ internal object ComposeRecipientValidator {
         val preview = invalid.joinToString(", ")
         return RecipientValidationResult.Invalid(
             invalidRecipients = invalid,
-            errorMessage = "Invalid recipient ($preview). Enter a phone number or select a contact suggestion.",
+            errorText = ComposeUiText.Resource(R.string.compose_recipient_invalid_error, listOf(preview)),
         )
     }
 }
@@ -149,20 +149,24 @@ internal object ComposeAttachmentValidator {
     ): AttachmentValidationResult {
         if (attachment.uri.isBlank()) {
             return AttachmentValidationResult.Invalid(
-                "Could not stage shared attachment: invalid file reference.",
+                ComposeUiText.Resource(R.string.compose_attachment_invalid_source_error),
             )
         }
         if (!isAllowedAttachmentUri(attachment.uri, appPackageName)) {
             return AttachmentValidationResult.Invalid(
-                "Blocked attachment ${attachment.displayName}: internal or unsupported content source.",
+                ComposeUiText.Resource(
+                    R.string.compose_attachment_blocked_source_error,
+                    listOf(attachment.displayName),
+                ),
             )
         }
         val normalizedMime = attachment.contentType.trim().lowercase(Locale.ROOT)
         if (!isSupportedMimeType(normalizedMime)) {
-            val mimeLabel = normalizedMime.ifBlank { "unknown" }
             return AttachmentValidationResult.Invalid(
-                "Unsupported attachment type ($mimeLabel) for ${attachment.displayName}. " +
-                    "Supported: images, video, audio, vCard, and PDF.",
+                ComposeUiText.Resource(
+                    R.string.compose_attachment_unsupported_type_error,
+                    listOf(attachment.displayName),
+                ),
             )
         }
         val effectiveCarrierMax = maxMessageSizeBytes.coerceAtLeast(1).toLong()
@@ -170,16 +174,26 @@ internal object ComposeAttachmentValidator {
         if (attachment.isImage) {
             if (sizeBytes > MAX_IMAGE_SOURCE_BYTES) {
                 return AttachmentValidationResult.Invalid(
-                    "Attachment ${attachment.displayName} (${formatBytes(
-                        sizeBytes,
-                    )}) exceeds the maximum supported image size (${formatBytes(MAX_IMAGE_SOURCE_BYTES)}).",
+                    ComposeUiText.Resource(
+                        R.string.compose_attachment_image_too_large_error,
+                        listOf(
+                            attachment.displayName,
+                            formatBytes(sizeBytes),
+                            formatBytes(MAX_IMAGE_SOURCE_BYTES),
+                        ),
+                    ),
                 )
             }
         } else if (sizeBytes > effectiveCarrierMax) {
             return AttachmentValidationResult.Invalid(
-                "Attachment ${attachment.displayName} (${formatBytes(
-                    sizeBytes,
-                )}) exceeds the carrier MMS size limit (${formatBytes(effectiveCarrierMax)}).",
+                ComposeUiText.Resource(
+                    R.string.compose_attachment_mms_limit_error,
+                    listOf(
+                        attachment.displayName,
+                        formatBytes(sizeBytes),
+                        formatBytes(effectiveCarrierMax),
+                    ),
+                ),
             )
         }
         return AttachmentValidationResult.Valid

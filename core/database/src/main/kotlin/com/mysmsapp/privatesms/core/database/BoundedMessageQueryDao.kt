@@ -20,6 +20,7 @@ data class ProviderBackedSearchRow(
  * strictly preserving `PROVIDER_BACKED` privacy isolation.
  */
 @Dao
+@Suppress("TooManyFunctions")
 interface BoundedMessageQueryDao {
     @Query(SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL)
     @Suppress("LongParameterList")
@@ -165,14 +166,108 @@ interface BoundedMessageQueryDao {
         """
         SELECT * FROM message_meta
         WHERE storage_state = 'PROVIDER_BACKED'
+          AND thread_id IN (:threadIds)
+        ORDER BY timestamp_millis DESC, message_meta_id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getProviderBackedByThreadIdsBounded(
+        threadIds: List<Long>,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
+    suspend fun getProviderBackedByThreadIdsChunked(
+        threadIds: List<Long>,
+        limitPerChunk: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity> {
+        if (threadIds.isEmpty()) return emptyList()
+        val distinctIds = threadIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getProviderBackedByThreadIdsBounded(distinctIds, limitPerChunk)
+        }
+        return distinctIds
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { chunk -> getProviderBackedByThreadIdsBounded(chunk, limitPerChunk) }
+            .sortedWith(compareByDescending<MessageMetaEntity> { it.timestampMillis }.thenByDescending { it.messageMetaId })
+    }
+
+    @Query(
+        """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
           AND address = :address COLLATE NOCASE
         ORDER BY timestamp_millis DESC, message_meta_id DESC
         """,
     )
     suspend fun getProviderBackedByAddress(address: String): List<MessageMetaEntity>
 
+    @Query(
+        """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND address = :address COLLATE NOCASE
+          AND (:minTimestampMillis IS NULL OR timestamp_millis >= :minTimestampMillis)
+        ORDER BY timestamp_millis DESC, message_meta_id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getProviderBackedByAddressBounded(
+        address: String,
+        minTimestampMillis: Long? = null,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
+    @Query(
+        """
+        SELECT * FROM inbox_thread_summaries
+        WHERE (
+            :cursorTimestampEpochMs IS NULL
+            OR timestamp_epoch_ms < :cursorTimestampEpochMs
+            OR (timestamp_epoch_ms = :cursorTimestampEpochMs AND thread_key > :cursorThreadKey)
+        )
+        ORDER BY timestamp_epoch_ms DESC, thread_key ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getInboxThreadSummariesPage(
+        cursorTimestampEpochMs: Long? = null,
+        cursorThreadKey: String = "",
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<InboxThreadSummaryEntity>
+
+    @Query("SELECT * FROM inbox_thread_summaries WHERE thread_key IN (:threadKeys) ORDER BY timestamp_epoch_ms DESC")
+    suspend fun getInboxThreadSummariesByThreadKeysChunk(threadKeys: List<String>): List<InboxThreadSummaryEntity>
+
+    suspend fun getInboxThreadSummariesByThreadKeys(threadKeys: List<String>): List<InboxThreadSummaryEntity> {
+        if (threadKeys.isEmpty()) return emptyList()
+        val distinctKeys = threadKeys.distinct()
+        if (distinctKeys.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getInboxThreadSummariesByThreadKeysChunk(distinctKeys)
+        }
+        return distinctKeys
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { chunk -> getInboxThreadSummariesByThreadKeysChunk(chunk) }
+            .sortedByDescending { it.timestampEpochMs }
+    }
+
+    @Query("SELECT * FROM inbox_thread_summaries WHERE thread_id IN (:threadIds) ORDER BY timestamp_epoch_ms DESC")
+    suspend fun getInboxThreadSummariesByThreadIdsChunk(threadIds: List<Long>): List<InboxThreadSummaryEntity>
+
+    suspend fun getInboxThreadSummariesByThreadIds(threadIds: List<Long>): List<InboxThreadSummaryEntity> {
+        if (threadIds.isEmpty()) return emptyList()
+        val distinctIds = threadIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getInboxThreadSummariesByThreadIdsChunk(distinctIds)
+        }
+        return distinctIds
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { chunk -> getInboxThreadSummariesByThreadIdsChunk(chunk) }
+            .sortedByDescending { it.timestampEpochMs }
+    }
+
     companion object {
         const val DEFAULT_PAGE_LIMIT = 200
+        private const val SQLITE_IN_CHUNK_SIZE = 500
         val EMPTY_SUB_ID_SENTINEL: List<Int> = listOf(-1)
 
         internal const val SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL =

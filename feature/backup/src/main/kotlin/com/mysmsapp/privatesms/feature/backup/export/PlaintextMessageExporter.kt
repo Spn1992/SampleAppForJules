@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import kotlinx.coroutines.currentCoroutineContext
@@ -226,13 +227,13 @@ class PlaintextMessageExporter(
                 val redactedBody = OtpRedactionFilter.redactOtps(msg.body)
                 val smsType = msg.smsType ?: if (msg.isIncoming) 1 else 2
                 val row =
-                    listOf(
+                    CsvSanitizer.escapeCsvRow(
                         formatIsoTimestamp(msg.timestampEpochMs),
                         directionLabel(smsType),
                         msg.address,
                         msg.category,
                         redactedBody,
-                    ).joinToString(",") { escapeCsvField(it) }
+                    )
                 writer.write(row)
                 writer.write("\r\n")
                 count++
@@ -339,28 +340,6 @@ class PlaintextMessageExporter(
                 6 -> "QUEUED"
                 else -> "RECEIVED"
             }
-
-        private val CSV_FORMULA_TRIGGER_CHARS = setOf('=', '+', '-', '@', '\t', '\r')
-
-        internal fun sanitizeCsvFormula(value: String): String {
-            if (value.isEmpty()) return value
-            val firstChar = value[0]
-            val firstNonWhitespace = value.firstOrNull { !it.isWhitespace() }
-            val isFormulaTrigger =
-                firstChar in CSV_FORMULA_TRIGGER_CHARS ||
-                    (firstNonWhitespace != null && firstNonWhitespace in CSV_FORMULA_TRIGGER_CHARS)
-            return if (isFormulaTrigger) "'$value" else value
-        }
-
-        internal fun escapeCsvField(value: String): String {
-            val sanitized = sanitizeCsvFormula(value)
-            val needsQuoting = sanitized.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
-            return if (!needsQuoting) {
-                sanitized
-            } else {
-                "\"${sanitized.replace("\"", "\"\"")}\""
-            }
-        }
 
         internal fun wrapText(
             text: String,

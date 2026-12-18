@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.core.telephony.custody
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import java.lang.ref.WeakReference
 
 /**
  * Strictly PII-free persisted state for an in-flight multipart outbound SMS send tracker.
@@ -48,6 +50,8 @@ interface OutboundSmsTrackerStore {
     )
 
     fun removeDeliveryTracker(trackerKey: String)
+
+    fun clearAll() = Unit
 }
 
 /**
@@ -61,6 +65,13 @@ class SharedPreferencesOutboundSmsTrackerStore(
     private val appContext: Context = context.applicationContext ?: context
     private val prefs: SharedPreferences?
         get() = runCatching { appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
+
+    init {
+        val weakSelf = WeakReference(this)
+        DatabaseDataErasureNotifier.registerListener {
+            weakSelf.get()?.clearAll()
+        }
+    }
 
     override fun loadAllSendTrackers(): Map<String, PersistedSendTrackerState> {
         val entries = runCatching { prefs?.all }.getOrNull() ?: return emptyMap()
@@ -129,6 +140,12 @@ class SharedPreferencesOutboundSmsTrackerStore(
                 ?.edit()
                 ?.remove("$DELIVERY_KEY_PREFIX$trackerKey")
                 ?.commit()
+        }
+    }
+
+    override fun clearAll() {
+        runCatching {
+            prefs?.edit()?.clear()?.commit()
         }
     }
 

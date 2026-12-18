@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.annotation.StringRes
+import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import java.io.BufferedWriter
@@ -73,7 +74,7 @@ object PassbookCsvExporter {
         val state = txn.state.name
         val rrn = txn.rrn.orEmpty()
 
-        return listOf(
+        return CsvSanitizer.escapeCsvRow(
             occurredAtUtc,
             merchant,
             category,
@@ -85,36 +86,6 @@ object PassbookCsvExporter {
             paymentRail,
             state,
             rrn,
-        ).joinToString(separator = ",", transform = ::escapeCsvCell)
+        )
     }
-
-    /**
-     * Neutralizes spreadsheet formula injection (CSV/Excel/Sheets formulas starting with `=`, `+`,
-     * `-`, `@`, `\t`, or `\r`, including after leading whitespace) by prefixing a single quote `'`,
-     * then applies RFC 4180 field escaping (wrapping fields containing `,`, `"`, `\r`, or `\n` in
-     * double quotes and doubling any embedded `"` characters).
-     */
-    internal fun escapeCsvCell(raw: String): String {
-        val safe = neutralizeFormulaInjection(raw)
-        val needsQuoting =
-            safe.indexOf(',') >= 0 ||
-                safe.indexOf('"') >= 0 ||
-                safe.indexOf('\n') >= 0 ||
-                safe.indexOf('\r') >= 0
-        if (!needsQuoting) return safe
-        val escaped = safe.replace("\"", "\"\"")
-        return "\"$escaped\""
-    }
-
-    private fun neutralizeFormulaInjection(raw: String): String {
-        if (raw.isEmpty()) return raw
-        val firstChar = raw[0]
-        val firstNonWhitespace = raw.firstOrNull { !it.isWhitespace() }
-        val isDangerous =
-            isFormulaTriggerChar(firstChar) ||
-                (firstNonWhitespace != null && isFormulaTriggerChar(firstNonWhitespace))
-        return if (isDangerous) "'$raw" else raw
-    }
-
-    private fun isFormulaTriggerChar(ch: Char): Boolean = ch == '=' || ch == '+' || ch == '-' || ch == '@' || ch == '\t' || ch == '\r'
 }

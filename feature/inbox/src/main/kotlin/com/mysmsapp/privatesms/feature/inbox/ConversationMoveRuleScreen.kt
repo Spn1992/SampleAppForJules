@@ -173,8 +173,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.SampledLocalImageThumbnail
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
@@ -213,7 +213,6 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
 
@@ -368,6 +367,9 @@ data class ConversationMoveUiState(
     val isMarkedNotSpam: Boolean = false,
     val snoozedUntilEpochMillis: Long? = null,
     val isSpamThread: Boolean = false,
+    val pendingScheduledMessages: List<InlineScheduledMessageUiModel> = emptyList(),
+    val isChatMuted: Boolean = false,
+    val chatNotificationMode: ChatNotificationMode = ChatNotificationMode.DEFAULT,
 ) {
     val activeSignature: String?
         get() =
@@ -560,6 +562,13 @@ fun ConversationMoveRuleScreen(
     onClearChatSnooze: (() -> Unit)? = null,
     onScheduleRemindMe: ((EvaluatedSmsMessage?, RemindMePreset) -> Unit)? = null,
     onEmptySpam: (() -> Unit)? = null,
+    onSetCustomScheduleEpochMillis: ((Long) -> Unit)? = null,
+    onEditScheduledMessage: ((String, String, Long) -> Unit)? = null,
+    onSendScheduledMessageNow: ((String) -> Unit)? = null,
+    onCancelScheduledMessage: ((String) -> Unit)? = null,
+    onToggleMuteChat: ((Boolean) -> Unit)? = null,
+    onSelectNotificationMode: ((ChatNotificationMode) -> Unit)? = null,
+    onOpenSystemNotificationSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -588,6 +597,14 @@ fun ConversationMoveRuleScreen(
     var showTextSizeControlBar by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showChatSnoozeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localSnoozedUntilEpochMillis by remember(state.threadHeader.rawSender) { mutableStateOf<Long?>(null) }
+    var showNotificationSettingsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var localChatMuted by remember(state.threadHeader.rawSender) { mutableStateOf<Boolean?>(null) }
+    var localChatNotificationMode by remember(state.threadHeader.rawSender) {
+        mutableStateOf<ChatNotificationMode?>(null)
+    }
+    var editingScheduledMessage by remember(state.threadHeader.rawSender) {
+        mutableStateOf<InlineScheduledMessageUiModel?>(null)
+    }
     var showRemindMeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var remindMeTargetMessage by remember(state.threadHeader.rawSender) { mutableStateOf<EvaluatedSmsMessage?>(null) }
     var localDismissedPhishingBanner by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
@@ -765,7 +782,40 @@ fun ConversationMoveRuleScreen(
     val markedNotSpamFeedbackText = stringResource(R.string.inbox_feedback_marked_not_spam)
     val unsnoozedFeedbackText = stringResource(R.string.inbox_feedback_unsnoozed)
     val spamClearedFeedbackText = stringResource(R.string.inbox_feedback_spam_cleared)
+    val chatMutedFeedbackText = stringResource(R.string.inbox_feedback_chat_muted)
+    val chatUnmutedFeedbackText = stringResource(R.string.inbox_feedback_chat_unmuted)
+    val notifModeUpdatedFeedbackText = stringResource(R.string.inbox_feedback_notif_mode_updated)
+    val linkCopiedFeedbackText = stringResource(R.string.inbox_feedback_link_copied)
+    val attachmentFallbackLabel = stringResource(R.string.inbox_feedback_attachment_fallback)
     val effectiveSnoozedUntil = state.snoozedUntilEpochMillis ?: localSnoozedUntilEpochMillis
+    val effectiveChatMuted =
+        if (onToggleMuteChat != null) {
+            state.isChatMuted
+        } else {
+            localChatMuted ?: state.isChatMuted
+        }
+    val effectiveChatNotificationMode =
+        if (onSelectNotificationMode != null) {
+            state.chatNotificationMode
+        } else {
+            localChatNotificationMode ?: state.chatNotificationMode
+        }
+    val handleToggleMuteChat: (Boolean) -> Unit = { muted ->
+        if (onToggleMuteChat != null) {
+            onToggleMuteChat(muted)
+        } else {
+            localChatMuted = muted
+            reportActionFeedback(if (muted) chatMutedFeedbackText else chatUnmutedFeedbackText)
+        }
+    }
+    val handleSelectNotificationMode: (ChatNotificationMode) -> Unit = { mode ->
+        if (onSelectNotificationMode != null) {
+            onSelectNotificationMode(mode)
+        } else {
+            localChatNotificationMode = mode
+            reportActionFeedback(notifModeUpdatedFeedbackText)
+        }
+    }
     val handleReportNotSpam: () -> Unit = {
         localDismissedPhishingBanner = true
         if (onReportNotSpam != null) {
@@ -939,7 +989,12 @@ fun ConversationMoveRuleScreen(
                     val error = copyMmsPartToUri(context, targetPart.partUri, destinationUri)
                     withContext(Dispatchers.Main.immediate) {
                         if (error == null) {
-                            reportActionFeedback("Saved ${targetPart.filename ?: "attachment"}")
+                            reportActionFeedback(
+                                context.resources.getString(
+                                    R.string.inbox_feedback_saved_attachment_format,
+                                    targetPart.filename ?: attachmentFallbackLabel,
+                                ),
+                            )
                         } else {
                             localMediaError = error
                             onReportMmsStatus(error)
@@ -959,7 +1014,13 @@ fun ConversationMoveRuleScreen(
                     withContext(Dispatchers.Main.immediate) {
                         when (result) {
                             is MmsMediaSaveResult.Success ->
-                                reportActionFeedback("Saved ${result.displayName} to ${result.destinationLabel}")
+                                reportActionFeedback(
+                                    context.resources.getString(
+                                        R.string.inbox_feedback_saved_to_destination_format,
+                                        result.displayName,
+                                        result.destinationLabel,
+                                    ),
+                                )
                             is MmsMediaSaveResult.Error -> {
                                 localMediaError = result.message
                                 onReportMmsStatus(result.message)
@@ -1087,7 +1148,7 @@ fun ConversationMoveRuleScreen(
                     text = assessment.normalizedUrl,
                     isSensitive = false,
                 )
-                reportActionFeedback("Link copied")
+                reportActionFeedback(linkCopiedFeedbackText)
             },
             onDismiss = { pendingUrlSafetyAssessment = null },
         )
@@ -1221,6 +1282,33 @@ fun ConversationMoveRuleScreen(
         )
     }
 
+    if (showNotificationSettingsSheet) {
+        ChatNotificationSettingsSheet(
+            isMuted = effectiveChatMuted,
+            isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+            notificationMode = effectiveChatNotificationMode,
+            onToggleMute = handleToggleMuteChat,
+            onSelectNotificationMode = handleSelectNotificationMode,
+            onOpenSnoozeSheet = {
+                showNotificationSettingsSheet = false
+                showChatSnoozeSheet = true
+            },
+            onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
+            onDismiss = { showNotificationSettingsSheet = false },
+        )
+    }
+
+    editingScheduledMessage?.let { targetScheduled ->
+        EditScheduledMessageDialog(
+            scheduled = targetScheduled,
+            onConfirmEdit = { updatedBody, updatedEpochMillis ->
+                editingScheduledMessage = null
+                onEditScheduledMessage?.invoke(targetScheduled.scheduleUuid, updatedBody, updatedEpochMillis)
+            },
+            onDismiss = { editingScheduledMessage = null },
+        )
+    }
+
     if (showRemindMeSheet) {
         RemindMeBottomSheet(
             previewText = remindMeTargetMessage?.sms?.body,
@@ -1336,9 +1424,11 @@ fun ConversationMoveRuleScreen(
                             ConversationTopBarTriageActions(
                                 starredCount = state.starredMessageIds.size,
                                 isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+                                isMuted = effectiveChatMuted,
                                 showEmptySpam = canEmptySpam,
                                 onOpenStarredMessages = handleOpenStarredMessages,
                                 onOpenTextSizeControls = { showTextSizeControlBar = !showTextSizeControlBar },
+                                onOpenNotificationSettings = { showNotificationSettingsSheet = true },
                                 onOpenSnoozeSheet = { showChatSnoozeSheet = true },
                                 onOpenRemindMeSheet = {
                                     remindMeTargetMessage = selectedItem ?: state.messages.lastOrNull()
@@ -1616,6 +1706,25 @@ fun ConversationMoveRuleScreen(
                         }
                     }
                 }
+
+                if (state.pendingScheduledMessages.isNotEmpty()) {
+                    items(
+                        items = state.pendingScheduledMessages,
+                        key = { "inline_scheduled_${it.scheduleUuid}" },
+                    ) { scheduled ->
+                        InlineScheduledMessageCard(
+                            scheduled = scheduled,
+                            onEditClick = { editingScheduledMessage = scheduled },
+                            onSendNowClick = {
+                                onSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
+                            },
+                            onCancelClick = {
+                                onCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
+                            },
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
             }
 
             if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
@@ -1818,7 +1927,7 @@ fun ConversationMoveRuleScreen(
                 remember(effectiveScheduleDraft) {
                     SmsSegmentCounter.calculate(effectiveScheduleDraft)
                 }
-            ScheduleSendModalBottomSheet(
+            InboxScheduleSendModalSheet(
                 selectedPreset = state.selectedSchedulePreset,
                 customScheduledEpochMillis = state.customScheduledEpochMillis,
                 simAndPartSummary = "${state.selectedSimChipLabel} · ${segmentMetrics.formatSummary(includeRemaining = true)}",
@@ -1826,6 +1935,17 @@ fun ConversationMoveRuleScreen(
                 validationError = state.scheduleValidationError,
                 onSelectPreset = onSelectSchedulePreset,
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
+                onSetCustomScheduleEpochMillis = { epochMillis ->
+                    if (onSetCustomScheduleEpochMillis != null) {
+                        onSetCustomScheduleEpochMillis(epochMillis)
+                    } else {
+                        val baseline =
+                            state.customScheduledEpochMillis
+                                ?: ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM)
+                        val minuteDelta = ((epochMillis - baseline) / 60_000L)
+                        onAdjustCustomSchedule(0L, minuteDelta)
+                    }
+                },
                 onConfirmClick = onConfirmScheduleReply,
                 onCancelClick = onDismissScheduleSheet,
                 modalTestTag = "conversation_schedule_scrim",
@@ -1862,7 +1982,12 @@ fun ConversationMoveRuleScreen(
                     val trimmedAddress = participant.address.trim()
                     when {
                         trimmedAddress.isEmpty() ->
-                            reportActionFeedback("No phone number available for ${participant.displayName}.")
+                            reportActionFeedback(
+                                context.resources.getString(
+                                    R.string.inbox_feedback_no_phone_number_format,
+                                    participant.displayName.orEmpty(),
+                                ),
+                            )
                         onMessageParticipant != null ->
                             onMessageParticipant(participant)
                         else -> {
@@ -1872,7 +1997,12 @@ fun ConversationMoveRuleScreen(
                                 text = trimmedAddress,
                                 isSensitive = false,
                             )
-                            reportActionFeedback("Copied $trimmedAddress. Direct messaging is unavailable here.")
+                            reportActionFeedback(
+                                context.resources.getString(
+                                    R.string.inbox_feedback_copied_address_format,
+                                    trimmedAddress,
+                                ),
+                            )
                         }
                     }
                     handleDismissSheet()
@@ -2069,11 +2199,12 @@ private fun GroupParticipantsBottomSheetContent(
                     .testTag("group_participants_sheet_subtitle"),
         )
 
+        val dividerColor = LocalPrivateSmsExtendedColors.current.cardBorder
         participants.forEachIndexed { index, participant ->
             if (index > 0) {
                 HorizontalDivider(
                     thickness = 1.dp,
-                    color = colors.outlineVariant.copy(alpha = 0.35f),
+                    color = dividerColor,
                 )
             }
             GroupParticipantRow(
@@ -2086,7 +2217,7 @@ private fun GroupParticipantsBottomSheetContent(
         if (participants.isNotEmpty()) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = colors.outlineVariant.copy(alpha = 0.35f),
+                color = dividerColor,
             )
         }
         GroupParticipantRow(
@@ -2103,7 +2234,7 @@ private fun GroupParticipantsBottomSheetContent(
 
         HorizontalDivider(
             thickness = 1.dp,
-            color = colors.outlineVariant.copy(alpha = 0.45f),
+            color = dividerColor,
             modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
         )
         Text(
@@ -2330,6 +2461,13 @@ private fun ConversationDateSeparator(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val displayLabel =
+        when (label) {
+            "Today" -> stringResource(R.string.inbox_date_today)
+            "Yesterday" -> stringResource(R.string.inbox_date_yesterday)
+            else -> label
+        }
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
@@ -2337,11 +2475,11 @@ private fun ConversationDateSeparator(
         Surface(
             color = colors.surfaceContainerHigh,
             shape = CircleShape,
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+            border = BorderStroke(1.dp, controlBorder),
             modifier = Modifier.testTag("conversation_date_separator"),
         ) {
             Text(
-                text = label,
+                text = displayLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -2430,9 +2568,11 @@ private fun resolveTopBarTitleClick(
 private data class ConversationTopBarTriageActions(
     val starredCount: Int = 0,
     val isSnoozed: Boolean = false,
+    val isMuted: Boolean = false,
     val showEmptySpam: Boolean = false,
     val onOpenStarredMessages: () -> Unit = {},
     val onOpenTextSizeControls: () -> Unit = {},
+    val onOpenNotificationSettings: () -> Unit = {},
     val onOpenSnoozeSheet: () -> Unit = {},
     val onOpenRemindMeSheet: () -> Unit = {},
     val onRequestEmptySpam: () -> Unit = {},
@@ -2749,7 +2889,7 @@ private fun ConversationTopBar(
             )
             HorizontalDivider(
                 thickness = 1.dp,
-                color = colors.outlineVariant.copy(alpha = 0.7f),
+                color = LocalPrivateSmsExtendedColors.current.cardBorder,
             )
         }
     }
@@ -3013,7 +3153,7 @@ private fun IncomingSmsBubble(
         if (isHighlighted) {
             BorderStroke(2.dp, colors.primary)
         } else {
-            BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))
+            BorderStroke(1.dp, extended.controlBorder)
         }
 
     Column(
@@ -3292,7 +3432,7 @@ private fun MmsPartsBlock(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(
                                     role = Role.Button,
-                                    onClickLabel = "View photo",
+                                    onClickLabel = stringResource(R.string.inbox_media_view_photo_action),
                                     onClick = { onOpenMmsImage(part) },
                                 ).testTag("mms_image_part_${part.partId}"),
                     ) {
@@ -3315,7 +3455,7 @@ private fun MmsPartsBlock(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Outlined.OpenInFull,
-                                    contentDescription = "Expand photo",
+                                    contentDescription = stringResource(R.string.inbox_media_expand_photo_cd),
                                     tint = colors.inverseOnSurface,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -3385,11 +3525,16 @@ private fun MmsVideoPosterTile(
                 .background(if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow)
                 .border(
                     width = 1.dp,
-                    color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.25f) else colors.outlineVariant,
+                    color =
+                        if (isOutbound) {
+                            outboundAttachment.content.copy(alpha = 0.25f)
+                        } else {
+                            LocalPrivateSmsExtendedColors.current.controlBorder
+                        },
                     shape = RoundedCornerShape(12.dp),
                 ).clickable(
                     role = Role.Button,
-                    onClickLabel = "Play video",
+                    onClickLabel = stringResource(R.string.inbox_media_play_video_action),
                     onClick = onClick,
                 ).testTag("mms_video_part_${part.partId}"),
     ) {
@@ -3425,7 +3570,11 @@ private fun MmsVideoPosterTile(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "Play video ${part.filename.orEmpty()}".trim(),
+                    contentDescription =
+                        part.filename
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { stringResource(R.string.inbox_media_play_video_named_cd, it) }
+                            ?: stringResource(R.string.inbox_media_play_video_action),
                     tint = colors.inverseOnSurface,
                     modifier = Modifier.size(28.dp),
                 )
@@ -3449,7 +3598,11 @@ private fun MmsVideoPosterTile(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Outlined.Download,
-                        contentDescription = "Save video ${part.filename.orEmpty()}".trim(),
+                        contentDescription =
+                            part.filename
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { stringResource(R.string.inbox_media_save_video_named_cd, it) }
+                                ?: stringResource(R.string.inbox_media_save_video_cd),
                         tint = colors.inverseOnSurface,
                         modifier = Modifier.size(18.dp),
                     )
@@ -3592,12 +3745,31 @@ private fun MmsAudioPlayerPill(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Download,
-                    contentDescription = "Save audio ${part.filename.orEmpty()}".trim(),
+                    contentDescription =
+                        resolveOptionalNamedMediaCd(
+                            filename = part.filename,
+                            namedResId = R.string.inbox_media_save_audio_named_cd,
+                            fallbackResId = R.string.inbox_media_save_audio_cd,
+                        ),
                     tint = subFg,
                     modifier = Modifier.size(20.dp),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun resolveOptionalNamedMediaCd(
+    filename: String?,
+    namedResId: Int,
+    fallbackResId: Int,
+): String {
+    val cleanName = filename?.takeIf { it.isNotBlank() }
+    return if (cleanName != null) {
+        stringResource(namedResId, cleanName)
+    } else {
+        stringResource(fallbackResId)
     }
 }
 
@@ -3645,7 +3817,7 @@ private fun MmsVCardAttachmentCard(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Outlined.ContactPage,
-                        contentDescription = "Contact card",
+                        contentDescription = stringResource(R.string.inbox_media_contact_card_cd),
                         tint = if (isOutbound) outboundAttachment.content else colors.primary,
                         modifier = Modifier.size(20.dp),
                     )
@@ -3680,14 +3852,18 @@ private fun MmsVCardAttachmentCard(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Download,
-                    contentDescription = "Save contact card ${part.filename.orEmpty()}".trim(),
+                    contentDescription =
+                        part.filename
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { stringResource(R.string.inbox_media_save_contact_card_named_cd, it) }
+                            ?: stringResource(R.string.inbox_media_save_contact_card_cd),
                     tint = subFg,
                     modifier = Modifier.size(20.dp),
                 )
             }
             Icon(
                 imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = "Open contact card",
+                contentDescription = stringResource(R.string.inbox_media_open_contact_card_cd),
                 tint = subFg,
                 modifier = Modifier.size(20.dp),
             )
@@ -3843,14 +4019,18 @@ private fun MmsAttachmentFileChip(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Download,
-                    contentDescription = "Save ${friendlyMediaTypeLabel(MmsPduStagingStore.normalizeBaseMimeType(part.contentType))}",
+                    contentDescription =
+                        stringResource(
+                            R.string.inbox_media_save_generic_format,
+                            friendlyMediaTypeLabel(MmsPduStagingStore.normalizeBaseMimeType(part.contentType)),
+                        ),
                     tint = subFg,
                     modifier = Modifier.size(20.dp),
                 )
             }
             Icon(
                 imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = "Open attachment",
+                contentDescription = stringResource(R.string.inbox_media_open_attachment_cd),
                 tint = subFg,
                 modifier = Modifier.size(20.dp),
             )
@@ -3978,7 +4158,7 @@ private fun ConversationReplyAttachButton(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.AttachFile,
-                    contentDescription = "Attach file",
+                    contentDescription = stringResource(R.string.inbox_media_attach_file_cd),
                     tint = colors.onSurfaceVariant,
                 )
             }
@@ -4251,10 +4431,15 @@ private fun ConversationReplySendButton(
     isMms: Boolean,
     isGroupMmsThread: Boolean,
     onSendClick: () -> Unit,
+    canSchedule: Boolean = false,
+    onScheduleClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val sendColors = LocalPrivateSmsExtendedColors.current.prominentContainer
     val contentTint = if (canSend) sendColors.content else colors.onSurfaceVariant
+    val sendMmsCd = stringResource(R.string.inbox_send_mms_cd)
+    val sendSmsCd = stringResource(R.string.inbox_send_sms_cd)
+    val scheduleSmsCd = stringResource(R.string.inbox_schedule_sms_cd)
     Surface(
         color = if (canSend) sendColors.container else colors.surfaceContainerHigh,
         shape = CircleShape,
@@ -4262,7 +4447,23 @@ private fun ConversationReplySendButton(
             Modifier
                 .size(48.dp)
                 .testTag("conversation_send_button")
-                .clickable(enabled = canSend, role = Role.Button, onClick = onSendClick),
+                .semantics {
+                    if (canSchedule) {
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction(scheduleSmsCd) {
+                                    onScheduleClick()
+                                    true
+                                },
+                            )
+                    }
+                }.combinedClickable(
+                    enabled = canSend,
+                    role = Role.Button,
+                    onClick = onSendClick,
+                    onLongClick = if (canSchedule) onScheduleClick else null,
+                    onLongClickLabel = if (canSchedule) scheduleSmsCd else null,
+                ),
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (isGroupMmsThread) {
@@ -4272,12 +4473,12 @@ private fun ConversationReplySendButton(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send MMS",
+                        contentDescription = sendMmsCd,
                         tint = contentTint,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "MMS",
+                        text = stringResource(R.string.inbox_send_mms_badge),
                         style =
                             MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 9.sp,
@@ -4291,7 +4492,7 @@ private fun ConversationReplySendButton(
             } else {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = if (isMms) "Send MMS" else "Send SMS",
+                    contentDescription = if (isMms) sendMmsCd else sendSmsCd,
                     tint = contentTint,
                     modifier = Modifier.size(22.dp),
                 )
@@ -4416,7 +4617,7 @@ private fun ConversationReplyBar(
         ) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = colors.outlineVariant.copy(alpha = 0.45f),
+                color = LocalPrivateSmsExtendedColors.current.cardBorder,
             )
             Column(
                 modifier =
@@ -4587,6 +4788,8 @@ private fun ConversationReplyBar(
                         isMms = isMms,
                         isGroupMmsThread = isGroupMmsThread,
                         onSendClick = onSendClick,
+                        canSchedule = canSchedule,
+                        onScheduleClick = onScheduleClick,
                     )
                 }
             }
@@ -4775,10 +4978,11 @@ fun MessageActionsBottomSheetContent(
             }
         }
 
+        val sheetDivider = LocalPrivateSmsExtendedColors.current.cardBorder
         Spacer(modifier = Modifier.height(12.dp))
         HorizontalDivider(
             thickness = 1.dp,
-            color = colors.outlineVariant.copy(alpha = 0.6f),
+            color = sheetDivider,
         )
         Spacer(modifier = Modifier.height(4.dp))
 
@@ -4834,7 +5038,7 @@ fun MessageActionsBottomSheetContent(
 
         HorizontalDivider(
             thickness = 1.dp,
-            color = colors.outlineVariant.copy(alpha = 0.6f),
+            color = sheetDivider,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
         )
 
@@ -4923,6 +5127,33 @@ private fun ConversationTopBarTriageMenuItems(
             triageActions.onOpenTextSizeControls()
         },
         modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_text_size"),
+    )
+    DropdownMenuItem(
+        text = {
+            Text(
+                if (triageActions.isMuted) {
+                    stringResource(R.string.inbox_menu_notification_settings_muted)
+                } else {
+                    stringResource(R.string.inbox_menu_notification_settings)
+                },
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector =
+                    if (triageActions.isMuted) {
+                        Icons.Outlined.NotificationsOff
+                    } else {
+                        Icons.Outlined.NotificationsActive
+                    },
+                contentDescription = null,
+            )
+        },
+        onClick = {
+            onDismissMenu()
+            triageActions.onOpenNotificationSettings()
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_notification_settings"),
     )
     DropdownMenuItem(
         text = {
@@ -5731,8 +5962,8 @@ private fun formatThreadDateSeparator(date: LocalDate): String {
     return when {
         date == today -> "Today"
         date == today.minusDays(1) -> "Yesterday"
-        date.year == today.year -> date.format(DateTimeFormatter.ofPattern("d MMM", locale))
-        else -> date.format(DateTimeFormatter.ofPattern("d MMM yyyy", locale))
+        date.year == today.year -> date.format(InboxFormattingCache.dateTimeFormatter("d MMM", locale))
+        else -> date.format(InboxFormattingCache.dateTimeFormatter("d MMM yyyy", locale))
     }
 }
 
@@ -5767,7 +5998,7 @@ private fun extractSenderInitials(rawSender: String): String? {
         }
     }
 
-    val words = trimmed.split(Regex("\\s+")).filter { word -> word.any { it.isLetter() } }
+    val words = trimmed.split(InboxFormattingCache.WHITESPACE_REGEX).filter { word -> word.any { it.isLetter() } }
     return when {
         words.size >= 2 -> {
             val first = words[0].firstOrNull { it.isLetter() }

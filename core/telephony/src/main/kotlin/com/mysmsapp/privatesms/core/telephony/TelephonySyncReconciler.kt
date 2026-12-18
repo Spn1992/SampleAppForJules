@@ -1345,6 +1345,13 @@ class SharedPreferencesReconcilerWatermarkStore(
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    init {
+        val weakSelf = java.lang.ref.WeakReference(this)
+        com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier.registerListener {
+            weakSelf.get()?.reset()
+        }
+    }
+
     override fun getLastSmsId(): Long = runCatching { prefs.getLong(KEY_LAST_SMS_ID, 0L).coerceAtLeast(0L) }.getOrDefault(0L)
 
     override fun getLastMmsId(): Long = runCatching { prefs.getLong(KEY_LAST_MMS_ID, 0L).coerceAtLeast(0L) }.getOrDefault(0L)
@@ -1369,9 +1376,8 @@ class SharedPreferencesReconcilerWatermarkStore(
         runCatching {
             prefs
                 .edit()
-                .putLong(KEY_LAST_SMS_ID, 0L)
-                .putLong(KEY_LAST_MMS_ID, 0L)
-                .apply()
+                .clear()
+                .commit()
         }
     }
 

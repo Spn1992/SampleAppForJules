@@ -102,7 +102,8 @@ class WaveAu4ComposeFixesTest {
         assertTrue(state.isStatusError)
         assertEquals("See attached photos", state.body)
         assertEquals(2, state.pendingAttachments.size)
-        val error = state.statusMessage.orEmpty()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val error = state.statusText?.resolve(context).orEmpty()
         assertTrue("Error should name unreadable file display name", error.contains("corrupted.jpg"))
         assertFalse("Error must never expose raw content URI", error.contains("content://"))
     }
@@ -159,7 +160,7 @@ class WaveAu4ComposeFixesTest {
         viewModel.onSendClicked()
         composeRule.waitUntil(timeoutMillis = 3_000L) { sentConfirmations.isNotEmpty() }
 
-        assertEquals(listOf("Message queued in outbox for sending."), sentConfirmations)
+        assertEquals(listOf("Sending message."), sentConfirmations)
         assertEquals(listOf("Scheduled SMS for Tomorrow, 8:30 AM."), scheduledConfirmations)
     }
 
@@ -329,7 +330,7 @@ class WaveAu4ComposeFixesTest {
             }
         }
 
-        val summaryNode = composeRule.onNodeWithText("141 left (GSM-7)", substring = true)
+        val summaryNode = composeRule.onNodeWithText("141 left (Standard)", substring = true)
         assertNotNull(summaryNode)
         summaryNode.assertIsDisplayed()
     }

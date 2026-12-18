@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +42,7 @@ fun SignaturePreviewRow(
     onDisableSignatureClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val fontScale = LocalDensity.current.fontScale
     Surface(
         modifier =
             modifier
@@ -48,37 +52,78 @@ fun SignaturePreviewRow(
         color = colors.surfaceContainerLow,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(contentPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Draw,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = previewText,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (onDisableSignatureClick != null) {
-                TextButton(
-                    onClick = onDisableSignatureClick,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackAction = onDisableSignatureClick != null && (fontScale >= 1.5f || maxWidth < 360.dp)
+            if (stackAction) {
+                Column(
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(disableButtonTestTag),
+                            .fillMaxWidth()
+                            .padding(contentPadding),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(disableActionLabel)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Draw,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.padding(top = 2.dp).size(16.dp),
+                        )
+                        Text(
+                            text = previewText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    TextButton(
+                        onClick = onDisableSignatureClick!!,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(disableButtonTestTag),
+                    ) {
+                        Text(disableActionLabel)
+                    }
+                }
+            } else {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(contentPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Draw,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = previewText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onDisableSignatureClick != null) {
+                        TextButton(
+                            onClick = onDisableSignatureClick,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(disableButtonTestTag),
+                        ) {
+                            Text(disableActionLabel)
+                        }
+                    }
                 }
             }
         }

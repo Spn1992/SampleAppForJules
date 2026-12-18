@@ -240,7 +240,7 @@ internal fun ConversationMultiSelectTopBar(
 
             HorizontalDivider(
                 thickness = 1.dp,
-                color = colors.outlineVariant.copy(alpha = 0.7f),
+                color = extended.cardBorder,
             )
         }
     }

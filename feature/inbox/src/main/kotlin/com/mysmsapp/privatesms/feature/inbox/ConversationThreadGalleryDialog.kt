@@ -80,7 +80,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 enum class ThreadGalleryTab {
@@ -327,7 +326,7 @@ internal object ThreadGalleryExtractor {
             Instant
                 .ofEpochMilli(timestampEpochMs)
                 .atZone(zoneId)
-                .format(DateTimeFormatter.ofPattern(GALLERY_DATE_PATTERN, locale))
+                .format(InboxFormattingCache.dateTimeFormatter(GALLERY_DATE_PATTERN, locale))
         }.getOrDefault("")
     }
 }
