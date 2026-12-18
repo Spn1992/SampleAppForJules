@@ -42,7 +42,7 @@ class NeedsAttentionMessageCardMapperTest {
                 SegmentStatusRowUiModel(1, 5, ScheduledMessagePartState.SENT, "Sent at 6:01 AM"),
                 SegmentStatusRowUiModel(2, 5, ScheduledMessagePartState.SENT, "Sent"),
                 SegmentStatusRowUiModel(3, 5, ScheduledMessagePartState.FAILED, "Failed (No mobile service)"),
-                SegmentStatusRowUiModel(4, 5, ScheduledMessagePartState.DISPATCHED_TO_RADIO, "Dispatched to radio"),
+                SegmentStatusRowUiModel(4, 5, ScheduledMessagePartState.DISPATCHED_TO_RADIO, "Sending"),
                 SegmentStatusRowUiModel(5, 5, ScheduledMessagePartState.QUEUED, "Queued"),
             ),
             result.segments,

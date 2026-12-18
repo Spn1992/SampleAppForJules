@@ -345,4 +345,44 @@ class SemanticControlsTest {
         composeRule.onNodeWithTag("override_filter_chip").assertIsSelected()
         composeRule.onNodeWithTag("custom_selected_icon", useUnmergedTree = true).assertIsDisplayed()
     }
+
+    @Test
+    fun toggleableSwitchRow_exposesSingleSwitchNodeStateDescriptionAnd48dpHeight() {
+        composeRule.setContent {
+            var checked by remember { mutableStateOf(false) }
+            MySmsTheme {
+                ToggleableSwitchRow(
+                    title = "Auto-delete OTPs",
+                    subtitle = "Remove verification codes after 24 hours",
+                    checked = checked,
+                    onCheckedChange = { checked = it },
+                    stateDescription = if (checked) "Enabled" else "Disabled",
+                    modifier = Modifier.testTag("switch_row"),
+                )
+            }
+        }
+
+        val row = composeRule.onNodeWithTag("switch_row")
+        row
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Disabled"))
+            .assertIsOff()
+
+        // Must have exactly one ToggleableState node (no duplicate interactive child Switch)
+        val toggleableNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+        assertEquals("Expected exactly one toggleable node for the switch row", 1, toggleableNodes.size)
+
+        row.performClick()
+        composeRule.waitForIdle()
+        row
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Enabled"))
+    }
 }

@@ -6,7 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -78,14 +81,6 @@ data class NeedsAttentionMessageCardUiModel(
 ) {
     val failedPartCount: Int
         get() = segments.count { it.state == ScheduledMessagePartState.FAILED }
-
-    val retryButtonLabel: String
-        get() =
-            when {
-                failedPartCount == 1 -> "Retry 1 Failed Part"
-                failedPartCount > 1 -> "Retry $failedPartCount Failed Parts"
-                else -> "Retry Remaining Parts"
-            }
 }
 
 /**
@@ -236,31 +231,10 @@ fun PerSegmentNeedsAttentionCard(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = item.recipientTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (!item.simBadgeLabel.isNullOrBlank()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = item.simBadgeLabel,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
-                }
+                NeedsAttentionCardHeader(
+                    recipientTitle = item.recipientTitle,
+                    simBadgeLabel = item.simBadgeLabel,
+                )
                 Text(
                     text = item.scheduleSubtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -490,6 +464,63 @@ fun MySmsBottomNavBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NeedsAttentionCardHeader(
+    recipientTitle: String,
+    simBadgeLabel: String?,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val reflowHeader = !simBadgeLabel.isNullOrBlank() && (fontScale >= 1.5f || maxWidth < 360.dp)
+        if (reflowHeader) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = recipientTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                SimBadgePill(label = simBadgeLabel.orEmpty())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = recipientTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (!simBadgeLabel.isNullOrBlank()) {
+                    SimBadgePill(label = simBadgeLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimBadgePill(label: String) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
     }
 }
 

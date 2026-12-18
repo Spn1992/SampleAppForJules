@@ -2,7 +2,9 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -312,49 +315,94 @@ fun PrivateSmsSelectionTopBar(
     actions: @Composable RowScope.() -> Unit,
 ) {
     val barColors = LocalPrivateSmsExtendedColors.current.prominentContainer
+    val fontScale = LocalDensity.current.fontScale
     Surface(
         color = barColors.container,
         contentColor = barColors.content,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = if (bottomContent != null) 52.dp else 64.dp)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    IconButton(
-                        onClick = onCloseSelection,
-                        modifier = closeButtonModifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackActions = fontScale >= 1.5f || maxWidth < 360.dp
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (stackActions) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.selection_top_bar_close_cd),
-                            tint = barColors.content,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            IconButton(
+                                onClick = onCloseSelection,
+                                modifier = closeButtonModifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.selection_top_bar_close_cd),
+                                    tint = barColors.content,
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.selection_top_bar_count_format, selectedCount),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = barColors.content,
+                                modifier = countTextModifier.weight(1f),
+                            )
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                            content = { actions() },
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.selection_top_bar_count_format, selectedCount),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = barColors.content,
-                        modifier = countTextModifier,
-                    )
+                } else {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = if (bottomContent != null) 52.dp else 64.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            IconButton(
+                                onClick = onCloseSelection,
+                                modifier = closeButtonModifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.selection_top_bar_close_cd),
+                                    tint = barColors.content,
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.selection_top_bar_count_format, selectedCount),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = barColors.content,
+                                modifier = countTextModifier,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            content = actions,
+                        )
+                    }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    content = actions,
-                )
+                bottomContent?.invoke()
             }
-            bottomContent?.invoke()
         }
     }
 }
