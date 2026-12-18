@@ -181,6 +181,179 @@ class SqlCipherTelephonySmsBatchIngestorTest {
         }
 
     @Test
+    @Suppress("LongMethod")
+    fun `incremental sync uses indexed candidate lookups and syncDerivedDelta matching full rebuild without full corpus reload`() =
+        runTest {
+            val baseTime = 1_793_500_000_000L // Nov 2026
+            val hourMs = 60L * 60L * 1000L
+            val initialBatch =
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:inc-1",
+                        threadId = 101L,
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "INR 1,200.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. " +
+                                "UPI Ref 634011220001. Avl Bal: INR 50,000.00.",
+                        timestampEpochMs = baseTime,
+                        formattedTime = "1 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                    IngestedTelephonyMessage(
+                        smsId = "sms:inc-2",
+                        threadId = 102L,
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "INR 199.00 will be debited from HDFC Bank A/c XX4821 on 02-Nov-2026 " +
+                                "for Spotify India AutoPay mandate. UMN: sp123@hdfcbank.",
+                        timestampEpochMs = baseTime + hourMs,
+                        formattedTime = "1 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                    IngestedTelephonyMessage(
+                        smsId = "sms:inc-3",
+                        threadId = 103L,
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "INR 499.00 will be debited from HDFC Bank A/c XX4821 on 02-Nov-2026 " +
+                                "for Netflix AutoPay mandate. UMN: nf456@hdfcbank.",
+                        timestampEpochMs = baseTime + 2 * hourMs,
+                        formattedTime = "1 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                    IngestedTelephonyMessage(
+                        smsId = "sms:inc-4",
+                        threadId = 104L,
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "INR 5,000.00 debited from HDFC Bank A/c XX4821 towards HDFC Credit Card " +
+                                "XX9012 bill payment. UPI Ref 634011220004. Avl Bal: INR 45,000.00.",
+                        timestampEpochMs = baseTime + 3 * hourMs,
+                        formattedTime = "1 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                )
+
+            // Initial bootstrap populates derived tables via full rebuild
+            ingestor.ingestBatch(initialBatch)
+            ingestor.finalizePassbookSnapshot()
+            assertEquals(1, countingDao.fullFinancialSnapshotCalls.get())
+            assertEquals(1, countingDao.syncDerivedSnapshotCalls.get())
+            assertEquals(0, countingDao.syncDerivedDeltaCalls.get())
+
+            // Reset counters before incremental batches
+            countingDao.resetSyncCounters()
+            spyLedgerEngine.calls.clear()
+
+            val incrementalBatch1 =
+                listOf(
+                    // Duplicate debit (same RRN as sms:inc-1)
+                    IngestedTelephonyMessage(
+                        smsId = "sms:inc-5",
+                        threadId = 105L,
+                        senderAddress = "VM-GPAY-S",
+                        body = "Paid INR 1,200.00 to Swiggy via UPI from A/c XX4821. UPI Ref 634011220001.",
+                        timestampEpochMs = baseTime + 4 * hourMs,
+                        formattedTime = "1 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                    // RuPay Credit Card bill payment receipt pairing with sms:inc-4
+                    IngestedTelephonyMessage(
+                        smsId = "sms:inc-6",
+                        threadId = 106L,
+                        senderAddress = "AX-HDFCCB-S",
+                        body =
+                            "Payment of INR 5,000.00 received towards HDFC RuPay Credit Card XX9012. " +
+                                "Ref 634011220004. Avl Limit: INR 95,000.00.",
+                        timestampEpochMs = baseTime + 5 * hourMs,
+                        formattedTime = "1 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                    // AutoPay settlement superseding Spotify mandate (sms:inc-2)
+                    IngestedTelephonyMessage(
+                        smsId = "sms:inc-7",
+                        threadId = 107L,
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "INR 199.00 debited from HDFC Bank A/c XX4821 to Spotify India via UPI. " +
+                                "UPI Ref 634011220007. Avl Bal: INR 44,801.00.",
+                        timestampEpochMs = baseTime + 24 * hourMs,
+                        formattedTime = "2 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                )
+            ingestor.ingestBatch(incrementalBatch1)
+            ingestor.finalizePassbookSnapshot()
+
+            // Later debit (>48h after Netflix mandate) expires Netflix mandate
+            val incrementalBatch2 =
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:inc-8",
+                        threadId = 108L,
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "INR 350.00 debited from HDFC Bank A/c XX4821 to Zomato via UPI. " +
+                                "UPI Ref 634011220008. Avl Bal: INR 44,451.00.",
+                        timestampEpochMs = baseTime + 120 * hourMs,
+                        formattedTime = "6 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                )
+            ingestor.ingestBatch(incrementalBatch2)
+            ingestor.finalizePassbookSnapshot()
+
+            // Verify incremental syncs avoided full-corpus reload & full snapshot rewrites
+            assertEquals(0, countingDao.fullFinancialSnapshotCalls.get())
+            assertEquals(0, countingDao.fullTransactionsSnapshotCalls.get())
+            assertEquals(0, countingDao.syncDerivedSnapshotCalls.get())
+            assertEquals(0, spyLedgerEngine.calls.size)
+            assertEquals(2, countingDao.eligibleByIdsCalls.get())
+            assertEquals(2, countingDao.syncDerivedDeltaCalls.get())
+
+            // Verify persisted derived state is 100% equivalent to a full rebuild
+            val incrementalTransactions = passbookDb.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
+            val incrementalAccounts = passbookDb.passbookDao().getAccountsSnapshot().map { it.toDomain() }
+            val incrementalReminders = passbookDb.passbookDao().getRemindersSnapshot().map { it.toDomain() }
+
+            val fullMessages = passbookDb.passbookDao().getFinancialEligibleMessagesSnapshot().map { it.toDomain() }
+            val fullSummary =
+                PassbookLedgerEngine().processCorpus(
+                    messages = fullMessages,
+                    referenceTimeEpochMillis = fullMessages.maxOf { it.timestampEpochMillis },
+                    alreadyGated = true,
+                )
+
+            assertEquals(
+                fullSummary.allTransactions.associateBy { it.id },
+                incrementalTransactions.associateBy { it.id },
+            )
+            assertEquals(
+                fullSummary.accounts.associateBy { it.accountId },
+                incrementalAccounts.associateBy { it.accountId },
+            )
+            assertEquals(
+                fullSummary.syncedReminders.associateBy { it.reminderId },
+                incrementalReminders.associateBy { it.reminderId },
+            )
+
+            // Explicit full rebuild fallback works when requested
+            countingDao.resetSyncCounters()
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+            assertEquals(1, countingDao.fullFinancialSnapshotCalls.get())
+            assertEquals(1, countingDao.syncDerivedSnapshotCalls.get())
+            assertEquals(0, countingDao.syncDerivedDeltaCalls.get())
+        }
+
+    @Test
     fun `vault lock and permanent purge leave zero Passbook leakage and suppress re-ingestion on sync`() =
         runTest {
             val nowMs = 1_763_100_000_000L
@@ -465,6 +638,76 @@ class SqlCipherTelephonySmsBatchIngestorTest {
         private val delegate: PassbookDao,
     ) : PassbookDao by delegate {
         val smsMetaBatchWriteCount = AtomicInteger(0)
+        val fullFinancialSnapshotCalls = AtomicInteger(0)
+        val fullTransactionsSnapshotCalls = AtomicInteger(0)
+        val eligibleByIdsCalls = AtomicInteger(0)
+        val syncDerivedSnapshotCalls = AtomicInteger(0)
+        val syncDerivedDeltaCalls = AtomicInteger(0)
+
+        fun resetSyncCounters() {
+            fullFinancialSnapshotCalls.set(0)
+            fullTransactionsSnapshotCalls.set(0)
+            eligibleByIdsCalls.set(0)
+            syncDerivedSnapshotCalls.set(0)
+            syncDerivedDeltaCalls.set(0)
+        }
+
+        override suspend fun getFinancialEligibleMessagesSnapshot(): List<SmsMessageMetaEntity> {
+            fullFinancialSnapshotCalls.incrementAndGet()
+            return delegate.getFinancialEligibleMessagesSnapshot()
+        }
+
+        override suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity> {
+            fullTransactionsSnapshotCalls.incrementAndGet()
+            return delegate.getTransactionsSnapshot()
+        }
+
+        override suspend fun getFinancialEligibleMessagesByIds(smsIds: List<String>): List<SmsMessageMetaEntity> {
+            eligibleByIdsCalls.incrementAndGet()
+            return delegate.getFinancialEligibleMessagesByIds(smsIds)
+        }
+
+        override suspend fun syncDerivedSnapshot(
+            messages: List<SmsMessageMetaEntity>,
+            accounts: List<FinancialAccountEntity>,
+            transactions: List<FinancialTransactionEntity>,
+            reminders: List<SmartReminderEntity>,
+            clearExistingDerived: Boolean,
+            pruneHiddenSuppressed: Boolean,
+        ) {
+            syncDerivedSnapshotCalls.incrementAndGet()
+            delegate.syncDerivedSnapshot(
+                messages = messages,
+                accounts = accounts,
+                transactions = transactions,
+                reminders = reminders,
+                clearExistingDerived = clearExistingDerived,
+                pruneHiddenSuppressed = pruneHiddenSuppressed,
+            )
+        }
+
+        override suspend fun syncDerivedDelta(
+            accounts: List<FinancialAccountEntity>,
+            transactions: List<FinancialTransactionEntity>,
+            reminders: List<SmartReminderEntity>,
+            deletedTransactionIds: List<String>,
+            deletedAccountIds: List<String>,
+            deletedReminderIds: List<String>,
+            obsoleteReminderLinkedTransactionIds: List<String>,
+            pruneHiddenSuppressed: Boolean,
+        ) {
+            syncDerivedDeltaCalls.incrementAndGet()
+            delegate.syncDerivedDelta(
+                accounts = accounts,
+                transactions = transactions,
+                reminders = reminders,
+                deletedTransactionIds = deletedTransactionIds,
+                deletedAccountIds = deletedAccountIds,
+                deletedReminderIds = deletedReminderIds,
+                obsoleteReminderLinkedTransactionIds = obsoleteReminderLinkedTransactionIds,
+                pruneHiddenSuppressed = pruneHiddenSuppressed,
+            )
+        }
 
         override suspend fun upsertSmsMessages(messages: List<SmsMessageMetaEntity>) {
             if (messages.isNotEmpty()) {
