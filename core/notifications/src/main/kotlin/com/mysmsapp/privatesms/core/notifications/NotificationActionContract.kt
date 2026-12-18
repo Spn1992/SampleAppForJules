@@ -48,6 +48,9 @@ object NotificationActionContract {
     const val DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS = 0
     const val DEFAULT_OTP_EXPIRY_MINUTES = 10
     const val DEFAULT_OTP_EXPIRY_MILLIS = DEFAULT_OTP_EXPIRY_MINUTES * 60L * 1000L
+
+    const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
+    const val SECURITY_PREFS_NAME = "privatesms_app_security_prefs"
 }
 
 /**
@@ -55,20 +58,32 @@ object NotificationActionContract {
  * timestamps (`SPEC.md` Section 4.4).
  *
  * @property clipboardAutoClearSeconds Opt-in delay in seconds before clearing a copied OTP from
- * the clipboard (`0` disables auto-clear by default).
+ * the clipboard (`0` disables auto-clear by default when no persisted preference is configured).
  * @property otpExpiryDurationMillis Duration in milliseconds after which the OTP expires
  * (defaults to 10 minutes per `SPEC.md` Section 4.4). Set to `0L` to omit expiry metadata.
  * @property receivedAtEpochMs Optional receipt timestamp in epoch millis; defaults to dispatch time.
+ * @property clipboardAutoClearExplicitlyConfigured Tracks whether [clipboardAutoClearSeconds] was
+ * explicitly configured by the caller rather than left at the default `0` sentinel so dispatchers
+ * can honor persisted user settings when metadata is omitted or partially specified.
  */
 data class OtpNotificationMetadata(
     val clipboardAutoClearSeconds: Int = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
     val otpExpiryDurationMillis: Long = NotificationActionContract.DEFAULT_OTP_EXPIRY_MILLIS,
     val receivedAtEpochMs: Long? = null,
+    val clipboardAutoClearExplicitlyConfigured: Boolean =
+        clipboardAutoClearSeconds != NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
 ) {
     init {
         require(clipboardAutoClearSeconds >= 0) { "clipboardAutoClearSeconds must be non-negative" }
         require(otpExpiryDurationMillis >= 0L) { "otpExpiryDurationMillis must be non-negative" }
     }
+
+    fun resolveClipboardAutoClearSeconds(configuredDelaySeconds: Int?): Int =
+        if (clipboardAutoClearExplicitlyConfigured) {
+            clipboardAutoClearSeconds.coerceAtLeast(0)
+        } else {
+            (configuredDelaySeconds ?: clipboardAutoClearSeconds).coerceAtLeast(0)
+        }
 
     fun resolveExpiresAtEpochMs(nowEpochMs: Long): Long? {
         if (otpExpiryDurationMillis <= 0L) return null

@@ -165,19 +165,36 @@ class MessageNotificationPrivacyFilter private constructor(
             }
         }
         val trimmedSender = senderAddress.orEmpty().trim()
-        if (trimmedSender.isNotEmpty()) {
-            val lowerSenderKey = "sender:${trimmedSender.lowercase(Locale.ROOT)}"
-            if (triageDao.getByThreadKey(lowerSenderKey)?.isMuted == true) {
+        if (trimmedSender.isEmpty()) return false
+        val lowerSender = trimmedSender.lowercase(Locale.ROOT)
+        val lowerSenderKey = "sender:$lowerSender"
+        if (triageDao.getByThreadKey(lowerSenderKey)?.isMuted == true) {
+            return true
+        }
+        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+        if (normalizedSender.isNotEmpty()) {
+            val normalizedKey = "sender:$normalizedSender"
+            if (normalizedKey != lowerSenderKey && triageDao.getByThreadKey(normalizedKey)?.isMuted == true) {
                 return true
             }
-            val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-            if (normalizedSender.isNotEmpty()) {
-                val normalizedKey = "sender:$normalizedSender"
-                if (normalizedKey != lowerSenderKey && triageDao.getByThreadKey(normalizedKey)?.isMuted == true) {
-                    return true
-                }
-            }
         }
-        return false
+        return matchesAnyMutedSenderRow(triageDao, lowerSender, normalizedSender)
     }
+
+    private suspend fun matchesAnyMutedSenderRow(
+        triageDao: ThreadTriageStateDao,
+        lowerSender: String,
+        normalizedSender: String,
+    ): Boolean =
+        triageDao.getAll().any { entity ->
+            if (!entity.isMuted) return@any false
+            val rawKey = entity.threadKey.trim()
+            if (rawKey.startsWith("thread:", ignoreCase = true)) return@any false
+            val candidateSender = rawKey.removePrefix("sender:").trim()
+            if (candidateSender.isEmpty()) return@any false
+            if (candidateSender.equals(lowerSender, ignoreCase = true)) return@any true
+            if (normalizedSender.isEmpty()) return@any false
+            val normalizedCandidate = SenderAddressNormalizer.DEFAULT.normalize(candidateSender)
+            normalizedCandidate.isNotEmpty() && normalizedCandidate == normalizedSender
+        }
 }
