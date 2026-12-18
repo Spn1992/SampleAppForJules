@@ -201,6 +201,14 @@ class NotificationPreviewPrivacyModeTest {
                 threadId = 54L,
                 senderDisplayName = "Priya Nair",
             )
+            dispatcher.appendInlineReply(
+                notificationId = 556,
+                sender = "+919876543213",
+                replyText = "Secret inline reply 998877",
+                threadId = 56L,
+                subId = 1,
+                senderDisplayName = "Meera Iyer",
+            )
             dispatcher.notifyFailedMessage(
                 messageUri = Uri.parse("content://sms/failed/505"),
                 recipient = "+919876543212",
@@ -214,7 +222,7 @@ class NotificationPreviewPrivacyModeTest {
                     .allNotifications
                     .filter { (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
 
-            assertEquals(3, posted.size)
+            assertEquals(4, posted.size)
             posted.forEach(::assertFullyRedactedNotification)
         }
 
@@ -229,8 +237,14 @@ class NotificationPreviewPrivacyModeTest {
                 .getCharSequence(Notification.EXTRA_TEXT)
                 ?.toString()
                 .orEmpty()
-        assertFalse("Sender name must not appear: $title", title.contains("Aarav") || title.contains("Priya"))
-        assertFalse("Message body must not appear: $text", text.contains("Secret") || text.contains("invoice"))
+        assertFalse(
+            "Sender name must not appear: $title",
+            title.contains("Aarav") || title.contains("Priya") || title.contains("Meera"),
+        )
+        assertFalse(
+            "Message body must not appear: $text",
+            text.contains("Secret") || text.contains("invoice") || text.contains("998877"),
+        )
         assertFalse("Failed recipient must not appear: $text", text.contains("Rohan") || text.contains("9876543212"))
         assertNull(
             "MessagingStyle must be suppressed in HIDE_SENDER_AND_CONTENT",

@@ -67,7 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -293,7 +293,9 @@ fun SharedVaultPinSheet(
         when {
             rawText.isEmpty() -> {
                 clearCurrentBuffer()
-                localError = null
+                if (localError != strings.mismatchError) {
+                    localError = null
+                }
             }
 
             VaultPinInputHelper.isValidPinPrefix(rawText) -> {
@@ -415,7 +417,7 @@ fun SharedVaultPinSheet(
             modifier
                 .fillMaxWidth()
                 .testTag("vault_pin_sheet")
-                .onPreviewKeyEvent { event ->
+                .onKeyEvent { event ->
                     if (useTextInputMode || event.type != KeyEventType.KeyDown || isBusy) {
                         false
                     } else {

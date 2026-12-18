@@ -119,11 +119,19 @@ internal object NotificationPreviewPrivacyModeResolver {
     ): String {
         val code = otpCode?.trim().orEmpty()
         if (code.isEmpty() || text.isEmpty()) return text
+        val boundedRegex = Regex("(?<![A-Za-z0-9])${Regex.escape(code)}(?![A-Za-z0-9])")
+        if (boundedRegex.containsMatchIn(text)) {
+            return boundedRegex.replace(text, mask)
+        }
         if (text.contains(code)) {
             return text.replace(code, mask)
         }
         val flexiblePattern =
             code.map { Regex.escape(it.toString()) }.joinToString(separator = "[\\s-]?")
+        val boundedFlexibleRegex = Regex("(?<![A-Za-z0-9])$flexiblePattern(?![A-Za-z0-9])")
+        if (boundedFlexibleRegex.containsMatchIn(text)) {
+            return boundedFlexibleRegex.replace(text, mask)
+        }
         val regex = Regex(flexiblePattern)
         return if (regex.containsMatchIn(text)) {
             regex.replace(text, mask)

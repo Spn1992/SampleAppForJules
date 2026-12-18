@@ -590,6 +590,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 smartReplyChoices = smartReplyChoices,
                 suppressReplyAction = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
                 allowSystemGeneratedContextualActions = isPersonalReplyEligible,
+                previewPrivacyMode = previewPrivacyMode,
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -775,6 +776,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 allowGeneratedReplies = false,
                 suppressReplyAction = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
                 allowSystemGeneratedContextualActions = false,
+                previewPrivacyMode = previewPrivacyMode,
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -818,6 +820,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val displayReplyText =
             maskTextIfNeeded(replyText, NotificationChannelRouter.extractOtpCode(replyText), previewPrivacyMode)
 
+        val entry = ThreadMessageEntry(text = displayReplyText, timestampMs = System.currentTimeMillis(), senderName = null)
         val entries =
             recordThreadMessage(
                 notificationId = notificationId,
@@ -826,12 +829,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 senderDisplayName = effectiveDisplayName,
                 threadId = effectiveThreadId,
                 subId = effectiveSubId,
-                entry =
-                    ThreadMessageEntry(
-                        text = displayReplyText,
-                        timestampMs = System.currentTimeMillis(),
-                        senderName = null,
-                    ),
+                entry = entry,
             )
 
         val notification =
@@ -847,6 +845,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 entries = entries,
                 otpCode = null,
                 silentOverride = true,
+                previewPrivacyMode = previewPrivacyMode,
             )
 
         postSafely(notificationId, notification)
@@ -1011,7 +1010,15 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
 
     private fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode {
-        val store = previewPreferencesStoreProvider?.let { runCatching { it.invoke() }.getOrNull() }
+        val provider = previewPreferencesStoreProvider
+        val store =
+            if (provider != null) {
+                runCatching { provider.invoke() }.getOrElse {
+                    return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+                }
+            } else {
+                null
+            }
         return NotificationPreviewPrivacyModeResolver.resolve(
             preferencesStore = store,
             stores = resolveRoutingStores(),
@@ -1038,6 +1045,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         smartReplyChoices: List<String> = emptyList(),
         suppressReplyAction: Boolean = false,
         allowSystemGeneratedContextualActions: Boolean = allowGeneratedReplies,
+        previewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
     ): Notification {
         val publicRedacted =
             buildRedactedPublicNotification(
@@ -1060,7 +1068,17 @@ class AndroidSmsNotificationDispatcher private constructor(
                         .setKey(sender.ifBlank { name })
                         .build()
                 }
-            messagingStyle.addMessage(entry.text, entry.timestampMs, senderPerson)
+            val entryText =
+                if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_OTP_CODES) {
+                    maskTextIfNeeded(
+                        text = entry.text,
+                        otpCode = NotificationChannelRouter.extractOtpCode(entry.text),
+                        mode = previewPrivacyMode,
+                    )
+                } else {
+                    entry.text
+                }
+            messagingStyle.addMessage(entryText, entry.timestampMs, senderPerson)
         }
 
         val builder =

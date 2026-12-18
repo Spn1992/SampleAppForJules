@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -297,6 +301,100 @@ class SharedVaultPinSheetInputTest {
         composeRule.waitForIdle()
 
         assertEquals("4567", configuredPin)
+    }
+
+    @Test
+    fun secureTextInputMode_confirmMismatch_preservesMismatchErrorAfterClearingInput() {
+        var configuredCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                SharedVaultPinSheet(
+                    isPinConfigured = false,
+                    remainingThrottleSeconds = 0L,
+                    errorMessage = null,
+                    isBusy = false,
+                    onClose = {},
+                    onRequestBiometricUnlock = {},
+                    onRequestDeviceLockRecovery = {},
+                    onSubmitPinForUnlock = {},
+                    onConfigureNewPin = { configuredCount += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_pin_input_mode_toggle_btn").performClick()
+        composeRule.waitForIdle()
+
+        val secureField = composeRule.onNodeWithTag("vault_pin_secure_text_field")
+        secureField.performTextInput("2468")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Confirm Vault PIN").assertIsDisplayed()
+        secureField.performTextInput("1357")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, configuredCount)
+        composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_pin_status_message").assertIsDisplayed()
+        composeRule.onNodeWithText("PINs do not match. Try again.").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_pin_submit_btn").assertIsNotEnabled()
+    }
+
+    @Test
+    fun keypadMode_enterOnFocusedChildButton_triggersChildActionInsteadOfSubmittingPin() {
+        var closeCount = 0
+        var submitCount = 0
+        var inputModeManager: InputModeManager? = null
+
+        composeRule.setContent {
+            inputModeManager = LocalInputModeManager.current
+            MySmsTheme {
+                SharedVaultPinSheet(
+                    isPinConfigured = true,
+                    remainingThrottleSeconds = 0L,
+                    errorMessage = null,
+                    isBusy = false,
+                    onClose = { closeCount += 1 },
+                    onRequestBiometricUnlock = {},
+                    onRequestDeviceLockRecovery = {},
+                    onSubmitPinForUnlock = { submitCount += 1 },
+                    onConfigureNewPin = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            inputModeManager?.requestInputMode(InputMode.Keyboard)
+        }
+        composeRule
+            .onNodeWithTag("vault_pin_sheet")
+            .requestFocus()
+            .performKeyInput {
+                pressKey(Key.One)
+                pressKey(Key.Two)
+                pressKey(Key.Three)
+                pressKey(Key.Four)
+            }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("close_vault_pin_sheet_btn")
+            .requestFocus()
+            .assertIsFocused()
+            .performKeyInput {
+                pressKey(Key.Enter)
+            }
+        composeRule.waitForIdle()
+
+        assertEquals(1, closeCount)
+        assertEquals(0, submitCount)
     }
 
     private fun saveRootScreenshot(outputFile: File) {
