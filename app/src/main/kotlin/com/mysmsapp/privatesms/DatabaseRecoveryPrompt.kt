@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +49,7 @@ import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseResetResult
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import kotlinx.coroutines.launch
 
@@ -128,10 +130,15 @@ fun DatabaseRecoveryOverlay(
         ) {
             when (recoveryState) {
                 is DatabaseKeyRecoveryState.KeyUnwrapFailed -> {
+                    val plainLanguageReason = stringResource(recoveryState.reason.toPlainLanguageReasonResId())
+                    val resettingDescription = stringResource(R.string.database_recovery_resetting_cd)
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
@@ -163,8 +170,7 @@ fun DatabaseRecoveryOverlay(
                                 text =
                                     stringResource(
                                         R.string.database_recovery_reason,
-                                        recoveryState.reason.name,
-                                        recoveryState.message,
+                                        plainLanguageReason,
                                     ),
                                 modifier = Modifier.testTag(DatabaseRecoveryTestTags.FAILURE_REASON),
                                 style = MaterialTheme.typography.bodySmall,
@@ -234,7 +240,13 @@ fun DatabaseRecoveryOverlay(
                     ) {
                         if (isResetting) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
+                                modifier =
+                                    Modifier
+                                        .size(18.dp)
+                                        .semantics {
+                                            contentDescription = resettingDescription
+                                            liveRegion = LiveRegionMode.Polite
+                                        },
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onError,
                             )
@@ -343,13 +355,13 @@ fun DatabaseRecoveryOverlay(
                             val result =
                                 runCatching { onConfirmReset() }.getOrElse { error ->
                                     DatabaseResetResult.Failed(
-                                        message = error.message ?: resetFailedFallback,
+                                        message = resetFailedFallback,
                                         cause = error,
                                     )
                                 }
                             isResetting = false
                             if (result is DatabaseResetResult.Failed) {
-                                resetErrorMessage = result.message
+                                resetErrorMessage = result.message.ifBlank { resetFailedFallback }
                             }
                         }
                     },
@@ -375,3 +387,12 @@ fun DatabaseRecoveryOverlay(
         )
     }
 }
+
+private fun DatabaseKeyFailureReason.toPlainLanguageReasonResId(): Int =
+    when (this) {
+        DatabaseKeyFailureReason.KEYSTORE_KEY_MISSING -> R.string.database_recovery_reason_key_missing
+        DatabaseKeyFailureReason.AEAD_TAG_MISMATCH -> R.string.database_recovery_reason_key_mismatch
+        DatabaseKeyFailureReason.ENVELOPE_CORRUPTED -> R.string.database_recovery_reason_envelope_corrupted
+        DatabaseKeyFailureReason.KEYSTORE_ERROR -> R.string.database_recovery_reason_keystore_error
+        DatabaseKeyFailureReason.IO_ERROR -> R.string.database_recovery_reason_io_error
+    }

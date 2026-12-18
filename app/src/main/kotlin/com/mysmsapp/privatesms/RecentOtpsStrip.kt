@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -218,13 +219,14 @@ internal fun RecentOtpsStrip(
                 .testTag(RecentOtpsTestTags.STRIP),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
+        FlowRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = stringResource(R.string.recent_otps_header),
@@ -238,6 +240,7 @@ internal fun RecentOtpsStrip(
             OtpExpiryWindowPill(
                 expiryMinutes = expiryMinutes,
                 interactive = onSelectExpiryMinutes != null,
+                expanded = showExpiryOptions,
                 onClick = { showExpiryOptions = !showExpiryOptions },
             )
         }
@@ -275,10 +278,19 @@ internal fun RecentOtpsStrip(
 private fun OtpExpiryWindowPill(
     expiryMinutes: Int,
     interactive: Boolean,
+    expanded: Boolean = false,
     onClick: () -> Unit,
 ) {
     val pillLabel = stringResource(R.string.recent_otps_window_minutes, expiryMinutes)
     val selectorCd = stringResource(R.string.recent_otps_window_selector_cd, expiryMinutes)
+    val expandedStateText =
+        stringResource(
+            if (expanded) {
+                R.string.recent_otps_window_expanded_state
+            } else {
+                R.string.recent_otps_window_collapsed_state
+            },
+        )
     val baseModifier =
         if (interactive) {
             Modifier
@@ -286,8 +298,10 @@ private fun OtpExpiryWindowPill(
                 .clickable(
                     role = Role.Button,
                     onClick = onClick,
-                ).semantics { contentDescription = selectorCd }
-                .testTag(RecentOtpsTestTags.EXPIRY_SELECTOR)
+                ).semantics {
+                    contentDescription = selectorCd
+                    stateDescription = expandedStateText
+                }.testTag(RecentOtpsTestTags.EXPIRY_SELECTOR)
         } else {
             Modifier.testTag(RecentOtpsTestTags.EXPIRY_SELECTOR)
         }
@@ -430,10 +444,11 @@ private fun RecentOtpCard(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = item.code,
@@ -446,9 +461,7 @@ private fun RecentOtpCard(
                     color = primaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                Spacer(modifier = Modifier.width(12.dp))
                 Button(
                     onClick = onCopyClick,
                     enabled = !expired,
