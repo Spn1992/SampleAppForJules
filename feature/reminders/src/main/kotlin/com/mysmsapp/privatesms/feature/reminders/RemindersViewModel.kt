@@ -36,8 +36,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -76,7 +78,6 @@ class RemindersViewModel
             val canScheduleExactAlarms: Boolean,
             val armedDirectBootCount: Int,
             val isFinanceLocked: Boolean,
-            val errorState: RemindersErrorState? = null,
             val pendingCompletionIds: Set<String> = emptySet(),
         )
 
@@ -92,59 +93,76 @@ class RemindersViewModel
             ) { hydrated, lockEnabled, unlocked, hasReadError ->
                 val effectiveLockEnabled = lockEnabled || hasReadError
                 !hydrated || (effectiveLockEnabled && !unlocked)
-            }
+            }.distinctUntilChanged()
 
         private val gateStateFlow: Flow<RemindersGateState> =
             combine(
                 coordinator.canScheduleExactAlarms,
                 coordinator.armedDirectBootCount,
                 isFinanceLockedFlow,
-                errorFlow,
                 pendingCompletionIdsFlow,
-            ) { canExact, armedCount, isFinanceLocked, errorState, pendingCompletionIds ->
+            ) { canExact, armedCount, isFinanceLocked, pendingCompletionIds ->
                 RemindersGateState(
                     canScheduleExactAlarms = canExact,
                     armedDirectBootCount = armedCount,
                     isFinanceLocked = isFinanceLocked,
-                    errorState = errorState,
                     pendingCompletionIds = pendingCompletionIds,
                 )
-            }
+            }.distinctUntilChanged()
 
-        val uiState: StateFlow<RemindersUiState> =
+        private val visibleRemindersFlow: Flow<List<ReminderWithSchedules>> =
+            reminderDao
+                .observeAllRemindersWithSchedules()
+                .map { reminders ->
+                    reminders.filter { it.reminder.status != ReminderStatus.DISMISSED.name }
+                }.distinctUntilChanged()
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        RemindersErrorState(
+                            message = "Unable to load reminders right now.",
+                            retryAction = { coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME) },
+                        )
+                    emit(emptyList())
+                }
+
+        private val failingScheduledMessagesFlow: Flow<List<ScheduledMessageWithParts>> =
+            ledgerDao
+                .observeAllWithParts()
+                .map { messages ->
+                    messages.filter {
+                        it.message.state == ScheduledMessageState.NEEDS_ATTENTION.name ||
+                            it.message.state == ScheduledMessageState.FAILED.name
+                    }
+                }.distinctUntilChanged()
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        RemindersErrorState(
+                            message = "Unable to load scheduled SMS alerts right now.",
+                            retryAction = { coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME) },
+                        )
+                    emit(emptyList())
+                }
+
+        private val autoPayNoticesFlow: Flow<List<SmartReminderEntity>> =
+            passbookDao
+                .observeReminders()
+                .distinctUntilChanged()
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        RemindersErrorState(
+                            message = "Unable to load AutoPay notices right now.",
+                        )
+                    emit(emptyList())
+                }
+
+        private val baseUiStateFlow: Flow<RemindersUiState> =
             combine(
-                reminderDao
-                    .observeAllRemindersWithSchedules()
-                    .catch { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                        errorFlow.value =
-                            RemindersErrorState(
-                                message = "Unable to load reminders right now.",
-                                retryAction = { coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME) },
-                            )
-                        emit(emptyList())
-                    },
-                ledgerDao
-                    .observeAllWithParts()
-                    .catch { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                        errorFlow.value =
-                            RemindersErrorState(
-                                message = "Unable to load scheduled SMS alerts right now.",
-                                retryAction = { coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME) },
-                            )
-                        emit(emptyList())
-                    },
-                passbookDao
-                    .observeReminders()
-                    .catch { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                        errorFlow.value =
-                            RemindersErrorState(
-                                message = "Unable to load AutoPay notices right now.",
-                            )
-                        emit(emptyList())
-                    },
+                visibleRemindersFlow,
+                failingScheduledMessagesFlow,
+                autoPayNoticesFlow,
                 gateStateFlow,
             ) { reminders, messages, autoPayEntities, gateState ->
                 buildRemindersUiState(
@@ -158,20 +176,28 @@ class RemindersViewModel
                     pendingCompletionIds = gateState.pendingCompletionIds,
                 ).copy(
                     isFinanceLocked = gateState.isFinanceLocked,
-                    errorMessage = gateState.errorState?.message,
-                    canRetryError = gateState.errorState?.retryAction != null,
                 )
             }.flowOn(dispatcherProvider.io)
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5_000),
-                    initialValue =
-                        RemindersUiState(
-                            isLoading = true,
-                            canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
-                            isFinanceLocked = financeAuthSessionManager.isCurrentlyLocked(),
-                        ),
+
+        val uiState: StateFlow<RemindersUiState> =
+            combine(
+                baseUiStateFlow,
+                errorFlow,
+            ) { baseState, errorState ->
+                baseState.copy(
+                    errorMessage = errorState?.message,
+                    canRetryError = errorState?.retryAction != null,
                 )
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue =
+                    RemindersUiState(
+                        isLoading = true,
+                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
+                        isFinanceLocked = financeAuthSessionManager.isCurrentlyLocked(),
+                    ),
+            )
 
         fun onForegroundResume() {
             contactDisplayNameCache.clear()

@@ -552,11 +552,11 @@ class MessageSearchRepository private constructor(
     ) {
         val trimmed = rawQuery.trim()
         if (trimmed.length < 2) return
-        val normalized = trimmed.lowercase(Locale.US)
+        val normalized = trimmed.lowercase(Locale.ROOT)
         val recentDao = recentSearchQueryDao
         if (recentDao == null) {
             inMemoryRecentQueries.update { current ->
-                val deduplicated = current.filterNot { it.trim().lowercase(Locale.US) == normalized }
+                val deduplicated = current.filterNot { it.trim().lowercase(Locale.ROOT) == normalized }
                 (listOf(trimmed) + deduplicated).take(MAX_RECENT_QUERIES)
             }
             return
@@ -571,12 +571,12 @@ class MessageSearchRepository private constructor(
     }
 
     suspend fun deleteRecentQuery(rawQuery: String) {
-        val normalized = rawQuery.trim().lowercase(Locale.US)
+        val normalized = rawQuery.trim().lowercase(Locale.ROOT)
         if (normalized.isEmpty()) return
         val recentDao = recentSearchQueryDao
         if (recentDao == null) {
             inMemoryRecentQueries.update { current ->
-                current.filterNot { it.trim().lowercase(Locale.US) == normalized }
+                current.filterNot { it.trim().lowercase(Locale.ROOT) == normalized }
             }
             return
         }

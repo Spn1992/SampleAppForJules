@@ -11,7 +11,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,6 +34,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
@@ -47,20 +49,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +90,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 object OffersTestTags {
     const val SCREEN = "offers_screen"
@@ -100,7 +99,11 @@ object OffersTestTags {
     const val SEARCH_INPUT = "offers_search_input"
     const val FILTER_ALL_ACTIVE = "offers_filter_all_active"
     const val FILTER_EXPIRING_SOON = "offers_filter_expiring_soon"
+    const val FILTER_SAVED = "offers_filter_saved"
     const val FILTER_USED = "offers_filter_used"
+    const val BRAND_FILTER_CHIP = "offers_brand_filter_chip"
+    const val BRAND_FILTER_SHEET = "offers_brand_filter_sheet"
+    const val CATEGORY_FILTERS_ROW = "offers_category_filters_row"
     const val ERROR_BANNER = "offers_error_banner"
     const val ERROR_RETRY_BUTTON = "offers_error_retry_button"
     const val ERROR_DISMISS_BUTTON = "offers_error_dismiss_button"
@@ -108,6 +111,13 @@ object OffersTestTags {
     const val COUPONS_GRID = "offers_coupons_grid"
     const val EMPTY_STATE = "offers_empty_state"
     const val DETAIL_SHEET = "offers_detail_sheet"
+    const val SHEET_BOOKMARK_BUTTON = "offer_sheet_bookmark"
+
+    fun brandFilterChip(normalizedKey: String): String = "offers_brand_chip_$normalizedKey"
+
+    fun categoryFilterChip(category: OfferCategory): String = "offers_category_chip_${category.name.lowercase(Locale.ROOT)}"
+
+    fun bookmarkButton(offerId: String): String = "offer_bookmark_$offerId"
 
     fun couponCard(offerId: String): String = "offer_card_$offerId"
 
@@ -149,10 +159,15 @@ fun OffersRoute(
         onUndoStatusChange = viewModel::undoStatusChange,
         onDismissError = viewModel::clearError,
         onRetryError = viewModel::retryError,
+        onSelectBrand = viewModel::onSelectBrand,
+        onSelectCategory = viewModel::onSelectCategory,
+        onToggleBookmark = viewModel::toggleBookmark,
+        onClearFilters = viewModel::onClearFilters,
     )
 }
 
 @Composable
+@Suppress("LongParameterList")
 fun OffersScreen(
     state: OffersUiState,
     onBackClick: () -> Unit,
@@ -169,15 +184,16 @@ fun OffersScreen(
     onUndoStatusChange: (offerId: String, previousStatus: String) -> Unit = { _, _ -> },
     onDismissError: () -> Unit = {},
     onRetryError: () -> Unit = {},
+    onSelectBrand: (String?) -> Unit = {},
+    onSelectCategory: (OfferCategory?) -> Unit = {},
+    onToggleBookmark: (String) -> Unit = {},
+    onClearFilters: () -> Unit = { onQueryChange("") },
 ) {
     val resources = LocalResources.current
-    val dismissedSnackbarMessage = stringResource(R.string.offers_dismissed_snackbar)
-    val markedUsedSnackbarMessage = stringResource(R.string.offers_marked_used_snackbar)
-    val undoLabel = stringResource(R.string.offers_dismissed_undo)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val latestUndoStatusChange by rememberUpdatedState(onUndoStatusChange)
     var activeSnackbarJob by remember { mutableStateOf<Job?>(null) }
+    var showBrandPickerSheet by remember { mutableStateOf(false) }
 
     val triggerCopyWithConfirmation: (String) -> Unit = { code ->
         onCopyCode(code)
@@ -191,33 +207,16 @@ fun OffersScreen(
             }
     }
 
-    LaunchedEffect(events) {
-        events.collect { event ->
-            when (event) {
-                is OffersUiEvent.ShowStatusUndoSnackbar -> {
-                    val message =
-                        when (event.action) {
-                            UndoableOfferAction.MARKED_USED -> markedUsedSnackbarMessage
-                            UndoableOfferAction.DISMISSED -> dismissedSnackbarMessage
-                        }
-                    activeSnackbarJob?.cancel()
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    activeSnackbarJob =
-                        scope.launch {
-                            val result =
-                                snackbarHostState.showSnackbar(
-                                    message = message,
-                                    actionLabel = undoLabel,
-                                    duration = SnackbarDuration.Long,
-                                )
-                            if (result == SnackbarResult.ActionPerformed) {
-                                latestUndoStatusChange(event.offerId, event.previousStatus)
-                            }
-                        }
-                }
-            }
-        }
-    }
+    OffersEventEffect(
+        events = events,
+        snackbarHostState = snackbarHostState,
+        scope = scope,
+        onReplaceSnackbarJob = { newJob ->
+            activeSnackbarJob?.cancel()
+            activeSnackbarJob = newJob
+        },
+        onUndoStatusChange = onUndoStatusChange,
+    )
 
     Scaffold(
         modifier =
@@ -246,8 +245,20 @@ fun OffersScreen(
             OffersFilterRow(
                 selectedFilter = state.selectedFilter,
                 onSelectFilter = onSelectFilter,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
+
+            if (state.showSecondaryFilters) {
+                OffersSecondaryFilterRow(
+                    brands = state.availableBrands,
+                    selectedBrand = state.selectedBrand,
+                    onOpenBrandPicker = { showBrandPickerSheet = true },
+                    categories = state.availableCategories,
+                    selectedCategory = state.selectedCategory,
+                    onSelectCategory = onSelectCategory,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                )
+            }
 
             if (!state.errorMessage.isNullOrBlank()) {
                 OffersErrorBanner(
@@ -277,6 +288,8 @@ fun OffersScreen(
                         selectedFilter = state.selectedFilter,
                         hasSearchQuery = state.query.isNotBlank(),
                         onClearSearch = { onQueryChange("") },
+                        hasActiveFilters = state.hasActiveFilters,
+                        onClearFilters = onClearFilters,
                         modifier =
                             Modifier
                                 .fillMaxSize()
@@ -291,6 +304,7 @@ fun OffersScreen(
                         onCopyCode = triggerCopyWithConfirmation,
                         onMarkAsUsed = onMarkAsUsed,
                         onMarkAsActive = onMarkAsActive,
+                        onToggleBookmark = onToggleBookmark,
                         onOpenSourceSms = onOpenSourceSms,
                         modifier = Modifier.weight(1f),
                     )
@@ -322,6 +336,19 @@ fun OffersScreen(
                 onSelectOffer(null)
                 onDismissOffer(dismissedOfferId)
             },
+            onToggleBookmark = { onToggleBookmark(selectedOffer.offerId) },
+        )
+    }
+
+    if (showBrandPickerSheet) {
+        OffersBrandFilterSheet(
+            brands = state.availableBrands,
+            selectedBrand = state.selectedBrand,
+            onSelectBrand = { normalizedKey ->
+                onSelectBrand(normalizedKey)
+                showBrandPickerSheet = false
+            },
+            onDismiss = { showBrandPickerSheet = false },
         )
     }
 }
@@ -423,6 +450,7 @@ private fun OffersFilterRow(
                 when (tab) {
                     OfferFilterTab.ALL_ACTIVE -> stringResource(R.string.offers_filter_all_active)
                     OfferFilterTab.EXPIRING_SOON -> stringResource(R.string.offers_filter_expiring_soon)
+                    OfferFilterTab.SAVED -> stringResource(R.string.offers_filter_saved)
                     OfferFilterTab.USED -> stringResource(R.string.offers_filter_used)
                 }
             val filterCd = stringResource(R.string.offers_filter_cd, tabLabel)
@@ -430,6 +458,7 @@ private fun OffersFilterRow(
                 when (tab) {
                     OfferFilterTab.ALL_ACTIVE -> OffersTestTags.FILTER_ALL_ACTIVE
                     OfferFilterTab.EXPIRING_SOON -> OffersTestTags.FILTER_EXPIRING_SOON
+                    OfferFilterTab.SAVED -> OffersTestTags.FILTER_SAVED
                     OfferFilterTab.USED -> OffersTestTags.FILTER_USED
                 }
             FilterChip(
@@ -437,22 +466,41 @@ private fun OffersFilterRow(
                 onClick = { onSelectFilter(tab) },
                 shape = CircleShape,
                 leadingIcon =
-                    if (tab == OfferFilterTab.EXPIRING_SOON) {
-                        {
-                            Icon(
-                                imageVector = Icons.Outlined.Schedule,
-                                contentDescription = null,
-                                tint =
-                                    if (isSelected) {
-                                        extendedColors.primaryAction.content
-                                    } else {
-                                        extendedColors.onAutoPayBadgeContainer
-                                    },
-                                modifier = Modifier.size(16.dp),
-                            )
+                    when {
+                        isSelected -> {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = extendedColors.primaryAction.content,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
-                    } else {
-                        null
+
+                        tab == OfferFilterTab.EXPIRING_SOON -> {
+                            {
+                                Icon(
+                                    imageVector = Icons.Outlined.Schedule,
+                                    contentDescription = null,
+                                    tint = extendedColors.onAutoPayBadgeContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+
+                        tab == OfferFilterTab.SAVED -> {
+                            {
+                                Icon(
+                                    imageVector = Icons.Outlined.BookmarkBorder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+
+                        else -> null
                     },
                 label = {
                     Text(
@@ -495,6 +543,7 @@ private fun OffersContentGrid(
     onCopyCode: (String) -> Unit,
     onMarkAsUsed: (String) -> Unit,
     onMarkAsActive: (String) -> Unit,
+    onToggleBookmark: (String) -> Unit,
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -504,6 +553,7 @@ private fun OffersContentGrid(
         when (state.selectedFilter) {
             OfferFilterTab.ALL_ACTIVE -> stringResource(R.string.offers_section_active, totalCountForHeader)
             OfferFilterTab.EXPIRING_SOON -> stringResource(R.string.offers_section_expiring_soon, totalCountForHeader)
+            OfferFilterTab.SAVED -> stringResource(R.string.offers_section_saved, totalCountForHeader)
             OfferFilterTab.USED -> stringResource(R.string.offers_section_used, totalCountForHeader)
         }
 
@@ -559,13 +609,13 @@ private fun OffersContentGrid(
                         onMarkAsUsed(offer.offerId)
                     }
                 },
+                onToggleBookmark = { onToggleBookmark(offer.offerId) },
                 onOpenSourceSms = { onOpenSourceSms(offer.sourceSmsId, offer.senderAddress) },
             )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExpiringTonightBanner(
     offer: OfferCardItem,
@@ -675,7 +725,6 @@ private fun ExpiringTonightBanner(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CouponGridCard(
     offer: OfferCardItem,
@@ -683,6 +732,7 @@ private fun CouponGridCard(
     onCardClick: () -> Unit,
     onCopyCode: (String) -> Unit,
     onToggleUsed: () -> Unit,
+    onToggleBookmark: () -> Unit,
     onOpenSourceSms: () -> Unit,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
@@ -756,6 +806,35 @@ private fun CouponGridCard(
                                 },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleBookmark,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(OffersTestTags.bookmarkButton(offer.offerId)),
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (offer.isBookmarked) {
+                                    Icons.Filled.Bookmark
+                                } else {
+                                    Icons.Outlined.BookmarkBorder
+                                },
+                            contentDescription =
+                                if (offer.isBookmarked) {
+                                    stringResource(R.string.offers_bookmark_remove_cd, offer.merchantDisplayName)
+                                } else {
+                                    stringResource(R.string.offers_bookmark_save_cd, offer.merchantDisplayName)
+                                },
+                            tint =
+                                if (offer.isBookmarked) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }

@@ -37,6 +37,7 @@ enum class OfferFilterTab(
 ) {
     ALL_ACTIVE("All Active"),
     EXPIRING_SOON("Expiring Soon"),
+    SAVED("Saved"),
     USED("Used"),
 }
 
@@ -69,16 +70,23 @@ data class OfferCardItem(
     val isUsed: Boolean,
     val sourceBodyPreview: String,
     val receivedAtEpochMillis: Long,
+    val category: OfferCategory = OfferCategory.OTHER,
+    val isBookmarked: Boolean = false,
 )
 
 data class OffersUiState(
     val isLoading: Boolean = true,
     val query: String = "",
     val selectedFilter: OfferFilterTab = OfferFilterTab.ALL_ACTIVE,
+    val selectedBrand: String? = null,
+    val selectedCategory: OfferCategory? = null,
+    val availableBrands: List<OfferBrandOption> = emptyList(),
+    val availableCategories: List<OfferCategory> = emptyList(),
     val expiringTonightFeatured: OfferCardItem? = null,
     val visibleOffers: List<OfferCardItem> = emptyList(),
     val activeCount: Int = 0,
     val expiringSoonCount: Int = 0,
+    val savedCount: Int = 0,
     val usedCount: Int = 0,
     val selectedOffer: OfferCardItem? = null,
     val errorMessage: String? = null,
@@ -87,6 +95,12 @@ data class OffersUiState(
 ) {
     val canRetryError: Boolean
         get() = canRetryLastMutation || hasLoadError
+
+    val hasActiveFilters: Boolean
+        get() = query.isNotBlank() || selectedBrand != null || selectedCategory != null
+
+    val showSecondaryFilters: Boolean
+        get() = !isLoading && !hasLoadError && (availableBrands.isNotEmpty() || availableCategories.isNotEmpty())
 }
 
 /**
@@ -100,358 +114,433 @@ data class OffersUiState(
  */
 @HiltViewModel
 @Suppress("TooManyFunctions")
-class OffersViewModel internal constructor(
-    private val extractedOfferDao: ExtractedOfferDao,
-    private val clockMillis: () -> Long = { System.currentTimeMillis() },
-    private val zoneId: () -> ZoneId = { ZoneId.systemDefault() },
-    private val clockRefreshIntervalMillis: Long = DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS,
-    private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val mapper: OffersStateMapper = OffersUiStateMapper,
-) : ViewModel() {
-    @Inject
-    constructor(extractedOfferDao: ExtractedOfferDao) : this(
-        extractedOfferDao = extractedOfferDao,
-        clockMillis = { System.currentTimeMillis() },
-        zoneId = { ZoneId.systemDefault() },
-        clockRefreshIntervalMillis = DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS,
-        computationDispatcher = Dispatchers.Default,
-        mapper = OffersUiStateMapper,
-    )
+class OffersViewModel
+    @Suppress("LongParameterList")
+    internal constructor(
+        private val extractedOfferDao: ExtractedOfferDao,
+        private val clockMillis: () -> Long = { System.currentTimeMillis() },
+        private val zoneId: () -> ZoneId = { ZoneId.systemDefault() },
+        private val clockRefreshIntervalMillis: Long = DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS,
+        private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+        private val mapper: OffersStateMapper = OffersUiStateMapper,
+        private val bookmarkStore: OfferBookmarkStore = InMemoryOfferBookmarkStore(),
+    ) : ViewModel() {
+        @Inject
+        constructor(
+            extractedOfferDao: ExtractedOfferDao,
+            bookmarkStore: OfferBookmarkStore,
+        ) : this(
+            extractedOfferDao = extractedOfferDao,
+            clockMillis = { System.currentTimeMillis() },
+            zoneId = { ZoneId.systemDefault() },
+            clockRefreshIntervalMillis = DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS,
+            computationDispatcher = Dispatchers.Default,
+            mapper = OffersUiStateMapper,
+            bookmarkStore = bookmarkStore,
+        )
 
-    private data class FailedStatusMutation(
-        val offerId: String,
-        val targetStatus: String,
-        val undoAction: UndoableOfferAction? = null,
-        val previousStatus: String? = null,
-    )
+        private data class FailedStatusMutation(
+            val offerId: String,
+            val targetStatus: String,
+            val undoAction: UndoableOfferAction? = null,
+            val previousStatus: String? = null,
+        )
 
-    private sealed interface OffersErrorState {
-        val message: String
+        private sealed interface OffersErrorState {
+            val message: String
 
-        data class LoadFailure(
-            override val message: String,
-        ) : OffersErrorState
+            data class LoadFailure(
+                override val message: String,
+            ) : OffersErrorState
 
-        data class MutationFailure(
-            override val message: String,
-            val failedMutation: FailedStatusMutation,
-        ) : OffersErrorState
-    }
-
-    private sealed interface OffersStreamState {
-        data object Loading : OffersStreamState
-
-        data class Loaded(
-            val entities: List<ExtractedOfferEntity>,
-        ) : OffersStreamState
-
-        data object Failed : OffersStreamState
-    }
-
-    private sealed interface MappedOffersStreamState {
-        data object Loading : MappedOffersStreamState
-
-        data class Loaded(
-            val snapshot: MappedOffersSnapshot,
-        ) : MappedOffersStreamState
-
-        data object Failed : MappedOffersStreamState
-    }
-
-    private sealed interface FilteredOffersStreamState {
-        data class Loading(
-            val query: String,
-            val selectedFilter: OfferFilterTab,
-        ) : FilteredOffersStreamState
-
-        data class Loaded(
-            val filtered: FilteredOffersSnapshot,
-        ) : FilteredOffersStreamState
-
-        data class Failed(
-            val query: String,
-            val selectedFilter: OfferFilterTab,
-        ) : FilteredOffersStreamState
-    }
-
-    private val queryFlow = MutableStateFlow("")
-    private val selectedFilterFlow = MutableStateFlow(OfferFilterTab.ALL_ACTIVE)
-    private val selectedOfferIdFlow = MutableStateFlow<String?>(null)
-    private val clockTickFlow = MutableStateFlow(clockMillis())
-    private val errorFlow = MutableStateFlow<OffersErrorState?>(null)
-    private val loadRetryTrigger = MutableStateFlow(0)
-    private val eventsChannel = Channel<OffersUiEvent>(Channel.BUFFERED)
-
-    @Volatile
-    private var latestStatusByOfferId: Map<String, String> = emptyMap()
-
-    val events: Flow<OffersUiEvent> = eventsChannel.receiveAsFlow()
-
-    private val clockRefreshTickerFlow: Flow<Long> =
-        flow {
-            while (true) {
-                delay(clockRefreshIntervalMillis)
-                clockTickFlow.value = clockMillis()
-            }
+            data class MutationFailure(
+                override val message: String,
+                val failedMutation: FailedStatusMutation,
+            ) : OffersErrorState
         }
 
-    private val activeClockFlow: Flow<Long> =
-        merge(clockTickFlow, clockRefreshTickerFlow).distinctUntilChanged()
+        private sealed interface OffersStreamState {
+            data object Loading : OffersStreamState
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val offersStreamFlow: Flow<OffersStreamState> =
-        loadRetryTrigger.flatMapLatest {
+            data class Loaded(
+                val entities: List<ExtractedOfferEntity>,
+            ) : OffersStreamState
+
+            data object Failed : OffersStreamState
+        }
+
+        private sealed interface MappedOffersStreamState {
+            data object Loading : MappedOffersStreamState
+
+            data class Loaded(
+                val snapshot: MappedOffersSnapshot,
+            ) : MappedOffersStreamState
+
+            data object Failed : MappedOffersStreamState
+        }
+
+        private sealed interface FilteredOffersStreamState {
+            data class Loading(
+                val query: String,
+                val selectedFilter: OfferFilterTab,
+                val selectedBrand: String?,
+                val selectedCategory: OfferCategory?,
+            ) : FilteredOffersStreamState
+
+            data class Loaded(
+                val filtered: FilteredOffersSnapshot,
+                val bookmarkedOfferIds: Set<String>,
+            ) : FilteredOffersStreamState
+
+            data class Failed(
+                val query: String,
+                val selectedFilter: OfferFilterTab,
+                val selectedBrand: String?,
+                val selectedCategory: OfferCategory?,
+            ) : FilteredOffersStreamState
+        }
+
+        private val queryFlow = MutableStateFlow("")
+        private val selectedFilterFlow = MutableStateFlow(OfferFilterTab.ALL_ACTIVE)
+        private val selectedBrandFlow = MutableStateFlow<String?>(null)
+        private val selectedCategoryFlow = MutableStateFlow<OfferCategory?>(null)
+        private val selectedOfferIdFlow = MutableStateFlow<String?>(null)
+        private val clockTickFlow = MutableStateFlow(clockMillis())
+        private val errorFlow = MutableStateFlow<OffersErrorState?>(null)
+        private val loadRetryTrigger = MutableStateFlow(0)
+        private val eventsChannel = Channel<OffersUiEvent>(Channel.BUFFERED)
+
+        @Volatile
+        private var latestStatusByOfferId: Map<String, String> = emptyMap()
+
+        val events: Flow<OffersUiEvent> = eventsChannel.receiveAsFlow()
+
+        private val clockRefreshTickerFlow: Flow<Long> =
             flow {
-                emit(OffersStreamState.Loading)
-                emitAll(
-                    extractedOfferDao
-                        .observeAllOffers()
-                        .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
-                            latestStatusByOfferId = entities.associate { it.offerId to it.status }
-                            errorFlow.update { current ->
-                                if (current is OffersErrorState.LoadFailure) null else current
+                while (true) {
+                    delay(clockRefreshIntervalMillis)
+                    clockTickFlow.value = clockMillis()
+                }
+            }
+
+        private val activeClockFlow: Flow<Long> =
+            merge(clockTickFlow, clockRefreshTickerFlow).distinctUntilChanged()
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val offersStreamFlow: Flow<OffersStreamState> =
+            loadRetryTrigger.flatMapLatest {
+                flow {
+                    emit(OffersStreamState.Loading)
+                    emitAll(
+                        extractedOfferDao
+                            .observeAllOffers()
+                            .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
+                                latestStatusByOfferId = entities.associate { it.offerId to it.status }
+                                errorFlow.update { current ->
+                                    if (current is OffersErrorState.LoadFailure) null else current
+                                }
+                                OffersStreamState.Loaded(entities)
+                            },
+                    )
+                }.catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value = OffersErrorState.LoadFailure(message = LOAD_ERROR_MESSAGE)
+                    emit(OffersStreamState.Failed)
+                }
+            }
+
+        private val mappedOffersFlow: Flow<MappedOffersStreamState> =
+            combine(
+                offersStreamFlow,
+                activeClockFlow,
+            ) { streamState, nowMillis ->
+                when (streamState) {
+                    OffersStreamState.Loading -> MappedOffersStreamState.Loading
+                    OffersStreamState.Failed -> MappedOffersStreamState.Failed
+                    is OffersStreamState.Loaded ->
+                        MappedOffersStreamState.Loaded(
+                            snapshot =
+                                withContext(computationDispatcher) {
+                                    mapper.mapEntities(
+                                        entities = streamState.entities,
+                                        nowMillis = nowMillis,
+                                        zoneId = zoneId(),
+                                    )
+                                },
+                        )
+                }
+            }.distinctUntilChanged()
+
+        private val filterCriteriaFlow: Flow<OffersFilterCriteria> =
+            combine(
+                queryFlow,
+                selectedFilterFlow,
+                selectedBrandFlow,
+                selectedCategoryFlow,
+                bookmarkStore.bookmarkedOfferIds,
+            ) { query, selectedFilter, selectedBrand, selectedCategory, bookmarkedIds ->
+                OffersFilterCriteria(
+                    query = query,
+                    selectedFilter = selectedFilter,
+                    selectedBrand = selectedBrand,
+                    selectedCategory = selectedCategory,
+                    bookmarkedOfferIds = bookmarkedIds,
+                )
+            }.distinctUntilChanged()
+
+        private val filteredOffersFlow: Flow<FilteredOffersStreamState> =
+            combine(
+                mappedOffersFlow,
+                filterCriteriaFlow,
+            ) { mappedState, criteria ->
+                when (mappedState) {
+                    MappedOffersStreamState.Loading ->
+                        FilteredOffersStreamState.Loading(
+                            query = criteria.query,
+                            selectedFilter = criteria.selectedFilter,
+                            selectedBrand = criteria.selectedBrand,
+                            selectedCategory = criteria.selectedCategory,
+                        )
+
+                    MappedOffersStreamState.Failed ->
+                        FilteredOffersStreamState.Failed(
+                            query = criteria.query,
+                            selectedFilter = criteria.selectedFilter,
+                            selectedBrand = criteria.selectedBrand,
+                            selectedCategory = criteria.selectedCategory,
+                        )
+
+                    is MappedOffersStreamState.Loaded ->
+                        FilteredOffersStreamState.Loaded(
+                            filtered =
+                                withContext(computationDispatcher) {
+                                    mapper.filterSnapshot(
+                                        snapshot = mappedState.snapshot,
+                                        criteria = criteria,
+                                    )
+                                },
+                            bookmarkedOfferIds = criteria.bookmarkedOfferIds,
+                        )
+                }
+            }.distinctUntilChanged()
+
+        val uiState: StateFlow<OffersUiState> =
+            combine(
+                filteredOffersFlow,
+                selectedOfferIdFlow,
+                errorFlow,
+            ) { filteredState, selectedOfferId, errorState ->
+                val errorMessage = errorState?.message
+                val canRetryLastMutation = errorState is OffersErrorState.MutationFailure
+                when (filteredState) {
+                    is FilteredOffersStreamState.Loading ->
+                        OffersUiState(
+                            isLoading = true,
+                            query = filteredState.query,
+                            selectedFilter = filteredState.selectedFilter,
+                            selectedBrand = filteredState.selectedBrand,
+                            selectedCategory = filteredState.selectedCategory,
+                            errorMessage = errorMessage,
+                            canRetryLastMutation = canRetryLastMutation,
+                            hasLoadError = false,
+                        )
+
+                    is FilteredOffersStreamState.Failed ->
+                        OffersUiState(
+                            isLoading = false,
+                            query = filteredState.query,
+                            selectedFilter = filteredState.selectedFilter,
+                            selectedBrand = filteredState.selectedBrand,
+                            selectedCategory = filteredState.selectedCategory,
+                            errorMessage = errorMessage,
+                            canRetryLastMutation = canRetryLastMutation,
+                            hasLoadError = true,
+                        )
+
+                    is FilteredOffersStreamState.Loaded -> {
+                        val filtered = filteredState.filtered
+                        val selectedOffer =
+                            mapper.resolveSelectedOffer(filtered.snapshot, selectedOfferId)?.let { offer ->
+                                if (offer.offerId in filteredState.bookmarkedOfferIds) {
+                                    offer.copy(isBookmarked = true)
+                                } else {
+                                    offer
+                                }
                             }
-                            OffersStreamState.Loaded(entities)
-                        },
+                        OffersUiState(
+                            isLoading = false,
+                            query = filtered.query,
+                            selectedFilter = filtered.selectedFilter,
+                            selectedBrand = filtered.selectedBrand,
+                            selectedCategory = filtered.selectedCategory,
+                            availableBrands = filtered.snapshot.availableBrands,
+                            availableCategories = filtered.snapshot.availableCategories,
+                            expiringTonightFeatured = filtered.expiringTonightFeatured,
+                            visibleOffers = filtered.visibleOffers,
+                            activeCount = filtered.snapshot.activeCount,
+                            expiringSoonCount = filtered.snapshot.expiringSoonCount,
+                            savedCount = filtered.savedCount,
+                            usedCount = filtered.snapshot.usedCount,
+                            selectedOffer = selectedOffer,
+                            errorMessage = errorMessage,
+                            canRetryLastMutation = canRetryLastMutation,
+                            hasLoadError = false,
+                        )
+                    }
+                }
+            }.distinctUntilChanged()
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                    initialValue = OffersUiState(isLoading = true),
                 )
-            }.catch { throwable ->
-                if (throwable is CancellationException) throw throwable
-                errorFlow.value = OffersErrorState.LoadFailure(message = LOAD_ERROR_MESSAGE)
-                emit(OffersStreamState.Failed)
+
+        fun onQueryChange(query: String) {
+            queryFlow.value = query
+        }
+
+        fun onSelectFilter(filter: OfferFilterTab) {
+            selectedFilterFlow.value = filter
+        }
+
+        fun onSelectBrand(brandNormalizedKey: String?) {
+            selectedBrandFlow.update { current ->
+                if (brandNormalizedKey != null && current == brandNormalizedKey) null else brandNormalizedKey
             }
         }
 
-    private val mappedOffersFlow: Flow<MappedOffersStreamState> =
-        combine(
-            offersStreamFlow,
-            activeClockFlow,
-        ) { streamState, nowMillis ->
-            when (streamState) {
-                OffersStreamState.Loading -> MappedOffersStreamState.Loading
-                OffersStreamState.Failed -> MappedOffersStreamState.Failed
-                is OffersStreamState.Loaded ->
-                    MappedOffersStreamState.Loaded(
-                        snapshot =
-                            withContext(computationDispatcher) {
-                                mapper.mapEntities(
-                                    entities = streamState.entities,
-                                    nowMillis = nowMillis,
-                                    zoneId = zoneId(),
-                                )
-                            },
-                    )
+        fun onSelectCategory(category: OfferCategory?) {
+            selectedCategoryFlow.update { current ->
+                if (category != null && current == category) null else category
             }
-        }.distinctUntilChanged()
+        }
 
-    private val filteredOffersFlow: Flow<FilteredOffersStreamState> =
-        combine(
-            mappedOffersFlow,
-            queryFlow,
-            selectedFilterFlow,
-        ) { mappedState, query, selectedFilter ->
-            when (mappedState) {
-                MappedOffersStreamState.Loading ->
-                    FilteredOffersStreamState.Loading(
-                        query = query,
-                        selectedFilter = selectedFilter,
-                    )
+        fun onClearFilters() {
+            queryFlow.value = ""
+            selectedBrandFlow.value = null
+            selectedCategoryFlow.value = null
+        }
 
-                MappedOffersStreamState.Failed ->
-                    FilteredOffersStreamState.Failed(
-                        query = query,
-                        selectedFilter = selectedFilter,
-                    )
-
-                is MappedOffersStreamState.Loaded ->
-                    FilteredOffersStreamState.Loaded(
-                        filtered =
-                            withContext(computationDispatcher) {
-                                mapper.filterSnapshot(
-                                    snapshot = mappedState.snapshot,
-                                    query = query,
-                                    selectedFilter = selectedFilter,
-                                )
-                            },
-                    )
+        fun toggleBookmark(offerId: String) {
+            viewModelScope.launch {
+                bookmarkStore.toggleBookmark(offerId)
             }
-        }.distinctUntilChanged()
+        }
 
-    val uiState: StateFlow<OffersUiState> =
-        combine(
-            filteredOffersFlow,
-            selectedOfferIdFlow,
-            errorFlow,
-        ) { filteredState, selectedOfferId, errorState ->
-            val errorMessage = errorState?.message
-            val canRetryLastMutation = errorState is OffersErrorState.MutationFailure
-            when (filteredState) {
-                is FilteredOffersStreamState.Loading ->
-                    OffersUiState(
-                        isLoading = true,
-                        query = filteredState.query,
-                        selectedFilter = filteredState.selectedFilter,
-                        errorMessage = errorMessage,
-                        canRetryLastMutation = canRetryLastMutation,
-                        hasLoadError = false,
-                    )
+        fun onSelectOffer(offerId: String?) {
+            selectedOfferIdFlow.value = offerId
+        }
 
-                is FilteredOffersStreamState.Failed ->
-                    OffersUiState(
-                        isLoading = false,
-                        query = filteredState.query,
-                        selectedFilter = filteredState.selectedFilter,
-                        errorMessage = errorMessage,
-                        canRetryLastMutation = canRetryLastMutation,
-                        hasLoadError = true,
-                    )
+        fun onRefreshClock() {
+            clockTickFlow.value = clockMillis()
+        }
 
-                is FilteredOffersStreamState.Loaded -> {
-                    val filtered = filteredState.filtered
-                    OffersUiState(
-                        isLoading = false,
-                        query = filtered.query,
-                        selectedFilter = filtered.selectedFilter,
-                        expiringTonightFeatured = filtered.expiringTonightFeatured,
-                        visibleOffers = filtered.visibleOffers,
-                        activeCount = filtered.snapshot.activeCount,
-                        expiringSoonCount = filtered.snapshot.expiringSoonCount,
-                        usedCount = filtered.snapshot.usedCount,
-                        selectedOffer = mapper.resolveSelectedOffer(filtered.snapshot, selectedOfferId),
-                        errorMessage = errorMessage,
-                        canRetryLastMutation = canRetryLastMutation,
-                        hasLoadError = false,
-                    )
-                }
-            }
-        }.distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = OffersUiState(isLoading = true),
+        fun markAsUsed(offerId: String) {
+            val previousStatus = latestStatusByOfferId[offerId] ?: ExtractedOfferStatus.ACTIVE
+            updateOfferStatus(
+                offerId = offerId,
+                targetStatus = ExtractedOfferStatus.USED,
+                undoAction = UndoableOfferAction.MARKED_USED,
+                previousStatus = previousStatus,
             )
-
-    fun onQueryChange(query: String) {
-        queryFlow.value = query
-    }
-
-    fun onSelectFilter(filter: OfferFilterTab) {
-        selectedFilterFlow.value = filter
-    }
-
-    fun onSelectOffer(offerId: String?) {
-        selectedOfferIdFlow.value = offerId
-    }
-
-    fun onRefreshClock() {
-        clockTickFlow.value = clockMillis()
-    }
-
-    fun markAsUsed(offerId: String) {
-        val previousStatus = latestStatusByOfferId[offerId] ?: ExtractedOfferStatus.ACTIVE
-        updateOfferStatus(
-            offerId = offerId,
-            targetStatus = ExtractedOfferStatus.USED,
-            undoAction = UndoableOfferAction.MARKED_USED,
-            previousStatus = previousStatus,
-        )
-    }
-
-    fun markAsActive(offerId: String) {
-        updateOfferStatus(offerId = offerId, targetStatus = ExtractedOfferStatus.ACTIVE)
-    }
-
-    fun dismissOffer(offerId: String) {
-        val previousStatus = latestStatusByOfferId[offerId] ?: ExtractedOfferStatus.ACTIVE
-        if (selectedOfferIdFlow.value == offerId) {
-            selectedOfferIdFlow.value = null
         }
-        updateOfferStatus(
-            offerId = offerId,
-            targetStatus = ExtractedOfferStatus.DISMISSED,
-            undoAction = UndoableOfferAction.DISMISSED,
-            previousStatus = previousStatus,
-        )
-    }
 
-    fun undoStatusChange(
-        offerId: String,
-        previousStatus: String,
-    ) {
-        updateOfferStatus(offerId = offerId, targetStatus = previousStatus)
-    }
-
-    fun clearError() {
-        errorFlow.value = null
-    }
-
-    fun retryError() {
-        when (val currentError = errorFlow.value) {
-            is OffersErrorState.LoadFailure -> {
-                errorFlow.value = null
-                loadRetryTrigger.value += 1
-            }
-
-            is OffersErrorState.MutationFailure -> {
-                val pending = currentError.failedMutation
-                updateOfferStatus(
-                    offerId = pending.offerId,
-                    targetStatus = pending.targetStatus,
-                    undoAction = pending.undoAction,
-                    previousStatus = pending.previousStatus,
-                )
-            }
-
-            null -> Unit
+        fun markAsActive(offerId: String) {
+            updateOfferStatus(offerId = offerId, targetStatus = ExtractedOfferStatus.ACTIVE)
         }
-    }
 
-    private fun updateOfferStatus(
-        offerId: String,
-        targetStatus: String,
-        undoAction: UndoableOfferAction? = null,
-        previousStatus: String? = null,
-    ) {
-        viewModelScope.launch {
-            runCatching {
-                extractedOfferDao.updateStatus(
-                    offerId = offerId,
-                    status = targetStatus,
-                    updatedAtEpochMillis = clockMillis(),
-                )
-            }.onSuccess {
-                errorFlow.value = null
-                if (undoAction != null && previousStatus != null) {
-                    eventsChannel.trySend(
-                        OffersUiEvent.ShowStatusUndoSnackbar(
-                            offerId = offerId,
-                            action = undoAction,
-                            previousStatus = previousStatus,
-                        ),
+        fun dismissOffer(offerId: String) {
+            val previousStatus = latestStatusByOfferId[offerId] ?: ExtractedOfferStatus.ACTIVE
+            if (selectedOfferIdFlow.value == offerId) {
+                selectedOfferIdFlow.value = null
+            }
+            updateOfferStatus(
+                offerId = offerId,
+                targetStatus = ExtractedOfferStatus.DISMISSED,
+                undoAction = UndoableOfferAction.DISMISSED,
+                previousStatus = previousStatus,
+            )
+        }
+
+        fun undoStatusChange(
+            offerId: String,
+            previousStatus: String,
+        ) {
+            updateOfferStatus(offerId = offerId, targetStatus = previousStatus)
+        }
+
+        fun clearError() {
+            errorFlow.value = null
+        }
+
+        fun retryError() {
+            when (val currentError = errorFlow.value) {
+                is OffersErrorState.LoadFailure -> {
+                    errorFlow.value = null
+                    loadRetryTrigger.value += 1
+                }
+
+                is OffersErrorState.MutationFailure -> {
+                    val pending = currentError.failedMutation
+                    updateOfferStatus(
+                        offerId = pending.offerId,
+                        targetStatus = pending.targetStatus,
+                        undoAction = pending.undoAction,
+                        previousStatus = pending.previousStatus,
                     )
                 }
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-                errorFlow.value =
-                    OffersErrorState.MutationFailure(
-                        message = MUTATION_ERROR_MESSAGE,
-                        failedMutation =
-                            FailedStatusMutation(
+
+                null -> Unit
+            }
+        }
+
+        private fun updateOfferStatus(
+            offerId: String,
+            targetStatus: String,
+            undoAction: UndoableOfferAction? = null,
+            previousStatus: String? = null,
+        ) {
+            viewModelScope.launch {
+                runCatching {
+                    extractedOfferDao.updateStatus(
+                        offerId = offerId,
+                        status = targetStatus,
+                        updatedAtEpochMillis = clockMillis(),
+                    )
+                }.onSuccess {
+                    errorFlow.value = null
+                    if (undoAction != null && previousStatus != null) {
+                        eventsChannel.trySend(
+                            OffersUiEvent.ShowStatusUndoSnackbar(
                                 offerId = offerId,
-                                targetStatus = targetStatus,
-                                undoAction = undoAction,
+                                action = undoAction,
                                 previousStatus = previousStatus,
                             ),
-                    )
+                        )
+                    }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        OffersErrorState.MutationFailure(
+                            message = MUTATION_ERROR_MESSAGE,
+                            failedMutation =
+                                FailedStatusMutation(
+                                    offerId = offerId,
+                                    targetStatus = targetStatus,
+                                    undoAction = undoAction,
+                                    previousStatus = previousStatus,
+                                ),
+                        )
+                }
             }
         }
-    }
 
-    companion object {
-        const val EXPIRING_TONIGHT_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_TONIGHT_WINDOW_MILLIS
-        const val EXPIRING_SOON_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_SOON_WINDOW_MILLIS
-        const val DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS = 60_000L
-        private const val STOP_TIMEOUT_MILLIS = 5_000L
-        private const val LOAD_ERROR_MESSAGE = "Unable to load saved offers right now."
-        private const val MUTATION_ERROR_MESSAGE = "Could not update offer status."
+        companion object {
+            const val EXPIRING_TONIGHT_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_TONIGHT_WINDOW_MILLIS
+            const val EXPIRING_SOON_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_SOON_WINDOW_MILLIS
+            const val DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS = 60_000L
+            private const val STOP_TIMEOUT_MILLIS = 5_000L
+            private const val LOAD_ERROR_MESSAGE = "Unable to load saved offers right now."
+            private const val MUTATION_ERROR_MESSAGE = "Could not update offer status."
+        }
     }
-}

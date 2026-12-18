@@ -35,7 +35,297 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.OutputStream
 import java.time.YearMonth
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+
+/**
+ * Thread-safe memoization cache carried across [PassbookUiState.copy] calls so unrelated UI state
+ * transitions (e.g. toggling balances, selecting a transaction, opening/closing export dialogs)
+ * reuse previously computed month metadata, expense categorizations, filtered transaction lists,
+ * category totals, and budget summaries without recomputing from scratch.
+ *
+ * Structural equality is intentionally transparent so [PassbookUiState] data-class equality
+ * depends solely on its visible state properties.
+ */
+class PassbookDerivedCache {
+    internal data class MonthMetadata(
+        val selectedYearMonth: YearMonth?,
+        val availableYearMonths: List<YearMonth>,
+        val availableMonths: List<String>,
+        val selectedMonthIndex: Int,
+    )
+
+    private data class CategoryCacheEntry(
+        val summary: MonthlyPassbookSummary,
+        val overrides: Map<String, PassbookExpenseCategory>,
+        val categoriesByTxnId: ConcurrentHashMap<String, PassbookExpenseCategory> = ConcurrentHashMap(),
+    )
+
+    private data class FilterKey(
+        val summary: MonthlyPassbookSummary,
+        val selectedAccountId: String?,
+        val searchQuery: String,
+        val directionFilter: PassbookDirectionFilter,
+        val selectedCategory: PassbookExpenseCategory?,
+        val categoryOverrides: Map<String, PassbookExpenseCategory>,
+    )
+
+    private data class FilteredResult(
+        val key: FilterKey,
+        val settled: List<FinancialTransaction>,
+        val mandateCaps: List<FinancialTransaction>,
+    )
+
+    private data class CategoryTotalsKey(
+        val summary: MonthlyPassbookSummary,
+        val selectedAccountId: String?,
+        val categoryOverrides: Map<String, PassbookExpenseCategory>,
+    )
+
+    private data class CategoryTotalsResult(
+        val key: CategoryTotalsKey,
+        val totals: Map<PassbookExpenseCategory, Long>,
+    )
+
+    private data class BudgetSummaryKey(
+        val summary: MonthlyPassbookSummary,
+        val selectedAccountId: String?,
+        val categoryOverrides: Map<String, PassbookExpenseCategory>,
+        val budgetConfigs: List<PassbookBudgetConfig>,
+    )
+
+    private data class BudgetSummaryResult(
+        val key: BudgetSummaryKey,
+        val budgetSummary: PassbookBudgetSummary,
+    )
+
+    @Volatile
+    private var cachedMonthSummary: MonthlyPassbookSummary? = null
+
+    @Volatile
+    private var cachedMonthMetadata: MonthMetadata? = null
+
+    @Volatile
+    private var cachedCategoryEntry: CategoryCacheEntry? = null
+
+    @Volatile
+    private var cachedFilteredResult: FilteredResult? = null
+
+    @Volatile
+    private var cachedCategoryTotals: CategoryTotalsResult? = null
+
+    @Volatile
+    private var cachedBudgetSummary: BudgetSummaryResult? = null
+
+    internal fun monthMetadata(summary: MonthlyPassbookSummary): MonthMetadata {
+        if (cachedMonthSummary === summary) {
+            cachedMonthMetadata?.let { return it }
+        }
+        val selectedYearMonth =
+            summary.monthLabel
+                .takeIf { it.isNotBlank() }
+                ?.let(SmsDateFormatter::parseMonthYearOrNull)
+        val availableYearMonths =
+            summary.allTransactions
+                .asSequence()
+                .map { SmsDateFormatter.yearMonthOf(it.occurredAtEpochMillis) }
+                .distinct()
+                .sorted()
+                .toList()
+        val availableMonths =
+            availableYearMonths.map { ym ->
+                SmsDateFormatter.formatMonthYear(SmsDateFormatter.monthEpochBounds(ym).first)
+            }
+        val selectedMonthIndex =
+            if (selectedYearMonth == null) -1 else availableYearMonths.indexOf(selectedYearMonth)
+        return MonthMetadata(
+            selectedYearMonth = selectedYearMonth,
+            availableYearMonths = availableYearMonths,
+            availableMonths = availableMonths,
+            selectedMonthIndex = selectedMonthIndex,
+        ).also { computed ->
+            cachedMonthMetadata = computed
+            cachedMonthSummary = summary
+        }
+    }
+
+    internal fun categorize(
+        summary: MonthlyPassbookSummary,
+        categoryOverrides: Map<String, PassbookExpenseCategory>,
+        txn: FinancialTransaction,
+    ): PassbookExpenseCategory {
+        val current = cachedCategoryEntry
+        val entry =
+            if (current != null && current.summary === summary && current.overrides == categoryOverrides) {
+                current
+            } else {
+                CategoryCacheEntry(summary = summary, overrides = categoryOverrides).also {
+                    cachedCategoryEntry = it
+                }
+            }
+        return entry.categoriesByTxnId.computeIfAbsent(txn.id) {
+            PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id])
+        }
+    }
+
+    private fun filteredResult(state: PassbookUiState): FilteredResult {
+        val key =
+            FilterKey(
+                summary = state.summary,
+                selectedAccountId = state.selectedAccountId,
+                searchQuery = state.searchQuery,
+                directionFilter = state.directionFilter,
+                selectedCategory = state.selectedCategory,
+                categoryOverrides = state.categoryOverrides,
+            )
+        cachedFilteredResult?.takeIf { it.key == key }?.let { return it }
+        val meta = monthMetadata(state.summary)
+        val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
+        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        val trimmedQuery = state.searchQuery.trim()
+        val settled =
+            filterList(
+                source = state.summary.settledActivity,
+                summary = state.summary,
+                monthBounds = monthBounds,
+                selectedAccountId = state.selectedAccountId,
+                directionFilter = state.directionFilter,
+                selectedCategory = state.selectedCategory,
+                trimmedQuery = trimmedQuery,
+                categoryOverrides = state.categoryOverrides,
+            )
+        val mandateCaps =
+            filterList(
+                source = state.summary.mandateRegistrations,
+                summary = state.summary,
+                monthBounds = monthBounds,
+                selectedAccountId = state.selectedAccountId,
+                directionFilter = state.directionFilter,
+                selectedCategory = state.selectedCategory,
+                trimmedQuery = trimmedQuery,
+                categoryOverrides = state.categoryOverrides,
+            )
+        return FilteredResult(key = key, settled = settled, mandateCaps = mandateCaps).also {
+            cachedFilteredResult = it
+        }
+    }
+
+    internal fun filteredSettledActivity(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).settled
+
+    internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).mandateCaps
+
+    internal fun categoryTotalsPaise(state: PassbookUiState): Map<PassbookExpenseCategory, Long> {
+        val key =
+            CategoryTotalsKey(
+                summary = state.summary,
+                selectedAccountId = state.selectedAccountId,
+                categoryOverrides = state.categoryOverrides,
+            )
+        cachedCategoryTotals?.takeIf { it.key == key }?.let { return it.totals }
+        val meta = monthMetadata(state.summary)
+        val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
+        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        val totals = LinkedHashMap<PassbookExpenseCategory, Long>()
+        state.summary.settledActivity.forEach { txn ->
+            val inMonth =
+                monthBounds == null ||
+                    txn.occurredAtEpochMillis in monthBounds.first until monthBounds.second
+            if (!inMonth) return@forEach
+            val matchesAccount = state.selectedAccountId == null || txn.accountId == state.selectedAccountId
+            if (!matchesAccount || !txn.countsTowardMonthlySpend) return@forEach
+            val category = categorize(state.summary, state.categoryOverrides, txn)
+            totals[category] = (totals[category] ?: 0L) + txn.amountPaise
+        }
+        cachedCategoryTotals = CategoryTotalsResult(key = key, totals = totals)
+        return totals
+    }
+
+    internal fun budgetSummary(state: PassbookUiState): PassbookBudgetSummary {
+        val key =
+            BudgetSummaryKey(
+                summary = state.summary,
+                selectedAccountId = state.selectedAccountId,
+                categoryOverrides = state.categoryOverrides,
+                budgetConfigs = state.budgetConfigs,
+            )
+        cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
+        val computed =
+            PassbookBudgetCalculator.computeSummary(
+                activeYearMonth = monthMetadata(state.summary).selectedYearMonth?.toString().orEmpty(),
+                netSpendPaise = state.summary.netSpendPaise,
+                categoryTotalsPaise = categoryTotalsPaise(state),
+                budgets = state.budgetConfigs,
+            )
+        cachedBudgetSummary = BudgetSummaryResult(key = key, budgetSummary = computed)
+        return computed
+    }
+
+    @Suppress("LongParameterList", "ReturnCount")
+    private fun filterList(
+        source: List<FinancialTransaction>,
+        summary: MonthlyPassbookSummary,
+        monthBounds: Pair<Long, Long>?,
+        selectedAccountId: String?,
+        directionFilter: PassbookDirectionFilter,
+        selectedCategory: PassbookExpenseCategory?,
+        trimmedQuery: String,
+        categoryOverrides: Map<String, PassbookExpenseCategory>,
+    ): List<FinancialTransaction> =
+        source.filter { txn ->
+            if (!matchesCheapTransactionFilters(txn, monthBounds, selectedAccountId, directionFilter)) {
+                return@filter false
+            }
+            if (selectedCategory == null && trimmedQuery.isEmpty()) {
+                return@filter true
+            }
+            val cachedCategory =
+                if (selectedCategory != null) {
+                    categorize(summary, categoryOverrides, txn).also { resolved ->
+                        if (resolved != selectedCategory) return@filter false
+                    }
+                } else {
+                    null
+                }
+            if (trimmedQuery.isEmpty() || matchesCheapSearchFields(txn, trimmedQuery)) {
+                return@filter true
+            }
+            val effectiveCategory = cachedCategory ?: categorize(summary, categoryOverrides, txn)
+            effectiveCategory.label.contains(trimmedQuery, ignoreCase = true)
+        }
+
+    override fun equals(other: Any?): Boolean = other is PassbookDerivedCache
+
+    override fun hashCode(): Int = 0
+}
+
+private fun matchesCheapTransactionFilters(
+    txn: FinancialTransaction,
+    monthBounds: Pair<Long, Long>?,
+    selectedAccountId: String?,
+    directionFilter: PassbookDirectionFilter,
+): Boolean {
+    if (monthBounds != null && txn.occurredAtEpochMillis !in monthBounds.first until monthBounds.second) {
+        return false
+    }
+    if (selectedAccountId != null && txn.accountId != selectedAccountId) {
+        return false
+    }
+    return when (directionFilter) {
+        PassbookDirectionFilter.ALL -> true
+        PassbookDirectionFilter.DEBIT -> txn.direction == TransactionDirection.DEBIT
+        PassbookDirectionFilter.CREDIT -> txn.direction == TransactionDirection.CREDIT
+    }
+}
+
+private fun matchesCheapSearchFields(
+    txn: FinancialTransaction,
+    query: String,
+): Boolean =
+    txn.merchantDisplayName.contains(query, ignoreCase = true) ||
+        txn.merchantRaw.contains(query, ignoreCase = true) ||
+        txn.institution.contains(query, ignoreCase = true) ||
+        txn.last4.contains(query, ignoreCase = true) ||
+        txn.rrn?.contains(query, ignoreCase = true) == true
 
 data class PassbookUiState(
     val messages: List<PassbookSmsRecord>,
@@ -59,6 +349,7 @@ data class PassbookUiState(
     val csvExportFeedbackMessage: String? = null,
     val isLoading: Boolean = false,
     val loadErrorMessage: String? = null,
+    internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
     val selectedAccount: FinancialAccountRef? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedAccountId?.let { targetId ->
@@ -66,31 +357,17 @@ data class PassbookUiState(
         }
     }
 
-    val selectedYearMonth: YearMonth? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        summary.monthLabel
-            .takeIf { it.isNotBlank() }
-            ?.let(SmsDateFormatter::parseMonthYearOrNull)
-    }
+    val selectedYearMonth: YearMonth?
+        get() = derivedCache.monthMetadata(summary).selectedYearMonth
 
-    val availableYearMonths: List<YearMonth> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        summary.allTransactions
-            .asSequence()
-            .map { SmsDateFormatter.yearMonthOf(it.occurredAtEpochMillis) }
-            .distinct()
-            .sorted()
-            .toList()
-    }
+    val availableYearMonths: List<YearMonth>
+        get() = derivedCache.monthMetadata(summary).availableYearMonths
 
-    val availableMonths: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        availableYearMonths.map { ym ->
-            SmsDateFormatter.formatMonthYear(SmsDateFormatter.monthEpochBounds(ym).first)
-        }
-    }
+    val availableMonths: List<String>
+        get() = derivedCache.monthMetadata(summary).availableMonths
 
-    val selectedMonthIndex: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val target = selectedYearMonth ?: return@lazy -1
-        availableYearMonths.indexOf(target)
-    }
+    val selectedMonthIndex: Int
+        get() = derivedCache.monthMetadata(summary).selectedMonthIndex
 
     val canNavigatePreviousMonth: Boolean
         get() = selectedMonthIndex > 0
@@ -105,74 +382,17 @@ data class PassbookUiState(
                 directionFilter != PassbookDirectionFilter.ALL ||
                 selectedCategory != null
 
-    val filteredSettledActivity: List<FinancialTransaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        filterTransactions(summary.settledActivity)
-    }
+    val filteredSettledActivity: List<FinancialTransaction>
+        get() = derivedCache.filteredSettledActivity(this)
 
-    val filteredMandateCaps: List<FinancialTransaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        filterTransactions(summary.mandateRegistrations)
-    }
+    val filteredMandateCaps: List<FinancialTransaction>
+        get() = derivedCache.filteredMandateCaps(this)
 
-    val categoryTotalsPaise: Map<PassbookExpenseCategory, Long> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val activeMonth = selectedYearMonth?.takeIf { selectedMonthIndex >= 0 }
-        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
-        val totals = LinkedHashMap<PassbookExpenseCategory, Long>()
-        summary.settledActivity.forEach { txn ->
-            val inMonth =
-                monthBounds == null ||
-                    txn.occurredAtEpochMillis in monthBounds.first until monthBounds.second
-            val matchesAccount = selectedAccountId == null || txn.accountId == selectedAccountId
-            if (inMonth && matchesAccount && txn.countsTowardMonthlySpend) {
-                val category = PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id])
-                totals[category] = (totals[category] ?: 0L) + txn.amountPaise
-            }
-        }
-        totals
-    }
+    val categoryTotalsPaise: Map<PassbookExpenseCategory, Long>
+        get() = derivedCache.categoryTotalsPaise(this)
 
-    val budgetSummary: PassbookBudgetSummary by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        PassbookBudgetCalculator.computeSummary(
-            activeYearMonth = selectedYearMonth?.toString().orEmpty(),
-            netSpendPaise = summary.netSpendPaise,
-            categoryTotalsPaise = categoryTotalsPaise,
-            budgets = budgetConfigs,
-        )
-    }
-
-    private fun filterTransactions(source: List<FinancialTransaction>): List<FinancialTransaction> {
-        val activeMonth = selectedYearMonth?.takeIf { selectedMonthIndex >= 0 }
-        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
-        val trimmedQuery = searchQuery.trim()
-        return source.filter { txn ->
-            val inMonth =
-                monthBounds == null ||
-                    txn.occurredAtEpochMillis in monthBounds.first until monthBounds.second
-            val matchesAccount = selectedAccountId == null || txn.accountId == selectedAccountId
-            val matchesDirection =
-                when (directionFilter) {
-                    PassbookDirectionFilter.ALL -> true
-                    PassbookDirectionFilter.DEBIT -> txn.direction == TransactionDirection.DEBIT
-                    PassbookDirectionFilter.CREDIT -> txn.direction == TransactionDirection.CREDIT
-                }
-            val effectiveCategory = PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id])
-            val matchesCategory = selectedCategory == null || effectiveCategory == selectedCategory
-            val matchesQuery =
-                trimmedQuery.isEmpty() || matchesSearchQuery(txn, effectiveCategory, trimmedQuery)
-            inMonth && matchesAccount && matchesDirection && matchesCategory && matchesQuery
-        }
-    }
-
-    private fun matchesSearchQuery(
-        txn: FinancialTransaction,
-        effectiveCategory: PassbookExpenseCategory,
-        query: String,
-    ): Boolean =
-        txn.merchantDisplayName.contains(query, ignoreCase = true) ||
-            txn.merchantRaw.contains(query, ignoreCase = true) ||
-            txn.institution.contains(query, ignoreCase = true) ||
-            txn.last4.contains(query, ignoreCase = true) ||
-            txn.rrn?.contains(query, ignoreCase = true) == true ||
-            effectiveCategory.label.contains(query, ignoreCase = true)
+    val budgetSummary: PassbookBudgetSummary
+        get() = derivedCache.budgetSummary(this)
 
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedTransactionId?.let { targetId ->

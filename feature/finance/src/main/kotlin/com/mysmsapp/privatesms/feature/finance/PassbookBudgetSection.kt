@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,13 +26,11 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
 object PassbookBudgetTestTags {
@@ -409,7 +408,7 @@ internal fun PassbookCategoryBudgetsCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookBudgetEditorDialog(
@@ -483,50 +482,39 @@ internal fun PassbookBudgetEditorDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = selectedCategory == null,
                     onClick = { selectedCategory = null },
                     label = { Text(stringResource(R.string.passbook_budget_dialog_scope_overall)) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookBudgetTestTags.scopeChip(null)),
+                    modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChip(null)),
                 )
                 PassbookExpenseCategory.entries.forEach { category ->
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = selectedCategory == category,
                         onClick = { selectedCategory = category },
                         label = { Text(category.label) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookBudgetTestTags.scopeChip(category)),
+                        modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChip(category)),
                     )
                 }
             }
 
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = amountText,
                 onValueChange = { next ->
                     amountText = next
                     showAmountError = false
                 },
-                label = { Text(stringResource(R.string.passbook_budget_dialog_amount_label)) },
-                placeholder = { Text(stringResource(R.string.passbook_budget_dialog_amount_placeholder)) },
-                isError = showAmountError,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                supportingText =
+                label = stringResource(R.string.passbook_budget_dialog_amount_label),
+                placeholder = stringResource(R.string.passbook_budget_dialog_amount_placeholder),
+                errorMessage =
                     if (showAmountError) {
-                        {
-                            Text(
-                                text = stringResource(R.string.passbook_budget_dialog_amount_error),
-                                modifier = Modifier.testTag(PassbookBudgetTestTags.BUDGET_AMOUNT_ERROR),
-                            )
-                        }
+                        stringResource(R.string.passbook_budget_dialog_amount_error)
                     } else {
                         null
                     },
+                errorTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_ERROR,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier =
                     Modifier
                         .fillMaxWidth()

@@ -17,6 +17,9 @@ internal data class OffersFilterInputs(
     val nowMillis: Long,
     val errorMessage: String?,
     val canRetryLastMutation: Boolean = false,
+    val selectedBrand: String? = null,
+    val selectedCategory: OfferCategory? = null,
+    val bookmarkedOfferIds: Set<String> = emptySet(),
 )
 
 internal data class MappedOffersSnapshot(
@@ -24,6 +27,8 @@ internal data class MappedOffersSnapshot(
     val expiringSoonItems: List<OfferCardItem>,
     val usedItems: List<OfferCardItem>,
     val expiringTonightFeatured: OfferCardItem?,
+    val availableBrands: List<OfferBrandOption> = emptyList(),
+    val availableCategories: List<OfferCategory> = emptyList(),
 ) {
     val activeCount: Int
         get() = activeItems.size
@@ -45,7 +50,21 @@ internal data class FilteredOffersSnapshot(
     val selectedFilter: OfferFilterTab,
     val expiringTonightFeatured: OfferCardItem?,
     val visibleOffers: List<OfferCardItem>,
+    val selectedBrand: String? = null,
+    val selectedCategory: OfferCategory? = null,
+    val savedCount: Int = 0,
 )
+
+internal data class OffersFilterCriteria(
+    val query: String,
+    val selectedFilter: OfferFilterTab,
+    val selectedBrand: String? = null,
+    val selectedCategory: OfferCategory? = null,
+    val bookmarkedOfferIds: Set<String> = emptySet(),
+) {
+    val hasSecondaryFilters: Boolean
+        get() = query.isNotBlank() || selectedBrand != null || selectedCategory != null
+}
 
 internal interface OffersStateMapper {
     fun mapEntities(
@@ -60,6 +79,11 @@ internal interface OffersStateMapper {
         query: String,
         selectedFilter: OfferFilterTab,
     ): FilteredOffersSnapshot
+
+    fun filterSnapshot(
+        snapshot: MappedOffersSnapshot,
+        criteria: OffersFilterCriteria,
+    ): FilteredOffersSnapshot = filterSnapshot(snapshot, criteria.query, criteria.selectedFilter)
 
     fun resolveSelectedOffer(
         snapshot: MappedOffersSnapshot,
@@ -90,19 +114,32 @@ internal object OffersUiStateMapper : OffersStateMapper {
         val filtered =
             filterSnapshot(
                 snapshot = snapshot,
-                query = inputs.query,
-                selectedFilter = inputs.selectedFilter,
+                criteria =
+                    OffersFilterCriteria(
+                        query = inputs.query,
+                        selectedFilter = inputs.selectedFilter,
+                        selectedBrand = inputs.selectedBrand,
+                        selectedCategory = inputs.selectedCategory,
+                        bookmarkedOfferIds = inputs.bookmarkedOfferIds,
+                    ),
             )
+        val selectedOffer =
+            resolveSelectedOffer(snapshot, inputs.selectedOfferId)?.withBookmarkState(inputs.bookmarkedOfferIds)
         return OffersUiState(
             isLoading = false,
             query = filtered.query,
             selectedFilter = filtered.selectedFilter,
+            selectedBrand = filtered.selectedBrand,
+            selectedCategory = filtered.selectedCategory,
+            availableBrands = snapshot.availableBrands,
+            availableCategories = snapshot.availableCategories,
             expiringTonightFeatured = filtered.expiringTonightFeatured,
             visibleOffers = filtered.visibleOffers,
             activeCount = snapshot.activeCount,
             expiringSoonCount = snapshot.expiringSoonCount,
+            savedCount = filtered.savedCount,
             usedCount = snapshot.usedCount,
-            selectedOffer = resolveSelectedOffer(snapshot, inputs.selectedOfferId),
+            selectedOffer = selectedOffer,
             errorMessage = inputs.errorMessage,
             canRetryLastMutation = inputs.canRetryLastMutation,
             hasLoadError = false,
@@ -120,17 +157,20 @@ internal object OffersUiStateMapper : OffersStateMapper {
         val expiringSoonItems = ArrayList<OfferCardItem>()
         val usedItems = ArrayList<OfferCardItem>()
         var expiringTonightFeatured: OfferCardItem? = null
+        val brandsByKey = LinkedHashMap<String, OfferBrandOption>()
+        val categoriesPresent = LinkedHashSet<OfferCategory>()
 
         for (entity in entities) {
             if (entity.status == ExtractedOfferStatus.USED) {
-                usedItems.add(entity.toCardItem(nowMillis = nowMillis, nowDate = nowDate, zoneId = zoneId, locale = locale))
+                val item = entity.toCardItem(nowMillis = nowMillis, nowDate = nowDate, zoneId = zoneId, locale = locale)
+                usedItems.add(item)
+                recordOfferMetadata(item, brandsByKey, categoriesPresent)
                 continue
             }
-            if (entity.status != ExtractedOfferStatus.ACTIVE) continue
-            val expiry = entity.expiryEpochMillis
-            if (expiry != null && expiry <= nowMillis) continue
+            if (!isLiveActiveOffer(entity, nowMillis)) continue
             val item = entity.toCardItem(nowMillis = nowMillis, nowDate = nowDate, zoneId = zoneId, locale = locale)
             activeItems.add(item)
+            recordOfferMetadata(item, brandsByKey, categoriesPresent)
             if (item.isExpiringSoon) expiringSoonItems.add(item)
             if (expiringTonightFeatured == null && item.isExpiringTonight) expiringTonightFeatured = item
         }
@@ -140,6 +180,8 @@ internal object OffersUiStateMapper : OffersStateMapper {
             expiringSoonItems = expiringSoonItems,
             usedItems = usedItems,
             expiringTonightFeatured = expiringTonightFeatured,
+            availableBrands = brandsByKey.values.sortedBy { it.displayName.lowercase(locale) },
+            availableCategories = OfferCategory.entries.filter { it in categoriesPresent },
         )
     }
 
@@ -147,42 +189,37 @@ internal object OffersUiStateMapper : OffersStateMapper {
         snapshot: MappedOffersSnapshot,
         query: String,
         selectedFilter: OfferFilterTab,
+    ): FilteredOffersSnapshot =
+        filterSnapshot(
+            snapshot = snapshot,
+            criteria = OffersFilterCriteria(query = query, selectedFilter = selectedFilter),
+        )
+
+    override fun filterSnapshot(
+        snapshot: MappedOffersSnapshot,
+        criteria: OffersFilterCriteria,
     ): FilteredOffersSnapshot {
-        val baseForFilter =
-            when (selectedFilter) {
-                OfferFilterTab.ALL_ACTIVE -> snapshot.activeItems
-                OfferFilterTab.EXPIRING_SOON -> snapshot.expiringSoonItems
-                OfferFilterTab.USED -> snapshot.usedItems
-            }
-
-        val trimmedQuery = query.trim()
+        val savedCount = countSavedOffers(snapshot, criteria.bookmarkedOfferIds)
+        val baseForFilter = resolveBaseOffers(snapshot, criteria.selectedFilter, criteria.bookmarkedOfferIds)
         val filtered =
-            if (trimmedQuery.isEmpty()) {
-                baseForFilter
-            } else {
-                baseForFilter.filter { item -> item.matchesQuery(trimmedQuery) }
-            }
-
-        val featuredBanner =
-            if (selectedFilter != OfferFilterTab.USED && trimmedQuery.isEmpty()) {
-                snapshot.expiringTonightFeatured
-            } else {
-                null
-            }
-
+            applySecondaryFilters(baseForFilter, criteria)
+                .withBookmarkStates(criteria.bookmarkedOfferIds)
+        val featuredBanner = resolveFeaturedBanner(snapshot, criteria)
         val gridOffers =
             if (featuredBanner != null) {
                 filtered.filterNot { it.offerId == featuredBanner.offerId }
             } else {
                 filtered
             }
-
         return FilteredOffersSnapshot(
             snapshot = snapshot,
-            query = query,
-            selectedFilter = selectedFilter,
+            query = criteria.query,
+            selectedFilter = criteria.selectedFilter,
             expiringTonightFeatured = featuredBanner,
             visibleOffers = gridOffers,
+            selectedBrand = criteria.selectedBrand,
+            selectedCategory = criteria.selectedCategory,
+            savedCount = savedCount,
         )
     }
 
@@ -282,12 +319,102 @@ internal object OffersUiStateMapper : OffersStateMapper {
             isUsed = status == ExtractedOfferStatus.USED,
             sourceBodyPreview = sourceBodyPreview,
             receivedAtEpochMillis = receivedAtEpochMillis,
+            category =
+                OfferCategoryClassifier.classify(
+                    merchantNormalized = merchantNormalized,
+                    merchantDisplayName = merchantDisplayName,
+                    discountSummary = discountSummary,
+                    sourceBodyPreview = sourceBodyPreview,
+                ),
+            isBookmarked = false,
         )
     }
-
-    private fun OfferCardItem.matchesQuery(query: String): Boolean =
-        merchantDisplayName.contains(query, ignoreCase = true) ||
-            merchantNormalized.contains(query, ignoreCase = true) ||
-            (couponCode != null && couponCode.contains(query, ignoreCase = true)) ||
-            discountSummary.contains(query, ignoreCase = true)
 }
+
+private fun isLiveActiveOffer(
+    entity: ExtractedOfferEntity,
+    nowMillis: Long,
+): Boolean {
+    if (entity.status != ExtractedOfferStatus.ACTIVE) return false
+    val expiry = entity.expiryEpochMillis
+    return expiry == null || expiry > nowMillis
+}
+
+private fun recordOfferMetadata(
+    item: OfferCardItem,
+    brandsByKey: MutableMap<String, OfferBrandOption>,
+    categoriesPresent: MutableSet<OfferCategory>,
+) {
+    if (item.merchantNormalized.isNotBlank() && item.merchantNormalized !in brandsByKey) {
+        brandsByKey[item.merchantNormalized] =
+            OfferBrandOption(
+                normalizedKey = item.merchantNormalized,
+                displayName = item.merchantDisplayName,
+            )
+    }
+    categoriesPresent.add(item.category)
+}
+
+private fun countSavedOffers(
+    snapshot: MappedOffersSnapshot,
+    bookmarkedOfferIds: Set<String>,
+): Int {
+    if (bookmarkedOfferIds.isEmpty()) return 0
+    return snapshot.activeItems.count { it.offerId in bookmarkedOfferIds } +
+        snapshot.usedItems.count { it.offerId in bookmarkedOfferIds }
+}
+
+private fun resolveBaseOffers(
+    snapshot: MappedOffersSnapshot,
+    selectedFilter: OfferFilterTab,
+    bookmarkedOfferIds: Set<String>,
+): List<OfferCardItem> =
+    when (selectedFilter) {
+        OfferFilterTab.ALL_ACTIVE -> snapshot.activeItems
+        OfferFilterTab.EXPIRING_SOON -> snapshot.expiringSoonItems
+        OfferFilterTab.SAVED ->
+            if (bookmarkedOfferIds.isEmpty()) {
+                emptyList()
+            } else {
+                snapshot.activeItems.filter { it.offerId in bookmarkedOfferIds } +
+                    snapshot.usedItems.filter { it.offerId in bookmarkedOfferIds }
+            }
+        OfferFilterTab.USED -> snapshot.usedItems
+    }
+
+private fun applySecondaryFilters(
+    items: List<OfferCardItem>,
+    criteria: OffersFilterCriteria,
+): List<OfferCardItem> {
+    val trimmedQuery = criteria.query.trim()
+    if (!criteria.hasSecondaryFilters) return items
+    return items.filter { item ->
+        (criteria.selectedBrand == null || item.merchantNormalized == criteria.selectedBrand) &&
+            (criteria.selectedCategory == null || item.category == criteria.selectedCategory) &&
+            (trimmedQuery.isEmpty() || item.matchesQuery(trimmedQuery))
+    }
+}
+
+private fun resolveFeaturedBanner(
+    snapshot: MappedOffersSnapshot,
+    criteria: OffersFilterCriteria,
+): OfferCardItem? {
+    val showBanner =
+        criteria.selectedFilter != OfferFilterTab.USED &&
+            criteria.selectedFilter != OfferFilterTab.SAVED &&
+            !criteria.hasSecondaryFilters
+    if (!showBanner) return null
+    return snapshot.expiringTonightFeatured?.withBookmarkState(criteria.bookmarkedOfferIds)
+}
+
+private fun OfferCardItem.withBookmarkState(bookmarkedOfferIds: Set<String>): OfferCardItem =
+    if (offerId in bookmarkedOfferIds) copy(isBookmarked = true) else this
+
+private fun List<OfferCardItem>.withBookmarkStates(bookmarkedOfferIds: Set<String>): List<OfferCardItem> =
+    if (bookmarkedOfferIds.isEmpty()) this else map { it.withBookmarkState(bookmarkedOfferIds) }
+
+private fun OfferCardItem.matchesQuery(query: String): Boolean =
+    merchantDisplayName.contains(query, ignoreCase = true) ||
+        merchantNormalized.contains(query, ignoreCase = true) ||
+        (couponCode != null && couponCode.contains(query, ignoreCase = true)) ||
+        discountSummary.contains(query, ignoreCase = true)

@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.reminders
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -92,7 +91,6 @@ enum class ReminderRecurrencePreset(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReminderRecurrenceChipRow(
     selectedPreset: ReminderRecurrencePreset?,

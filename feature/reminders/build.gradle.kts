@@ -10,7 +10,6 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:telephony"))
     implementation(project(":core:security"))
-    implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
 
     testImplementation(project(":core:notifications"))
