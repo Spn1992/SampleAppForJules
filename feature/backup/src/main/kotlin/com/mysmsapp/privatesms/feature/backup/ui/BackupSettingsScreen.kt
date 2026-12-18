@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,6 +84,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -144,39 +147,39 @@ import java.util.Locale
 import kotlin.math.ceil
 
 private enum class PendingBackupAuthAction(
-    val promptTitle: String,
-    val promptSubtitle: String,
-    val actionDescription: String,
+    @StringRes val promptTitleRes: Int,
+    @StringRes val promptSubtitleRes: Int,
+    @StringRes val actionDescriptionRes: Int,
 ) {
     VIEW_RECOVERY_KEY(
-        promptTitle = "View recovery key",
-        promptSubtitle = "Authenticate to view your 256-bit backup recovery key",
-        actionDescription = "view the recovery key",
+        promptTitleRes = R.string.backup_auth_view_recovery_key_title,
+        promptSubtitleRes = R.string.backup_auth_view_recovery_key_subtitle,
+        actionDescriptionRes = R.string.backup_auth_view_recovery_key_action,
     ),
     CHANGE_PASSPHRASE(
-        promptTitle = "Change backup passphrase",
-        promptSubtitle = "Authenticate to set or change your encrypted backup passphrase",
-        actionDescription = "change the backup passphrase",
+        promptTitleRes = R.string.backup_auth_change_passphrase_title,
+        promptSubtitleRes = R.string.backup_auth_change_passphrase_subtitle,
+        actionDescriptionRes = R.string.backup_auth_change_passphrase_action,
     ),
     UNLOCK_WITH_SAVED_KEY(
-        promptTitle = "Restore with saved key",
-        promptSubtitle = "Authenticate to unlock this archive with your saved device backup key",
-        actionDescription = "unlock with the saved backup key",
+        promptTitleRes = R.string.backup_auth_unlock_saved_key_title,
+        promptSubtitleRes = R.string.backup_auth_unlock_saved_key_subtitle,
+        actionDescriptionRes = R.string.backup_auth_unlock_saved_key_action,
     ),
     EXPORT_PLAINTEXT(
-        promptTitle = "Export plaintext messages",
-        promptSubtitle = "Authenticate to export unencrypted messages",
-        actionDescription = "export plaintext messages",
+        promptTitleRes = R.string.backup_auth_export_plaintext_title,
+        promptSubtitleRes = R.string.backup_auth_export_plaintext_subtitle,
+        actionDescriptionRes = R.string.backup_auth_export_plaintext_action,
     ),
     DELETE_DRIVE_ARCHIVE(
-        promptTitle = "Delete cloud backup",
-        promptSubtitle = "Authenticate to permanently delete this cloud backup from Google Drive",
-        actionDescription = "delete a Google Drive backup",
+        promptTitleRes = R.string.backup_auth_delete_drive_archive_title,
+        promptSubtitleRes = R.string.backup_auth_delete_drive_archive_subtitle,
+        actionDescriptionRes = R.string.backup_auth_delete_drive_archive_action,
     ),
     DELETE_ALL_DRIVE_BACKUPS(
-        promptTitle = "Delete all cloud backups",
-        promptSubtitle = "Authenticate to permanently delete all encrypted backups from Google Drive",
-        actionDescription = "delete all Google Drive backups",
+        promptTitleRes = R.string.backup_auth_delete_all_drive_title,
+        promptSubtitleRes = R.string.backup_auth_delete_all_drive_subtitle,
+        actionDescriptionRes = R.string.backup_auth_delete_all_drive_action,
     ),
 }
 
@@ -197,6 +200,7 @@ fun BackupSettingsRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
+    val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val authOrchestrator =
         rememberVaultAuthOrchestrator(
@@ -354,7 +358,7 @@ fun BackupSettingsRoute(
                 isCreatingPinForRecovery = false
                 awaitingFinancePinForAction = true
                 offerPinSetupInBanner = false
-                recoveryAuthError = "Enter your Finance Passbook PIN to continue."
+                recoveryAuthError = resources.getString(R.string.backup_auth_enter_finance_pin)
                 showRecoveryPinSheet = true
             }
             allowPinBootstrapOnMissingPin -> {
@@ -375,24 +379,25 @@ fun BackupSettingsRoute(
     fun launchBackupAuth(action: PendingBackupAuthAction) {
         pendingAuthAction = action
         awaitingFinancePinForAction = false
+        val actionDescription = resources.getString(action.actionDescriptionRes)
         authOrchestrator.authenticateWithBiometrics(
             request =
                 VaultBiometricPromptRequest(
-                    title = action.promptTitle,
-                    subtitle = action.promptSubtitle,
-                    negativeButtonText = "Use Vault PIN",
+                    title = resources.getString(action.promptTitleRes),
+                    subtitle = resources.getString(action.promptSubtitleRes),
+                    negativeButtonText = resources.getString(R.string.backup_auth_use_vault_pin),
                     allowDeviceCredentialFallback = true,
                 ),
             onActivityUnavailable = {
                 val noPinMessage =
                     if (canBootstrapInitialPin && !needsFinanceVerification(action)) {
-                        "Biometric or device screen lock is unavailable. Set up a Vault PIN to ${action.actionDescription}."
+                        resources.getString(R.string.backup_auth_unavailable_setup_pin, actionDescription)
                     } else {
-                        "Biometric or device credential verification is required to ${action.actionDescription}."
+                        resources.getString(R.string.backup_auth_verification_required, actionDescription)
                     }
                 fallbackToPinOrReportError(
                     action = action,
-                    vaultPinPromptMessage = "Biometrics unavailable on this device. Use your Vault PIN.",
+                    vaultPinPromptMessage = resources.getString(R.string.backup_auth_biometrics_unavailable_use_pin),
                     noPinMessage = noPinMessage,
                     allowPinBootstrapOnMissingPin = true,
                 )
@@ -408,14 +413,13 @@ fun BackupSettingsRoute(
                     VaultBiometricAuthResult.Unavailable -> {
                         val noPinMessage =
                             if (canBootstrapInitialPin && !needsFinanceVerification(action)) {
-                                "Biometric or device lock verification is unavailable. " +
-                                    "Set up a Vault PIN to ${action.actionDescription}."
+                                resources.getString(R.string.backup_auth_lock_unavailable_setup_pin, actionDescription)
                             } else {
-                                "Biometric or device lock verification is unavailable."
+                                resources.getString(R.string.backup_auth_lock_unavailable)
                             }
                         fallbackToPinOrReportError(
                             action = action,
-                            vaultPinPromptMessage = "Biometrics unavailable. Enter your Vault PIN to continue.",
+                            vaultPinPromptMessage = resources.getString(R.string.backup_auth_biometrics_unavailable_enter_pin),
                             noPinMessage = noPinMessage,
                             allowPinBootstrapOnMissingPin = true,
                         )
@@ -424,8 +428,8 @@ fun BackupSettingsRoute(
                     VaultBiometricAuthResult.Cancelled -> {
                         fallbackToPinOrReportError(
                             action = action,
-                            vaultPinPromptMessage = "Biometric verification cancelled. Enter your Vault PIN to continue.",
-                            noPinMessage = "Biometric verification cancelled. Verify your identity to ${action.actionDescription}.",
+                            vaultPinPromptMessage = resources.getString(R.string.backup_auth_cancelled_enter_pin),
+                            noPinMessage = resources.getString(R.string.backup_auth_cancelled_verify, actionDescription),
                             allowPinBootstrapOnMissingPin = false,
                         )
                     }
@@ -433,8 +437,8 @@ fun BackupSettingsRoute(
                     is VaultBiometricAuthResult.Failed -> {
                         fallbackToPinOrReportError(
                             action = action,
-                            vaultPinPromptMessage = "Biometric verification failed. Enter your Vault PIN to continue.",
-                            noPinMessage = "Biometric verification failed. Verify your identity to ${action.actionDescription}.",
+                            vaultPinPromptMessage = resources.getString(R.string.backup_auth_failed_enter_pin),
+                            noPinMessage = resources.getString(R.string.backup_auth_failed_verify, actionDescription),
                             allowPinBootstrapOnMissingPin = false,
                         )
                     }
@@ -561,7 +565,7 @@ fun BackupSettingsRoute(
                 context.startActivity(intent)
             } catch (_: ActivityNotFoundException) {
                 viewModel.onDriveOAuthBrowserLaunchFailed(
-                    "No web browser found to complete Google Drive sign-in",
+                    resources.getString(R.string.backup_drive_no_browser_error),
                 )
             }
         }
@@ -767,7 +771,7 @@ fun BackupSettingsRoute(
                                         } else {
                                             0L
                                         }
-                                    recoveryAuthError = "Incorrect Finance Passbook PIN. Try again."
+                                    recoveryAuthError = resources.getString(R.string.backup_auth_incorrect_finance_pin)
                                 },
                             )
                         } else {
@@ -779,11 +783,11 @@ fun BackupSettingsRoute(
                                         if (needsFinanceVerification(targetAction)) {
                                             if (isFinancePinConfigured) {
                                                 awaitingFinancePinForAction = true
-                                                recoveryAuthError = "Enter your Finance Passbook PIN to continue."
+                                                recoveryAuthError = resources.getString(R.string.backup_auth_enter_finance_pin)
                                             } else {
                                                 dismissRecoveryPinSheet()
                                                 recoveryAuthError =
-                                                    "Biometric or device screen lock is required while Finance Passbook lock is enabled."
+                                                    resources.getString(R.string.backup_auth_biometric_required_for_finance)
                                             }
                                         } else {
                                             completeAuthenticatedAction(targetAction)
@@ -794,7 +798,7 @@ fun BackupSettingsRoute(
                                     }
                                 },
                                 onFailure = {
-                                    recoveryAuthError = "Incorrect Vault PIN. Try again."
+                                    recoveryAuthError = resources.getString(R.string.backup_auth_incorrect_vault_pin)
                                 },
                             )
                         }
@@ -817,8 +821,7 @@ fun BackupSettingsRoute(
                                 }
                             },
                             onFailure = {
-                                recoveryAuthError =
-                                    "Verify with biometrics or device lock before setting a Vault PIN."
+                                recoveryAuthError = resources.getString(R.string.backup_auth_verify_before_setting_pin)
                             },
                         )
                     },
@@ -1561,7 +1564,10 @@ private fun PrimarySafBackupCard(
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = CircleShape,
-                    modifier = Modifier.testTag("saf_active_badge"),
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("saf_active_badge"),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1590,7 +1596,10 @@ private fun PrimarySafBackupCard(
                             MaterialTheme.colorScheme.errorContainer
                         },
                     shape = CircleShape,
-                    modifier = Modifier.testTag("saf_inactive_badge"),
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("saf_inactive_badge"),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1650,7 +1659,7 @@ private fun PrimarySafBackupCard(
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("saf_folder_path_text"),
                     )
@@ -2175,6 +2184,7 @@ private fun RestoreUnlockBottomSheet(
 @Composable
 private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
+    val locale = LocalLocale.current.platformLocale
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(
             title = stringResource(R.string.backup_unlock_title),
@@ -2203,14 +2213,14 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     color = extendedColors.subtleText,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 val sizeBytes = pendingUnlock.archiveSizeBytes
                 if (sizeBytes != null) {
                     Text(
-                        text = "· ${formatArchiveSize(sizeBytes)}",
+                        text = "· ${formatArchiveSize(sizeBytes, locale = locale)}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = extendedColors.subtleText,
@@ -2369,7 +2379,7 @@ private fun RestoreUnlockCredentialInput(
             colors =
                 OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    unfocusedBorderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
                     focusedContainerColor = MaterialTheme.colorScheme.surface,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                 ),
@@ -2502,7 +2512,7 @@ private fun RestoreUnlockActionButtons(
             onClick = onDismiss,
             enabled = !isRestoring,
             shape = CircleShape,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             colors =
                 ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurface,

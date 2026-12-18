@@ -148,4 +148,125 @@ class PassbookIncrementalLedgerTest {
         assertEquals(1, engine.extractionCacheSize())
         assertTrue(singleSummary.allTransactions.isNotEmpty())
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `extractDeltaCandidates and reconcileIncrementalDelta match full processCorpus across 15-SMS benchmark corpus`() {
+        val corpus = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus().sortedBy { it.timestampEpochMillis }
+        val refTime = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS
+
+        val fullEngine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+        val expected =
+            fullEngine.processCorpus(
+                messages = corpus,
+                referenceTimeEpochMillis = refTime,
+                monthLabelOverride = "Nov 2026",
+            )
+
+        val deltaEngine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+        val initialSummary =
+            deltaEngine.processCorpus(
+                messages = corpus.take(1),
+                referenceTimeEpochMillis = corpus.first().timestampEpochMillis,
+                monthLabelOverride = "Nov 2026",
+            )
+        val persistedTransactions = LinkedHashMap(initialSummary.allTransactions.associateBy { it.id })
+        val persistedAccounts = LinkedHashMap(initialSummary.accounts.associateBy { it.accountId })
+        val persistedReminders = LinkedHashMap(initialSummary.syncedReminders.associateBy { it.reminderId })
+
+        for (i in 1 until corpus.size) {
+            val sms = corpus[i]
+            val extraction = deltaEngine.extractDeltaCandidates(listOf(sms), alreadyGated = false)
+            if (extraction.extractedTransactions.isEmpty()) continue
+
+            val candidates = selectIncrementalCandidates(persistedTransactions.values, extraction)
+            val affectedAccountIds =
+                (extraction.affectedAccountIds + candidates.map { it.accountId }).toSet()
+            val accountTxns = persistedTransactions.values.filter { it.accountId in affectedAccountIds }
+            val stepRefTime = if (i == corpus.lastIndex) refTime else sms.timestampEpochMillis
+
+            val delta =
+                deltaEngine.reconcileIncrementalDelta(
+                    extractedTransactions = extraction.extractedTransactions,
+                    reconciliationCandidates = candidates,
+                    existingAccountTransactions = accountTxns,
+                    existingAccounts = persistedAccounts.values.toList(),
+                    referenceTimeEpochMillis = stepRefTime,
+                )
+
+            applyLedgerDeltaToMaps(delta, persistedTransactions, persistedAccounts, persistedReminders)
+        }
+
+        val expectedById = expected.allTransactions.associateBy { it.id }
+        assertEquals(expectedById.keys, persistedTransactions.keys)
+        for ((id, expectedTxn) in expectedById) {
+            assertEquals("Transaction mismatch for $id", expectedTxn, persistedTransactions[id])
+        }
+
+        val expectedAccountsById = expected.accounts.associateBy { it.accountId }
+        assertEquals(expectedAccountsById.keys, persistedAccounts.keys)
+        for ((accountId, expectedAccount) in expectedAccountsById) {
+            assertEquals("Account mismatch for $accountId", expectedAccount, persistedAccounts[accountId])
+        }
+
+        val expectedRemindersById = expected.syncedReminders.associateBy { it.reminderId }
+        assertEquals(expectedRemindersById.keys, persistedReminders.keys)
+        for ((reminderId, expectedReminder) in expectedRemindersById) {
+            assertEquals("Reminder mismatch for $reminderId", expectedReminder, persistedReminders[reminderId])
+        }
+    }
+
+    private fun selectIncrementalCandidates(
+        persisted: Collection<com.mysmsapp.privatesms.core.model.FinancialTransaction>,
+        extraction: PassbookDeltaExtraction,
+    ): List<com.mysmsapp.privatesms.core.model.FinancialTransaction> {
+        val rrnCandidates = persisted.filter { it.rrn != null && it.rrn in extraction.rrns }
+        val transferCandidates =
+            if (extraction.cardBillReceiptTimestampsMillis.isNotEmpty()) {
+                persisted.filter { txn ->
+                    txn.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                        txn.accountKind == AccountKind.BANK_ACCOUNT &&
+                        (
+                            extraction.cardBillReceiptTimestampsMillis.any { ts ->
+                                kotlin.math.abs(txn.occurredAtEpochMillis - ts) <= PassbookLedgerEngine.FORTY_EIGHT_HOURS_MS
+                            } ||
+                                txn.counterpartyLast4 in extraction.cardBillReceiptLast4Values
+                        )
+                }
+            } else {
+                emptyList()
+            }
+        val openMandates =
+            persisted.filter {
+                it.state == FinancialTransactionState.UPCOMING_MANDATE &&
+                    it.mandateStatus == com.mysmsapp.privatesms.core.model.MandateLifecycleStatus.OPEN
+            }
+        return (rrnCandidates + transferCandidates + openMandates).distinctBy { it.id }
+    }
+
+    private fun applyLedgerDeltaToMaps(
+        delta: PassbookLedgerDelta,
+        persistedTransactions: MutableMap<String, com.mysmsapp.privatesms.core.model.FinancialTransaction>,
+        persistedAccounts: MutableMap<String, com.mysmsapp.privatesms.core.model.FinancialAccountRef>,
+        persistedReminders: MutableMap<String, com.mysmsapp.privatesms.core.model.SmartReminderItem>,
+    ) {
+        for (txnId in delta.deletedTransactionIds) {
+            persistedTransactions.remove(txnId)
+        }
+        for (txn in delta.upsertedTransactions) {
+            persistedTransactions[txn.id] = txn
+        }
+        for (accountId in delta.deletedAccountIds) {
+            persistedAccounts.remove(accountId)
+        }
+        for (account in delta.upsertedAccounts) {
+            persistedAccounts[account.accountId] = account
+        }
+        for (linkedTxnId in delta.obsoleteReminderLinkedTransactionIds) {
+            persistedReminders.values.removeAll { it.linkedTransactionId == linkedTxnId }
+        }
+        for (reminder in delta.upsertedReminders) {
+            persistedReminders[reminder.reminderId] = reminder
+        }
+    }
 }

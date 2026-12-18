@@ -49,6 +49,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -190,6 +191,7 @@ class WaveAr7SchedulerSimCachingTest {
             }
             waitForCondition { latestState.value.scheduledItems.size == 1 }
             assertEquals("Message ledger emissions must not re-query active SIMs", 1, simQueryCount.get())
+            assertBannerAndErrorDismissalReuseItemsAndSimCache(viewModel, latestState, simQueryCount, now)
 
             viewModel.onForegroundResume()
             waitForCondition { simQueryCount.get() >= 2 }
@@ -198,6 +200,39 @@ class WaveAr7SchedulerSimCachingTest {
             job.cancel()
             collectorScope.cancel()
         }
+    }
+
+    private fun assertBannerAndErrorDismissalReuseItemsAndSimCache(
+        viewModel: SchedulerViewModel,
+        latestState: MutableStateFlow<SchedulerUiState>,
+        simQueryCount: AtomicInteger,
+        now: Long,
+    ) {
+        val baselineScheduledItems = latestState.value.scheduledItems
+        viewModel.onEditScheduledMessage(
+            scheduleUuid = "uuid-nonexistent",
+            scheduledForEpochMillis = now - 5_000L,
+            nowEpochMillis = now,
+        )
+        waitForCondition { latestState.value.statusMessage != null }
+        assertSame("Showing status must not rebuild items", baselineScheduledItems, latestState.value.scheduledItems)
+        viewModel.onDismissStatusMessage()
+        waitForCondition { latestState.value.statusMessage == null }
+        assertSame("Dismissing status must not rebuild items", baselineScheduledItems, latestState.value.scheduledItems)
+
+        viewModel.onEditScheduledMessage(
+            scheduleUuid = "uuid-missing-for-error",
+            scheduledForEpochMillis = now + 120_000L,
+            nowEpochMillis = now,
+        )
+        waitForCondition { latestState.value.errorMessage != null }
+        assertEquals("Showing error banner must not re-query active SIMs", 1, simQueryCount.get())
+        assertSame("Showing error must not rebuild items", baselineScheduledItems, latestState.value.scheduledItems)
+
+        viewModel.onDismissError()
+        waitForCondition { latestState.value.errorMessage == null }
+        assertEquals("Dismissing error banner must not re-query active SIMs", 1, simQueryCount.get())
+        assertSame("Dismissing error must not rebuild items", baselineScheduledItems, latestState.value.scheduledItems)
     }
 
     private fun createViewModel(activeSimProvider: ActiveSimProvider): SchedulerViewModel {

@@ -99,7 +99,7 @@ internal fun RestoreSummaryCard(
                                     summary.duplicatesSkipped,
                                 ),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                     val orgDetail = formatOrganizationCountsDetail(organizationCounts)
@@ -107,7 +107,7 @@ internal fun RestoreSummaryCard(
                         Text(
                             text = orgDetail,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.testTag("restore_summary_org_counts_text"),
                         )
                     }

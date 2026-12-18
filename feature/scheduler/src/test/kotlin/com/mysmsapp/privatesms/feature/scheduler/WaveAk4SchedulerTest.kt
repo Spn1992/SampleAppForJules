@@ -4,11 +4,16 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -16,7 +21,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import org.junit.Assert.assertEquals
@@ -241,5 +248,79 @@ class WaveAk4SchedulerTest {
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(1, saveCount)
+    }
+
+    @Test
+    fun unifiedActionSheet_simAndPresetFilterChips_renderSelectedCheckmarkIconAndRadioRole() {
+        val fixedNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
+        val sims =
+            listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, displayName = "Jio", carrierName = "Jio"),
+                ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, displayName = "Airtel", carrierName = "Airtel"),
+            )
+        val target =
+            ScheduledMessageActionSheetTarget(
+                scheduleUuid = "chip-a11y-uuid-1",
+                recipientTitle = "Rohan (+91 98201 44121)",
+                scheduleSubtitle = "Today, 10:30 AM",
+                bodyText = "Checkmark test",
+                scheduledForEpochMillis = fixedNow + 30L * 60L * 1_000L,
+                subId = 1,
+                simLabel = "SIM 1",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduledMessageActionSheet(
+                    target = target,
+                    openDirectlyInEditMode = true,
+                    availableSims = sims,
+                    clockMillis = { fixedNow },
+                    onDismiss = {},
+                    onSaveEditWithDetails = { _, _, _, _, _, _ -> },
+                    onConfirmCancel = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertRadioChipSelectedWithCheckmark(ScheduledMessageActionSheetTestTags.simChip(1))
+        assertRadioChipUnselectedWithoutCheckmark(ScheduledMessageActionSheetTestTags.simChip(2))
+        assertRadioChipSelectedWithCheckmark(ScheduledMessageActionSheetTestTags.PRESET_KEEP)
+        assertRadioChipUnselectedWithoutCheckmark(ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M)
+
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.simChip(2)).performClick()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M).performClick()
+        composeRule.waitForIdle()
+
+        assertRadioChipSelectedWithCheckmark(ScheduledMessageActionSheetTestTags.simChip(2))
+        assertRadioChipUnselectedWithoutCheckmark(ScheduledMessageActionSheetTestTags.simChip(1))
+        assertRadioChipSelectedWithCheckmark(ScheduledMessageActionSheetTestTags.PRESET_PLUS_15M)
+        assertRadioChipUnselectedWithoutCheckmark(ScheduledMessageActionSheetTestTags.PRESET_KEEP)
+    }
+
+    private fun assertRadioChipSelectedWithCheckmark(chipTag: String) {
+        composeRule
+            .onNodeWithTag(chipTag)
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(chipTag)),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+    }
+
+    private fun assertRadioChipUnselectedWithoutCheckmark(chipTag: String) {
+        composeRule
+            .onNodeWithTag(chipTag)
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(chipTag)),
+                useUnmergedTree = true,
+            ).assertDoesNotExist()
     }
 }

@@ -308,6 +308,183 @@ open class PassbookLedgerEngine(
             persistedAccounts = previousSummary.accounts,
         )
 
+    /**
+     * Extracts [FinancialTransaction] candidates from a delta batch of [newMessages] and returns
+     * the indexed lookup keys needed to load only the minimal candidate rows from Room.
+     */
+    open fun extractDeltaCandidates(
+        newMessages: List<PassbookSmsRecord>,
+        alreadyGated: Boolean = false,
+    ): PassbookDeltaExtraction {
+        if (newMessages.isEmpty()) {
+            return PassbookDeltaExtraction.EMPTY
+        }
+        val sortedNew = newMessages.sortedBy { it.timestampEpochMillis }
+        val extracted = ArrayList<FinancialTransaction>(sortedNew.size)
+        val rrns = LinkedHashSet<String>()
+        val receiptTimestamps = ArrayList<Long>()
+        val receiptLast4Values = LinkedHashSet<String>()
+        val affectedAccountIds = LinkedHashSet<String>()
+
+        for (sms in sortedNew) {
+            val txn = extractWithCache(sms, alreadyGated) ?: continue
+            extracted.add(txn)
+            txn.rrn?.takeIf { it.isNotBlank() }?.let(rrns::add)
+            if (isRuPayCardBillReceiptRow(txn)) {
+                receiptTimestamps.add(txn.occurredAtEpochMillis)
+                if (txn.last4.isNotBlank()) {
+                    receiptLast4Values.add(txn.last4)
+                }
+            }
+            if (txn.accountId.isNotBlank()) {
+                affectedAccountIds.add(txn.accountId)
+            }
+            txn.counterpartyAccountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
+        }
+
+        return PassbookDeltaExtraction(
+            extractedTransactions = extracted,
+            rrns = rrns,
+            cardBillReceiptTimestampsMillis = receiptTimestamps,
+            cardBillReceiptLast4Values = receiptLast4Values,
+            affectedAccountIds = affectedAccountIds,
+        )
+    }
+
+    /**
+     * Returns true when [extractedTransactions] contains an out-of-order historical bank transfer
+     * or upcoming mandate older than [maxPersistedTimestampMillis] that could retroactively pair
+     * with or supersede an already-persisted newer transaction.
+     */
+    fun requiresFullRebuildForOutOfOrderDelta(
+        extractedTransactions: List<FinancialTransaction>,
+        maxPersistedTimestampMillis: Long,
+    ): Boolean {
+        if (maxPersistedTimestampMillis <= 0L) return false
+        return extractedTransactions.any { txn ->
+            txn.occurredAtEpochMillis < maxPersistedTimestampMillis &&
+                (
+                    txn.state == FinancialTransactionState.UPCOMING_MANDATE ||
+                        (
+                            txn.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                                txn.accountKind == AccountKind.BANK_ACCOUNT
+                        )
+                )
+        }
+    }
+
+    /**
+     * Reconciles [extractedTransactions] against only the minimal persisted [reconciliationCandidates]
+     * (RRN matches, 48h/counterparty bank internal transfers, and open upcoming mandates) and derives
+     * updated account snapshots using [existingAccountTransactions] and [existingAccounts], emitting
+     * only the minimal changed/new rows for `OfflinePassbookRepository.persistDerivedLedgerDelta`.
+     */
+    @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
+    open fun reconcileIncrementalDelta(
+        extractedTransactions: List<FinancialTransaction>,
+        reconciliationCandidates: List<FinancialTransaction>,
+        existingAccountTransactions: List<FinancialTransaction>,
+        existingAccounts: List<FinancialAccountRef>,
+        userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+        referenceTimeEpochMillis: Long,
+    ): PassbookLedgerDelta {
+        val sortedCandidates =
+            reconciliationCandidates
+                .distinctBy { it.id }
+                .sortedBy { it.occurredAtEpochMillis }
+        val initialById = LinkedHashMap<String, FinancialTransaction>(sortedCandidates.size)
+        val existingAccountTxnsById = existingAccountTransactions.associateBy { it.id }
+        val existingSourceIds = HashSet<String>(sortedCandidates.size + existingAccountTransactions.size)
+        val ledgerRows = ArrayList<FinancialTransaction>(sortedCandidates.size + extractedTransactions.size)
+        val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS, TWELVE_DIGIT_RRN)
+
+        for (row in sortedCandidates) {
+            initialById[row.id] = row
+            existingSourceIds.add(row.sourceSmsId)
+            row.pairedSourceSmsId?.let(existingSourceIds::add)
+            val idx = ledgerRows.size
+            ledgerRows.add(row)
+            index.registerNewRow(row, idx)
+        }
+        for (row in existingAccountTransactions) {
+            existingSourceIds.add(row.sourceSmsId)
+            row.pairedSourceSmsId?.let(existingSourceIds::add)
+        }
+
+        for (extracted in extractedTransactions) {
+            if (extracted.sourceSmsId in existingSourceIds) continue
+            existingSourceIds.add(extracted.sourceSmsId)
+            reconcileExtractedTransaction(ledgerRows, index, extracted)
+        }
+
+        index.expireRemainingOpenMandates(ledgerRows, referenceTimeEpochMillis)
+        val overriddenRows = applyUserOverrides(ledgerRows, userOverrides)
+
+        val upsertedTransactions = ArrayList<FinancialTransaction>()
+        val upsertedReminders = ArrayList<SmartReminderItem>()
+        val obsoleteReminderLinkedTxnIds = LinkedHashSet<String>()
+        val affectedAccountIds = LinkedHashSet<String>()
+        val visibleReconciledIds = HashSet<String>(overriddenRows.size)
+
+        for (row in overriddenRows) {
+            val previous = initialById[row.id] ?: existingAccountTxnsById[row.id]
+            val changed = previous == null || previous != row
+            if (changed) {
+                affectedAccountIds.add(row.accountId)
+                row.counterpartyAccountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
+                previous?.accountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
+            }
+            if (isSecondaryPairedCardReceipt(row)) {
+                continue
+            }
+            visibleReconciledIds.add(row.id)
+            if (changed) {
+                upsertedTransactions.add(row)
+                if (shouldCreateReminderForRow(row)) {
+                    upsertedReminders.add(toSmartReminderItem(row))
+                } else if (previous != null && shouldCreateReminderForRow(previous)) {
+                    obsoleteReminderLinkedTxnIds.add(row.id)
+                }
+            }
+        }
+        val deletedTransactionIds =
+            extractedTransactions
+                .mapNotNull { extracted -> extracted.id.takeIf { it !in visibleReconciledIds } }
+                .toCollection(LinkedHashSet())
+
+        val existingAccountsById = existingAccounts.associateBy { it.accountId }
+        val overlaidById = LinkedHashMap<String, FinancialTransaction>(existingAccountTransactions.size + overriddenRows.size)
+        for (row in existingAccountTransactions) {
+            overlaidById[row.id] = row
+        }
+        for (row in overriddenRows) {
+            overlaidById[row.id] = row
+        }
+        val affectedRows = overlaidById.values.filter { it.accountId in affectedAccountIds }
+        val derivedAccounts = deriveAccountSnapshots(affectedRows)
+        val persistedAffectedAccounts =
+            affectedAccountIds.mapNotNull { existingAccountsById[it] }
+        val mergedAccounts = mergePersistedAccounts(derivedAccounts, persistedAffectedAccounts)
+        val derivedAccountIds = derivedAccounts.mapTo(HashSet()) { it.accountId }
+        val deletedAccountIds =
+            affectedAccountIds.filterTo(LinkedHashSet()) { accountId ->
+                accountId in existingAccountsById && accountId !in derivedAccountIds
+            }
+        val upsertedAccounts =
+            mergedAccounts.filter { account ->
+                account.accountId !in deletedAccountIds && existingAccountsById[account.accountId] != account
+            }
+
+        return PassbookLedgerDelta(
+            upsertedTransactions = upsertedTransactions,
+            upsertedAccounts = upsertedAccounts,
+            upsertedReminders = upsertedReminders,
+            deletedTransactionIds = deletedTransactionIds,
+            deletedAccountIds = deletedAccountIds,
+            obsoleteReminderLinkedTransactionIds = obsoleteReminderLinkedTxnIds,
+        )
+    }
+
     private fun reconcileExtractedTransaction(
         ledgerRows: MutableList<FinancialTransaction>,
         index: LedgerReconciliationIndex,
@@ -750,6 +927,51 @@ open class PassbookLedgerEngine(
     }
 }
 
+/**
+ * Extracted financial transactions from a delta batch of SMS records, along with the indexed
+ * lookup keys needed to fetch only the minimal candidate rows from Room.
+ */
+data class PassbookDeltaExtraction(
+    val extractedTransactions: List<FinancialTransaction>,
+    val rrns: Set<String>,
+    val cardBillReceiptTimestampsMillis: List<Long>,
+    val cardBillReceiptLast4Values: Set<String>,
+    val affectedAccountIds: Set<String>,
+) {
+    companion object {
+        val EMPTY =
+            PassbookDeltaExtraction(
+                extractedTransactions = emptyList(),
+                rrns = emptySet(),
+                cardBillReceiptTimestampsMillis = emptyList(),
+                cardBillReceiptLast4Values = emptySet(),
+                affectedAccountIds = emptySet(),
+            )
+    }
+}
+
+/**
+ * Minimal delta of derived ledger rows produced by [PassbookLedgerEngine.reconcileIncrementalDelta],
+ * ready to be persisted via `OfflinePassbookRepository.persistDerivedLedgerDelta`.
+ */
+data class PassbookLedgerDelta(
+    val upsertedTransactions: List<FinancialTransaction>,
+    val upsertedAccounts: List<FinancialAccountRef>,
+    val upsertedReminders: List<SmartReminderItem>,
+    val deletedTransactionIds: Set<String> = emptySet(),
+    val deletedAccountIds: Set<String> = emptySet(),
+    val obsoleteReminderLinkedTransactionIds: Set<String> = emptySet(),
+) {
+    val isEmpty: Boolean
+        get() =
+            upsertedTransactions.isEmpty() &&
+                upsertedAccounts.isEmpty() &&
+                upsertedReminders.isEmpty() &&
+                deletedTransactionIds.isEmpty() &&
+                deletedAccountIds.isEmpty() &&
+                obsoleteReminderLinkedTransactionIds.isEmpty()
+}
+
 private enum class RowTimeOrder {
     ASCENDING,
     DESCENDING,
@@ -1004,10 +1226,17 @@ private class SummaryPassAccumulator {
         }
     }
 
-    private fun shouldCreateReminder(row: FinancialTransaction): Boolean =
-        row.state == FinancialTransactionState.UPCOMING_MANDATE ||
-            (row.userOverridden && row.umnOrMandateRef != null && row.scheduledDebitEpochMillis != null)
+    private fun shouldCreateReminder(row: FinancialTransaction): Boolean = shouldCreateReminderForRow(row)
 }
+
+private fun isRuPayCardBillReceiptRow(row: FinancialTransaction): Boolean =
+    row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+        row.accountKind == AccountKind.RUPAY_CREDIT_CARD &&
+        row.direction == TransactionDirection.CREDIT
+
+private fun shouldCreateReminderForRow(row: FinancialTransaction): Boolean =
+    row.state == FinancialTransactionState.UPCOMING_MANDATE ||
+        (row.userOverridden && row.umnOrMandateRef != null && row.scheduledDebitEpochMillis != null)
 
 private fun isSecondaryPairedCardReceipt(row: FinancialTransaction): Boolean =
     row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
