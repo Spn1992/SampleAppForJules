@@ -16,3 +16,7 @@ b46f31de3f1ee7245e6b5202ef6c346bc5a0985e:feature/backup/src/test/kotlin/com/mysm
 # 6. Synthetic MockWebServer test access tokens in StandardDriveConcurrencyAndBenchmarkTest (PR #237)
 44410ecd3483b333a110761bf3f713ee2cfd97c5:feature/backup/src/testStandard/kotlin/com/mysmsapp/privatesms/feature/backup/StandardDriveConcurrencyAndBenchmarkTest.kt:generic-api-key:305
 44410ecd3483b333a110761bf3f713ee2cfd97c5:feature/backup/src/testStandard/kotlin/com/mysmsapp/privatesms/feature/backup/StandardDriveConcurrencyAndBenchmarkTest.kt:generic-api-key:318
+# 7. Synthetic recovery key test fixtures in RecoveryKeyCopyDialogTest (PR #322, replaced with low-entropy placeholders in follow-up commit)
+eeb88890b6b9f2d1dc1f74bb208fbbc9203892b3:feature/backup/src/test/kotlin/com/mysmsapp/privatesms/feature/backup/ui/RecoveryKeyCopyDialogTest.kt:generic-api-key:29
+eeb88890b6b9f2d1dc1f74bb208fbbc9203892b3:feature/backup/src/test/kotlin/com/mysmsapp/privatesms/feature/backup/ui/RecoveryKeyCopyDialogTest.kt:generic-api-key:46
+

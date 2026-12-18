@@ -97,6 +97,8 @@ interface BackupCredentialStore {
     fun migrateIfAbsent(snapshot: BackupCredentialsSnapshot)
 
     fun consumeCredentialRecoverySignal(): Boolean = false
+
+    fun clearAll() {}
 }
 
 @Serializable
@@ -150,6 +152,10 @@ class KeystoreBackupCredentialStore(
         )
 
     override fun consumeCredentialRecoverySignal(): Boolean = encryptedStore.consumeRecoverySignal()
+
+    override fun clearAll() {
+        encryptedStore.clear(deleteKeyset = true)
+    }
 
     override fun getPassphraseChars(): CharArray? = encryptedStore.read().passphrase?.toCharArray()
 

@@ -151,6 +151,24 @@ sealed interface NdjsonArchiveRecord {
     data class PassbookCategoryOverride(
         val record: PassbookCategoryOverrideBackupRecord,
     ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("trusted_sender")
+    data class TrustedSender(
+        val record: TrustedSenderBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_monthly_budget")
+    data class PassbookMonthlyBudget(
+        val record: PassbookMonthlyBudgetBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("saved_offer_bookmark")
+    data class SavedOfferBookmark(
+        val record: SavedOfferBookmarkBackupRecord,
+    ) : NdjsonArchiveRecord
 }
 
 data class ExtractedManifestBlobs(

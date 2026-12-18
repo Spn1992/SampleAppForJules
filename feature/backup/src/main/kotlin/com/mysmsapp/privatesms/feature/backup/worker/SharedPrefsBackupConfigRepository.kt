@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -11,6 +12,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.BackupCredentialsSnapshot
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.PendingDriveOAuthRequestSnapshot
 import com.mysmsapp.privatesms.core.security.RecoveryKey
@@ -20,6 +22,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+@Suppress("LongParameterList")
 class SharedPrefsBackupConfigRepository(
     private val context: Context,
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
@@ -29,6 +32,8 @@ class SharedPrefsBackupConfigRepository(
             BackupPayload(createdAtEpochMs = now, messages = emptyList())
         },
     private val streamingSourceProvider: StreamingBackupSourceProvider? = payloadProvider as? StreamingBackupSourceProvider,
+    private val directBootTriggerIndexStore: DirectBootTriggerIndexStore? = null,
+    registerErasureHook: Boolean = true,
 ) : BackupConfigRepository {
     private val json =
         Json {
@@ -36,6 +41,28 @@ class SharedPrefsBackupConfigRepository(
             encodeDefaults = true
         }
     private val secretLock = Any()
+    private val erasureListener: () -> Unit = {
+        clearAll()
+        directBootTriggerIndexStore?.clear()
+    }
+
+    init {
+        if (registerErasureHook) {
+            DatabaseDataErasureNotifier.registerListener(erasureListener)
+        }
+    }
+
+    fun unregisterErasureHook() {
+        DatabaseDataErasureNotifier.unregisterListener(erasureListener)
+    }
+
+    override fun clearAll() {
+        synchronized(secretLock) {
+            prefs.edit().clear().commit()
+            credentialStore.clearAll()
+            DriveOAuthRedirectBridge.clearPendingRedirect(context)
+        }
+    }
 
     override fun getSafFolderConfig(): SafFolderConfig? {
         val raw = prefs.getString(KEY_SAF_CONFIG, null) ?: return null

@@ -210,6 +210,14 @@ class DirectBootTriggerIndexStore
                 matched
             }
 
+        fun clear() {
+            synchronized(lock) {
+                indexFile().delete()
+                File(storageDirectory(), WRAPPED_KEY_FILE_NAME).delete()
+                clearCachedAead()
+            }
+        }
+
         private fun getOrCreateTinkAead(): Aead {
             val keyEnvelopeFile = File(storageDirectory(), WRAPPED_KEY_FILE_NAME)
             val keyFileExists = keyEnvelopeFile.exists() && keyEnvelopeFile.length() > 0L
@@ -217,7 +225,11 @@ class DirectBootTriggerIndexStore
                 clearCachedAead()
             } else {
                 val existingAead = cachedAead
-                if (existingAead != null && isCachedKeyEnvelopeValid(keyEnvelopeFile)) {
+                val isCachedValid =
+                    cachedKeyEnvelopePath == keyEnvelopeFile.absolutePath &&
+                        cachedKeyEnvelopeLength == keyEnvelopeFile.length() &&
+                        cachedKeyEnvelopeLastModified == keyEnvelopeFile.lastModified()
+                if (existingAead != null && isCachedValid) {
                     return existingAead
                 }
             }
@@ -260,11 +272,6 @@ class DirectBootTriggerIndexStore
                 SecretMemory.zeroize(rawDekBytes)
             }
         }
-
-        private fun isCachedKeyEnvelopeValid(keyEnvelopeFile: File): Boolean =
-            cachedKeyEnvelopePath == keyEnvelopeFile.absolutePath &&
-                cachedKeyEnvelopeLength == keyEnvelopeFile.length() &&
-                cachedKeyEnvelopeLastModified == keyEnvelopeFile.lastModified()
 
         private fun clearCachedAead() {
             cachedAead = null

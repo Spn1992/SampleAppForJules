@@ -35,6 +35,10 @@
     <string name="backup_appdata_keep_visible_btn">Keep visible Drive folder</string>
     <string name="backup_recovery_key_dialog_title">Printable recovery key</string>
     <string name="backup_recovery_key_dialog_body">Write down or print this 256-bit recovery key and store it separately from your backups. Either your passphrase or this key can decrypt .psmsbak archives on a new phone.</string>
+    <string name="backup_recovery_key_copy">Copy key</string>
+    <string name="backup_recovery_key_copied">Copied</string>
+    <string name="backup_recovery_key_copied_feedback">Recovery key copied to clipboard</string>
+    <string name="backup_recovery_key_clipboard_label">Backup recovery key</string>
     <string name="backup_done">Done</string>
     <string name="backup_save">Save</string>
     <string name="backup_close">Close</string>
@@ -87,6 +91,9 @@
     <string name="backup_drive_restore_continue">Continue to unlock</string>
     <string name="backup_drive_restore_local_instead">Restore from local file instead</string>
     <string name="backup_drive_restore_latest">Latest</string>
+    <string name="backup_restore_picker_continue">Continue to unlock</string>
+    <string name="backup_restore_picker_refresh">Refresh</string>
+    <string name="backup_restore_picker_latest">Latest</string>
     <string name="backup_drive_scope_visible_short">Visible folder</string>
     <string name="backup_drive_scope_hidden_short">Hidden app storage</string>
     <string name="backup_saf_restore_picker_title">Choose a backup snapshot</string>

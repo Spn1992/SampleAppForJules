@@ -1,6 +1,9 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.backup.worker
 
 import android.content.Context
+import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
@@ -15,6 +18,7 @@ import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
@@ -32,12 +36,15 @@ import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
@@ -170,7 +177,24 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun threadTriageStates(): Sequence<ThreadTriageStateBackupRecord> =
         runBlocking {
-            database.threadTriageStateDao().getAll().map { entity ->
+            val entities = database.threadTriageStateDao().getAll()
+            val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
+            val addressByThreadId =
+                if (hasThreadIdKeys) {
+                    loadSourceNormalizedAddressByThreadId(context)
+                } else {
+                    emptyMap()
+                }
+            entities.map { entity ->
+                val normalizedAddressKey =
+                    if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
+                        entity.threadKey
+                            .removePrefix(THREAD_KEY_PREFIX)
+                            .toLongOrNull()
+                            ?.let { addressByThreadId[it] }
+                    } else {
+                        null
+                    }
                 ThreadTriageStateBackupRecord(
                     threadKey = entity.threadKey,
                     isPinned = entity.isPinned,
@@ -179,6 +203,7 @@ internal class StreamingDeviceBackupDataSource(
                     isArchived = entity.isArchived,
                     isMuted = entity.isMuted,
                     updatedAtMillis = entity.updatedAtMillis,
+                    normalizedAddressKey = normalizedAddressKey,
                 )
             }
         }.asSequence()
@@ -218,6 +243,62 @@ internal class StreamingDeviceBackupDataSource(
                     updatedAtEpochMillis = entity.updatedAtEpochMillis,
                 )
             }
+        }.asSequence()
+
+    override fun trustedSenders(): Sequence<TrustedSenderBackupRecord> =
+        runBlocking {
+            database.trustedSenderDao().getAll().map { entity ->
+                TrustedSenderBackupRecord(
+                    trustedId = entity.trustedId,
+                    displayAddress = entity.displayAddress,
+                    normalizedAddress = entity.normalizedAddress,
+                    note = entity.note,
+                    createdAtEpochMillis = entity.createdAtEpochMillis,
+                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                )
+            }
+        }.asSequence()
+
+    override fun passbookMonthlyBudgets(): Sequence<PassbookMonthlyBudgetBackupRecord> =
+        runBlocking {
+            database.passbookMonthlyBudgetDao().getAllSnapshot().map { entity ->
+                PassbookMonthlyBudgetBackupRecord(
+                    scopeKey = entity.scopeKey,
+                    yearMonth = entity.yearMonth,
+                    limitPaise = entity.limitPaise,
+                    dismissedAlertLevel = entity.dismissedAlertLevel,
+                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                )
+            }
+        }.asSequence()
+
+    override fun savedOfferBookmarks(): Sequence<SavedOfferBookmarkBackupRecord> =
+        runBlocking {
+            database
+                .extractedOfferDao()
+                .getAllOffersSnapshot()
+                .filter { it.isSaved }
+                .map { entity ->
+                    SavedOfferBookmarkBackupRecord(
+                        offerId = entity.offerId,
+                        sourceSmsId = entity.sourceSmsId,
+                        senderAddress = entity.senderAddress,
+                        merchantNormalized = entity.merchantNormalized,
+                        merchantDisplayName = entity.merchantDisplayName,
+                        couponCode = entity.couponCode,
+                        discountSummary = entity.discountSummary,
+                        expiryEpochMillis = entity.expiryEpochMillis,
+                        confidence = entity.confidence,
+                        status = entity.status,
+                        sourceBodyPreview = entity.sourceBodyPreview,
+                        receivedAtEpochMillis = entity.receivedAtEpochMillis,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        category = entity.category,
+                        isSaved = entity.isSaved,
+                        savedAtEpochMillis = entity.savedAtEpochMillis,
+                    )
+                }
         }.asSequence()
 
     override fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> =
@@ -272,7 +353,37 @@ internal class StreamingDeviceBackupDataSource(
     companion object {
         private const val HIDDEN_PAGE_SIZE = 100
         private const val SMS_AUDIT_BATCH_SIZE = 250
+        private const val THREAD_KEY_PREFIX = "thread:"
     }
+}
+
+private fun loadSourceNormalizedAddressByThreadId(context: Context): Map<Long, String> {
+    val normalizer = SenderAddressNormalizer()
+    val result = HashMap<Long, String>()
+    runCatching {
+        context.contentResolver
+            .query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val threadIdCol = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
+                val addressCol = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+                if (threadIdCol < 0 || addressCol < 0) return@use
+                while (cursor.moveToNext()) {
+                    if (cursor.isNull(threadIdCol) || cursor.isNull(addressCol)) continue
+                    val threadId = cursor.getLong(threadIdCol)
+                    if (threadId <= 0L || threadId in result) continue
+                    val normalized = normalizer.normalize(cursor.getString(addressCol).orEmpty())
+                    if (normalized.isNotEmpty()) {
+                        result[threadId] = normalized
+                    }
+                }
+            }
+    }
+    return result
 }
 
 private fun collectDynamicSimSignatureSettings(
