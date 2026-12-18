@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,12 +12,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -26,9 +36,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -83,6 +96,17 @@ internal fun orderAllMessagesForDisplay(
     }
 }
 
+internal fun filterMessagesForCustomFolder(
+    messages: List<PassbookSmsRecord>,
+    customFolderName: String?,
+): List<PassbookSmsRecord> {
+    val target = customFolderName?.trim().orEmpty()
+    if (target.isEmpty()) return messages
+    return messages.filter { record ->
+        record.category.trim().equals(target, ignoreCase = true)
+    }
+}
+
 /**
  * Enforces SPEC.md Section 4.1 Golden Rule:
  * Every message stays reachable in All Messages, and Passbook deep-links directly to its source SMS.
@@ -94,11 +118,58 @@ fun AllMessagesScreen(
     modifier: Modifier = Modifier,
     resolvedDisplayNamesByAddress: Map<String, String> = emptyMap(),
     onMessageClick: (PassbookSmsRecord) -> Unit = {},
+    selectedCustomFolderFilter: String? = null,
+    onEmptySpam: ((List<PassbookSmsRecord>) -> Unit)? = null,
+    onBulkDeleteMessages: ((List<PassbookSmsRecord>) -> Unit)? = null,
 ) {
-    val ordered =
-        remember(messages, highlightedSmsId) {
-            orderAllMessagesForDisplay(messages, highlightedSmsId)
+    var clearedSmsIds by remember(messages) { mutableStateOf<Set<String>>(emptySet()) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedSmsIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showEmptySpamDialog by remember { mutableStateOf(false) }
+    var showBulkDeleteDialog by remember { mutableStateOf(false) }
+
+    val visibleMessages =
+        remember(messages, clearedSmsIds, selectedCustomFolderFilter) {
+            val remaining = if (clearedSmsIds.isEmpty()) messages else messages.filterNot { it.smsId in clearedSmsIds }
+            filterMessagesForCustomFolder(remaining, selectedCustomFolderFilter)
         }
+    val spamMessages =
+        remember(visibleMessages) {
+            visibleMessages.filter { isSpamOrQuarantinedCategory(it.category) }
+        }
+    val ordered =
+        remember(visibleMessages, highlightedSmsId) {
+            orderAllMessagesForDisplay(visibleMessages, highlightedSmsId)
+        }
+
+    if (showEmptySpamDialog && spamMessages.isNotEmpty()) {
+        EmptySpamConfirmationDialog(
+            spamCount = spamMessages.size,
+            onConfirm = {
+                showEmptySpamDialog = false
+                val targetSpam = spamMessages
+                clearedSmsIds = clearedSmsIds + targetSpam.map { it.smsId }
+                selectedSmsIds = selectedSmsIds - targetSpam.mapTo(HashSet()) { it.smsId }
+                onEmptySpam?.invoke(targetSpam)
+            },
+            onDismiss = { showEmptySpamDialog = false },
+        )
+    }
+
+    if (showBulkDeleteDialog && selectedSmsIds.isNotEmpty()) {
+        val selectedRecords = visibleMessages.filter { it.smsId in selectedSmsIds }
+        AllMessagesBulkDeleteDialog(
+            selectedCount = selectedRecords.size,
+            onConfirm = {
+                showBulkDeleteDialog = false
+                clearedSmsIds = clearedSmsIds + selectedRecords.map { it.smsId }
+                selectedSmsIds = emptySet()
+                isSelectionMode = false
+                onBulkDeleteMessages?.invoke(selectedRecords)
+            },
+            onDismiss = { showBulkDeleteDialog = false },
+        )
+    }
 
     Column(
         modifier =
@@ -108,10 +179,28 @@ fun AllMessagesScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ScreenTopBar(
-            title = stringResource(R.string.all_messages_title, messages.size),
+            title = stringResource(R.string.all_messages_title, visibleMessages.size),
             subtitle = stringResource(R.string.all_messages_subtitle),
             titleSubtitleSpacing = 2.dp,
         )
+
+        if (spamMessages.isNotEmpty()) {
+            SpamCleanupBanner(
+                spamCount = spamMessages.size,
+                isSelectionMode = isSelectionMode,
+                selectedCount = selectedSmsIds.size,
+                onToggleSelectionMode = {
+                    if (isSelectionMode) {
+                        isSelectionMode = false
+                        selectedSmsIds = emptySet()
+                    } else {
+                        isSelectionMode = true
+                    }
+                },
+                onBulkDeleteSelected = { showBulkDeleteDialog = true },
+                onRequestEmptySpam = { showEmptySpamDialog = true },
+            )
+        }
 
         if (ordered.isEmpty()) {
             Surface(
@@ -143,104 +232,208 @@ fun AllMessagesScreen(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ordered, key = { it.smsId }) { sms ->
-                    val isHighlighted = sms.smsId == highlightedSmsId
-                    val resolvedName =
-                        resolvedDisplayNamesByAddress[sms.senderAddress]
-                            ?.trim()
-                            ?.takeIf { it.isNotEmpty() }
-                    val displayTitle = resolvedName ?: sms.senderAddress
-                    val showAddressCaption =
-                        resolvedName != null &&
-                            !resolvedName.equals(sms.senderAddress.trim(), ignoreCase = true)
-                    val formattedDate =
-                        remember(sms.timestampEpochMillis) {
-                            SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis)
+                    val isSelected = sms.smsId in selectedSmsIds
+                    AllMessagesListCard(
+                        sms = sms,
+                        resolvedName =
+                            resolvedDisplayNamesByAddress[sms.senderAddress]
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() },
+                        isHighlighted = sms.smsId == highlightedSmsId,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
+                        onToggleSelection = { selected ->
+                            selectedSmsIds = if (selected) selectedSmsIds + sms.smsId else selectedSmsIds - sms.smsId
+                        },
+                        onClick = { onMessageClick(sms) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllMessagesListCard(
+    sms: PassbookSmsRecord,
+    resolvedName: String?,
+    isHighlighted: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelection: (Boolean) -> Unit,
+    onClick: () -> Unit,
+) {
+    val displayTitle = resolvedName ?: sms.senderAddress
+    val showAddressCaption =
+        resolvedName != null &&
+            !resolvedName.equals(sms.senderAddress.trim(), ignoreCase = true)
+    val formattedDate =
+        remember(sms.timestampEpochMillis) {
+            SmsDateFormatter.formatDayMonth(sms.timestampEpochMillis)
+        }
+    val redactedBody =
+        remember(sms.body) {
+            AccountMaskValidator.redactAccountRuns(sms.body)
+        }
+    val isActive = isHighlighted || isSelected
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color =
+            if (isActive) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            },
+        border =
+            BorderStroke(
+                width = if (isActive) 1.5.dp else 1.dp,
+                color =
+                    if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        LocalPrivateSmsExtendedColors.current.controlBorder
+                    },
+            ),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = stringResource(R.string.all_messages_open_conversation_action, displayTitle),
+                    onClick = {
+                        if (isSelectionMode) {
+                            onToggleSelection(!isSelected)
+                        } else {
+                            onClick()
                         }
-                    val redactedBody =
-                        remember(sms.body) {
-                            AccountMaskValidator.redactAccountRuns(sms.body)
-                        }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color =
-                            if (isHighlighted) {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLowest
-                            },
-                        border =
-                            BorderStroke(
-                                width = if (isHighlighted) 1.5.dp else 1.dp,
-                                color =
-                                    if (isHighlighted) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        LocalPrivateSmsExtendedColors.current.controlBorder
-                                    },
-                            ),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = stringResource(R.string.all_messages_open_conversation_action, displayTitle),
-                                    onClick = { onMessageClick(sms) },
-                                ).testTag("all_messages_card_${sms.smsId}"),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    },
+                ).testTag("all_messages_card_${sms.smsId}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isSelectionMode) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = onToggleSelection,
+                            modifier = Modifier.testTag("all_messages_checkbox_${sms.smsId}"),
+                        )
+                    }
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (isHighlighted) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary,
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = displayTitle,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    if (isHighlighted) {
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = MaterialTheme.colorScheme.primary,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.all_messages_linked_message_badge),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = formattedDate,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (showAddressCaption) {
-                                Text(
-                                    text = sms.senderAddress,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.testTag("all_messages_address_${sms.smsId}"),
-                                )
-                            }
                             Text(
-                                text = redactedBody,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = stringResource(R.string.all_messages_linked_message_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
                     }
+                }
+                Text(
+                    text = formattedDate,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (showAddressCaption) {
+                Text(
+                    text = sms.senderAddress,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("all_messages_address_${sms.smsId}"),
+                )
+            }
+            Text(
+                text = redactedBody,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AllMessagesBulkDeleteDialog(
+    selectedCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val titleText =
+        if (selectedCount == 1) {
+            stringResource(R.string.inbox_all_messages_bulk_delete_title_single)
+        } else {
+            stringResource(R.string.inbox_all_messages_bulk_delete_title_plural, selectedCount)
+        }
+    MySmsModalDialog(
+        onDismissRequest = onDismiss,
+        testTag = "all_messages_bulk_delete_dialog",
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = titleText,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.inbox_all_messages_bulk_delete_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("all_messages_bulk_delete_cancel_btn"),
+                ) {
+                    Text(text = stringResource(R.string.inbox_vault_lock_cancel_cta))
+                }
+                Button(
+                    onClick = onConfirm,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = colors.error,
+                            contentColor = colors.onError,
+                        ),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("all_messages_bulk_delete_confirm_btn"),
+                ) {
+                    Text(text = stringResource(R.string.inbox_batch_delete_confirm))
                 }
             }
         }

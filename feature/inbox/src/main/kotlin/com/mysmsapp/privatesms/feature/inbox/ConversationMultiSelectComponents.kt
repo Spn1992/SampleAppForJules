@@ -14,6 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.StarOutline
@@ -66,6 +68,8 @@ internal data class MultiSelectBarCallbacks(
     val onSelectAll: () -> Unit,
     val onBatchToggleStar: () -> Unit,
     val onBatchDeleteRequest: () -> Unit,
+    val onBlockSender: (() -> Unit)? = null,
+    val onReportNotSpam: (() -> Unit)? = null,
 )
 
 @Composable
@@ -177,6 +181,60 @@ internal fun ConversationMultiSelectTopBar(
                         contentDescription = stringResource(R.string.inbox_multiselect_delete_cd),
                         tint = colors.error,
                     )
+                }
+            }
+
+            if (callbacks.onBlockSender != null || callbacks.onReportNotSpam != null) {
+                FlowRow(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    callbacks.onBlockSender?.let { onBlock ->
+                        TextButton(
+                            onClick = onBlock,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("multiselect_block_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Block,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.error,
+                            )
+                            Text(
+                                text = stringResource(R.string.inbox_multiselect_block_action),
+                                color = colors.error,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                    }
+                    callbacks.onReportNotSpam?.let { onNotSpam ->
+                        TextButton(
+                            onClick = onNotSpam,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("multiselect_not_spam_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.primary,
+                            )
+                            Text(
+                                text = stringResource(R.string.inbox_multiselect_not_spam_action),
+                                color = colors.primary,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
 
