@@ -48,6 +48,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -163,6 +164,11 @@ class RemindersContactIpcOffloadTest {
             )
             waitForCondition { latestState.value.activeReminders.size == 1 }
 
+            assertSame(
+                "Unrelated reminder mutation must not rebuild needsAttentionMessages",
+                attention,
+                latestState.value.needsAttentionMessages,
+            )
             assertEquals("Subsequent emission must reuse cached contact", 1, resolver.lookupCount(repeatedAddress))
             assertEquals("Subsequent emission must reuse negative cache", 1, resolver.lookupCount(unknownAddress))
         } finally {

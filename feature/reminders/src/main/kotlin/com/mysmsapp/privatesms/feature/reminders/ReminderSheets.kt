@@ -49,7 +49,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -584,14 +583,11 @@ private fun ReminderTypeChipRow(
             ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
         ).forEach { (type, labelRes) ->
             val selected = selectedType == type
-            PrivateSmsFilterChip(
+            ReminderOptionFilterChip(
                 selected = selected,
                 onClick = { onSelectType(type) },
-                label = { Text(stringResource(labelRes)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("new_reminder_type_${type.name}"),
+                label = stringResource(labelRes),
+                testTag = "new_reminder_type_${type.name}",
             )
         }
     }
@@ -610,14 +606,11 @@ private fun ReminderPresetChipRow(
     ) {
         presets.forEach { preset ->
             val selected = selectedPreset == preset
-            PrivateSmsFilterChip(
+            ReminderOptionFilterChip(
                 selected = selected,
                 onClick = { onSelectPreset(preset) },
-                label = { Text(stringResource(preset.labelRes)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("new_reminder_preset_${preset.name}"),
+                label = stringResource(preset.labelRes),
+                testTag = "new_reminder_preset_${preset.name}",
             )
         }
     }

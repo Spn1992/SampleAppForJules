@@ -234,8 +234,12 @@ class OffersViewModel
                     emitAll(
                         extractedOfferDao
                             .observeAllOffers()
+                            .distinctUntilChanged()
                             .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
-                                latestStatusByOfferId = entities.associate { it.offerId to it.status }
+                                latestStatusByOfferId =
+                                    withContext(computationDispatcher) {
+                                        entities.associate { it.offerId to it.status }
+                                    }
                                 errorFlow.update { current ->
                                     if (current is OffersErrorState.LoadFailure) null else current
                                 }

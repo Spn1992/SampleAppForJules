@@ -12,8 +12,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
@@ -39,6 +41,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -146,6 +149,26 @@ class WaveAr7SchedulerSimCachingTest {
             viewModel.onDismissStatusMessage()
             waitForCondition { latestState.value.statusMessage == null }
             assertEquals("Dismissing transient status must not re-query active SIMs", 1, simQueryCount.get())
+
+            runBlocking {
+                database.scheduledMessageLedgerDao().upsertMessage(
+                    ScheduledMessageEntity(
+                        scheduleUuid = "uuid-sim-cache-check",
+                        conversationId = 1L,
+                        recipientAddress = "+919820144120",
+                        recipientDisplayName = "Priya",
+                        bodyText = "Scheduled check",
+                        scheduledForEpochMillis = now + 3_600_000L,
+                        exactAlarmGranted = true,
+                        state = ScheduledMessageState.SCHEDULED.name,
+                        attemptCount = 0,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+            waitForCondition { latestState.value.scheduledItems.size == 1 }
+            assertEquals("Message ledger emissions must not re-query active SIMs", 1, simQueryCount.get())
 
             viewModel.onForegroundResume()
             waitForCondition { simQueryCount.get() >= 2 }

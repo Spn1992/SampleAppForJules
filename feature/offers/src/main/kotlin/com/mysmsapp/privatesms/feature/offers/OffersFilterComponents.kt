@@ -17,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -24,6 +26,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,7 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.CoroutineScope
@@ -120,36 +122,71 @@ internal fun OffersSecondaryFilterRow(
                 } else {
                     stringResource(R.string.offers_filter_brand_chip)
                 }
-            PrivateSmsFilterChip(
+            OffersOptionFilterChip(
                 selected = selectedBrand != null,
                 onClick = onOpenBrandPicker,
-                label = {
-                    Text(
-                        text = brandChipLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                modifier = Modifier.testTag(OffersTestTags.BRAND_FILTER_CHIP),
+                label = brandChipLabel,
+                testTag = OffersTestTags.BRAND_FILTER_CHIP,
             )
         }
         categories.forEach { category ->
             val isSelected = selectedCategory == category
             val label = offerCategoryLabel(category)
-            PrivateSmsFilterChip(
+            OffersOptionFilterChip(
                 selected = isSelected,
                 onClick = { onSelectCategory(category) },
-                label = {
-                    Text(
-                        text = label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                modifier = Modifier.testTag(OffersTestTags.categoryFilterChip(category)),
+                label = label,
+                testTag = OffersTestTags.categoryFilterChip(category),
             )
         }
     }
+}
+
+@Composable
+private fun OffersOptionFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    testTag: String,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingIcon =
+            if (selected) {
+                {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            } else {
+                null
+            },
+        border =
+            FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = selected,
+                borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
+                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                borderWidth = 1.dp,
+                selectedBorderWidth = 1.5.dp,
+            ),
+        modifier =
+            Modifier
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 48.dp)
+                .testTag(testTag),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
