@@ -42,9 +42,9 @@ Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|rob
 Stages:
   build          Run architecture, dependency, bytecode, manifest, and network isolation
                  gates, assemble debug/AndroidTest/release APKs, and verify 16 KB alignment.
-                 In --pr mode, skips androidTest APKs, offlineRelease R8 assembly, and
-                 verifyNative16KbAlignment (preserving standardDebug, offlineDebug, and
-                 standardRelease).
+                 In --pr mode, skips androidTest APKs and offlineRelease R8 assembly, and
+                 runs verifyStandardNative16KbAlignment alongside standardRelease
+                 (preserving standardDebug, offlineDebug, and standardRelease).
   release-build  Run architecture, dependency, bytecode, manifest, and network isolation
                  gates, assemble serialized release APKs, and verify 16 KB alignment
                  (without debug or AndroidTest APKs).
@@ -153,7 +153,8 @@ run_build_stage() {
       :app:assembleOfflineDebug
 
     run_gradle \
-      :app:assembleStandardRelease
+      :app:assembleStandardRelease \
+      verifyStandardNative16KbAlignment
   else
     run_isolation_checks \
       :app:assembleStandardDebug \

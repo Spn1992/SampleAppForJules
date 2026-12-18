@@ -32,6 +32,33 @@ class CiVerificationAndSbomGuardrailsTest {
             Regex("""(?m)^\s*run_refresh\s+:build-logic:convention:check\s*$""").containsMatchIn(script),
             "refresh_verification_metadata.sh must invoke `run_refresh :build-logic:convention:check` in its own call",
         )
+        assertTrue(
+            Regex("""(?m)^\s*run_refresh\b.*\bverifyNative16KbAlignment\b""").containsMatchIn(script),
+            "refresh_verification_metadata.sh must invoke verifyNative16KbAlignment so nativeAlignmentAudit checksums are refreshed",
+        )
+    }
+
+    @Test
+    fun `verify_gradle_gates script verifies native 16 KB alignment in both PR and full modes`() {
+        val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
+        val buildStageBody = extractShellFunctionBody(script, "run_build_stage")
+        val releaseAssemblyBody = extractShellFunctionBody(script, "run_serialized_release_assembly")
+
+        val prBranch = buildStageBody.substringBefore("else")
+        val fullBranch = buildStageBody.substringAfter("else")
+
+        assertTrue(
+            prBranch.contains("verifyStandardNative16KbAlignment"),
+            "verify_gradle_gates.sh PR mode must invoke verifyStandardNative16KbAlignment to validate nativeAlignmentAudit checksums",
+        )
+        assertTrue(
+            fullBranch.contains("run_serialized_release_assembly"),
+            "verify_gradle_gates.sh full mode must delegate release assembly to run_serialized_release_assembly",
+        )
+        assertTrue(
+            releaseAssemblyBody.contains("verifyNative16KbAlignment"),
+            "verify_gradle_gates.sh full mode must invoke verifyNative16KbAlignment",
+        )
     }
 
     @Test

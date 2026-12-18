@@ -66,7 +66,7 @@ run_refresh \
 
 # 2. Release build configurations (serialized for 7 GB runner heap safety)
 run_refresh :app:assembleStandardRelease
-run_refresh :app:assembleOfflineRelease
+run_refresh :app:assembleOfflineRelease verifyNative16KbAlignment
 
 # 3. Unit test and Roborazzi configurations
 run_refresh :build-logic:convention:check
