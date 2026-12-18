@@ -85,8 +85,10 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.feature.settings.SwipeActionUiOption
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Resolves the effective [InboxSwipeAction] by combining the base preference stored in
@@ -967,3 +969,37 @@ internal fun InboxArchivedChatsEntry(
         }
     }
 }
+
+internal fun mergeThreadDraftPreviews(
+    threads: List<InboxThreadSummary>,
+    draftsByThreadKey: Map<String, ThreadDraftSummary>,
+    fallbackDraftsByKey: Map<String, String> = emptyMap(),
+): List<InboxThreadSummary> {
+    if (threads.isEmpty()) return threads
+    return threads.map { thread ->
+        if (thread.hasDraft || !thread.draftPreview.isNullOrBlank()) {
+            thread
+        } else {
+            val providerDraft = draftsByThreadKey[thread.threadKey]?.draftBody
+            val metadataKey = replyDraftMetadataKeyForThread(thread)
+            val fallbackDraft = metadataKey?.let { fallbackDraftsByKey[it] }
+            val resolvedDraft =
+                (providerDraft?.takeIf { it.isNotBlank() } ?: fallbackDraft)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            if (resolvedDraft != null) {
+                thread.copy(draftPreview = resolvedDraft, hasDraft = true)
+            } else {
+                thread
+            }
+        }
+    }
+}
+
+internal fun replyDraftMetadataKeyForThread(thread: InboxThreadSummary): String? =
+    when {
+        thread.threadId > 0L -> "reply_draft:thread:${thread.threadId}"
+        thread.senderAddress.isNotBlank() ->
+            "reply_draft:addr:${thread.senderAddress.trim().lowercase(Locale.ROOT)}"
+        else -> null
+    }

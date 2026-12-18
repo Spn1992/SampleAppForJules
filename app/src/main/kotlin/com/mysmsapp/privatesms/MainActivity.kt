@@ -204,6 +204,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -973,6 +974,7 @@ class MainActivity : FragmentActivity() {
                                     val context = LocalContext.current
                                     val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                                     val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
+                                    val draftsByThreadKey by backgroundInboxSorter.draftsByThreadKey.collectAsStateWithLifecycle()
                                     var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
                                     var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                                     var inboxStatusBannerIsError by remember { mutableStateOf(false) }
@@ -1132,17 +1134,31 @@ class MainActivity : FragmentActivity() {
                                             overrideOption = experiencePrefs.rightSwipeOverride,
                                         )
                                     val hydratedThreads by produceState(
-                                        initialValue = threads,
+                                        initialValue =
+                                            mergeThreadDraftPreviews(
+                                                threads = threads,
+                                                draftsByThreadKey = draftsByThreadKey,
+                                            ),
                                         key1 = threads,
-                                        key2 = isRoleHeld,
+                                        key2 = draftsByThreadKey,
+                                        key3 = isRoleHeld,
                                     ) {
-                                        value =
+                                        val inMemoryMerged =
+                                            mergeThreadDraftPreviews(
+                                                threads = threads,
+                                                draftsByThreadKey = draftsByThreadKey,
+                                            )
+                                        value = inMemoryMerged
+                                        val hydrated =
                                             withContext(Dispatchers.IO) {
                                                 hydrateThreadDraftPreviews(
                                                     threads = threads,
-                                                    isSmsRoleHeld = isRoleHeld,
+                                                    draftsByThreadKey = draftsByThreadKey,
                                                 )
                                             }
+                                        if (hydrated != inMemoryMerged) {
+                                            value = hydrated
+                                        }
                                     }
                                     LaunchedEffect(threads) {
                                         val archivedThreads = threads.filter { it.isArchived }
@@ -2769,48 +2785,48 @@ class MainActivity : FragmentActivity() {
         return moved
     }
 
-    private suspend fun hydrateThreadDraftPreviews(
+    private fun hydrateThreadDraftPreviews(
         threads: List<InboxThreadSummary>,
-        isSmsRoleHeld: Boolean,
+        draftsByThreadKey: Map<String, ThreadDraftSummary>,
     ): List<InboxThreadSummary> {
         if (threads.isEmpty()) return threads
-        val appMetadataDao = runCatching { privateSmsDatabase.get().appMetadataDao() }.getOrNull()
-        val repo = if (isSmsRoleHeld) runCatching { telephonyThreadRepository.get() }.getOrNull() else null
-        return threads.map { thread ->
-            if (thread.hasDraft || !thread.draftPreview.isNullOrBlank()) {
-                thread
-            } else {
-                val providerDraft =
-                    repo?.let {
-                        runCatching {
-                            it.loadDraftForThread(
-                                threadId = thread.threadId,
-                                fallbackAddress = thread.senderAddress,
-                            )
-                        }.getOrNull()
-                    }
-                val metadataKey =
-                    when {
-                        thread.threadId > 0L -> "reply_draft:thread:${thread.threadId}"
-                        thread.senderAddress.isNotBlank() ->
-                            "reply_draft:addr:${thread.senderAddress.trim().lowercase()}"
-                        else -> null
-                    }
-                val fallbackDraft =
-                    if (providerDraft.isNullOrBlank() && metadataKey != null) {
-                        runCatching { appMetadataDao?.getByKey(metadataKey)?.metadataValue }.getOrNull()
-                    } else {
-                        null
-                    }
-                val resolvedDraft = (providerDraft ?: fallbackDraft)?.trim()?.takeIf { it.isNotEmpty() }
-                if (resolvedDraft != null) {
-                    thread.copy(draftPreview = resolvedDraft, hasDraft = true)
-                } else {
-                    thread
-                }
+        val needsFallbackLookup =
+            threads.any { thread ->
+                !thread.hasDraft &&
+                    thread.draftPreview.isNullOrBlank() &&
+                    draftsByThreadKey[thread.threadKey]?.draftBody.isNullOrBlank()
             }
-        }
+        val fallbackDraftsByKey =
+            if (needsFallbackLookup) {
+                loadFallbackReplyDraftsByKey()
+            } else {
+                emptyMap()
+            }
+        return mergeThreadDraftPreviews(
+            threads = threads,
+            draftsByThreadKey = draftsByThreadKey,
+            fallbackDraftsByKey = fallbackDraftsByKey,
+        )
     }
+
+    private fun loadFallbackReplyDraftsByKey(): Map<String, String> =
+        runCatching {
+            val db = privateSmsDatabase.get().openHelper.readableDatabase
+            buildMap {
+                db
+                    .query(
+                        "SELECT metadata_key, metadata_value FROM app_metadata WHERE metadata_key LIKE 'reply_draft:%'",
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val key = cursor.getString(0)
+                            val value = cursor.getString(1)
+                            if (!key.isNullOrBlank() && !value.isNullOrBlank()) {
+                                put(key, value)
+                            }
+                        }
+                    }
+            }
+        }.getOrDefault(emptyMap())
 
     private suspend fun autoUnarchiveThreadsWithNewActivity(archivedThreads: List<InboxThreadSummary>) {
         val dao = runCatching { privateSmsDatabase.get().threadTriageStateDao() }.getOrNull() ?: return

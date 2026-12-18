@@ -255,4 +255,72 @@ class WaveAt4InboxTriageAndEnrichmentTest {
                 stateAfterNewMessage?.isArchived == true,
             )
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `archived sender-keyed thread with normalized grouping or canonical key auto-unarchives on newer message`() =
+        runTest(testDispatcher) {
+            val scopedRepository =
+                ScopedInboxRepository(
+                    database = db,
+                    passbookRepository = passbookRepository,
+                    ioDispatcher = testDispatcher,
+                )
+            val archivedAtMs = 1_765_000_500_000L
+            runBlocking {
+                db.threadTriageStateDao().upsert(
+                    ThreadTriageStateEntity(
+                        threadKey = "sender:9811122244",
+                        isArchived = true,
+                        updatedAtMillis = archivedAtMs,
+                    ),
+                )
+                db.threadTriageStateDao().upsert(
+                    ThreadTriageStateEntity(
+                        threadKey = "sender:+919811122244",
+                        isArchived = true,
+                        updatedAtMillis = archivedAtMs,
+                    ),
+                )
+            }
+
+            val newerRecord =
+                ThreadSmsRecord(
+                    providerId = 701L,
+                    threadId = 0L,
+                    address = "+91 98111-22244",
+                    body = "Hello after archive",
+                    timestampEpochMs = archivedAtMs + 60_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = false,
+                )
+            val fakeRepo =
+                FakeInMemoryTelephonyThreadRepository(
+                    initialRecords = listOf(newerRecord),
+                    resolvedThreadId = -1L,
+                )
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = passbookRepository,
+                    telephonyThreadRepository = fakeRepo,
+                    outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    ioDispatcher = testDispatcher,
+                    draftSaveDebounceMs = 0L,
+                )
+
+            vm.bindConversation(senderAddress = "+91 98111-22244", threadId = -1L)
+            advanceUntilIdle()
+
+            assertFalse(
+                "10-digit grouping sender key must auto-unarchive",
+                runBlocking { db.threadTriageStateDao().getByThreadKey("sender:9811122244")?.isArchived == true },
+            )
+            assertFalse(
+                "E.164 canonical sender key must auto-unarchive",
+                runBlocking { db.threadTriageStateDao().getByThreadKey("sender:+919811122244")?.isArchived == true },
+            )
+        }
 }

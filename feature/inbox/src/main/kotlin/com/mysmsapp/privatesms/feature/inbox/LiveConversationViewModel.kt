@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalcu
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -1309,15 +1310,34 @@ class LiveConversationViewModel(
         threadId: Long,
         address: String,
     ): List<String> =
-        buildList {
+        buildSet {
             if (threadId > 0L) {
                 add("thread:$threadId")
             }
-            val trimmed = address.trim().lowercase(Locale.ROOT)
+            val trimmed = address.trim()
             if (trimmed.isNotEmpty()) {
-                add("sender:$trimmed")
+                val groupingKey = normalizeSenderForGrouping(trimmed)
+                if (groupingKey.isNotEmpty() && groupingKey != "unknown") {
+                    add("sender:$groupingKey")
+                }
+                val canonicalKey = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
+                if (canonicalKey.isNotEmpty()) {
+                    add("sender:$canonicalKey")
+                }
+                add("sender:${trimmed.lowercase(Locale.ROOT)}")
             }
+        }.toList()
+
+    private fun normalizeSenderForGrouping(sender: String): String {
+        val trimmed = sender.trim()
+        if (trimmed.isEmpty()) return "unknown"
+        val digitsOnly = trimmed.filter { it.isDigit() }
+        return if (digitsOnly.length >= GROUPING_PHONE_DIGITS && trimmed.none { it.isLetter() }) {
+            digitsOnly.takeLast(GROUPING_PHONE_DIGITS)
+        } else {
+            trimmed.uppercase(Locale.ROOT)
         }
+    }
 
     private fun buildEvalSignature(sms: IncomingSms): MessageEvalSignature =
         MessageEvalSignature(
@@ -2298,8 +2318,10 @@ class LiveConversationViewModel(
     ) {
         when (sendResult) {
             is OutboundSmsResult.Sent -> {
-                clearPersistedDraft(threadId = boundThreadId, address = recipient)
-                autoUnarchiveThreadIfNeeded(threadId = boundThreadId, address = recipient)
+                val resolvedTid = resolveBoundOrLookupThreadId(recipient)
+                boundThreadId = resolvedTid
+                clearPersistedDraft(threadId = resolvedTid, address = recipient)
+                autoUnarchiveThreadIfNeeded(threadId = resolvedTid, address = recipient)
                 _replyDraftState.update { current ->
                     if (current.draft == draft) ConversationReplyDraftState() else current
                 }
@@ -2512,8 +2534,10 @@ class LiveConversationViewModel(
                 }
             }
             is MmsSubmissionResult.InFlight -> {
-                clearPersistedDraft(threadId = boundThreadId, address = primaryRecipient)
-                autoUnarchiveThreadIfNeeded(threadId = boundThreadId, address = primaryRecipient)
+                val resolvedTid = resolveBoundOrLookupThreadId(primaryRecipient)
+                boundThreadId = resolvedTid
+                clearPersistedDraft(threadId = resolvedTid, address = primaryRecipient)
+                autoUnarchiveThreadIfNeeded(threadId = resolvedTid, address = primaryRecipient)
                 _replyDraftState.value = ConversationReplyDraftState()
                 _uiState.update {
                     it.copy(
@@ -2526,8 +2550,6 @@ class LiveConversationViewModel(
                         canRetryReplySend = false,
                     )
                 }
-                val resolvedTid = resolveBoundOrLookupThreadId(primaryRecipient)
-                boundThreadId = resolvedTid
                 refreshThreadFromTelephony(primaryRecipient, resolvedTid)
                 backgroundInboxSorter?.refreshInboxIfAuthorized()
             }
@@ -3357,6 +3379,7 @@ class LiveConversationViewModel(
     }
 
     companion object {
+        private const val GROUPING_PHONE_DIGITS = 10
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
         private const val CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS = 150L
         internal const val GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE =

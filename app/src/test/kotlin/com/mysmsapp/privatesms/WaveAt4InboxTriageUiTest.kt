@@ -2,8 +2,6 @@ package com.mysmsapp.privatesms
 
 import android.content.Context
 import android.content.pm.ActivityInfo
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -35,6 +33,7 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.feature.settings.SwipeActionUiOption
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -48,8 +47,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -244,9 +241,6 @@ class WaveAt4InboxTriageUiTest {
         assertTrue("Expected Pin in TalkBack custom actions, got $actionLabels", actionLabels.any { it.contains("Pin") })
         assertFalse("OFF must not appear in TalkBack custom actions", actionLabels.any { it.equals("Off", ignoreCase = true) })
 
-        // Capture visual verification screenshot for PR
-        captureActivityScreenshot("/tmp/wave_at4_inbox_triage.png")
-
         // Tap Mark all as read
         composeRule.onNodeWithTag(InboxTestTags.MARK_ALL_READ_BUTTON).performClick()
         composeRule.waitForIdle()
@@ -384,17 +378,181 @@ class WaveAt4InboxTriageUiTest {
         }
     }
 
-    private fun captureActivityScreenshot(path: String) {
-        composeRule.activityRule.scenario.onActivity { activity ->
-            val root = activity.window.decorView.rootView
-            if (root.width > 0 && root.height > 0) {
-                val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bitmap)
-                root.draw(canvas)
-                FileOutputStream(File(path)).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                }
+    @Test
+    @Suppress("LongMethod")
+    fun `mergeThreadDraftPreviews merges provider drafts, reflects cleared drafts, and falls back on blank provider draft`() {
+        val threadWithProviderDraft =
+            InboxThreadSummary(
+                threadKey = "thread:801",
+                threadId = 801L,
+                senderAddress = "+919820144120",
+                displayTitle = "Maa",
+                avatarInitials = "M",
+                snippet = "Reached?",
+                timestampEpochMs = 1_765_500_000_000L,
+                formattedTimestamp = "1m",
+                unreadCount = 0,
+                isMms = false,
+                category = SmsCategory.PERSONAL,
+            )
+        val threadWithBlankProviderDraft =
+            InboxThreadSummary(
+                threadKey = "thread:802",
+                threadId = 802L,
+                senderAddress = "+919820144121",
+                displayTitle = "Dad",
+                avatarInitials = "D",
+                snippet = "Call me",
+                timestampEpochMs = 1_765_500_000_000L,
+                formattedTimestamp = "2m",
+                unreadCount = 0,
+                isMms = false,
+                category = SmsCategory.PERSONAL,
+            )
+        val draftsByKey =
+            mapOf(
+                "thread:801" to
+                    ThreadDraftSummary(
+                        threadKey = "thread:801",
+                        threadId = 801L,
+                        senderAddress = "+919820144120",
+                        draftBody = "  On my way!  ",
+                        timestampEpochMs = 1_765_500_010_000L,
+                        draftRowId = 1L,
+                    ),
+                "thread:802" to
+                    ThreadDraftSummary(
+                        threadKey = "thread:802",
+                        threadId = 802L,
+                        senderAddress = "+919820144121",
+                        draftBody = "   ",
+                        timestampEpochMs = 1_765_500_010_000L,
+                        draftRowId = 2L,
+                    ),
+            )
+        val fallbackDrafts = mapOf("reply_draft:thread:802" to "Fallback draft text")
+
+        val merged =
+            mergeThreadDraftPreviews(
+                threads = listOf(threadWithProviderDraft, threadWithBlankProviderDraft),
+                draftsByThreadKey = draftsByKey,
+                fallbackDraftsByKey = fallbackDrafts,
+            )
+
+        assertTrue(merged[0].hasDraft)
+        assertEquals("On my way!", merged[0].draftPreview)
+        assertTrue(
+            "Whitespace-only provider draft must fall back to AppMetadata fallback draft",
+            merged[1].hasDraft,
+        )
+        assertEquals("Fallback draft text", merged[1].draftPreview)
+
+        // When draftsByThreadKey is cleared, re-merging must clear the draft state immediately
+        val cleared =
+            mergeThreadDraftPreviews(
+                threads = listOf(threadWithProviderDraft),
+                draftsByThreadKey = emptyMap(),
+                fallbackDraftsByKey = emptyMap(),
+            )
+        assertFalse(cleared[0].hasDraft)
+        assertEquals(null, cleared[0].draftPreview)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `SqlCipherTelephonySmsBatchIngestor auto-unarchives sender-keyed threads with normalized keys`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val passbookRepo = OfflinePassbookRepository(db.passbookDao())
+            val scopedRepo = ScopedInboxRepository(database = db, passbookRepository = passbookRepo)
+            val archivedAtMs = 1_765_500_000_000L
+            runBlocking {
+                // BackgroundInboxSorter grouping format (10-digit phone)
+                db.threadTriageStateDao().upsert(
+                    ThreadTriageStateEntity(
+                        threadKey = "sender:9820144120",
+                        isArchived = true,
+                        updatedAtMillis = archivedAtMs,
+                    ),
+                )
+                // TelephonyCustodyHandlers canonical E.164 format
+                db.threadTriageStateDao().upsert(
+                    ThreadTriageStateEntity(
+                        threadKey = "sender:+919820144121",
+                        isArchived = true,
+                        updatedAtMillis = archivedAtMs,
+                    ),
+                )
+                // Alphanumeric uppercase format
+                db.threadTriageStateDao().upsert(
+                    ThreadTriageStateEntity(
+                        threadKey = "sender:VM-HDFCBK-T",
+                        isArchived = true,
+                        updatedAtMillis = archivedAtMs,
+                    ),
+                )
             }
+
+            val ingestor =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository = scopedRepo,
+                    offlinePassbookRepository = passbookRepo,
+                    clockMillis = { archivedAtMs + 120_000L },
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                )
+
+            runBlocking {
+                ingestor.ingestBatch(
+                    listOf(
+                        IngestedTelephonyMessage(
+                            smsId = "sms-sender-1",
+                            threadId = 0L,
+                            senderAddress = "+91 98201-44120",
+                            body = "New message 1",
+                            timestampEpochMs = archivedAtMs + 30_000L,
+                            formattedTime = "10:01",
+                            isMms = false,
+                            simSlot = 1,
+                        ),
+                        IngestedTelephonyMessage(
+                            smsId = "sms-sender-2",
+                            threadId = 0L,
+                            senderAddress = "09820144121",
+                            body = "New message 2",
+                            timestampEpochMs = archivedAtMs + 30_000L,
+                            formattedTime = "10:02",
+                            isMms = false,
+                            simSlot = 1,
+                        ),
+                        IngestedTelephonyMessage(
+                            smsId = "sms-sender-3",
+                            threadId = 0L,
+                            senderAddress = "vm-hdfcbk-t",
+                            body = "New message 3",
+                            timestampEpochMs = archivedAtMs + 30_000L,
+                            formattedTime = "10:03",
+                            isMms = false,
+                            simSlot = 1,
+                        ),
+                    ),
+                )
+            }
+
+            assertFalse(
+                "10-digit grouping sender key must auto-unarchive",
+                runBlocking { db.threadTriageStateDao().getByThreadKey("sender:9820144120")?.isArchived == true },
+            )
+            assertFalse(
+                "E.164 canonical sender key must auto-unarchive",
+                runBlocking { db.threadTriageStateDao().getByThreadKey("sender:+919820144121")?.isArchived == true },
+            )
+            assertFalse(
+                "Uppercase TRAI sender key must auto-unarchive",
+                runBlocking { db.threadTriageStateDao().getByThreadKey("sender:VM-HDFCBK-T")?.isArchived == true },
+            )
+        } finally {
+            db.close()
         }
     }
 }
