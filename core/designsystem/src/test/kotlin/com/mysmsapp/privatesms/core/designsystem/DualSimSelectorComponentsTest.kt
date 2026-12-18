@@ -3,14 +3,18 @@ package com.mysmsapp.privatesms.core.designsystem
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
@@ -118,28 +122,39 @@ class DualSimSelectorComponentsTest {
     }
 
     @Test
-    fun `ScreenTopBar onTitleClick triggers action while keeping Heading only on title`() {
-        var titleClicked = false
+    fun `ScreenTopBar onTitleClick uses unified 48dp target while keeping Heading only on title`() {
+        var titleClickCount = 0
         composeRule.setContent {
             MySmsTheme {
                 ScreenTopBar(
                     title = "Ananya Sharma",
                     subtitle = "+91 98201 44510",
-                    onTitleClick = { titleClicked = true },
+                    onTitleClick = { titleClickCount++ },
                     titleClickLabel = "View contact",
                 )
             }
         }
 
+        val clickableNodes =
+            composeRule
+                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+        assertEquals("Unified clickable header should expose a single focus/click stop", 1, clickableNodes.size)
+
         composeRule
             .onNodeWithText("Ananya Sharma")
             .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
             .performClick()
-        assertTrue(titleClicked)
+        assertEquals(1, titleClickCount)
 
         composeRule
-            .onNodeWithText("+91 98201 44510")
+            .onNodeWithText("Ananya Sharma", useUnmergedTree = true)
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("+91 98201 44510", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }

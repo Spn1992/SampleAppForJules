@@ -794,7 +794,11 @@ class ConversationMoveRuleScreenTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
-            .onNodeWithText("+91 98201 44510")
+            .onNodeWithText("Ananya Sharma", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("+91 98201 44510", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
         composeRule.onNodeWithText("AS").assertIsDisplayed()
