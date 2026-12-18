@@ -85,6 +85,7 @@ class WaveT2UnknownSenderQuarantineTest {
 
     private class InMemoryAppMetadataDao : AppMetadataDao {
         private val entries = MutableStateFlow<Map<String, AppMetadataEntity>>(emptyMap())
+        val upsertValueCalls = mutableListOf<Triple<String, String, Long>>()
 
         override fun observeByKey(key: String): Flow<AppMetadataEntity?> = entries.map { it[key] }
 
@@ -92,6 +93,15 @@ class WaveT2UnknownSenderQuarantineTest {
 
         override suspend fun upsert(entity: AppMetadataEntity) {
             entries.value = entries.value + (entity.metadataKey to entity)
+        }
+
+        override suspend fun upsertValue(
+            key: String,
+            value: String,
+            nowMillis: Long,
+        ) {
+            upsertValueCalls += Triple(key, value, nowMillis)
+            super.upsertValue(key, value, nowMillis)
         }
 
         override suspend fun deleteByKey(key: String) {
@@ -128,6 +138,36 @@ class WaveT2UnknownSenderQuarantineTest {
                 "false",
                 metadataDao.getByKey(BlockingRepository.KEY_QUARANTINE_UNKNOWN_SENDERS)?.metadataValue,
             )
+        }
+
+    @Test
+    fun repository_setQuarantineUnknownSenders_usesUpsertValueAndPreservesCreatedAt() =
+        runTest(testDispatcher) {
+            val metadataDao = InMemoryAppMetadataDao()
+            val blockRuleDao = InMemoryBlockRuleDao()
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = blockRuleDao,
+                    passbookDao = dummyPassbookDao(),
+                    singleMessageOverrideDao = dummyOverrideDao(),
+                    blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
+                    appMetadataDao = metadataDao,
+                )
+
+            repository.setQuarantineUnknownSenders(enabled = true, nowEpochMillis = 1_000L)
+            repository.setQuarantineUnknownSenders(enabled = false, nowEpochMillis = 5_000L)
+
+            assertEquals(
+                listOf(
+                    Triple(BlockingRepository.KEY_QUARANTINE_UNKNOWN_SENDERS, "true", 1_000L),
+                    Triple(BlockingRepository.KEY_QUARANTINE_UNKNOWN_SENDERS, "false", 5_000L),
+                ),
+                metadataDao.upsertValueCalls,
+            )
+            val persisted = metadataDao.getByKey(BlockingRepository.KEY_QUARANTINE_UNKNOWN_SENDERS)
+            assertEquals("false", persisted?.metadataValue)
+            assertEquals(1_000L, persisted?.createdAtEpochMillis)
+            assertEquals(5_000L, persisted?.updatedAtEpochMillis)
         }
 
     @Test

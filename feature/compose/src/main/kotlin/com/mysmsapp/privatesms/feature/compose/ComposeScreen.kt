@@ -79,7 +79,6 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -587,13 +586,10 @@ class ComposeViewModel(
             withContext(ioDispatcher) {
                 val now = System.currentTimeMillis()
                 runCatching {
-                    dao.upsert(
-                        AppMetadataEntity(
-                            metadataKey = KEY_SIMPLE_CHARACTERS_ENABLED,
-                            metadataValue = enabled.toString(),
-                            createdAtEpochMillis = now,
-                            updatedAtEpochMillis = now,
-                        ),
+                    dao.upsertValue(
+                        key = KEY_SIMPLE_CHARACTERS_ENABLED,
+                        value = enabled.toString(),
+                        nowMillis = now,
                     )
                 }
             }

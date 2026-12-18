@@ -52,6 +52,26 @@ class WaveAr6BlockingAllowlistAndA11yTest {
         }
 
     @Test
+    fun trustedSenderAllowlistStore_persistLegacy_usesUpsertValueAndPreservesCreatedAt() =
+        runTest {
+            val dao = InMemoryAppMetadataDao()
+            val store = TrustedSenderAllowlistStore(dao)
+
+            assertTrue(store.addTrustedSender("+91 98765-43210", nowEpochMillis = 1_000L))
+            assertTrue(store.addTrustedSender("HDFCBK", nowEpochMillis = 4_000L))
+            assertTrue(store.removeTrustedSender("9876543210", nowEpochMillis = 9_000L))
+
+            assertEquals(3, dao.upsertValueCalls.size)
+            assertTrue(dao.upsertValueCalls.all { it.first == TrustedSenderAllowlistStore.KEY_TRUSTED_SENDERS })
+            assertEquals(listOf(1_000L, 4_000L, 9_000L), dao.upsertValueCalls.map { it.third })
+
+            val persisted = dao.getByKey(TrustedSenderAllowlistStore.KEY_TRUSTED_SENDERS)
+            assertEquals(1_000L, persisted?.createdAtEpochMillis)
+            assertEquals(9_000L, persisted?.updatedAtEpochMillis)
+            assertEquals(listOf("HDFCBK"), store.getTrustedSenders())
+        }
+
+    @Test
     fun unknownSenderQuarantineCard_showsContactsWarningWhenEnabledWithoutPermission() {
         composeRule.setContent {
             MySmsTheme {
@@ -109,6 +129,7 @@ class WaveAr6BlockingAllowlistAndA11yTest {
 
     private class InMemoryAppMetadataDao : AppMetadataDao {
         private val state = MutableStateFlow<Map<String, AppMetadataEntity>>(emptyMap())
+        val upsertValueCalls = mutableListOf<Triple<String, String, Long>>()
 
         override fun observeByKey(key: String): Flow<AppMetadataEntity?> = state.map { it[key] }
 
@@ -116,6 +137,15 @@ class WaveAr6BlockingAllowlistAndA11yTest {
 
         override suspend fun upsert(entity: AppMetadataEntity) {
             state.value = state.value + (entity.metadataKey to entity)
+        }
+
+        override suspend fun upsertValue(
+            key: String,
+            value: String,
+            nowMillis: Long,
+        ) {
+            upsertValueCalls += Triple(key, value, nowMillis)
+            super.upsertValue(key, value, nowMillis)
         }
 
         override suspend fun deleteByKey(key: String) {
