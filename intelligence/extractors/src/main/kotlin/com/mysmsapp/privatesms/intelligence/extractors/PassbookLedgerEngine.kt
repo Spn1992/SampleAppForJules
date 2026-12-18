@@ -33,13 +33,72 @@ import kotlin.math.abs
  * - Local user state and merchant overrides with immediate chart recalculation
  */
 @Singleton
-@Suppress("TooManyFunctions", "LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+@Suppress("TooManyFunctions", "LongMethod", "CyclomaticComplexMethod", "LongParameterList", "LargeClass")
 open class PassbookLedgerEngine(
     private val extractor: IndianFinancialSmsExtractor = IndianFinancialSmsExtractor(),
     private val scorer: JointSmsScorer = JointSmsScorer(),
 ) {
     @Inject
     constructor() : this(IndianFinancialSmsExtractor(), JointSmsScorer())
+
+    private data class ExtractionCacheKey(
+        val smsId: String,
+        val senderAddress: String,
+        val body: String,
+        val timestampEpochMillis: Long,
+        val alreadyGated: Boolean,
+    )
+
+    private data class CachedExtraction(
+        val transaction: FinancialTransaction?,
+    )
+
+    private val extractionCacheLock = Any()
+    private val extractionCache =
+        object : LinkedHashMap<ExtractionCacheKey, CachedExtraction>(EXTRACTION_CACHE_INITIAL_CAP, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ExtractionCacheKey, CachedExtraction>?): Boolean =
+                size > MAX_EXTRACTION_CACHE_ENTRIES
+        }
+
+    fun clearExtractionCache() {
+        synchronized(extractionCacheLock) {
+            extractionCache.clear()
+        }
+    }
+
+    private fun extractWithCache(
+        sms: PassbookSmsRecord,
+        alreadyGated: Boolean,
+    ): FinancialTransaction? {
+        val key =
+            ExtractionCacheKey(
+                smsId = sms.smsId,
+                senderAddress = sms.senderAddress,
+                body = sms.body,
+                timestampEpochMillis = sms.timestampEpochMillis,
+                alreadyGated = alreadyGated,
+            )
+        synchronized(extractionCacheLock) {
+            extractionCache[key]?.let { return it.transaction }
+        }
+        val excluded =
+            !alreadyGated &&
+                scorer.shouldExcludeFromPassbook(
+                    IncomingSms(
+                        messageId = sms.smsId,
+                        sender = sms.senderAddress,
+                        body = sms.body,
+                        timestampEpochMs = sms.timestampEpochMillis,
+                    ),
+                )
+        val extracted = if (excluded) null else extractor.extract(sms)
+        synchronized(extractionCacheLock) {
+            extractionCache[key] = CachedExtraction(extracted)
+        }
+        return extracted
+    }
+
+    internal fun extractionCacheSize(): Int = synchronized(extractionCacheLock) { extractionCache.size }
 
     /**
      * Evaluates a single [IncomingSms] through [JointSmsScorer] and extracts a
@@ -127,60 +186,10 @@ open class PassbookLedgerEngine(
         var rowsReorderedByDuplicateMerge = false
 
         for (sms in sortedSms) {
-            if (!alreadyGated &&
-                scorer.shouldExcludeFromPassbook(
-                    IncomingSms(
-                        messageId = sms.smsId,
-                        sender = sms.senderAddress,
-                        body = sms.body,
-                        timestampEpochMs = sms.timestampEpochMillis,
-                    ),
-                )
-            ) {
-                continue
+            val extracted = extractWithCache(sms, alreadyGated) ?: continue
+            if (reconcileExtractedTransaction(ledgerRows, index, extracted)) {
+                rowsReorderedByDuplicateMerge = true
             }
-            val extracted = extractor.extract(sms) ?: continue
-
-            // 1. Deduplicate identical settled debits reported by both UPI app + Bank (same 12-digit RRN + amount)
-            val duplicateIdx = index.findDuplicateDebitIndex(extracted)
-            if (duplicateIdx != null) {
-                val existing = ledgerRows[duplicateIdx]
-                val merged = mergeDuplicateDebit(existing, extracted)
-                if (merged.occurredAtEpochMillis > existing.occurredAtEpochMillis &&
-                    duplicateIdx < ledgerRows.lastIndex
-                ) {
-                    rowsReorderedByDuplicateMerge = true
-                }
-                ledgerRows[duplicateIdx] = merged
-                continue
-            }
-
-            // 2. Pair credit card bill repayment receipt (e.g. SMS-10) with bank card-bill debit (e.g. SMS-09)
-            if (index.isRuPayCardBillReceipt(extracted)) {
-                val pairedBankDebitIdx = index.findPairedBankTransferIndex(ledgerRows, extracted)
-                if (pairedBankDebitIdx >= 0) {
-                    index.pairCardBillReceipt(ledgerRows, pairedBankDebitIdx, extracted)
-                    continue
-                }
-            }
-
-            // 3. Requirement 4: Match settled POSTED_EXPENSE with 12-digit RRN against OPEN UPCOMING_MANDATE within 48h
-            if (index.isAutoPaySettlementCandidate(extracted)) {
-                val candidateNoticeIdx =
-                    findMatchingOpenMandateIndex(
-                        rows = ledgerRows,
-                        openMandateIndicesByKey = index.openMandateIndicesByKey,
-                        settledDebit = extracted,
-                    )
-                if (candidateNoticeIdx >= 0) {
-                    index.supersedeMatchedMandate(ledgerRows, candidateNoticeIdx, extracted)
-                    continue
-                }
-            }
-
-            val newIdx = ledgerRows.size
-            ledgerRows.add(extracted)
-            index.registerNewRow(extracted, newIdx)
         }
 
         // 4. Requirement 5: Expire unmatched OPEN UPCOMING_MANDATE rows 48h after scheduled debit date
@@ -199,6 +208,148 @@ open class PassbookLedgerEngine(
             monthLabelOverride = monthLabelOverride,
             rowTimeOrder = RowTimeOrder.ASCENDING,
         )
+    }
+
+    /**
+     * Incrementally merges [newMessages] into [existingTransactions] without re-scanning or
+     * re-extracting historical SMS records. Preserves RRN deduplication, RuPay credit-card bill
+     * pairing, 48-hour AutoPay mandate superseding, mandate expiry, and user overrides.
+     */
+    @Suppress("LongMethod", "LongParameterList")
+    open fun processIncrementalSms(
+        existingTransactions: List<FinancialTransaction>,
+        newMessages: List<PassbookSmsRecord>,
+        userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+        referenceTimeEpochMillis: Long? = null,
+        monthLabelOverride: String? = null,
+        alreadyGated: Boolean = false,
+        persistedAccounts: List<FinancialAccountRef>? = null,
+    ): MonthlyPassbookSummary {
+        val sortedNew = newMessages.sortedBy { it.timestampEpochMillis }
+        val ledgerRows = ArrayList<FinancialTransaction>(existingTransactions.size + sortedNew.size)
+        val existingSourceIds = HashSet<String>(existingTransactions.size)
+        val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS, TWELVE_DIGIT_RRN)
+
+        val sortedExisting =
+            if (inspectRowTimeOrderAndMax(existingTransactions).first == RowTimeOrder.ASCENDING) {
+                existingTransactions
+            } else {
+                existingTransactions.sortedBy { it.occurredAtEpochMillis }
+            }
+        for (row in sortedExisting) {
+            val candidate =
+                if (row.state == FinancialTransactionState.UPCOMING_MANDATE &&
+                    row.mandateStatus == MandateLifecycleStatus.EXPIRED &&
+                    row.supersededByTransactionId == null
+                ) {
+                    row.copy(mandateStatus = MandateLifecycleStatus.OPEN)
+                } else {
+                    row
+                }
+            val idx = ledgerRows.size
+            ledgerRows.add(candidate)
+            existingSourceIds.add(candidate.sourceSmsId)
+            index.registerNewRow(candidate, idx)
+        }
+
+        var rowsReordered = false
+        var lastTimestamp = sortedExisting.lastOrNull()?.occurredAtEpochMillis ?: 0L
+        for (sms in sortedNew) {
+            if (sms.smsId in existingSourceIds) continue
+            val extracted = extractWithCache(sms, alreadyGated) ?: continue
+            existingSourceIds.add(extracted.sourceSmsId)
+            if (extracted.occurredAtEpochMillis < lastTimestamp) {
+                rowsReordered = true
+            } else {
+                lastTimestamp = extracted.occurredAtEpochMillis
+            }
+            if (reconcileExtractedTransaction(ledgerRows, index, extracted)) {
+                rowsReordered = true
+            }
+        }
+
+        val effectiveReferenceTime =
+            referenceTimeEpochMillis
+                ?: maxOf(lastTimestamp, sortedNew.lastOrNull()?.timestampEpochMillis ?: 0L)
+
+        index.expireRemainingOpenMandates(ledgerRows, effectiveReferenceTime)
+        if (rowsReordered) {
+            ledgerRows.sortBy { it.occurredAtEpochMillis }
+        }
+        val overriddenRows = applyUserOverrides(ledgerRows, userOverrides)
+        return buildMonthlySummary(
+            rows = overriddenRows,
+            referenceTimeEpochMillis = effectiveReferenceTime,
+            monthLabelOverride = monthLabelOverride,
+            rowTimeOrder = RowTimeOrder.ASCENDING,
+            persistedAccounts = persistedAccounts,
+        )
+    }
+
+    /**
+     * Convenience overload of [processIncrementalSms] that takes a [previousSummary].
+     */
+    @Suppress("LongParameterList")
+    fun processIncrementalSms(
+        previousSummary: MonthlyPassbookSummary,
+        newMessages: List<PassbookSmsRecord>,
+        userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+        referenceTimeEpochMillis: Long? = null,
+        monthLabelOverride: String? = null,
+        alreadyGated: Boolean = false,
+    ): MonthlyPassbookSummary =
+        processIncrementalSms(
+            existingTransactions = previousSummary.allTransactions,
+            newMessages = newMessages,
+            userOverrides = userOverrides,
+            referenceTimeEpochMillis = referenceTimeEpochMillis,
+            monthLabelOverride = monthLabelOverride,
+            alreadyGated = alreadyGated,
+            persistedAccounts = previousSummary.accounts,
+        )
+
+    private fun reconcileExtractedTransaction(
+        ledgerRows: MutableList<FinancialTransaction>,
+        index: LedgerReconciliationIndex,
+        extracted: FinancialTransaction,
+    ): Boolean {
+        // 1. Deduplicate identical settled debits reported by both UPI app + Bank (same 12-digit RRN + amount)
+        val duplicateIdx = index.findDuplicateDebitIndex(extracted)
+        if (duplicateIdx != null) {
+            val existing = ledgerRows[duplicateIdx]
+            val merged = mergeDuplicateDebit(existing, extracted)
+            ledgerRows[duplicateIdx] = merged
+            return merged.occurredAtEpochMillis > existing.occurredAtEpochMillis &&
+                duplicateIdx < ledgerRows.lastIndex
+        }
+
+        // 2. Pair credit card bill repayment receipt (e.g. SMS-10) with bank card-bill debit (e.g. SMS-09)
+        if (index.isRuPayCardBillReceipt(extracted)) {
+            val pairedBankDebitIdx = index.findPairedBankTransferIndex(ledgerRows, extracted)
+            if (pairedBankDebitIdx >= 0) {
+                index.pairCardBillReceipt(ledgerRows, pairedBankDebitIdx, extracted)
+                return false
+            }
+        }
+
+        // 3. Match settled POSTED_EXPENSE with 12-digit RRN against OPEN UPCOMING_MANDATE within 48h
+        if (index.isAutoPaySettlementCandidate(extracted)) {
+            val candidateNoticeIdx =
+                findMatchingOpenMandateIndex(
+                    rows = ledgerRows,
+                    openMandateIndicesByKey = index.openMandateIndicesByKey,
+                    settledDebit = extracted,
+                )
+            if (candidateNoticeIdx >= 0) {
+                index.supersedeMatchedMandate(ledgerRows, candidateNoticeIdx, extracted)
+                return false
+            }
+        }
+
+        val newIdx = ledgerRows.size
+        ledgerRows.add(extracted)
+        index.registerNewRow(extracted, newIdx)
+        return false
     }
 
     /**
@@ -593,6 +744,8 @@ open class PassbookLedgerEngine(
 
     companion object {
         const val FORTY_EIGHT_HOURS_MS: Long = 48L * 60L * 60L * 1000L
+        private const val EXTRACTION_CACHE_INITIAL_CAP = 64
+        private const val MAX_EXTRACTION_CACHE_ENTRIES = 8192
         private val TWELVE_DIGIT_RRN = Regex("^\\d{12}$")
     }
 }

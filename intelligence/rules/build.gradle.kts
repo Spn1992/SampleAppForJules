@@ -13,6 +13,4 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:logging"))
     implementation(libs.kotlinx.serialization.json)
-
-    testImplementation(libs.kotlinx.serialization.json)
 }
