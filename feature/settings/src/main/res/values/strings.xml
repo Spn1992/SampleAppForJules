@@ -300,4 +300,21 @@
         <item quantity="one">%1$d attachment</item>
         <item quantity="other">%1$d attachments</item>
     </plurals>
+
+    <!-- Wave AR6: Settings & blocking fixes -->
+    <string name="settings_notifications_hide_previews_title">Hide message previews on lock screen</string>
+    <string name="settings_notifications_hide_previews_subtitle">Show only sender or generic alert on the lock screen until unlocked.</string>
+    <string name="settings_chat_font_size_title">Chat text size</string>
+    <string name="settings_chat_font_size_subtitle">Choose how large conversation messages appear.</string>
+    <string name="settings_chat_font_size_group_cd">Chat text size options</string>
+    <string name="settings_chat_font_size_small">Small</string>
+    <string name="settings_chat_font_size_normal">Normal</string>
+    <string name="settings_chat_font_size_large">Large</string>
+    <string name="settings_chat_font_size_extra_large">Extra large</string>
+    <string name="settings_simple_characters_title">Simple characters</string>
+    <string name="settings_simple_characters_switch_label">Convert special characters in SMS</string>
+    <string name="settings_simple_characters_subtitle">Replace accented characters with basic GSM letters to avoid splitting outgoing SMS into multiple segments.</string>
+    <string name="settings_swipe_action_off">Off</string>
+    <string name="settings_swipe_action_pin">Pin</string>
+    <string name="settings_smart_sorting_rename_empty_error">Enter a folder name before saving.</string>
 </resources>

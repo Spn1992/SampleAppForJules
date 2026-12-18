@@ -5,7 +5,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -131,6 +131,9 @@ fun BlockingRoute(
         onReportQuarantinedMessage = viewModel::reportQuarantinedMessageTo1909,
         onRetryQuarantinedLoad = viewModel::retryQuarantinedLoad,
         onToggleQuarantineUnknownSenders = viewModel::setQuarantineUnknownSenders,
+        onTrustedSenderInputChanged = viewModel::updateTrustedSenderInput,
+        onAddTrustedSender = viewModel::addTrustedSender,
+        onRemoveTrustedSender = viewModel::removeTrustedSender,
         modifier = modifier,
     )
 }
@@ -167,6 +170,9 @@ fun BlockingScreen(
     onReportQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
     onRetryQuarantinedLoad: () -> Unit = {},
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit = {},
+    onTrustedSenderInputChanged: (String) -> Unit = {},
+    onAddTrustedSender: () -> Unit = {},
+    onRemoveTrustedSender: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -348,6 +354,9 @@ fun BlockingScreen(
                             onRemoveRule = onRequestRemoveRule,
                             onRetryLoad = onRetryLoad,
                             onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                            onTrustedSenderInputChanged = onTrustedSenderInputChanged,
+                            onAddTrustedSender = onAddTrustedSender,
+                            onRemoveTrustedSender = onRemoveTrustedSender,
                         )
                     }
                 }
@@ -656,7 +665,6 @@ private fun QuarantinedMessageCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            @OptIn(ExperimentalLayoutApi::class)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -794,7 +802,6 @@ private fun QuarantinedMessageReviewModal(
             ) {
                 Text(stringResource(R.string.blocking_restore_to_inbox))
             }
-            @OptIn(ExperimentalLayoutApi::class)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -838,6 +845,7 @@ private fun QuarantinedMessageReviewModal(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun BlockRulesTabContent(
     state: BlockingUiState,
@@ -846,6 +854,9 @@ private fun BlockRulesTabContent(
     onRemoveRule: (BlockRuleItem) -> Unit,
     onRetryLoad: () -> Unit,
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit = {},
+    onTrustedSenderInputChanged: (String) -> Unit = {},
+    onAddTrustedSender: () -> Unit = {},
+    onRemoveTrustedSender: (String) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier = Modifier.fillMaxSize()) {
@@ -883,6 +894,7 @@ private fun BlockRulesTabContent(
             UnknownSenderQuarantineCard(
                 enabled = state.quarantineUnknownSenders,
                 onToggle = onToggleQuarantineUnknownSenders,
+                isContactsPermissionGranted = state.isContactsPermissionGranted,
             )
         }
 
@@ -899,6 +911,18 @@ private fun BlockRulesTabContent(
                 selected = state.selectedFilter == null,
                 onClick = { onSelectFilter(null) },
                 label = { Text(stringResource(R.string.blocking_filter_all)) },
+                leadingIcon =
+                    if (state.selectedFilter == null) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 border =
                     FilterChipDefaults.filterChipBorder(
                         enabled = true,
@@ -911,14 +935,27 @@ private fun BlockRulesTabContent(
                         .testTag("blocking_filter_ALL"),
             )
             for (ruleType in BlockRuleType.entries) {
+                val isSelected = state.selectedFilter == ruleType
                 FilterChip(
-                    selected = state.selectedFilter == ruleType,
+                    selected = isSelected,
                     onClick = { onSelectFilter(ruleType) },
                     label = { Text(ruleType.displayLabel) },
+                    leadingIcon =
+                        if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     border =
                         FilterChipDefaults.filterChipBorder(
                             enabled = true,
-                            selected = state.selectedFilter == ruleType,
+                            selected = isSelected,
                             borderColor = colors.outline,
                         ),
                     modifier =
@@ -1011,6 +1048,15 @@ private fun BlockRulesTabContent(
                         ) {
                             Text(stringResource(R.string.blocking_add_rule_cta))
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TrustedSendersAllowlistCard(
+                            trustedSenders = state.trustedSenders,
+                            inputValue = state.trustedSenderInput,
+                            inputError = state.trustedSenderInputError,
+                            onInputChanged = onTrustedSenderInputChanged,
+                            onAddClick = onAddTrustedSender,
+                            onRemoveClick = onRemoveTrustedSender,
+                        )
                     }
                 }
             }
@@ -1034,6 +1080,16 @@ private fun BlockRulesTabContent(
                         BlockRuleCard(
                             rule = rule,
                             onRemoveClick = { onRemoveRule(rule) },
+                        )
+                    }
+                    item(key = "trusted_senders_allowlist") {
+                        TrustedSendersAllowlistCard(
+                            trustedSenders = state.trustedSenders,
+                            inputValue = state.trustedSenderInput,
+                            inputError = state.trustedSenderInputError,
+                            onInputChanged = onTrustedSenderInputChanged,
+                            onAddClick = onAddTrustedSender,
+                            onRemoveClick = onRemoveTrustedSender,
                         )
                     }
                 }
@@ -1148,14 +1204,27 @@ private fun AddBlockRuleOverlay(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 for (type in BlockRuleType.entries) {
+                    val isSelected = type == selectedType
                     FilterChip(
-                        selected = type == selectedType,
+                        selected = isSelected,
                         onClick = { onSelectType(type) },
                         label = { Text(type.displayLabel) },
+                        leadingIcon =
+                            if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         border =
                             FilterChipDefaults.filterChipBorder(
                                 enabled = true,
-                                selected = type == selectedType,
+                                selected = isSelected,
                                 borderColor = colors.outline,
                             ),
                         modifier =
@@ -1188,7 +1257,6 @@ private fun AddBlockRuleOverlay(
                         .fillMaxWidth()
                         .testTag("add_block_rule_input"),
             )
-            @OptIn(ExperimentalLayoutApi::class)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -1273,10 +1341,19 @@ private fun Report1909ConfirmationOverlay(
                             .testTag("report_1909_error_banner"),
                 )
             }
+            val senderMissing = draft.senderAddress.isBlank()
+            val excerptMissing = draft.messageExcerpt.isBlank()
             OutlinedTextField(
                 value = draft.senderAddress,
                 onValueChange = onSenderChanged,
                 label = { Text(stringResource(R.string.blocking_report_1909_sender_label)) },
+                isError = senderMissing,
+                supportingText =
+                    if (senderMissing) {
+                        { Text(stringResource(R.string.blocking_report_1909_sender_required)) }
+                    } else {
+                        null
+                    },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier =
@@ -1288,6 +1365,13 @@ private fun Report1909ConfirmationOverlay(
                 value = draft.messageExcerpt,
                 onValueChange = onExcerptChanged,
                 label = { Text(stringResource(R.string.blocking_report_1909_excerpt_label)) },
+                isError = excerptMissing,
+                supportingText =
+                    if (excerptMissing) {
+                        { Text(stringResource(R.string.blocking_report_1909_excerpt_required)) }
+                    } else {
+                        null
+                    },
                 maxLines = 3,
                 shape = RoundedCornerShape(12.dp),
                 modifier =
@@ -1303,7 +1387,6 @@ private fun Report1909ConfirmationOverlay(
                     modifier = Modifier.testTag("report_1909_validation_hint"),
                 )
             }
-            @OptIn(ExperimentalLayoutApi::class)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),

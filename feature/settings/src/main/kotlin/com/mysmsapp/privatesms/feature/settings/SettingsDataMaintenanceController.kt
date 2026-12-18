@@ -265,13 +265,16 @@ abstract class SettingsDataMaintenanceModule {
     abstract fun bindSettingsDataMaintenanceGateway(impl: SettingsDataMaintenanceController): SettingsDataMaintenanceGateway
 }
 
-fun formatStorageSize(bytes: Long): String {
+fun formatStorageSize(
+    bytes: Long,
+    locale: Locale = Locale.getDefault(),
+): String {
     val safeBytes = bytes.coerceAtLeast(0L)
     return when {
         safeBytes < BYTES_PER_KB -> "$safeBytes B"
-        safeBytes < BYTES_PER_MB -> String.format(Locale.US, "%.1f KB", safeBytes / BYTES_PER_KB.toDouble())
-        safeBytes < BYTES_PER_GB -> String.format(Locale.US, "%.2f MB", safeBytes / BYTES_PER_MB.toDouble())
-        else -> String.format(Locale.US, "%.2f GB", safeBytes / BYTES_PER_GB.toDouble())
+        safeBytes < BYTES_PER_MB -> String.format(locale, "%.1f KB", safeBytes / BYTES_PER_KB.toDouble())
+        safeBytes < BYTES_PER_GB -> String.format(locale, "%.2f MB", safeBytes / BYTES_PER_MB.toDouble())
+        else -> String.format(locale, "%.2f GB", safeBytes / BYTES_PER_GB.toDouble())
     }
 }
 

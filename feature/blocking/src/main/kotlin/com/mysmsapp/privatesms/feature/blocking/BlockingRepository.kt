@@ -103,7 +103,7 @@ class TelephonyReport1909Dispatcher
     }
 
 @Singleton
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 class BlockingRepository internal constructor(
     private val blockRuleDao: BlockRuleDao,
     private val passbookDao: PassbookDao?,
@@ -117,6 +117,7 @@ class BlockingRepository internal constructor(
 ) {
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
     private val restoredOverrideVersion = MutableStateFlow(0L)
+    private val trustedSenderStore = appMetadataDao?.let(::TrustedSenderAllowlistStore) ?: TrustedSenderAllowlistStore()
 
     @Inject
     constructor(
@@ -189,6 +190,22 @@ class BlockingRepository internal constructor(
         scanConfig = QuarantinedScanConfig(),
     )
 
+    fun hasContactsPermission(): Boolean = contactsResolver.hasReadContactsPermission()
+
+    fun observeTrustedSenders(): Flow<List<String>> = trustedSenderStore.observeTrustedSenders()
+
+    suspend fun getTrustedSenders(): List<String> = trustedSenderStore.getTrustedSenders()
+
+    suspend fun addTrustedSender(
+        rawSender: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Boolean = trustedSenderStore.addTrustedSender(rawSender, nowEpochMillis)
+
+    suspend fun removeTrustedSender(
+        rawSender: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Boolean = trustedSenderStore.removeTrustedSender(rawSender, nowEpochMillis)
+
     fun observeQuarantineUnknownSenders(): Flow<Boolean> =
         appMetadataDao
             ?.observeByKey(KEY_QUARANTINE_UNKNOWN_SENDERS)
@@ -236,8 +253,9 @@ class BlockingRepository internal constructor(
                         .conflate(),
                     blockRuleDao.observeAllRules().conflate(),
                     observeQuarantineUnknownSenders().conflate(),
+                    observeTrustedSenders().conflate(),
                     restoredOverrideVersion,
-                ) { messages, rules, quarantineUnknownSenders, _ ->
+                ) { messages, rules, quarantineUnknownSenders, trustedSenders, _ ->
                     val restoredIds = loadRestoredOverrideMessageIds()
                     val isUnknownSender =
                         buildUnknownSenderPredicate(
@@ -250,7 +268,10 @@ class BlockingRepository internal constructor(
                             rules = rules,
                             matcher = blockRuleMatcher,
                             isUnknownSender = isUnknownSender,
-                        ).filterNot { it.smsId in restoredIds }
+                        ).filterNot { item ->
+                            item.smsId in restoredIds ||
+                                TrustedSenderMatcher.isTrusted(item.senderAddress, trustedSenders)
+                        }
                 },
             )
         }.flowOn(scanConfig.computeDispatcher)

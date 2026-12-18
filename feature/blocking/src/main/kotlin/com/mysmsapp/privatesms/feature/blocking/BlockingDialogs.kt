@@ -1,10 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -14,9 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -39,26 +34,19 @@ internal fun ConfirmDeleteRuleDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("blocking_confirm_delete_rule_dialog"),
-        title = {
-            Text(
-                text = stringResource(R.string.blocking_confirm_delete_rule_title),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.blocking_confirm_delete_rule_title),
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    text =
-                        stringResource(
-                            R.string.blocking_confirm_delete_rule_body,
-                            rule.pattern,
-                            rule.type.displayLabel,
-                        ),
-                )
-            }
+            Text(
+                text =
+                    stringResource(
+                        R.string.blocking_confirm_delete_rule_body,
+                        rule.pattern,
+                        rule.type.displayLabel,
+                    ),
+            )
         },
         confirmButton = {
             Button(
@@ -98,21 +86,14 @@ internal fun ConfirmDeleteQuarantinedDialog(
 ) {
     val colors = MaterialTheme.colorScheme
     val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("blocking_confirm_delete_message_dialog"),
-        title = {
-            Text(
-                text = stringResource(R.string.blocking_confirm_delete_message_title),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.blocking_confirm_delete_message_title),
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    text = stringResource(R.string.blocking_confirm_delete_message_body, senderDisplay),
-                )
-            }
+            Text(
+                text = stringResource(R.string.blocking_confirm_delete_message_body, senderDisplay),
+            )
         },
         confirmButton = {
             Button(

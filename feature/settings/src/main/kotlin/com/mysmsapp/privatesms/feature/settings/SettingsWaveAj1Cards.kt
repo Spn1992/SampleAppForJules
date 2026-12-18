@@ -1,16 +1,13 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,16 +36,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 object SettingsWaveAj1TestTags {
@@ -150,9 +143,9 @@ internal fun SettingsDatabaseEncryptionCard(
 
             Text(
                 text =
-                    "Your local SQLCipher database uses a non-biometric 256-bit key wrapped by Android Keystore " +
-                        "so biometric changes never lock you out. You can rotate the wrapping key or re-key the " +
-                        "SQLCipher database on demand.",
+                    "Your local encrypted database uses a 256-bit key protected by your device's secure hardware " +
+                        "so biometric changes never lock you out. You can rotate the protection key or re-key your " +
+                        "encrypted database on demand.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -170,9 +163,9 @@ internal fun SettingsDatabaseEncryptionCard(
                 Text(
                     text =
                         if (encryptionState.operationStatus == DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY) {
-                            "Rotating Keystore wrapping key…"
+                            "Rotating protection key…"
                         } else {
-                            "Rotate Keystore wrapping key"
+                            "Rotate protection key"
                         },
                 )
             }
@@ -190,9 +183,9 @@ internal fun SettingsDatabaseEncryptionCard(
                 Text(
                     text =
                         if (encryptionState.operationStatus == DatabaseKeyOperationStatus.REKEYING_DATABASE) {
-                            "Re-keying SQLCipher database…"
+                            "Re-keying encrypted database…"
                         } else {
-                            "Re-key SQLCipher database"
+                            "Re-key encrypted database"
                         },
                 )
             }
@@ -218,7 +211,6 @@ internal fun SettingsDatabaseEncryptionCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsOtpClipboardAutoClearCard(
     selectedDelaySeconds: Int,
@@ -257,7 +249,7 @@ internal fun SettingsOtpClipboardAutoClearCard(
             Text(
                 text =
                     "Optionally clear copied OTP verification codes from the Android clipboard after a delay. " +
-                        "Copied OTPs are always marked sensitive (EXTRA_IS_SENSITIVE on Android 13+) and never " +
+                        "Copied OTPs are always marked sensitive on Android 13+ and never " +
                         "auto-copied without your tap.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -271,54 +263,12 @@ internal fun SettingsOtpClipboardAutoClearCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OtpClipboardAutoClearPreferencesStore.SUPPORTED_DELAY_OPTIONS_SECONDS.forEach { seconds ->
-                    val isSelected = selectedDelaySeconds == seconds
-                    Surface(
-                        shape = CircleShape,
-                        color =
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            },
-                        border =
-                            BorderStroke(
-                                width = 1.dp,
-                                color =
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        LocalPrivateSmsExtendedColors.current.controlBorder
-                                    },
-                            ),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(SettingsWaveAj1TestTags.otpClipboardAutoClearOption(seconds))
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = { onSelectDelaySeconds(seconds) },
-                                ).semantics {
-                                    selected = isSelected
-                                    role = Role.RadioButton
-                                },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = OtpClipboardAutoClearPreferencesStore.formatDelayLabel(seconds),
-                                style = MaterialTheme.typography.labelLarge,
-                                color =
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                            )
-                        }
-                    }
+                    SettingsSelectablePill(
+                        label = OtpClipboardAutoClearPreferencesStore.formatDelayLabel(seconds),
+                        selected = selectedDelaySeconds == seconds,
+                        onClick = { onSelectDelaySeconds(seconds) },
+                        testTag = SettingsWaveAj1TestTags.otpClipboardAutoClearOption(seconds),
+                    )
                 }
             }
         }

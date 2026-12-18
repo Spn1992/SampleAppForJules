@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,15 +10,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -33,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +47,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object SettingsWaveU2TestTags {
     const val ROOT_TAMPER_BANNER = "settings_root_tamper_banner"
@@ -181,9 +183,8 @@ internal fun SettingsWholeAppFlagSecureCard(
                 }
                 Text(
                     text =
-                        "Applies Android FLAG_SECURE across all screens to block screenshots, " +
-                            "screen recording, and Recents previews. Private Vault, Finance, and Backup " +
-                            "recovery screens are always protected.",
+                        "Blocks screenshots, screen recording, and Recents app previews across all screens. " +
+                            "Private Vault, Finance, and Backup recovery screens are always protected.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -259,7 +260,7 @@ internal fun SettingsDataManagementCard(
             }
 
             Text(
-                text = "Local storage usage (offline SQLCipher & caches)",
+                text = "Local storage usage (encrypted database & caches)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -271,16 +272,16 @@ internal fun SettingsDataManagementCard(
             HorizontalDivider()
 
             val isRunning = maintenanceResult.status == DbMaintenanceStatus.RUNNING
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     onClick = onRunIntegrityCheck,
                     enabled = !isRunning,
                     modifier =
                         Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveU2TestTags.DB_INTEGRITY_CHECK_BUTTON),
                     shape = CircleShape,
@@ -292,12 +293,11 @@ internal fun SettingsDataManagementCard(
                     enabled = !isRunning,
                     modifier =
                         Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveU2TestTags.DB_VACUUM_BUTTON),
                     shape = CircleShape,
                 ) {
-                    Text("Compact DB")
+                    Text("Compact database")
                 }
             }
 
@@ -383,23 +383,16 @@ internal fun SettingsDataManagementCard(
     }
 
     if (showEraseAllDialog) {
-        AlertDialog(
+        PrivateSmsAlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_DIALOG),
             onDismissRequest = { showEraseAllDialog = false },
-            title = {
-                Text(
-                    text = "Erase all app-managed data?",
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = "Erase all app-managed data?",
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "This permanently deletes all local app-managed data in SQLCipher (rules, custom folders, " +
-                            "Private Vault copies, Recycle Bin, reminders, Passbook records, and caches). " +
-                            "Your Android system TelephonyProvider SMS/MMS messages stay intact and will NOT be deleted.",
-                    )
-                }
+                Text(
+                    "This permanently deletes all local app-managed data in your encrypted database (rules, custom folders, " +
+                        "Private Vault copies, Recycle Bin, reminders, Passbook records, and caches). " +
+                        "Your Android system SMS/MMS messages stay intact and will NOT be deleted.",
+                )
             },
             confirmButton = {
                 TextButton(
@@ -461,18 +454,12 @@ private fun SelectiveClearDialog(
     onConfirm: (Set<SelectiveClearTarget>) -> Unit,
 ) {
     var selected by remember { mutableStateOf(setOf(SelectiveClearTarget.CACHES)) }
-    AlertDialog(
+    PrivateSmsAlertDialog(
         modifier = Modifier.testTag(SettingsWaveU2TestTags.SELECTIVE_CLEAR_DIALOG),
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Select app-managed data to clear",
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = "Select app-managed data to clear",
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
@@ -588,18 +575,12 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
 
     if (showPrivacyPolicy) {
         val sections = remember { SettingsLegalContent.privacyPolicySections() }
-        AlertDialog(
+        PrivateSmsAlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.PRIVACY_POLICY_DIALOG),
             onDismissRequest = { showPrivacyPolicy = false },
-            title = {
-                Text(
-                    text = "Privacy Policy (100% Offline)",
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = "Privacy Policy (100% Offline)",
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     sections.forEach { (heading, body) ->
@@ -608,6 +589,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
                                 text = heading,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.semantics { heading() },
                             )
                             Text(
                                 text = body,
@@ -630,19 +612,15 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
     }
 
     if (showLicenses) {
-        val licenses = remember(context) { SettingsLegalContent.loadOpenSourceLicenses(context) }
-        AlertDialog(
+        val licenses by produceState(initialValue = emptyList<OpenSourceLicenseEntry>(), key1 = context) {
+            value = withContext(Dispatchers.IO) { SettingsLegalContent.loadOpenSourceLicenses(context) }
+        }
+        PrivateSmsAlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_DIALOG),
             onDismissRequest = { showLicenses = false },
-            title = {
-                Text(
-                    text = "Open-Source Licenses",
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = "Open-Source Licenses",
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     licenses.forEach { entry ->
@@ -651,6 +629,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
                                 text = entry.name,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.semantics { heading() },
                             )
                             if (entry.coordinate.isNotBlank()) {
                                 Text(
