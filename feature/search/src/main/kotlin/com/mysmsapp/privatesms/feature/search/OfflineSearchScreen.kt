@@ -53,8 +53,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -88,6 +86,7 @@ fun OfflineSearchRoute(
         },
         categoriesByMetaId = state.categoriesByMetaId,
         isDualSimAvailable = state.isDualSimAvailable,
+        isContactsPermissionGranted = state.isContactsPermissionGranted,
         isLoading = state.isLoading,
         errorMessage = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage,
         filters = state.filters,
@@ -105,6 +104,11 @@ fun OfflineSearchRoute(
         onCycleMediaFilter = viewModel::cycleMediaFilter,
         onContactFilterChange = viewModel::setContactFilter,
         onToggleStarredOnly = viewModel::toggleStarredOnly,
+        onSetMediaFilter = viewModel::setMediaFilter,
+        onSetDateRange = viewModel::setDateRange,
+        onSetCustomDateRange = viewModel::setCustomDateRange,
+        onSetSimFilter = viewModel::setSimFilter,
+        onSetSenderTypeFilter = viewModel::setSenderTypeFilter,
         onClearFilters = viewModel::clearFilters,
         onRetrySearch = viewModel::retrySearch,
         onSubmitSearch = viewModel::submitSearch,
@@ -112,6 +116,7 @@ fun OfflineSearchRoute(
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 fun OfflineSearchTab(
     results: List<MessageMetaRecord>,
@@ -130,22 +135,46 @@ fun OfflineSearchTab(
     onSelectRecentQuery: (String) -> Unit = { onQueryChange(it) },
     onDeleteRecentQuery: (String) -> Unit = {},
     onClearAllRecentQueries: () -> Unit = {},
-    onToggleCategoryFilter: (SmsCategory) -> Unit = {},
-    onCycleDateRange: () -> Unit = {},
-    onCycleSimFilter: () -> Unit = {},
-    onToggleAmountOnly: () -> Unit = {},
-    onClearFilters: () -> Unit = {},
+    onToggleCategoryFilter: ((SmsCategory) -> Unit)? = null,
+    onCycleDateRange: (() -> Unit)? = null,
+    onCycleSimFilter: (() -> Unit)? = null,
+    onToggleAmountOnly: (() -> Unit)? = null,
+    onClearFilters: (() -> Unit)? = null,
     onRetrySearch: () -> Unit = {},
     modifier: Modifier = Modifier,
-    onToggleUnreadOnly: () -> Unit = {},
-    onToggleLinksOnly: () -> Unit = {},
-    onCycleMediaFilter: () -> Unit = {},
-    onContactFilterChange: (String) -> Unit = {},
-    onToggleStarredOnly: () -> Unit = {},
+    onToggleUnreadOnly: (() -> Unit)? = null,
+    onToggleLinksOnly: (() -> Unit)? = null,
+    onCycleMediaFilter: (() -> Unit)? = null,
+    onContactFilterChange: ((String) -> Unit)? = null,
+    onToggleStarredOnly: (() -> Unit)? = null,
     onSubmitSearch: () -> Unit = {},
+    isContactsPermissionGranted: Boolean = false,
+    onSetMediaFilter: ((SearchMediaFilter) -> Unit)? = null,
+    onSetDateRange: ((SearchDateRange) -> Unit)? = null,
+    onSetCustomDateRange: ((Long?, Long?) -> Unit)? = null,
+    onSetSimFilter: ((SearchSimFilter) -> Unit)? = null,
+    onSetSenderTypeFilter: ((SearchSenderTypeFilter) -> Unit)? = null,
 ) {
+    val filterCallbacks =
+        OfflineSearchFilterCallbacks(
+            onToggleCategoryFilter = onToggleCategoryFilter,
+            onSetMediaFilter = onSetMediaFilter,
+            onCycleMediaFilter = onCycleMediaFilter,
+            onSetSenderTypeFilter = onSetSenderTypeFilter,
+            onSetDateRange = onSetDateRange,
+            onCycleDateRange = onCycleDateRange,
+            onSetCustomDateRange = onSetCustomDateRange,
+            onSetSimFilter = onSetSimFilter,
+            onCycleSimFilter = onCycleSimFilter,
+            onToggleStarredOnly = onToggleStarredOnly,
+            onToggleUnreadOnly = onToggleUnreadOnly,
+            onToggleLinksOnly = onToggleLinksOnly,
+            onToggleAmountOnly = onToggleAmountOnly,
+            onContactFilterChange = onContactFilterChange,
+            onClearFilters = onClearFilters,
+        )
     val showSearchResultsMode = query.isNotBlank() || filters.hasActiveFilters
-    var showContactFilterField by rememberSaveable { mutableStateOf(false) }
+    var showFiltersSheet by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier =
@@ -165,42 +194,16 @@ fun OfflineSearchTab(
             onSubmitSearch = onSubmitSearch,
         )
 
-        if (isLoading) {
-            AccessibleProgressIndicator(
-                contentDescription = stringResource(R.string.offline_search_loading_cd),
-                variant = AccessibleProgressIndicatorVariant.Linear,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("offline_search_loading_bar"),
+        if (filterCallbacks.hasAnyFilterCallback) {
+            OfflineSearchCompactFilterBar(
+                filters = filters,
+                callbacks = filterCallbacks,
+                onOpenFiltersSheet = { showFiltersSheet = true },
             )
         }
 
-        OfflineSearchFilterRow(
-            filters = filters,
-            isDualSimAvailable = isDualSimAvailable,
-            onToggleCategoryFilter = onToggleCategoryFilter,
-            onCycleDateRange = onCycleDateRange,
-            onCycleSimFilter = onCycleSimFilter,
-            onToggleAmountOnly = onToggleAmountOnly,
-            onClearFilters = {
-                showContactFilterField = false
-                onClearFilters()
-            },
-            onToggleUnreadOnly = onToggleUnreadOnly,
-            onToggleLinksOnly = onToggleLinksOnly,
-            onCycleMediaFilter = onCycleMediaFilter,
-            isContactFilterExpanded = showContactFilterField,
-            onToggleContactFilterExpanded = { showContactFilterField = !showContactFilterField },
-            onToggleStarredOnly = onToggleStarredOnly,
-        )
-
-        if (showContactFilterField || filters.contactFilter.isNotBlank()) {
-            OfflineSearchContactFilterField(
-                contactFilter = filters.contactFilter,
-                onContactFilterChange = onContactFilterChange,
-                onClose = { showContactFilterField = false },
-            )
+        if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY && !isContactsPermissionGranted) {
+            ContactsPermissionGuidanceNote()
         }
 
         if (errorMessage != null) {
@@ -210,42 +213,100 @@ fun OfflineSearchTab(
             )
         }
 
-        if (!showSearchResultsMode) {
+        OfflineSearchBodyContent(
+            showSearchResultsMode = showSearchResultsMode,
+            isLoading = isLoading,
+            errorMessage = errorMessage,
+            results = results,
+            query = query,
+            categoriesByMetaId = categoriesByMetaId,
+            filters = filters,
+            recentQueries = recentQueries,
+            onSelectRecentQuery = onSelectRecentQuery,
+            onDeleteRecentQuery = onDeleteRecentQuery,
+            onClearAllRecentQueries = onClearAllRecentQueries,
+            onClearFilters = onClearFilters,
+            onResultClick = { item ->
+                dispatchOpenResult(
+                    item = item,
+                    onOpenConversation = onOpenConversation,
+                    onOpenConversationThread = onOpenConversationThread,
+                    onOpenConversationResult = onOpenConversationResult,
+                )
+            },
+            modifier = Modifier.weight(1f),
+        )
+    }
+
+    if (showFiltersSheet && filterCallbacks.hasAnyFilterCallback) {
+        OfflineSearchFiltersBottomSheet(
+            filters = filters,
+            isDualSimAvailable = isDualSimAvailable,
+            isContactsPermissionGranted = isContactsPermissionGranted,
+            callbacks = filterCallbacks,
+            onDismissRequest = { showFiltersSheet = false },
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun OfflineSearchBodyContent(
+    showSearchResultsMode: Boolean,
+    isLoading: Boolean,
+    errorMessage: String?,
+    results: List<MessageMetaRecord>,
+    query: String,
+    categoriesByMetaId: Map<Long, SmsCategory>,
+    filters: SearchFilterCriteria,
+    recentQueries: List<String>,
+    onSelectRecentQuery: (String) -> Unit,
+    onDeleteRecentQuery: (String) -> Unit,
+    onClearAllRecentQueries: () -> Unit,
+    onClearFilters: (() -> Unit)?,
+    onResultClick: (MessageMetaRecord) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        !showSearchResultsMode ->
             OfflineSearchRecentSection(
                 recentQueries = recentQueries,
                 onSelectRecentQuery = onSelectRecentQuery,
                 onDeleteRecentQuery = onDeleteRecentQuery,
                 onClearAllRecentQueries = onClearAllRecentQueries,
-                modifier = Modifier.weight(1f),
+                modifier = modifier,
             )
-        } else if (errorMessage != null && results.isEmpty()) {
-            Spacer(modifier = Modifier.weight(1f))
-        } else if (!isLoading && results.isEmpty()) {
+        errorMessage != null && results.isEmpty() ->
+            Spacer(modifier = modifier)
+        !isLoading && results.isEmpty() ->
             OfflineSearchEmptyResults(
-                hasActiveFilters = filters.hasActiveFilters,
-                onClearFilters = {
-                    showContactFilterField = false
-                    onClearFilters()
-                },
-                modifier = Modifier.weight(1f),
+                hasActiveFilters = filters.hasActiveFilters && onClearFilters != null,
+                onClearFilters = { onClearFilters?.invoke() },
+                modifier = modifier,
             )
-        } else {
+        else ->
             OfflineSearchResultsList(
                 results = results,
                 query = query,
                 categoriesByMetaId = categoriesByMetaId,
-                onResultClick = { item ->
-                    when {
-                        onOpenConversationResult != null ->
-                            onOpenConversationResult(item.address, item.threadId, item.canonicalMessageId())
-                        onOpenConversationThread != null ->
-                            onOpenConversationThread(item.address, item.threadId)
-                        else -> onOpenConversation(item.address)
-                    }
-                },
-                modifier = Modifier.weight(1f),
+                onResultClick = onResultClick,
+                modifier = modifier,
             )
-        }
+    }
+}
+
+private fun dispatchOpenResult(
+    item: MessageMetaRecord,
+    onOpenConversation: (String) -> Unit,
+    onOpenConversationThread: ((String, Long) -> Unit)?,
+    onOpenConversationResult: ((String, Long, String?) -> Unit)?,
+) {
+    when {
+        onOpenConversationResult != null ->
+            onOpenConversationResult(item.address, item.threadId, item.canonicalMessageId())
+        onOpenConversationThread != null ->
+            onOpenConversationThread(item.address, item.threadId)
+        else -> onOpenConversation(item.address)
     }
 }
 

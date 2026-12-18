@@ -3,13 +3,11 @@ package com.mysmsapp.privatesms.feature.search
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
@@ -167,17 +165,13 @@ class WaveAk3OfflineSearchTest {
         }
 
         composeRule.onNodeWithTag("search_filter_attachments").assertDoesNotExist()
+        composeRule.onNodeWithTag("search_filters_trigger").assertIsDisplayed()
         composeRule.onNodeWithTag("search_clear_filters_button").assertIsDisplayed().performClick()
         assertTrue(cleared)
 
-        composeRule
-            .onNodeWithTag("search_filter_media")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Media filter: Images"))
-        composeRule
-            .onNodeWithTag("search_filter_date")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Date range: Last 7d"))
-        composeRule
-            .onNodeWithTag("search_filter_sim")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "SIM filter: SIM 1"))
+        composeRule.onNodeWithTag("search_active_filter_category").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_active_filter_media").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_active_filter_date").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_active_filter_sim").performScrollTo().assertIsDisplayed()
     }
 }

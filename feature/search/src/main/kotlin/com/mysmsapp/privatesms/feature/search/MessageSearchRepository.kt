@@ -12,7 +12,10 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -44,7 +47,16 @@ enum class SearchMediaFilter(
 ) {
     ANY("Media"),
     IMAGES("Images"),
+    VIDEOS("Videos"),
     ATTACHMENTS("Files"),
+}
+
+enum class SearchSenderTypeFilter(
+    val label: String,
+) {
+    ANY("Any sender"),
+    KNOWN("Known"),
+    UNKNOWN("Unknown"),
 }
 
 data class SearchFilterCriteria(
@@ -58,20 +70,42 @@ data class SearchFilterCriteria(
     val mediaFilter: SearchMediaFilter = SearchMediaFilter.ANY,
     val contactFilter: String = "",
     val starredOnly: Boolean = false,
+    val senderTypeFilter: SearchSenderTypeFilter = SearchSenderTypeFilter.ANY,
+    val customStartMillis: Long? = null,
+    val customEndMillis: Long? = null,
 ) {
+    val hasCustomDateRange: Boolean
+        get() = customStartMillis != null || customEndMillis != null
+
     val hasActiveFilters: Boolean
-        get() =
-            category != null ||
-                dateRange != SearchDateRange.ANY ||
-                simFilter != SearchSimFilter.ANY ||
-                attachmentsOnly ||
-                amountOnly ||
-                unreadOnly ||
-                linksOnly ||
-                mediaFilter != SearchMediaFilter.ANY ||
-                contactFilter.isNotBlank() ||
-                starredOnly
+        get() = activeFilterCount > 0
+
+    val activeFilterCount: Int
+        get() {
+            var count = 0
+            if (category != null) count++
+            if (dateRange != SearchDateRange.ANY || hasCustomDateRange) count++
+            if (simFilter != SearchSimFilter.ANY) count++
+            if (mediaFilter != SearchMediaFilter.ANY || attachmentsOnly) count++
+            if (senderTypeFilter != SearchSenderTypeFilter.ANY) count++
+            if (contactFilter.isNotBlank()) count++
+            if (starredOnly) count++
+            if (unreadOnly) count++
+            if (linksOnly) count++
+            if (amountOnly) count++
+            return count
+        }
 }
+
+internal fun normalizeDateBounds(
+    startMillis: Long?,
+    endMillis: Long?,
+): Pair<Long?, Long?> =
+    if (startMillis != null && endMillis != null && startMillis > endMillis) {
+        endMillis to startMillis
+    } else {
+        startMillis to endMillis
+    }
 
 data class SearchQueryResults(
     val records: List<MessageMetaRecord>,
@@ -86,7 +120,7 @@ data class SearchQueryResults(
  * `TRASH_OWNED` items. Search terms are never logged.
  */
 @Singleton
-@Suppress("TooManyFunctions", "LongParameterList")
+@Suppress("TooManyFunctions", "LongParameterList", "LargeClass")
 class MessageSearchRepository private constructor(
     private val dao: VaultTrashDao,
     private val boundedQueryDao: BoundedMessageQueryDao?,
@@ -94,6 +128,7 @@ class MessageSearchRepository private constructor(
     private val classificationAuditDao: ClassificationAuditDao?,
     private val activeSimProvider: ActiveSimProvider,
     private val starredMessageDao: StarredMessageDao?,
+    private val contactsResolver: ContactsResolver,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
@@ -104,6 +139,7 @@ class MessageSearchRepository private constructor(
         classificationAuditDao: ClassificationAuditDao,
         activeSimProvider: ActiveSimProvider,
         starredMessageDao: StarredMessageDao,
+        contactsResolver: ContactsResolver,
     ) : this(
         dao = dao,
         boundedQueryDao = boundedQueryDao,
@@ -111,6 +147,25 @@ class MessageSearchRepository private constructor(
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = activeSimProvider,
         starredMessageDao = starredMessageDao,
+        contactsResolver = contactsResolver,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        boundedQueryDao: BoundedMessageQueryDao,
+        recentSearchQueryDao: RecentSearchQueryDao,
+        classificationAuditDao: ClassificationAuditDao,
+        activeSimProvider: ActiveSimProvider,
+        starredMessageDao: StarredMessageDao,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = boundedQueryDao,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = classificationAuditDao,
+        activeSimProvider = activeSimProvider,
+        starredMessageDao = starredMessageDao,
+        contactsResolver = EmptyContactsResolver,
         internalMarker = 0,
     )
 
@@ -127,6 +182,7 @@ class MessageSearchRepository private constructor(
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = activeSimProvider,
         starredMessageDao = null,
+        contactsResolver = EmptyContactsResolver,
         internalMarker = 0,
     )
 
@@ -136,6 +192,7 @@ class MessageSearchRepository private constructor(
         classificationAuditDao: ClassificationAuditDao,
         activeSimProvider: ActiveSimProvider,
         starredMessageDao: StarredMessageDao? = null,
+        contactsResolver: ContactsResolver = EmptyContactsResolver,
     ) : this(
         dao = dao,
         boundedQueryDao = null,
@@ -143,6 +200,7 @@ class MessageSearchRepository private constructor(
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = activeSimProvider,
         starredMessageDao = starredMessageDao,
+        contactsResolver = contactsResolver,
         internalMarker = 0,
     )
 
@@ -153,6 +211,21 @@ class MessageSearchRepository private constructor(
         classificationAuditDao = null,
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = null,
+        contactsResolver = EmptyContactsResolver,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        contactsResolver: ContactsResolver,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = null,
+        recentSearchQueryDao = null,
+        classificationAuditDao = null,
+        activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = null,
+        contactsResolver = contactsResolver,
         internalMarker = 0,
     )
 
@@ -166,6 +239,7 @@ class MessageSearchRepository private constructor(
         classificationAuditDao = null,
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = starredMessageDao,
+        contactsResolver = EmptyContactsResolver,
         internalMarker = 0,
     )
 
@@ -179,6 +253,7 @@ class MessageSearchRepository private constructor(
         classificationAuditDao = null,
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = null,
+        contactsResolver = EmptyContactsResolver,
         internalMarker = 0,
     )
 
@@ -193,6 +268,7 @@ class MessageSearchRepository private constructor(
         classificationAuditDao = classificationAuditDao,
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = null,
+        contactsResolver = EmptyContactsResolver,
         internalMarker = 0,
     )
 
@@ -245,48 +321,78 @@ class MessageSearchRepository private constructor(
             return SearchQueryResults(emptyList())
         }
 
+        if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY && !contactsResolver.hasReadContactsPermission()) {
+            return SearchQueryResults(emptyList())
+        }
+
         val effectivePageSize = pageSize.coerceAtLeast(1)
         val slotBySubId =
             activeSimProvider
                 .getActiveSims()
                 .associate { it.subscriptionId to it.slotNumber }
-        val cutoffMillis =
-            filters.dateRange.windowDays?.let { days ->
-                nowMillis - days * MILLIS_PER_DAY
-            }
+        val (minTimestampMillis, maxTimestampMillis) = resolveDateWindow(filters, nowMillis)
         val ftsMatchExpression = if (trimmed.isNotEmpty()) buildFtsMatchExpression(trimmed) else null
         if (trimmed.isNotEmpty() && ftsMatchExpression == null) {
             return SearchQueryResults(emptyList())
         }
 
         val boundedDao = boundedQueryDao
-        if (boundedDao != null) {
-            return executeBoundedSearch(
+        return if (boundedDao != null) {
+            executeBoundedSearch(
                 boundedDao = boundedDao,
                 ftsMatchExpression = ftsMatchExpression,
                 filters = filters,
-                cutoffMillis = cutoffMillis,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
+                slotBySubId = slotBySubId,
+                pageSize = effectivePageSize,
+            )
+        } else {
+            executeUnboundedSearch(
+                ftsMatchExpression = ftsMatchExpression,
+                filters = filters,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
                 slotBySubId = slotBySubId,
                 pageSize = effectivePageSize,
             )
         }
+    }
 
-        val baseResults =
-            if (ftsMatchExpression != null) {
-                dao
-                    .searchProviderBackedMessages(ftsMatchExpression)
-                    .asSequence()
-                    .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-                    .map { it.toDomainModel() }
-                    .toList()
-            } else {
-                dao
-                    .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
-                    .asSequence()
-                    .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-                    .map { it.toDomainModel() }
-                    .toList()
+    private fun resolveDateWindow(
+        filters: SearchFilterCriteria,
+        nowMillis: Long,
+    ): Pair<Long?, Long?> {
+        if (filters.hasCustomDateRange) {
+            return normalizeDateBounds(filters.customStartMillis, filters.customEndMillis)
+        }
+        val minTimestampMillis =
+            filters.dateRange.windowDays?.let { days ->
+                nowMillis - days * MILLIS_PER_DAY
             }
+        return minTimestampMillis to null
+    }
+
+    private suspend fun executeUnboundedSearch(
+        ftsMatchExpression: String?,
+        filters: SearchFilterCriteria,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
+        slotBySubId: Map<Int, Int>,
+        pageSize: Int,
+    ): SearchQueryResults {
+        val rawEntities =
+            if (ftsMatchExpression != null) {
+                dao.searchProviderBackedMessages(ftsMatchExpression)
+            } else {
+                dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+            }
+        val baseResults =
+            rawEntities
+                .asSequence()
+                .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+                .map { it.toDomainModel() }
+                .toList()
         if (baseResults.isEmpty()) {
             return SearchQueryResults(emptyList())
         }
@@ -298,14 +404,12 @@ class MessageSearchRepository private constructor(
             } else {
                 emptySet()
             }
-        val fullBodiesByMetaId =
-            if (filters.amountOnly || filters.linksOnly) {
-                dao
-                    .getFtsSearchableBodiesByIds(baseResults.map { it.messageMetaId })
-                    .associate { it.messageMetaId to it.searchableBody }
-            } else {
-                emptyMap()
-            }
+        val fullBodiesByMetaId = loadFullBodiesIfNeeded(baseResults, filters)
+        val savedStatusByAddress =
+            resolveSavedContactStatusIfNeeded(
+                addresses = baseResults.map { it.address },
+                senderTypeFilter = filters.senderTypeFilter,
+            )
         val matchedRecords =
             baseResults
                 .asSequence()
@@ -314,22 +418,35 @@ class MessageSearchRepository private constructor(
                         record = record,
                         candidateBody = fullBodiesByMetaId[record.messageMetaId] ?: record.previewSummary,
                         filters = filters,
-                        cutoffMillis = cutoffMillis,
+                        minTimestampMillis = minTimestampMillis,
+                        maxTimestampMillis = maxTimestampMillis,
                         categoriesByMetaId = categoriesByMetaId,
                         slotBySubId = slotBySubId,
                         starredMessageIds = starredMessageIds,
+                        savedStatusByAddress = savedStatusByAddress,
                     )
                 }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
-                .take(effectivePageSize)
+                .take(pageSize)
                 .toList()
 
         val matchedIds = matchedRecords.mapTo(HashSet(matchedRecords.size)) { it.messageMetaId }
-        val matchedCategories = categoriesByMetaId.filterKeys { it in matchedIds }
         return SearchQueryResults(
             records = matchedRecords,
-            categoriesByMetaId = matchedCategories,
+            categoriesByMetaId = categoriesByMetaId.filterKeys { it in matchedIds },
         )
     }
+
+    private suspend fun loadFullBodiesIfNeeded(
+        records: List<MessageMetaRecord>,
+        filters: SearchFilterCriteria,
+    ): Map<Long, String> =
+        if (filters.amountOnly || filters.linksOnly || filters.mediaFilter == SearchMediaFilter.VIDEOS) {
+            dao
+                .getFtsSearchableBodiesByIds(records.map { it.messageMetaId })
+                .associate { it.messageMetaId to it.searchableBody }
+        } else {
+            emptyMap()
+        }
 
     private data class BoundedSqlFilterParams(
         val minTimestampMillis: Long?,
@@ -380,7 +497,10 @@ class MessageSearchRepository private constructor(
             simSlot = sqlSimSlot,
             hasFallbackSubIds = hasFallbackSubIds,
             fallbackSubIds = if (hasFallbackSubIds) matchingFallbackSubIds else BoundedMessageQueryDao.EMPTY_SUB_ID_SENTINEL,
-            attachmentsOnly = filters.attachmentsOnly || filters.mediaFilter == SearchMediaFilter.ATTACHMENTS,
+            attachmentsOnly =
+                filters.attachmentsOnly ||
+                    filters.mediaFilter == SearchMediaFilter.ATTACHMENTS ||
+                    filters.mediaFilter == SearchMediaFilter.VIDEOS,
             imagesOnly = filters.mediaFilter == SearchMediaFilter.IMAGES,
             unreadOnly = filters.unreadOnly,
             contactFilterPattern = sqlContactPattern,
@@ -442,11 +562,12 @@ class MessageSearchRepository private constructor(
         boundedDao: BoundedMessageQueryDao,
         ftsMatchExpression: String?,
         filters: SearchFilterCriteria,
-        cutoffMillis: Long?,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         pageSize: Int,
     ): SearchQueryResults {
-        val params = buildBoundedSqlFilterParams(filters, cutoffMillis, slotBySubId)
+        val params = buildBoundedSqlFilterParams(filters, minTimestampMillis, slotBySubId)
         val collected = ArrayList<MessageMetaRecord>(pageSize)
         var cursorTimestamp: Long? = null
         var cursorMetaId = Long.MAX_VALUE
@@ -463,10 +584,18 @@ class MessageSearchRepository private constructor(
                 )
             if (rawPage.isEmpty()) break
 
+            val savedStatusByAddress =
+                resolveSavedContactStatusIfNeeded(
+                    addresses = rawPage.map { it.meta.address },
+                    senderTypeFilter = filters.senderTypeFilter,
+                )
             collectMatchingRows(
                 rawPage = rawPage,
                 filters = filters,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
                 slotBySubId = slotBySubId,
+                savedStatusByAddress = savedStatusByAddress,
                 pageSize = pageSize,
                 collected = collected,
             )
@@ -488,7 +617,10 @@ class MessageSearchRepository private constructor(
     private fun collectMatchingRows(
         rawPage: List<ProviderBackedSearchRow>,
         filters: SearchFilterCriteria,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
+        savedStatusByAddress: Map<String, Boolean>,
         pageSize: Int,
         collected: MutableList<MessageMetaRecord>,
     ) {
@@ -497,10 +629,36 @@ class MessageSearchRepository private constructor(
             if (entity.storageState != MessageStorageState.PROVIDER_BACKED) continue
             val record = entity.toDomainModel()
             val candidateBody = row.searchableBody ?: record.previewSummary
-            if (!matchesPostFilters(record, candidateBody, filters, slotBySubId)) continue
+            val matched =
+                matchesPostFilters(
+                    record = record,
+                    candidateBody = candidateBody,
+                    filters = filters,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    slotBySubId = slotBySubId,
+                    savedStatusByAddress = savedStatusByAddress,
+                )
+            if (!matched) continue
             collected += enrichResolvedSimSlot(record, slotBySubId)
             if (collected.size >= pageSize) break
         }
+    }
+
+    private fun resolveSavedContactStatusIfNeeded(
+        addresses: Collection<String>,
+        senderTypeFilter: SearchSenderTypeFilter,
+    ): Map<String, Boolean> {
+        if (senderTypeFilter == SearchSenderTypeFilter.ANY || addresses.isEmpty()) {
+            return emptyMap()
+        }
+        if (!contactsResolver.hasReadContactsPermission()) {
+            return emptyMap()
+        }
+        return runCatching { contactsResolver.resolveSavedContactStatus(addresses) }
+            .onFailure { error ->
+                if (error is CancellationException) throw error
+            }.getOrDefault(emptyMap())
     }
 
     private fun escapeSqlLikeLiteral(value: String): String =
@@ -623,13 +781,14 @@ class MessageSearchRepository private constructor(
         record: MessageMetaRecord,
         candidateBody: String,
         filters: SearchFilterCriteria,
-        cutoffMillis: Long?,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
         categoriesByMetaId: Map<Long, SmsCategory>,
         slotBySubId: Map<Int, Int>,
         starredMessageIds: Set<String> = emptySet(),
+        savedStatusByAddress: Map<String, Boolean> = emptyMap(),
     ): Boolean {
         if (record.storageState != MessageStorageState.PROVIDER_BACKED) return false
-        if (cutoffMillis != null && record.timestampMillis < cutoffMillis) return false
         if (filters.attachmentsOnly && !hasAttachment(record)) return false
         if (filters.category != null && !matchesCategory(record, filters.category, categoriesByMetaId)) {
             return false
@@ -638,7 +797,15 @@ class MessageSearchRepository private constructor(
             val canonicalId = record.canonicalMessageId()
             if (canonicalId == null || canonicalId !in starredMessageIds) return false
         }
-        return matchesPostFilters(record, candidateBody, filters, slotBySubId)
+        return matchesPostFilters(
+            record = record,
+            candidateBody = candidateBody,
+            filters = filters,
+            minTimestampMillis = minTimestampMillis,
+            maxTimestampMillis = maxTimestampMillis,
+            slotBySubId = slotBySubId,
+            savedStatusByAddress = savedStatusByAddress,
+        )
     }
 
     @Suppress("CyclomaticComplexMethod")
@@ -646,12 +813,22 @@ class MessageSearchRepository private constructor(
         record: MessageMetaRecord,
         candidateBody: String,
         filters: SearchFilterCriteria,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
+        savedStatusByAddress: Map<String, Boolean> = emptyMap(),
     ): Boolean {
+        if (minTimestampMillis != null && record.timestampMillis < minTimestampMillis) return false
+        if (maxTimestampMillis != null && record.timestampMillis > maxTimestampMillis) return false
         if (filters.amountOnly && !containsAmount(candidateBody)) return false
         if (filters.unreadOnly && record.isRead) return false
         if (filters.linksOnly && !containsLink(candidateBody)) return false
-        if (filters.mediaFilter != SearchMediaFilter.ANY && !matchesMediaFilter(record, filters.mediaFilter)) {
+        if (filters.mediaFilter != SearchMediaFilter.ANY && !matchesMediaFilter(record, candidateBody, filters.mediaFilter)) {
+            return false
+        }
+        if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY &&
+            !matchesSenderType(record, filters.senderTypeFilter, savedStatusByAddress)
+        ) {
             return false
         }
         if (filters.contactFilter.isNotBlank() && !matchesContact(record, filters.contactFilter)) {
@@ -670,13 +847,43 @@ class MessageSearchRepository private constructor(
 
     private fun matchesMediaFilter(
         record: MessageMetaRecord,
+        candidateBody: String,
         mediaFilter: SearchMediaFilter,
     ): Boolean =
         when (mediaFilter) {
             SearchMediaFilter.ANY -> true
             SearchMediaFilter.IMAGES -> record.mmsPhotoCount > 0
+            SearchMediaFilter.VIDEOS -> isVideoMessage(record, candidateBody)
             SearchMediaFilter.ATTACHMENTS -> hasAttachment(record)
         }
+
+    private fun isVideoMessage(
+        record: MessageMetaRecord,
+        candidateBody: String,
+    ): Boolean {
+        if (!hasAttachment(record)) return false
+        return hasVideoMarker(record.previewSummary) || hasVideoMarker(candidateBody)
+    }
+
+    private fun hasVideoMarker(text: String): Boolean {
+        if (text.isBlank()) return false
+        return text.contains(MMS_VIDEO_MARKER, ignoreCase = true) ||
+            text.contains(VIDEO_MIME_PREFIX, ignoreCase = true) ||
+            VIDEO_FILE_EXTENSION_REGEX.containsMatchIn(text)
+    }
+
+    private fun matchesSenderType(
+        record: MessageMetaRecord,
+        senderTypeFilter: SearchSenderTypeFilter,
+        savedStatusByAddress: Map<String, Boolean>,
+    ): Boolean {
+        val isSaved = savedStatusByAddress[record.address] == true
+        return when (senderTypeFilter) {
+            SearchSenderTypeFilter.ANY -> true
+            SearchSenderTypeFilter.KNOWN -> isSaved
+            SearchSenderTypeFilter.UNKNOWN -> !isSaved
+        }
+    }
 
     private fun containsAmount(preview: String): Boolean = AMOUNT_REGEX.containsMatchIn(preview)
 
@@ -731,6 +938,9 @@ class MessageSearchRepository private constructor(
         const val DEFAULT_SEARCH_PAGE_LIMIT = 200
         const val ASCII_MAX_CODE = 128
         const val MAX_RECENT_QUERIES = 10
+        const val MMS_VIDEO_MARKER = "mms video"
+        const val VIDEO_MIME_PREFIX = "video/"
+        val VIDEO_FILE_EXTENSION_REGEX = Regex("""(?i)\b\S+\.(?:mp4|mov|mkv|webm|3gp|m4v)\b""")
         val AMOUNT_REGEX =
             Regex(
                 pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",
