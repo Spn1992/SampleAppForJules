@@ -227,7 +227,6 @@ fun PrivateSmsFilterChip(
                 Modifier
                     .size(FilterChipDefaults.IconSize)
                     .testTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG),
-            tint = MaterialTheme.colorScheme.onSecondaryContainer,
         )
     },
 ) {
