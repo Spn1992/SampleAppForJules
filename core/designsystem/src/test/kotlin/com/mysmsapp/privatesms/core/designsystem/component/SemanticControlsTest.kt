@@ -291,4 +291,50 @@ class SemanticControlsTest {
             chip.fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.ContentDescription) { null },
         )
     }
+
+    @Test
+    fun privateSmsFilterChip_showsDefaultCheckmarkWithoutLeadingIconAndAllowsOverride() {
+        composeRule.setContent {
+            var defaultChipSelected by remember { mutableStateOf(false) }
+            var overrideChipSelected by remember { mutableStateOf(true) }
+            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                Column {
+                    PrivateSmsFilterChip(
+                        selected = defaultChipSelected,
+                        onClick = { defaultChipSelected = !defaultChipSelected },
+                        label = { Text("Personal") },
+                        modifier = Modifier.testTag("default_filter_chip"),
+                    )
+                    PrivateSmsFilterChip(
+                        selected = overrideChipSelected,
+                        onClick = { overrideChipSelected = !overrideChipSelected },
+                        label = { Text("Pinned") },
+                        selectedLeadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                modifier = Modifier.testTag("custom_selected_icon"),
+                            )
+                        },
+                        modifier = Modifier.testTag("override_filter_chip"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Default chip starts unselected with no checkmark
+        composeRule.onNodeWithTag("default_filter_chip").assertIsNotSelected()
+        composeRule.onNodeWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true).assertDoesNotExist()
+
+        // Selecting default chip renders the default checkmark leading icon
+        composeRule.onNodeWithTag("default_filter_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("default_filter_chip").assertIsSelected()
+        composeRule.onNodeWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true).assertIsDisplayed()
+
+        // Override chip renders caller-supplied selectedLeadingIcon instead of default checkmark
+        composeRule.onNodeWithTag("override_filter_chip").assertIsSelected()
+        composeRule.onNodeWithTag("custom_selected_icon", useUnmergedTree = true).assertIsDisplayed()
+    }
 }
