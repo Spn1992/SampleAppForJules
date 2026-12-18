@@ -115,6 +115,7 @@ class WaveAr6SettingsFixesTest {
                     override fun clear() = Unit
                 }
             val financeManager = FinanceAuthSessionManager(pinStore = failingPinStore)
+            financeManager.awaitHydration()
             var eraseCount = 0
             val viewModel =
                 createSettingsViewModel(
