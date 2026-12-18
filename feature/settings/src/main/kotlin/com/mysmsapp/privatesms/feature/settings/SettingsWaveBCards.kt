@@ -1,11 +1,9 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,22 +13,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -56,14 +49,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
@@ -113,20 +105,20 @@ internal fun SettingsDefaultInboxTabCard(
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .selectableGroup()
                         .semantics { contentDescription = groupCd },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 DEFAULT_TAB_OPTIONS.forEach { tab ->
                     val isSelected = tab == selectedTab
-                    SelectablePillOption(
+                    SettingsSelectablePill(
                         label = tab.label,
-                        isSelected = isSelected,
+                        selected = isSelected,
                         onClick = { onSelectDefaultTab(tab) },
                         testTag = SettingsTestTags.defaultInboxTabOption(tab),
                     )
@@ -312,18 +304,12 @@ private fun SettingsOfflineTroubleshootingDialog(onDismiss: () -> Unit) {
             R.string.settings_help_faq_notifications_title to R.string.settings_help_faq_notifications_body,
             R.string.settings_help_faq_backup_title to R.string.settings_help_faq_backup_body,
         )
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag(SettingsTestTags.SETTINGS_HELP_DIALOG),
-        title = {
-            Text(
-                text = stringResource(R.string.settings_help_dialog_title),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.settings_help_dialog_title),
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 faqEntries.forEachIndexed { index, (titleRes, bodyRes) ->
@@ -363,6 +349,8 @@ internal fun SettingsNotificationsCard(
     onOpenAppNotificationSettings: () -> Unit,
     onOpenChannelSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
+    hideNotificationPreviews: Boolean = false,
+    onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
 ) {
     Surface(
         modifier =
@@ -432,6 +420,16 @@ internal fun SettingsNotificationsCard(
                     )
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            PrivateSmsToggleRow(
+                title = stringResource(R.string.settings_notifications_hide_previews_title),
+                subtitle = stringResource(R.string.settings_notifications_hide_previews_subtitle),
+                checked = hideNotificationPreviews,
+                onCheckedChange = onToggleHideNotificationPreviews,
+                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH),
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -1017,20 +1015,23 @@ internal fun SettingsSmartSortingCard(
 
     val folderToRename = renamingFolder
     if (folderToRename != null) {
-        AlertDialog(
+        var renameValidationError by remember(folderToRename.folderId) { mutableStateOf<String?>(null) }
+        val renameEmptyError = stringResource(R.string.settings_smart_sorting_rename_empty_error)
+        PrivateSmsAlertDialog(
             onDismissRequest = { renamingFolder = null },
-            title = { Text(text = stringResource(R.string.settings_smart_sorting_rename_dialog_title)) },
+            title = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
             text = {
                 Column(
-                    modifier =
-                        Modifier
-                            .verticalScroll(rememberScrollState())
-                            .imePadding(),
+                    modifier = Modifier.imePadding(),
                 ) {
                     PrivateSmsLabeledTextField(
                         value = renameInput,
-                        onValueChange = { renameInput = it },
+                        onValueChange = {
+                            renameInput = it
+                            renameValidationError = null
+                        },
                         label = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
+                        errorMessage = renameValidationError,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1040,7 +1041,11 @@ internal fun SettingsSmartSortingCard(
                 TextButton(
                     onClick = {
                         val trimmed = renameInput.trim()
-                        if (trimmed.isNotEmpty() && !trimmed.equals(folderToRename.displayName, ignoreCase = true)) {
+                        if (trimmed.isEmpty()) {
+                            renameValidationError = renameEmptyError
+                            return@TextButton
+                        }
+                        if (!trimmed.equals(folderToRename.displayName, ignoreCase = true)) {
                             onRenameCustomFolder(folderToRename.displayName, trimmed)
                         }
                         renamingFolder = null
@@ -1107,92 +1112,21 @@ private fun <T> RetentionSelectorRow(
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Row(
+        FlowRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             options.forEach { option ->
                 val isSelected = option == selectedOption
-                SelectablePillOption(
+                SettingsSelectablePill(
                     label = labelFor(option),
-                    isSelected = isSelected,
+                    selected = isSelected,
                     onClick = { onSelect(option) },
                     testTag = tagFor(option),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SelectablePillOption(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    Surface(
-        modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .clip(CircleShape)
-                .selectable(
-                    selected = isSelected,
-                    role = Role.RadioButton,
-                    onClick = onClick,
-                ).testTag(testTag)
-                .semantics {
-                    role = Role.RadioButton
-                    selected = isSelected
-                },
-        shape = CircleShape,
-        color =
-            if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-        border =
-            if (isSelected) {
-                null
-            } else {
-                BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
-            },
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-                Text(
-                    text = label,
-                    style =
-                        MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                    color =
-                        if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    maxLines = 1,
-                    softWrap = false,
                 )
             }
         }

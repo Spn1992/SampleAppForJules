@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -91,6 +92,11 @@ data class SettingsUiState(
     val autoDownloadMmsWhenRoamingEnabled: Boolean = MmsAutoDownloadPreferencesStore.DEFAULT_AUTO_DOWNLOAD_MMS_ROAMING,
     val savedKeywordRules: List<SavedKeywordRuleSummary> = emptyList(),
     val isEraseAllAuthPending: Boolean = false,
+    val hideNotificationPreviews: Boolean = false,
+    val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
+    val simpleCharactersEnabled: Boolean = false,
+    val leftSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(leftSwipeAction),
+    val rightSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(rightSwipeAction),
 )
 
 sealed interface SettingsEffect {
@@ -149,6 +155,8 @@ class SettingsViewModel private constructor(
     private val mmsAutoDownloadPreferencesStore: MmsAutoDownloadPreferencesStore? = null,
     private val keywordSortingRulesStore: KeywordSortingRulesStore? = null,
     private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
+    private val financeAuthSessionManager: FinanceAuthSessionManager? = null,
+    private val settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -177,6 +185,8 @@ class SettingsViewModel private constructor(
         mmsAutoDownloadPreferencesStore: MmsAutoDownloadPreferencesStore,
         keywordSortingRulesStore: KeywordSortingRulesStore,
         vaultAuthSessionManager: VaultAuthSessionManager,
+        financeAuthSessionManager: FinanceAuthSessionManager,
+        settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -205,6 +215,8 @@ class SettingsViewModel private constructor(
         mmsAutoDownloadPreferencesStore = mmsAutoDownloadPreferencesStore,
         keywordSortingRulesStore = keywordSortingRulesStore,
         vaultAuthSessionManager = vaultAuthSessionManager,
+        financeAuthSessionManager = financeAuthSessionManager,
+        settingsExperiencePreferencesStore = settingsExperiencePreferencesStore,
     )
 
     constructor(
@@ -287,6 +299,8 @@ class SettingsViewModel private constructor(
         mmsAutoDownloadPreferencesStore: MmsAutoDownloadPreferencesStore? = null,
         keywordSortingRulesStore: KeywordSortingRulesStore? = null,
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
+        financeAuthSessionManager: FinanceAuthSessionManager? = null,
+        settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore? = null,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -318,6 +332,8 @@ class SettingsViewModel private constructor(
         mmsAutoDownloadPreferencesStore = mmsAutoDownloadPreferencesStore,
         keywordSortingRulesStore = keywordSortingRulesStore,
         vaultAuthSessionManager = vaultAuthSessionManager,
+        financeAuthSessionManager = financeAuthSessionManager,
+        settingsExperiencePreferencesStore = settingsExperiencePreferencesStore,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -360,10 +376,22 @@ class SettingsViewModel private constructor(
         if (swipeGesturePreferencesStore != null) {
             viewModelScope.launch {
                 swipeGesturePreferencesStore.observePreferences().collect { prefs ->
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { current ->
+                        current.copy(
                             leftSwipeAction = prefs.leftSwipeAction,
                             rightSwipeAction = prefs.rightSwipeAction,
+                            leftSwipeOption =
+                                if (current.leftSwipeOption.coreAction != null) {
+                                    SwipeActionUiOption.fromCoreAction(prefs.leftSwipeAction)
+                                } else {
+                                    current.leftSwipeOption
+                                },
+                            rightSwipeOption =
+                                if (current.rightSwipeOption.coreAction != null) {
+                                    SwipeActionUiOption.fromCoreAction(prefs.rightSwipeAction)
+                                } else {
+                                    current.rightSwipeOption
+                                },
                         )
                     }
                 }
@@ -477,6 +505,25 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 keywordSortingRulesStore.observeRules().collect { rules ->
                     _uiState.update { it.copy(savedKeywordRules = rules) }
+                }
+            }
+        }
+        if (settingsExperiencePreferencesStore != null) {
+            viewModelScope.launch {
+                settingsExperiencePreferencesStore.observePreferences().collect { prefs ->
+                    _uiState.update { current ->
+                        current.copy(
+                            hideNotificationPreviews = prefs.hideNotificationPreviews,
+                            chatFontSize = prefs.chatFontSize,
+                            simpleCharactersEnabled = prefs.simpleCharactersEnabled,
+                            leftSwipeOption =
+                                prefs.leftSwipeOverride
+                                    ?: SwipeActionUiOption.fromCoreAction(current.leftSwipeAction),
+                            rightSwipeOption =
+                                prefs.rightSwipeOverride
+                                    ?: SwipeActionUiOption.fromCoreAction(current.rightSwipeAction),
+                        )
+                    }
                 }
             }
         }
@@ -819,27 +866,46 @@ class SettingsViewModel private constructor(
     }
 
     fun requiresAuthenticationForDataErasure(isBiometricAvailable: Boolean = false): Boolean {
-        val manager = vaultAuthSessionManager ?: return false
-        return manager.isAppLockEnabled.value ||
-            manager.isPinConfigured.value ||
-            manager.hasPinStorageReadError.value ||
-            isBiometricAvailable
+        val vaultManager = vaultAuthSessionManager
+        val financeManager = financeAuthSessionManager
+        val vaultProtected =
+            vaultManager != null &&
+                (
+                    vaultManager.isAppLockEnabled.value ||
+                        vaultManager.isPinConfigured.value ||
+                        vaultManager.hasPinStorageReadError.value
+                )
+        val financeProtected =
+            financeManager != null &&
+                (
+                    financeManager.isFinanceLockEnabled.value ||
+                        financeManager.isPinConfigured.value ||
+                        financeManager.hasPinStorageReadError.value
+                )
+        return vaultProtected ||
+            financeProtected ||
+            ((vaultManager != null || financeManager != null) && isBiometricAvailable)
     }
 
     fun onRequestEraseAllAppManagedData(isBiometricAvailable: Boolean = false) {
-        val manager = vaultAuthSessionManager
-        if (manager == null) {
+        val vaultManager = vaultAuthSessionManager
+        val financeManager = financeAuthSessionManager
+        if (vaultManager == null && financeManager == null) {
             executeEraseAllAppManagedData()
             return
         }
         viewModelScope.launch {
-            manager.awaitHydration()
-            if (manager.hasPinStorageReadError.value && !isBiometricAvailable) {
+            vaultManager?.awaitHydration()
+            financeManager?.awaitHydration()
+            val hasPinStorageReadError =
+                vaultManager?.hasPinStorageReadError?.value == true ||
+                    financeManager?.hasPinStorageReadError?.value == true
+            if (hasPinStorageReadError && !isBiometricAvailable) {
                 _uiState.update {
                     it.copy(
                         isEraseAllAuthPending = false,
                         statusAnnouncement =
-                            "Unable to verify Vault PIN storage. App-managed data was not erased.",
+                            "Unable to verify Vault or Finance Passbook PIN storage. App-managed data was not erased.",
                     )
                 }
                 return@launch
@@ -1162,10 +1228,12 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 leftSwipeAction = action,
+                leftSwipeOption = SwipeActionUiOption.fromCoreAction(action),
                 statusAnnouncement = "Left swipe set to ${action.label}.",
             )
         }
         viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setLeftSwipeOverride(null)
             swipeGesturePreferencesStore?.setLeftSwipeAction(action)
         }
     }
@@ -1174,11 +1242,93 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 rightSwipeAction = action,
+                rightSwipeOption = SwipeActionUiOption.fromCoreAction(action),
                 statusAnnouncement = "Right swipe set to ${action.label}.",
             )
         }
         viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setRightSwipeOverride(null)
             swipeGesturePreferencesStore?.setRightSwipeAction(action)
+        }
+    }
+
+    fun onSelectLeftSwipeOption(option: SwipeActionUiOption) {
+        val coreAction = option.coreAction
+        if (coreAction != null) {
+            onSelectLeftSwipeAction(coreAction)
+            return
+        }
+        _uiState.update {
+            it.copy(
+                leftSwipeOption = option,
+                statusAnnouncement = "Left swipe set to ${option.label}.",
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setLeftSwipeOverride(option)
+        }
+    }
+
+    fun onSelectRightSwipeOption(option: SwipeActionUiOption) {
+        val coreAction = option.coreAction
+        if (coreAction != null) {
+            onSelectRightSwipeAction(coreAction)
+            return
+        }
+        _uiState.update {
+            it.copy(
+                rightSwipeOption = option,
+                statusAnnouncement = "Right swipe set to ${option.label}.",
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setRightSwipeOverride(option)
+        }
+    }
+
+    fun onToggleHideNotificationPreviews(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                hideNotificationPreviews = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "Lock-screen message previews hidden."
+                    } else {
+                        "Lock-screen message previews shown."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setHideNotificationPreviews(enabled)
+        }
+    }
+
+    fun onSelectChatFontSize(fontSize: ChatFontSizeOption) {
+        _uiState.update {
+            it.copy(
+                chatFontSize = fontSize,
+                statusAnnouncement = "Chat text size set to ${fontSize.label}.",
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setChatFontSize(fontSize)
+        }
+    }
+
+    fun onToggleSimpleCharacters(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                simpleCharactersEnabled = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "Simple characters conversion enabled for outgoing SMS."
+                    } else {
+                        "Simple characters conversion disabled."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setSimpleCharactersEnabled(enabled)
         }
     }
 

@@ -10,11 +10,9 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,7 +26,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,7 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -47,9 +43,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,22 +53,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,6 +72,7 @@ import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -97,7 +90,11 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+@Suppress("TooManyFunctions")
 object SettingsTestTags {
     const val LOST_ROLE_BANNER = "lost_default_sms_banner"
     const val BANNER_RESTORE_BUTTON = "lost_default_sms_restore_button"
@@ -132,6 +129,9 @@ object SettingsTestTags {
     const val SETTINGS_STATUS_ANNOUNCEMENT = "settings_status_announcement"
     const val SETTINGS_DELIVERY_REPORTS_CARD = "settings_delivery_reports_card"
     const val SETTINGS_DELIVERY_REPORTS_SWITCH = "settings_delivery_reports_switch"
+    const val SETTINGS_SIMPLE_CHARACTERS_CARD = "settings_simple_characters_card"
+    const val SETTINGS_SIMPLE_CHARACTERS_SWITCH = "settings_simple_characters_switch"
+    const val SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH = "settings_hide_notification_previews_switch"
     const val SETTINGS_SPAM_AND_BLOCKED_CARD = "settings_spam_and_blocked_card"
     const val SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON = "settings_open_spam_and_blocked_button"
 
@@ -139,7 +139,13 @@ object SettingsTestTags {
 
     fun rightSwipeOption(action: InboxSwipeAction): String = "settings_right_swipe_${action.name.lowercase()}"
 
+    fun leftSwipeUiOption(option: SwipeActionUiOption): String = "settings_left_swipe_${option.name.lowercase()}"
+
+    fun rightSwipeUiOption(option: SwipeActionUiOption): String = "settings_right_swipe_${option.name.lowercase()}"
+
     fun themeOption(preference: ThemePreference): String = "settings_theme_option_${preference.name.lowercase()}"
+
+    fun chatFontSizeOption(option: ChatFontSizeOption): String = "settings_chat_font_size_${option.name.lowercase()}"
 
     fun defaultInboxTabOption(tab: InboxFilterTab): String = "settings_default_tab_${tab.name.lowercase()}"
 
@@ -237,7 +243,7 @@ fun SettingsRoute(
     onOpenBackupClick: (() -> Unit)? = null,
     onOpenAppLockClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    onOpenSpamAndBlockedClick: () -> Unit = {},
+    onOpenSpamAndBlockedClick: (() -> Unit)? = null,
     onWholeAppFlagSecureChanged: ((Boolean) -> Unit)? = null,
     onOtpClipboardAutoClearSecondsChanged: ((Int) -> Unit)? = null,
     authSessionManager: VaultAuthSessionManager? = null,
@@ -245,6 +251,7 @@ fun SettingsRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var pendingDiagnosticsExport by remember { mutableStateOf<String?>(null) }
     var showErasePinSheet by remember { mutableStateOf(false) }
     var erasePinError by remember { mutableStateOf<String?>(null) }
@@ -334,14 +341,18 @@ fun SettingsRoute(
             val payload = pendingDiagnosticsExport
             pendingDiagnosticsExport = null
             if (uri != null && payload != null) {
-                val ok =
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(payload.toByteArray(Charsets.UTF_8))
-                            stream.flush()
-                        } != null
-                    }.getOrDefault(false)
-                viewModel.onDiagnosticsFileExported(ok)
+                coroutineScope.launch {
+                    val ok =
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                                    stream.write(payload.toByteArray(Charsets.UTF_8))
+                                    stream.flush()
+                                } != null
+                            }.getOrDefault(false)
+                        }
+                    viewModel.onDiagnosticsFileExported(ok)
+                }
             }
         }
 
@@ -516,6 +527,11 @@ fun SettingsRoute(
             onSaveKeywordRule = viewModel::onSaveKeywordRule,
             onToggleKeywordRuleEnabled = viewModel::onToggleKeywordRuleEnabled,
             onDeleteKeywordRule = viewModel::onDeleteKeywordRule,
+            onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
+            onSelectChatFontSize = viewModel::onSelectChatFontSize,
+            onToggleSimpleCharacters = viewModel::onToggleSimpleCharacters,
+            onSelectLeftSwipeOption = viewModel::onSelectLeftSwipeOption,
+            onSelectRightSwipeOption = viewModel::onSelectRightSwipeOption,
         )
 
         if (showErasePinSheet && authSessionManager != null && authOrchestrator != null) {
@@ -581,7 +597,7 @@ fun SettingsScreen(
     onResortAllMessages: () -> Unit = {},
     modifier: Modifier = Modifier,
     onToggleSmsDeliveryReports: (Boolean) -> Unit = {},
-    onOpenSpamAndBlockedClick: () -> Unit = {},
+    onOpenSpamAndBlockedClick: (() -> Unit)? = null,
     onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
     onDismissRootWarning: () -> Unit = {},
     onRefreshStorageUsage: () -> Unit = {},
@@ -615,10 +631,37 @@ fun SettingsScreen(
     ) -> Unit = { _, _, _, _, _ -> },
     onToggleKeywordRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteKeywordRule: (String) -> Unit = {},
+    onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
+    onSelectChatFontSize: (ChatFontSizeOption) -> Unit = {},
+    onToggleSimpleCharacters: (Boolean) -> Unit = {},
+    onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit = { option ->
+        option.coreAction?.let(onSelectLeftSwipeAction)
+    },
+    onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit = { option ->
+        option.coreAction?.let(onSelectRightSwipeAction)
+    },
 ) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(uiState.statusAnnouncement) {
+        val message = uiState.statusAnnouncement?.takeIf { it.isNotBlank() }
+        if (message != null) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier =
+                    Modifier
+                        .testTag(SettingsTestTags.SETTINGS_STATUS_ANNOUNCEMENT)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        },
         topBar = {
             Row(
                 modifier =
@@ -653,21 +696,25 @@ fun SettingsScreen(
             }
         },
     ) { innerPadding ->
+        val snackbarClearance = if (snackbarHostState.currentSnackbarData != null) 88.dp else 0.dp
         Column(
             modifier =
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .padding(bottom = snackbarClearance)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Appearance Card (System / Light / Dark / AMOLED + Android 12+ Dynamic colour)
+            // Appearance Card (System / Light / Dark / AMOLED + Chat text size + Android 12+ Dynamic colour)
             SettingsAppearanceCard(
                 selectedPreference = uiState.themePreference,
+                selectedChatFontSize = uiState.chatFontSize,
                 dynamicColor = uiState.dynamicColor,
                 showDynamicColorToggle = showDynamicColorToggle,
                 onSelectThemePreference = onSelectThemePreference,
+                onSelectChatFontSize = onSelectChatFontSize,
                 onToggleDynamicColor = onToggleDynamicColor,
             )
 
@@ -771,16 +818,16 @@ fun SettingsScreen(
 
                     SwipeActionSelectorRow(
                         title = stringResource(R.string.settings_swipe_left_title),
-                        selectedAction = uiState.leftSwipeAction,
-                        onSelectAction = onSelectLeftSwipeAction,
-                        tagForAction = SettingsTestTags::leftSwipeOption,
+                        selectedOption = uiState.leftSwipeOption,
+                        onSelectOption = onSelectLeftSwipeOption,
+                        tagForOption = SettingsTestTags::leftSwipeUiOption,
                     )
 
                     SwipeActionSelectorRow(
                         title = stringResource(R.string.settings_swipe_right_title),
-                        selectedAction = uiState.rightSwipeAction,
-                        onSelectAction = onSelectRightSwipeAction,
-                        tagForAction = SettingsTestTags::rightSwipeOption,
+                        selectedOption = uiState.rightSwipeOption,
+                        onSelectOption = onSelectRightSwipeOption,
+                        tagForOption = SettingsTestTags::rightSwipeUiOption,
                     )
                 }
             }
@@ -797,6 +844,8 @@ fun SettingsScreen(
                 channels = uiState.notificationChannels,
                 onOpenAppNotificationSettings = onOpenAppNotificationSettings,
                 onOpenChannelSettings = onOpenChannelSettings,
+                hideNotificationPreviews = uiState.hideNotificationPreviews,
+                onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
             )
 
             // Contacts Permission Recovery Card (shown when READ_CONTACTS was skipped or revoked)
@@ -832,19 +881,6 @@ fun SettingsScreen(
                 onToggleKeywordRuleEnabled = onToggleKeywordRuleEnabled,
                 onDeleteKeywordRule = onDeleteKeywordRule,
             )
-
-            if (!uiState.statusAnnouncement.isNullOrBlank()) {
-                Text(
-                    text = uiState.statusAnnouncement,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(SettingsTestTags.SETTINGS_STATUS_ANNOUNCEMENT)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
 
             if (uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed) {
                 SettingsRootTamperWarningBanner(
@@ -960,10 +996,61 @@ fun SettingsScreen(
                 }
             }
 
+            // Encrypted Backup & Restore Card (grouped with Vault & Privacy controls)
+            if (onOpenBackupClick != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_backup_card_title),
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_backup_card_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = onOpenBackupClick,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON),
+                            shape = CircleShape,
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_backup_card_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+            }
+
             // SMS Delivery Reports Toggle Card
             SettingsSmsDeliveryReportsCard(
                 enabled = uiState.smsDeliveryReportsEnabled,
                 onToggleEnabled = onToggleSmsDeliveryReports,
+            )
+
+            // Simple Characters (GSM-7 Transliteration) Toggle Card
+            SettingsSimpleCharactersCard(
+                enabled = uiState.simpleCharactersEnabled,
+                onToggleEnabled = onToggleSimpleCharacters,
             )
 
             // MMS Auto-Download & Roaming Card
@@ -985,10 +1072,12 @@ fun SettingsScreen(
                 onSavePerSimSignature = onSavePerSimSmsSignature,
             )
 
-            // Spam & Blocked Entry Card
-            SettingsSpamAndBlockedCard(
-                onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
-            )
+            // Spam & Blocked Entry Card (only rendered when navigation callback is wired)
+            if (onOpenSpamAndBlockedClick != null) {
+                SettingsSpamAndBlockedCard(
+                    onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+                )
+            }
 
             // Data Management & Maintenance Card
             SettingsDataManagementCard(
@@ -1129,50 +1218,6 @@ fun SettingsScreen(
             SettingsHelpAndSupportCard(
                 onShareDiagnosticsClick = onShareDiagnosticsClick,
             )
-
-            if (onOpenBackupClick != null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_backup_card_title),
-                            modifier = Modifier.semantics { heading() },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_backup_card_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = onOpenBackupClick,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag(SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON),
-                            shape = CircleShape,
-                            colors =
-                                ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                ),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_backup_card_cta),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -1180,85 +1225,59 @@ fun SettingsScreen(
 @Composable
 private fun SwipeActionSelectorRow(
     title: String,
-    selectedAction: InboxSwipeAction,
-    onSelectAction: (InboxSwipeAction) -> Unit,
-    tagForAction: (InboxSwipeAction) -> String,
+    selectedOption: SwipeActionUiOption,
+    onSelectOption: (SwipeActionUiOption) -> Unit,
+    tagForOption: (SwipeActionUiOption) -> String,
 ) {
+    val selectedLabel = swipeActionUiLabel(selectedOption)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = "$title · ${selectedAction.label}",
+            text = "$title · $selectedLabel",
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Row(
+        FlowRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            InboxSwipeAction.entries.forEach { action ->
-                val isSelected = action == selectedAction
-                Surface(
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(CircleShape)
-                            .selectable(
-                                selected = isSelected,
-                                role = Role.RadioButton,
-                                onClick = { onSelectAction(action) },
-                            ).testTag(tagForAction(action)),
-                    shape = CircleShape,
-                    color =
-                        if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                    border =
-                        if (isSelected) {
-                            null
-                        } else {
-                            BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
-                        },
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = action.label,
-                            style =
-                                MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                            color =
-                                if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                        )
-                    }
-                }
+            SwipeActionUiOption.entries.forEach { option ->
+                val isSelected = option == selectedOption
+                SettingsSelectablePill(
+                    label = swipeActionUiLabel(option),
+                    selected = isSelected,
+                    onClick = { onSelectOption(option) },
+                    testTag = tagForOption(option),
+                )
             }
         }
     }
 }
 
 @Composable
+private fun swipeActionUiLabel(option: SwipeActionUiOption): String =
+    when (option) {
+        SwipeActionUiOption.OFF -> stringResource(R.string.settings_swipe_action_off)
+        SwipeActionUiOption.PIN -> stringResource(R.string.settings_swipe_action_pin)
+        else -> option.label
+    }
+
+@Composable
 private fun SettingsAppearanceCard(
     selectedPreference: ThemePreference,
+    selectedChatFontSize: ChatFontSizeOption,
     dynamicColor: Boolean,
     showDynamicColorToggle: Boolean,
     onSelectThemePreference: (ThemePreference) -> Unit,
+    onSelectChatFontSize: (ChatFontSizeOption) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val themeModeGroupCd = stringResource(R.string.settings_appearance_mode_group_cd)
-    val dynamicColorSwitchCd = stringResource(R.string.settings_dynamic_color_switch_cd)
+    val chatFontSizeGroupCd = stringResource(R.string.settings_chat_font_size_group_cd)
 
     Surface(
         modifier =
@@ -1287,129 +1306,82 @@ private fun SettingsAppearanceCard(
                 )
             }
 
-            Surface(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .selectableGroup()
                         .semantics { contentDescription = themeModeGroupCd },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                @OptIn(ExperimentalLayoutApi::class)
+                ThemePreference.entries.forEach { option ->
+                    val label =
+                        when (option) {
+                            ThemePreference.SYSTEM -> stringResource(R.string.settings_appearance_mode_system)
+                            ThemePreference.LIGHT -> stringResource(R.string.settings_appearance_mode_light)
+                            ThemePreference.DARK -> stringResource(R.string.settings_appearance_mode_dark)
+                            ThemePreference.AMOLED -> stringResource(R.string.settings_appearance_mode_amoled)
+                        }
+                    SettingsSelectablePill(
+                        label = label,
+                        selected = option == selectedPreference,
+                        onClick = { onSelectThemePreference(option) },
+                        testTag = SettingsTestTags.themeOption(option),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_chat_font_size_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_chat_font_size_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 FlowRow(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .selectableGroup()
+                            .semantics { contentDescription = chatFontSizeGroupCd },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ThemePreference.entries.forEach { option ->
-                        val isSelected = option == selectedPreference
+                    ChatFontSizeOption.entries.forEach { option ->
                         val label =
                             when (option) {
-                                ThemePreference.SYSTEM -> stringResource(R.string.settings_appearance_mode_system)
-                                ThemePreference.LIGHT -> stringResource(R.string.settings_appearance_mode_light)
-                                ThemePreference.DARK -> stringResource(R.string.settings_appearance_mode_dark)
-                                ThemePreference.AMOLED -> stringResource(R.string.settings_appearance_mode_amoled)
+                                ChatFontSizeOption.SMALL -> stringResource(R.string.settings_chat_font_size_small)
+                                ChatFontSizeOption.NORMAL -> stringResource(R.string.settings_chat_font_size_normal)
+                                ChatFontSizeOption.LARGE -> stringResource(R.string.settings_chat_font_size_large)
+                                ChatFontSizeOption.EXTRA_LARGE ->
+                                    stringResource(R.string.settings_chat_font_size_extra_large)
                             }
-                        Surface(
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .clip(CircleShape)
-                                    .selectable(
-                                        selected = isSelected,
-                                        role = Role.RadioButton,
-                                        onClick = { onSelectThemePreference(option) },
-                                    ).testTag(SettingsTestTags.themeOption(option)),
-                            shape = CircleShape,
-                            color =
-                                if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color =
-                                            if (isSelected) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                    )
-                                }
-                            }
-                        }
+                        SettingsSelectablePill(
+                            label = label,
+                            selected = option == selectedChatFontSize,
+                            onClick = { onSelectChatFontSize(option) },
+                            testTag = SettingsTestTags.chatFontSizeOption(option),
+                        )
                     }
                 }
             }
 
             if (showDynamicColorToggle) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_dynamic_color_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_dynamic_color_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = dynamicColor,
-                        onCheckedChange = onToggleDynamicColor,
-                        colors =
-                            SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            ),
-                        modifier =
-                            Modifier
-                                .semantics { contentDescription = dynamicColorSwitchCd }
-                                .testTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
-                    )
-                }
+                PrivateSmsToggleRow(
+                    title = stringResource(R.string.settings_dynamic_color_title),
+                    subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
+                    checked = dynamicColor,
+                    onCheckedChange = onToggleDynamicColor,
+                    modifier = Modifier.testTag(SettingsTestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
+                )
             }
         }
     }

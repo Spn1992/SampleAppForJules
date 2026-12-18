@@ -36,9 +36,8 @@ dependencies {
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-    testImplementation(project(":core:logging"))
-    testImplementation(project(":intelligence:rules"))
     testImplementation(project(":intelligence:extractors"))
+    testImplementation(project(":intelligence:rules"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.robolectric)

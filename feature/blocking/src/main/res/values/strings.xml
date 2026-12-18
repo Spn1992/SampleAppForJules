@@ -56,4 +56,14 @@
     <string name="blocking_confirm_delete_message_body">This permanently removes the quarantined message from %1$s on this device. This cannot be undone.</string>
     <string name="blocking_confirm_delete_message_cta">Delete permanently</string>
     <string name="blocking_report_1909_validation_hint">Enter both the spam sender and complaint description to enable sending.</string>
+    <string name="blocking_report_1909_sender_required">Enter the spam sender or header.</string>
+    <string name="blocking_report_1909_excerpt_required">Enter a complaint description.</string>
+    <string name="blocking_quarantine_unknown_contacts_required">Contacts permission is required so unknown senders can be separated from saved contacts. Grant Contacts access in Settings.</string>
+    <string name="blocking_trusted_senders_title">Trusted senders allowlist</string>
+    <string name="blocking_trusted_senders_subtitle">Messages from trusted numbers or sender IDs are never blocked or quarantined.</string>
+    <string name="blocking_trusted_senders_input_label">Trusted phone number or sender ID</string>
+    <string name="blocking_trusted_senders_input_placeholder">e.g., +919876543210 or HDFCBK</string>
+    <string name="blocking_trusted_senders_add_cta">Add trusted sender</string>
+    <string name="blocking_trusted_senders_remove_cd_format">Remove %1$s from trusted senders</string>
+    <string name="blocking_trusted_senders_empty">No trusted senders added yet.</string>
 </resources>
