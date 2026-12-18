@@ -36,7 +36,6 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,6 +85,7 @@ fun VaultAndRecycleBinStatefulRoute(
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
+    val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
     var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
 
     val promptTitle = stringResource(R.string.vault_biometric_prompt_title)
@@ -150,28 +150,30 @@ fun VaultAndRecycleBinStatefulRoute(
         }
     }
 
-    // Periodic inactivity timeout check while unlocked.
-    LaunchedEffect(isVaultUnlocked, authSessionManager) {
-        while (isVaultUnlocked) {
-            authSessionManager.checkVaultAutoLockOnTimeout()
-            if (!authSessionManager.isUnlocked.value) break
-            delay(1_000L)
-        }
+    // Single-deadline inactivity timeout timer while Vault is unlocked.
+    LaunchedEffect(isVaultUnlocked, inactivityTimeoutMillis, authSessionManager) {
+        if (!isVaultUnlocked) return@LaunchedEffect
+        awaitVaultAutoLockDeadline(
+            nextDelayMillis = {
+                if (authSessionManager.isUnlocked.value) {
+                    authSessionManager.nextAutoLockDelayMillis()
+                } else {
+                    null
+                }
+            },
+            checkAutoLockOnTimeout = {
+                authSessionManager.checkVaultAutoLockOnTimeout()
+                authSessionManager.checkAppLockAutoLockOnTimeout()
+            },
+        )
     }
 
-    // Live countdown ticker for progressive PIN lockout throttling.
+    // Whole-second deadline countdown for progressive PIN lockout throttling.
     LaunchedEffect(throttledUntilMillis, authSessionManager) {
-        while (true) {
-            val remainingMs = authSessionManager.remainingThrottleMillis(clockMillis())
-            remainingThrottleSeconds =
-                if (remainingMs > 0L) {
-                    ceil(remainingMs / 1000.0).toLong()
-                } else {
-                    0L
-                }
-            if (remainingMs <= 0L) break
-            delay(250L)
-        }
+        awaitSettingsThrottleCountdown(
+            remainingThrottleMillis = { authSessionManager.remainingThrottleMillis(clockMillis()) },
+            onSecondsChanged = { seconds -> remainingThrottleSeconds = seconds },
+        )
     }
 
     val isBiometricAvailable =
