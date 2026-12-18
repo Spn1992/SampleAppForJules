@@ -91,6 +91,7 @@ internal interface OffersStateMapper {
     ): OfferCardItem?
 }
 
+@Suppress("TooManyFunctions")
 internal object OffersUiStateMapper : OffersStateMapper {
     const val EXPIRING_TONIGHT_WINDOW_MILLIS = 24L * 60L * 60L * 1000L
     const val EXPIRING_SOON_WINDOW_MILLIS = 72L * 60L * 60L * 1000L
@@ -271,6 +272,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
         }
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     private fun ExtractedOfferEntity.toCardItem(
         nowMillis: Long,
         nowDate: LocalDate,
@@ -286,11 +288,20 @@ internal object OffersUiStateMapper : OffersStateMapper {
                 null
             }
         val isExpiringTonight = expiryDate != null && ChronoUnit.DAYS.between(nowDate, expiryDate) <= 0L
-        val expiryLabel =
+        val expiryDisplay =
             when {
-                expiry == null -> "No expiry"
-                expiryDate == null -> "Expired"
-                else -> formatFutureExpiryLabel(nowDate = nowDate, expiryDate = expiryDate, locale = locale)
+                expiry == null -> OfferExpiryDisplay.NoExpiry
+                expiryDate == null -> OfferExpiryDisplay.Expired
+                else -> buildFutureExpiryDisplay(nowDate = nowDate, expiryDate = expiryDate, locale = locale)
+            }
+        val expiryLabel =
+            when (expiryDisplay) {
+                OfferExpiryDisplay.NoExpiry -> "No expiry"
+                OfferExpiryDisplay.Expired -> "Expired"
+                OfferExpiryDisplay.ExpiresTonight -> "Expires tonight"
+                is OfferExpiryDisplay.DaysLeft ->
+                    if (expiryDisplay.days == 1) "1 day left" else "${expiryDisplay.days} days left"
+                is OfferExpiryDisplay.OnDate -> "Expires ${expiryDisplay.formattedDate}"
             }
         val isExpiringSoon =
             remainingMillis != null &&
@@ -327,7 +338,21 @@ internal object OffersUiStateMapper : OffersStateMapper {
                     sourceBodyPreview = sourceBodyPreview,
                 ),
             isBookmarked = false,
+            expiryDisplay = expiryDisplay,
         )
+    }
+
+    private fun buildFutureExpiryDisplay(
+        nowDate: LocalDate,
+        expiryDate: LocalDate,
+        locale: Locale,
+    ): OfferExpiryDisplay {
+        val dayDiff = ChronoUnit.DAYS.between(nowDate, expiryDate)
+        return when {
+            dayDiff <= 0L -> OfferExpiryDisplay.ExpiresTonight
+            dayDiff <= DAYS_LEFT_THRESHOLD -> OfferExpiryDisplay.DaysLeft(dayDiff.toInt())
+            else -> OfferExpiryDisplay.OnDate(expiryDate.format(expiryDateFormatter(locale)))
+        }
     }
 }
 

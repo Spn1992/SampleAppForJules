@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.reminders
 
 import androidx.annotation.StringRes
@@ -59,6 +61,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 internal enum class ReminderTimePreset(
     val label: String,
@@ -86,6 +89,13 @@ internal enum class SnoozeDurationOption(
 
 private const val TRIGGER_TIME_PATTERN = "EEE, MMM d · h:mm a"
 
+private val REMINDER_TRIGGER_TIME_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+internal fun reminderTriggerTimeFormatter(locale: Locale = Locale.getDefault()): DateTimeFormatter =
+    REMINDER_TRIGGER_TIME_FORMATTERS.computeIfAbsent(locale) {
+        DateTimeFormatter.ofPattern(TRIGGER_TIME_PATTERN, it)
+    }
+
 internal fun formatReminderTriggerTimestamp(
     epochMillis: Long,
     zone: ZoneId = ZoneId.systemDefault(),
@@ -94,7 +104,7 @@ internal fun formatReminderTriggerTimestamp(
     Instant
         .ofEpochMilli(epochMillis)
         .atZone(zone)
-        .format(DateTimeFormatter.ofPattern(TRIGGER_TIME_PATTERN, locale))
+        .format(reminderTriggerTimeFormatter(locale))
 
 private const val ONE_HOUR_MILLIS = 3_600_000L
 private const val ONE_MINUTE_MILLIS = 60_000L

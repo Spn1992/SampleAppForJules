@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
 import android.content.Intent
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
@@ -27,6 +28,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,8 +59,18 @@ class SchedulerViewModel
         private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
         private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     ) : ViewModel() {
-        private val transientStatusMessage = MutableStateFlow<String?>(null)
-        private val errorMessageState = MutableStateFlow<String?>(null)
+        private data class SchedulerErrorBannerState(
+            val fallbackMessage: String,
+            @StringRes val messageRes: Int? = null,
+        )
+
+        private data class SchedulerStatusBannerState(
+            val fallbackMessage: String,
+            val statusDisplay: SchedulerStatusMessage? = null,
+        )
+
+        private val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
+        private val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
         private val streamRetryTrigger = MutableStateFlow(0)
         private val simRefreshTrigger = MutableStateFlow(0)
         private val contactsRefreshTrigger = MutableStateFlow(0)
@@ -71,10 +83,13 @@ class SchedulerViewModel
         private val observedMessages: Flow<List<ScheduledMessageWithParts>> =
             streamRetryTrigger.flatMapLatest {
                 ledgerDao.observeAllWithParts().distinctUntilChanged().catch { error ->
+                    if (error is CancellationException) throw error
                     lastFailedAction = { streamRetryTrigger.value += 1 }
                     errorMessageState.value =
-                        error.message?.takeIf { it.isNotBlank() }
-                            ?: "Unable to load scheduled messages. Tap Retry to try again."
+                        SchedulerErrorBannerState(
+                            fallbackMessage = "Unable to load scheduled messages. Tap Retry to try again.",
+                            messageRes = R.string.scheduler_error_load,
+                        )
                     emit(emptyList())
                 }
             }
@@ -120,8 +135,10 @@ class SchedulerViewModel
                 baseState.copy(
                     armedDirectBootCount = armedCount,
                     availableSims = availableSims,
-                    statusMessage = statusMsg,
-                    errorMessage = errorMsg,
+                    statusMessage = statusMsg?.fallbackMessage,
+                    statusMessageDisplay = statusMsg?.statusDisplay,
+                    errorMessage = errorMsg?.fallbackMessage,
+                    errorMessageRes = errorMsg?.messageRes,
                     canRetryError = errorMsg != null && lastFailedAction != null,
                 )
             }.distinctUntilChanged()
@@ -141,6 +158,7 @@ class SchedulerViewModel
             contactsRefreshTrigger.value += 1
             runAction(
                 fallbackError = "Unable to refresh scheduled messages.",
+                errorMessageRes = R.string.scheduler_error_refresh,
                 retry = { onForegroundResume() },
             ) {
                 coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
@@ -150,6 +168,7 @@ class SchedulerViewModel
         fun onRetryFailedParts(scheduleUuid: String) {
             runAction(
                 fallbackError = "Unable to retry failed SMS parts.",
+                errorMessageRes = R.string.scheduler_error_retry_parts,
                 retry = { onRetryFailedParts(scheduleUuid) },
             ) {
                 radioDispatcher.retryFailedParts(scheduleUuid)
@@ -159,14 +178,19 @@ class SchedulerViewModel
         fun onCancelScheduledMessage(scheduleUuid: String) {
             runAction(
                 fallbackError = "Unable to cancel scheduled SMS.",
+                errorMessageRes = R.string.scheduler_error_cancel,
                 retry = { onCancelScheduledMessage(scheduleUuid) },
             ) {
                 radioDispatcher.cancelScheduledMessage(scheduleUuid)
-                transientStatusMessage.value = "Scheduled SMS cancelled."
+                transientStatusMessage.value =
+                    SchedulerStatusBannerState(
+                        fallbackMessage = "Scheduled SMS cancelled.",
+                        statusDisplay = SchedulerStatusMessage.Cancelled,
+                    )
             }
         }
 
-        @Suppress("LongParameterList")
+        @Suppress("LongParameterList", "LongMethod")
         fun onEditScheduledMessage(
             scheduleUuid: String,
             scheduledForEpochMillis: Long,
@@ -177,7 +201,11 @@ class SchedulerViewModel
             nowEpochMillis: Long = System.currentTimeMillis(),
         ) {
             if (scheduledForEpochMillis <= nowEpochMillis) {
-                transientStatusMessage.value = "Choose a future date and time."
+                transientStatusMessage.value =
+                    SchedulerStatusBannerState(
+                        fallbackMessage = "Choose a future date and time.",
+                        statusDisplay = SchedulerStatusMessage.ChooseFutureTime,
+                    )
                 return
             }
             val retryAction = {
@@ -208,16 +236,28 @@ class SchedulerViewModel
                     .onSuccess { updated ->
                         if (updated != null) {
                             onDismissError()
+                            val formattedTime = TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)
                             transientStatusMessage.value =
-                                "Updated scheduled SMS for ${TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)}."
+                                SchedulerStatusBannerState(
+                                    fallbackMessage = "Updated scheduled SMS for $formattedTime.",
+                                    statusDisplay = SchedulerStatusMessage.UpdatedFor(formattedTime),
+                                )
                         } else {
                             lastFailedAction = retryAction
-                            errorMessageState.value = "Unable to update scheduled SMS."
+                            errorMessageState.value =
+                                SchedulerErrorBannerState(
+                                    fallbackMessage = "Unable to update scheduled SMS.",
+                                    messageRes = R.string.scheduler_error_update,
+                                )
                         }
                     }.onFailure { error ->
+                        if (error is CancellationException) throw error
                         lastFailedAction = retryAction
                         errorMessageState.value =
-                            error.message?.takeIf { it.isNotBlank() } ?: "Unable to update scheduled SMS."
+                            SchedulerErrorBannerState(
+                                fallbackMessage = "Unable to update scheduled SMS.",
+                                messageRes = R.string.scheduler_error_update,
+                            )
                     }
             }
         }
@@ -248,7 +288,11 @@ class SchedulerViewModel
 
         fun onExactAlarmSettingsLaunchFailed(message: String) {
             lastFailedAction = null
-            errorMessageState.value = message
+            errorMessageState.value =
+                SchedulerErrorBannerState(
+                    fallbackMessage = message,
+                    messageRes = R.string.scheduler_error_exact_alarm_settings,
+                )
         }
 
         fun onDismissStatusMessage() {
@@ -271,6 +315,7 @@ class SchedulerViewModel
 
         private fun runAction(
             fallbackError: String,
+            @StringRes errorMessageRes: Int,
             retry: () -> Unit,
             block: suspend () -> Unit,
         ) {
@@ -280,15 +325,19 @@ class SchedulerViewModel
                         lastFailedAction = null
                         errorMessageState.value = null
                     }.onFailure { error ->
+                        if (error is CancellationException) throw error
                         lastFailedAction = retry
                         errorMessageState.value =
-                            error.message?.takeIf { it.isNotBlank() } ?: fallbackError
+                            SchedulerErrorBannerState(
+                                fallbackMessage = fallbackError,
+                                messageRes = errorMessageRes,
+                            )
                     }
             }
         }
     }
 
-@Suppress("LongMethod", "LongParameterList")
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 private fun buildSchedulerUiState(
     allMessages: List<ScheduledMessageWithParts>,
     canScheduleExactAlarms: Boolean,
@@ -387,13 +436,20 @@ private fun buildSchedulerUiState(
             -> {
                 val formattedTime = TelephonyTimeFormatters.formatDateTime(bundle.message.scheduledForEpochMillis)
                 val bodyPreview = normalizeBodyPreview(bundle.message.bodyText)
-                val timingLabel =
+                val timingDisplay =
                     if (state == ScheduledMessageState.SENDING) {
-                        "$formattedTime · Sending to cellular radio"
+                        ScheduledTimingDisplay.Sending(formattedTime)
                     } else if (!canScheduleExactAlarms || !bundle.message.exactAlarmGranted) {
-                        "$formattedTime · Approximate window (±10 min)"
+                        ScheduledTimingDisplay.ApproximateWindow(formattedTime)
                     } else {
-                        "$formattedTime · Exact alarm"
+                        ScheduledTimingDisplay.ExactTime(formattedTime)
+                    }
+                val timingLabel =
+                    when (timingDisplay) {
+                        is ScheduledTimingDisplay.Sending -> "$formattedTime · Sending now"
+                        is ScheduledTimingDisplay.ApproximateWindow -> "$formattedTime · Approximate window (±10 min)"
+                        is ScheduledTimingDisplay.ExactTime -> "$formattedTime · Exact time"
+                        is ScheduledTimingDisplay.Sent -> "$formattedTime · Sent"
                     }
                 scheduled +=
                     ScheduledQueueItemUiModel(
@@ -403,6 +459,7 @@ private fun buildSchedulerUiState(
                         bodyPreview = bodyPreview,
                         simBadgeLabel = bundle.message.simLabel,
                         isEditable = state == ScheduledMessageState.SCHEDULED,
+                        timingDisplay = timingDisplay,
                     )
                 if (state == ScheduledMessageState.SCHEDULED) {
                     editableMeta[bundle.message.scheduleUuid] =
@@ -431,16 +488,18 @@ private fun buildSchedulerUiState(
             }
 
             ScheduledMessageState.SENT -> {
+                val formattedSentTime = TelephonyTimeFormatters.formatDateTime(bundle.message.updatedAtEpochMillis)
                 sent +=
                     ScheduledQueueItemUiModel(
                         scheduleUuid = bundle.message.scheduleUuid,
                         recipientTitle = recipientTitle,
                         timingSubtitle =
-                            "${TelephonyTimeFormatters.formatDateTime(bundle.message.updatedAtEpochMillis)} · " +
+                            "$formattedSentTime · " +
                                 "Sent ($totalParts SMS ${if (totalParts == 1) "part" else "parts"})",
                         bodyPreview = normalizeBodyPreview(bundle.message.bodyText),
                         simBadgeLabel = bundle.message.simLabel,
                         isEditable = false,
+                        timingDisplay = ScheduledTimingDisplay.Sent(formattedSentTime, totalParts),
                     )
             }
         }

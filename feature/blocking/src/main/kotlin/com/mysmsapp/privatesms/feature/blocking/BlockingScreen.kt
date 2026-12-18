@@ -356,7 +356,8 @@ fun BlockingScreen(
                                             } else {
                                                 stringResource(R.string.blocking_tab_quarantined)
                                             },
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
@@ -368,13 +369,14 @@ fun BlockingScreen(
                                 text = {
                                     Text(
                                         text = stringResource(R.string.blocking_tab_rules),
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
                             )
                         }
-                        HorizontalDivider(color = colors.outlineVariant)
+                        HorizontalDivider(color = colors.outline)
                     }
                 }
             },

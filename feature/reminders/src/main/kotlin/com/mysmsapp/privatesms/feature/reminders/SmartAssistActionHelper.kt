@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.reminders
 import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.ScheduleTimeFormatter
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -12,6 +13,7 @@ data class SmartAssistAction(
     val id: String,
     val label: String,
     val url: String,
+    @StringRes val labelRes: Int? = null,
 )
 
 /**
@@ -50,14 +52,7 @@ object SmartAssistActionHelper {
 
         return when (reminderType) {
             ReminderType.TRAVEL -> deriveTravelActions(combined)
-            ReminderType.APPOINTMENT ->
-                listOf(
-                    SmartAssistAction(
-                        id = "book_cab",
-                        label = "Book Cab",
-                        url = URL_BOOK_CAB,
-                    ),
-                )
+            ReminderType.APPOINTMENT -> listOf(BOOK_CAB_ACTION)
             ReminderType.BILL,
             ReminderType.CUSTOM,
             -> emptyList()
@@ -81,13 +76,28 @@ object SmartAssistActionHelper {
             val portal = AIRLINE_PORTALS.firstOrNull { entry -> entry.tokens.any { combinedLower.contains(it) } }
             return if (portal != null) {
                 listOf(
-                    SmartAssistAction(id = "flight_status", label = "Flight Status", url = portal.statusUrl),
-                    SmartAssistAction(id = "web_checkin", label = "Web Check-in", url = portal.checkInUrl),
+                    SmartAssistAction(
+                        id = "flight_status",
+                        label = "Flight Status",
+                        url = portal.statusUrl,
+                        labelRes = R.string.reminders_smart_assist_flight_status,
+                    ),
+                    SmartAssistAction(
+                        id = "web_checkin",
+                        label = "Web Check-in",
+                        url = portal.checkInUrl,
+                        labelRes = R.string.reminders_smart_assist_web_checkin,
+                    ),
                     BOOK_CAB_ACTION,
                 )
             } else {
                 listOf(
-                    SmartAssistAction(id = "flight_status", label = "Flight Status", url = URL_GENERIC_FLIGHT_STATUS),
+                    SmartAssistAction(
+                        id = "flight_status",
+                        label = "Flight Status",
+                        url = URL_GENERIC_FLIGHT_STATUS,
+                        labelRes = R.string.reminders_smart_assist_flight_status,
+                    ),
                     BOOK_CAB_ACTION,
                 )
             }
@@ -95,7 +105,12 @@ object SmartAssistActionHelper {
 
         if (TRAIN_KEYWORDS.any { combinedLower.contains(it) } || TRAIN_PNR_REGEX.containsMatchIn(combinedLower)) {
             return listOf(
-                SmartAssistAction(id = "pnr_status", label = "PNR Status", url = URL_IRCTC_PNR_STATUS),
+                SmartAssistAction(
+                    id = "pnr_status",
+                    label = "PNR Status",
+                    url = URL_IRCTC_PNR_STATUS,
+                    labelRes = R.string.reminders_smart_assist_pnr_status,
+                ),
                 BOOK_CAB_ACTION,
             )
         }
@@ -114,7 +129,12 @@ object SmartAssistActionHelper {
     )
 
     private val BOOK_CAB_ACTION =
-        SmartAssistAction(id = "book_cab", label = "Book Cab", url = URL_BOOK_CAB)
+        SmartAssistAction(
+            id = "book_cab",
+            label = "Book Cab",
+            url = URL_BOOK_CAB,
+            labelRes = R.string.reminders_smart_assist_book_cab,
+        )
 
     private val TRAIN_KEYWORDS =
         listOf("irctc", "train", "express", "shatabdi", "rajdhani", "vande bharat")
