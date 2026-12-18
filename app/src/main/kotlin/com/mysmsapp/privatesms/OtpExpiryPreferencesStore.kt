@@ -2,9 +2,15 @@ package com.mysmsapp.privatesms
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,34 +36,75 @@ interface OtpExpiryPreferencesStore {
 }
 
 @Singleton
-class SharedPreferencesOtpExpiryPreferencesStore
+class SharedPreferencesOtpExpiryPreferencesStore(
+    context: Context,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : OtpExpiryPreferencesStore {
     @Inject
     constructor(
         @ApplicationContext context: Context,
-    ) : OtpExpiryPreferencesStore {
-        private val preferences =
-            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    ) : this(
+        context = context,
+        ioDispatcher = Dispatchers.IO,
+    )
 
-        private val expiryMinutesState =
-            MutableStateFlow(
-                normalizeOtpExpiryMinutes(
-                    preferences.getInt(KEY_OTP_EXPIRY_MINUTES, DEFAULT_OTP_EXPIRY_MINUTES),
-                ),
-            )
+    private val appContext: Context = context.applicationContext ?: context
+    private val stateLock = Any()
+    private var hydrated: Boolean = false
+    private var writtenBeforeHydration: Boolean = false
 
-        override val expiryMinutes: StateFlow<Int> = expiryMinutesState.asStateFlow()
+    private val storeScope =
+        CoroutineScope(
+            SupervisorJob() + ioDispatcher + CoroutineExceptionHandler { _, _ -> },
+        )
 
-        override fun setExpiryMinutes(minutes: Int) {
-            val normalized = normalizeOtpExpiryMinutes(minutes)
-            preferences.edit().putInt(KEY_OTP_EXPIRY_MINUTES, normalized).apply()
-            expiryMinutesState.value = normalized
-        }
+    private val expiryMinutesState = MutableStateFlow(DEFAULT_OTP_EXPIRY_MINUTES)
 
-        companion object {
-            internal const val PREFS_NAME = "privatesms_otp_expiry_prefs"
-            internal const val KEY_OTP_EXPIRY_MINUTES = "recent_otp_expiry_minutes"
+    override val expiryMinutes: StateFlow<Int> = expiryMinutesState.asStateFlow()
+
+    init {
+        storeScope.launch {
+            val persisted =
+                runCatching {
+                    val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    normalizeOtpExpiryMinutes(
+                        prefs.getInt(KEY_OTP_EXPIRY_MINUTES, DEFAULT_OTP_EXPIRY_MINUTES),
+                    )
+                }.getOrNull()
+            synchronized(stateLock) {
+                hydrated = true
+                if (persisted != null && !writtenBeforeHydration) {
+                    expiryMinutesState.value = persisted
+                }
+            }
         }
     }
+
+    override fun setExpiryMinutes(minutes: Int) {
+        val normalized = normalizeOtpExpiryMinutes(minutes)
+        synchronized(stateLock) {
+            if (!hydrated) {
+                writtenBeforeHydration = true
+            }
+            expiryMinutesState.value = normalized
+        }
+        storeScope.launch {
+            val latest = synchronized(stateLock) { expiryMinutesState.value }
+            runCatching {
+                appContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_OTP_EXPIRY_MINUTES, latest)
+                    .apply()
+            }
+        }
+    }
+
+    companion object {
+        internal const val PREFS_NAME = "privatesms_otp_expiry_prefs"
+        internal const val KEY_OTP_EXPIRY_MINUTES = "recent_otp_expiry_minutes"
+    }
+}
 
 class InMemoryOtpExpiryPreferencesStore(
     initialExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,

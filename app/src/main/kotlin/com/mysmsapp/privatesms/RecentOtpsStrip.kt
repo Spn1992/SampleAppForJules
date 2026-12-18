@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,6 +48,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -321,7 +321,7 @@ private fun OtpExpiryOptionsRow(
     ) {
         items(SUPPORTED_OTP_EXPIRY_MINUTES, key = { it }) { optionMinutes ->
             val optionCd = stringResource(R.string.recent_otps_window_option_cd, optionMinutes)
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = optionMinutes == selectedMinutes,
                 onClick = { onSelectMinutes(optionMinutes) },
                 label = {
@@ -362,15 +362,10 @@ private fun RecentOtpCard(
         } else {
             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
         }
-    val cardBorderColor =
-        if (expired) {
-            MaterialTheme.colorScheme.outlineVariant
-        } else {
-            extended.controlBorder
-        }
+    val cardBorderColor = extended.controlBorder
     val primaryTextColor =
         if (expired) {
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+            MaterialTheme.colorScheme.onSurfaceVariant
         } else {
             MaterialTheme.colorScheme.onSurface
         }
