@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -85,7 +87,7 @@ private fun colorsFor(severity: AccessibleStatusBannerSeverity): AccessibleStatu
                 containerColor = scheme.errorContainer,
                 contentColor = scheme.onErrorContainer,
                 iconTint = scheme.error,
-                border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, scheme.error),
             )
     }
 }
@@ -163,6 +165,7 @@ fun AccessibleStatusBanner(
                                 text = title.orEmpty(),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = bannerColors.contentColor,
+                                modifier = Modifier.semantics { heading() },
                             )
                         }
                         Text(
@@ -183,11 +186,12 @@ fun AccessibleStatusBanner(
             }
 
             if (actionsContent != null) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = actionsContent,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    content = { actionsContent() },
                 )
             }
         }

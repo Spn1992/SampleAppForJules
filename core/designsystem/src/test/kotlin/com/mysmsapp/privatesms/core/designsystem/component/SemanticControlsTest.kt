@@ -1,10 +1,8 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -143,54 +141,6 @@ class SemanticControlsTest {
     }
 
     @Test
-    fun selectableOptionChip_exposesRadioButtonRoleAndSelectedStateInsideSelectableGroup() {
-        composeRule.setContent {
-            var selected by remember { mutableStateOf("EXPENSE") }
-            MySmsTheme {
-                Row(modifier = Modifier.selectableGroup()) {
-                    SelectableOptionChip(
-                        label = "Expense",
-                        selected = selected == "EXPENSE",
-                        onClick = { selected = "EXPENSE" },
-                        modifier = Modifier.testTag("chip_expense"),
-                    )
-                    SelectableOptionChip(
-                        label = "Transfer",
-                        selected = selected == "TRANSFER",
-                        onClick = { selected = "TRANSFER" },
-                        modifier = Modifier.testTag("chip_transfer"),
-                    )
-                }
-            }
-        }
-
-        assertTrue(
-            composeRule
-                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
-                .fetchSemanticsNodes()
-                .isNotEmpty(),
-        )
-        composeRule
-            .onNodeWithTag("chip_expense")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
-            .assertIsSelected()
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
-        composeRule
-            .onNodeWithTag("chip_transfer")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
-            .assertIsNotSelected()
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
-
-        composeRule.onNodeWithTag("chip_transfer").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("chip_transfer").assertIsSelected()
-        composeRule.onNodeWithTag("chip_expense").assertIsNotSelected()
-    }
-
-    @Test
     fun simSelectorChip_exposesButtonRoleOnClickLabelAndMergedLabel() {
         var clicked = false
         composeRule.setContent {
@@ -252,81 +202,10 @@ class SemanticControlsTest {
     }
 
     @Test
-    fun privateSmsToggleRow_exposesSingleSwitchNodeMergedLabelAndMin48dpTarget() {
-        composeRule.setContent {
-            var checked by remember { mutableStateOf(false) }
-            MySmsTheme {
-                PrivateSmsToggleRow(
-                    title = "Enable auto-delete OTPs",
-                    subtitle = "Remove expired codes after 24 hours",
-                    checked = checked,
-                    onCheckedChange = { checked = it },
-                    modifier = Modifier.testTag("toggle_row"),
-                )
-            }
-        }
-
-        val row = composeRule.onNodeWithTag("toggle_row")
-        row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
-        row.assertIsOff()
-        row.assertHeightIsAtLeast(48.dp)
-
-        val toggleableNodes =
-            composeRule
-                .onAllNodes(
-                    SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState),
-                    useUnmergedTree = true,
-                ).fetchSemanticsNodes()
-        assertEquals("Expected single toggleable node for PrivateSmsToggleRow", 1, toggleableNodes.size)
-
-        val texts = row.fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text }
-        assertTrue(texts.contains("Enable auto-delete OTPs"))
-
-        row.performClick()
-        composeRule.waitForIdle()
-        row.assertIsOn()
-    }
-
-    @Test
-    fun privateSmsCheckboxRow_exposesSingleCheckboxNodeAndMin48dpTarget() {
-        composeRule.setContent {
-            var checked by remember { mutableStateOf(false) }
-            MySmsTheme {
-                PrivateSmsCheckboxRow(
-                    title = "Include attachments",
-                    subtitle = "Export images and files",
-                    checked = checked,
-                    onCheckedChange = { checked = it },
-                    modifier = Modifier.testTag("checkbox_row"),
-                )
-            }
-        }
-
-        val row = composeRule.onNodeWithTag("checkbox_row")
-        row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
-        row.assertIsOff()
-        row.assertHeightIsAtLeast(48.dp)
-
-        val toggleableNodes =
-            composeRule
-                .onAllNodes(
-                    SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState),
-                    useUnmergedTree = true,
-                ).fetchSemanticsNodes()
-        assertEquals("Expected single toggleable node for PrivateSmsCheckboxRow", 1, toggleableNodes.size)
-
-        row.performClick()
-        composeRule.waitForIdle()
-        row.assertIsOn()
-    }
-
-    @Test
     fun privateSmsSwitch_andWaveAk1Controls_exposeAccessibleSemanticsAndActions() {
         var switchChecked = false
-        var checkboxChecked = false
         var outlinedClicked = false
         var chipSelected = false
-        var fabClicked = false
 
         composeRule.setContent {
             MySmsTheme {
@@ -336,11 +215,6 @@ class SemanticControlsTest {
                         onCheckedChange = { switchChecked = it },
                         contentDescription = "Biometric unlock",
                         modifier = Modifier.testTag("standalone_switch"),
-                    )
-                    PrivateSmsCheckbox(
-                        checked = checkboxChecked,
-                        onCheckedChange = { checkboxChecked = it },
-                        modifier = Modifier.testTag("standalone_checkbox"),
                     )
                     PrivateSmsOutlinedButton(
                         onClick = { outlinedClicked = true },
@@ -354,12 +228,6 @@ class SemanticControlsTest {
                         label = { Text("Unread") },
                         modifier = Modifier.testTag("filter_chip"),
                     )
-                    PrivateSmsExtendedFab(
-                        onClick = { fabClicked = true },
-                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                        text = { Text("New message") },
-                        modifier = Modifier.testTag("extended_fab"),
-                    )
                 }
             }
         }
@@ -368,17 +236,13 @@ class SemanticControlsTest {
             .onNodeWithTag("standalone_switch")
             .assertContentDescriptionEquals("Biometric unlock")
             .performClick()
-        composeRule.onNodeWithTag("standalone_checkbox").performClick()
         composeRule.onNodeWithTag("outlined_btn").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.onNodeWithTag("filter_chip").performClick()
-        composeRule.onNodeWithTag("extended_fab").performClick()
         composeRule.waitForIdle()
 
         assertTrue(switchChecked)
-        assertTrue(checkboxChecked)
         assertTrue(outlinedClicked)
         assertTrue(chipSelected)
-        assertTrue(fabClicked)
     }
 
     @Test

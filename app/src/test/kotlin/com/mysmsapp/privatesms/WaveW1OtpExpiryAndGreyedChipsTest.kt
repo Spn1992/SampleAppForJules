@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -69,14 +70,14 @@ class WaveW1OtpExpiryAndGreyedChipsTest {
             .clear()
             .commit()
 
-        val firstStore = SharedPreferencesOtpExpiryPreferencesStore(context)
+        val firstStore = SharedPreferencesOtpExpiryPreferencesStore(context, Dispatchers.Unconfined)
         assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, firstStore.currentExpiryMinutes())
 
         firstStore.setExpiryMinutes(15)
         assertEquals(15, firstStore.currentExpiryMinutes())
         assertEquals(15L * 60_000L, firstStore.currentExpiryMillis())
 
-        val reloadedStore = SharedPreferencesOtpExpiryPreferencesStore(context)
+        val reloadedStore = SharedPreferencesOtpExpiryPreferencesStore(context, Dispatchers.Unconfined)
         assertEquals(15, reloadedStore.currentExpiryMinutes())
 
         // Unsupported values snap to nearest supported preset

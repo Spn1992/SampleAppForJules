@@ -26,10 +26,7 @@ import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -155,7 +153,7 @@ fun StagedAttachmentStrip(
                 Surface(
                     color = colors.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                     modifier = Modifier.heightIn(min = 56.dp),
                 ) {
                     Row(
@@ -199,63 +197,6 @@ fun StagedAttachmentStrip(
                 }
             }
         }
-    }
-}
-
-/**
- * Shared split attachment picker dropdown menu offering `"Photos & videos"` and
- * `"Audio & contact card"` actions with `48.dp` minimum touch heights and fallback click handling.
- */
-@Composable
-fun SplitAttachPickerMenu(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    onFallbackAttachClick: () -> Unit,
-    onAttachVisualMediaClick: (() -> Unit)?,
-    onAttachDocumentClick: (() -> Unit)?,
-    mediaItemTestTag: String? = null,
-    filesItemTestTag: String? = null,
-    modifier: Modifier = Modifier,
-) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismissRequest,
-        modifier = modifier,
-    ) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.mms_attach_photos_videos)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.PhotoLibrary,
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onDismissRequest()
-                (onAttachVisualMediaClick ?: onFallbackAttachClick).invoke()
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .let { base -> if (mediaItemTestTag != null) base.testTag(mediaItemTestTag) else base },
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.mms_attach_audio_vcard)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Description,
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onDismissRequest()
-                (onAttachDocumentClick ?: onFallbackAttachClick).invoke()
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .let { base -> if (filesItemTestTag != null) base.testTag(filesItemTestTag) else base },
-        )
     }
 }
 

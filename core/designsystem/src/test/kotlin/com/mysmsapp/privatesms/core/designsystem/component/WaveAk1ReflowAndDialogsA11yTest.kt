@@ -1,11 +1,15 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -303,6 +307,117 @@ class WaveAk1ReflowAndDialogsA11yTest {
                 .fetchSemanticsNodes()
         assertTrue("Expected interactive nodes in ScheduleSendBottomSheet", interactiveNodes.isNotEmpty())
         interactiveNodes.forEach(::assertNodeCompliesWithLabelInName)
+
+        composeRule
+            .onNodeWithTag(tags.exactAlarmNotice)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun accessibleStatusBanner_marksTitleAsHeadingAndReflowsActionsAt200PercentScaleLandscape() {
+        var primaryClicked = false
+        var secondaryClicked = false
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    AccessibleStatusBanner(
+                        message = "Review sender details before replying or tapping links in this conversation.",
+                        severity = AccessibleStatusBannerSeverity.SecurityAlert,
+                        title = "Security check required",
+                        actionsContent = {
+                            PrivateSmsOutlinedButton(
+                                onClick = { primaryClicked = true },
+                                modifier = Modifier.testTag("banner_action_primary"),
+                            ) {
+                                Text("Review sender")
+                            }
+                            PrivateSmsOutlinedButton(
+                                onClick = { secondaryClicked = true },
+                                modifier = Modifier.testTag("banner_action_secondary"),
+                            ) {
+                                Text("Report phishing")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("Security check required")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithTag("banner_action_primary")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag("banner_action_secondary")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertTrue(primaryClicked && secondaryClicked)
+    }
+
+    @Test
+    fun accessibleStatePlaceholder_scrollsVerticallyInLandscapeAt200PercentFontScale() {
+        var ctaClicked = false
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Empty,
+                        message = "Messages you archive stay encrypted on this device and can be restored anytime.",
+                        title = "No messages archived yet",
+                        icon = Icons.Outlined.Info,
+                        titleIsHeading = true,
+                        modifier = Modifier.fillMaxSize(),
+                        actionContent = {
+                            PrivateSmsPrimaryButton(
+                                onClick = { ctaClicked = true },
+                                modifier = Modifier.testTag("placeholder_cta"),
+                            ) {
+                                Text("Explore inbox")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("No messages archived yet")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithTag("placeholder_cta")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertTrue(ctaClicked)
+    }
+
+    @Test
+    fun lockedRebootReadyStrip_exposesPoliteLiveRegion() {
+        composeRule.setContent {
+            MySmsTheme {
+                LockedRebootReadyStrip()
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(ScheduleStatusTestTags.DIRECT_BOOT_STRIP)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     private fun assertNodeCompliesWithLabelInName(node: SemanticsNode) {

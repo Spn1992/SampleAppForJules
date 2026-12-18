@@ -15,7 +15,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -109,12 +108,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -251,6 +252,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -467,7 +469,7 @@ class MainActivity : FragmentActivity() {
     lateinit var localDeviceIntegrityDetector: Lazy<LocalDeviceIntegrityDetector>
 
     @Inject
-    lateinit var otpExpiryPreferencesStore: OtpExpiryPreferencesStore
+    lateinit var otpExpiryPreferencesStore: Lazy<OtpExpiryPreferencesStore>
 
     @Inject
     lateinit var databaseRecoveryController: DatabaseRecoveryController
@@ -594,7 +596,8 @@ class MainActivity : FragmentActivity() {
                 val otpClipboardAutoClearSeconds by securityPreferencesStore.otpClipboardAutoClearSeconds.collectAsStateWithLifecycle()
                 val databaseRecoveryState by databaseRecoveryController.recoveryState.collectAsStateWithLifecycle()
                 var dismissedKeyRecoveryForSession by rememberSaveable { mutableStateOf(false) }
-                val otpExpiryMinutes by otpExpiryPreferencesStore.expiryMinutes.collectAsStateWithLifecycle()
+                val otpExpiryStore = remember { otpExpiryPreferencesStore.get() }
+                val otpExpiryMinutes by otpExpiryStore.expiryMinutes.collectAsStateWithLifecycle()
                 val deviceIntegrityAssessment by
                     produceState(initialValue = DeviceIntegrityAssessment()) {
                         value =
@@ -1128,34 +1131,39 @@ class MainActivity : FragmentActivity() {
                                     ) {
                                         val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
                                         combine(
-                                            db.starredMessageDao().observeStarredMessageIds(),
-                                            snapshotFlow { vaultInventory },
-                                        ) { starredIds, _ ->
-                                            starredIds
-                                        }.collect { starredIds ->
-                                            if (starredIds.isEmpty()) {
-                                                withContext(Dispatchers.Main.immediate) {
-                                                    if (value != StarredMessageThreadIndex.Empty) {
-                                                        value = StarredMessageThreadIndex.Empty
+                                            db
+                                                .starredMessageDao()
+                                                .observeStarredMessageIds()
+                                                .map { it.toSet() }
+                                                .distinctUntilChanged(),
+                                            snapshotFlow { hiddenMessageIdSet(vaultInventory) }.distinctUntilChanged(),
+                                        ) { starredIds, hiddenIds ->
+                                            starredIds to hiddenIds
+                                        }.distinctUntilChanged()
+                                            .collect { (starredIds, _) ->
+                                                if (starredIds.isEmpty()) {
+                                                    withContext(Dispatchers.Main.immediate) {
+                                                        if (value != StarredMessageThreadIndex.Empty) {
+                                                            value = StarredMessageThreadIndex.Empty
+                                                        }
                                                     }
-                                                }
-                                            } else {
-                                                val nextIndex =
-                                                    withContext(Dispatchers.IO) {
-                                                        runCatching {
-                                                            loadStarredMessageThreadIndex(
-                                                                starredMessageDao = db.starredMessageDao(),
-                                                                boundedMessageQueryDao = db.boundedMessageQueryDao(),
-                                                            )
-                                                        }.getOrDefault(StarredMessageThreadIndex.Empty)
-                                                    }
-                                                withContext(Dispatchers.Main.immediate) {
-                                                    if (nextIndex != value) {
-                                                        value = nextIndex
+                                                } else {
+                                                    val nextIndex =
+                                                        withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                loadStarredMessageThreadIndex(
+                                                                    starredMessageDao = db.starredMessageDao(),
+                                                                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                                                                )
+                                                            }.getOrDefault(StarredMessageThreadIndex.Empty)
+                                                        }
+                                                    withContext(Dispatchers.Main.immediate) {
+                                                        if (nextIndex != value) {
+                                                            value = nextIndex
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
                                     }
 
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
@@ -1385,7 +1393,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         otpExpiryMinutes = otpExpiryMinutes,
                                         onOtpExpiryMinutesChange = { minutes ->
-                                            otpExpiryPreferencesStore.setExpiryMinutes(minutes)
+                                            otpExpiryStore.setExpiryMinutes(minutes)
                                         },
                                         onOpenOffersClick = {
                                             navController.navigate(AppRoutes.OFFERS) {
@@ -2287,6 +2295,11 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
                                         onOpenAppLockClick = { navController.navigate(AppRoutes.APP_LOCK) },
+                                        onOpenSpamAndBlockedClick = {
+                                            navController.navigate(BlockingDestination.createRoute()) {
+                                                launchSingleTop = true
+                                            }
+                                        },
                                         onWholeAppFlagSecureChanged = { enabled ->
                                             securityPreferencesStore.setWholeAppFlagSecureEnabled(enabled)
                                         },
@@ -2299,18 +2312,12 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 composable(AppRoutes.APP_LOCK) {
-                                    val hiddenMessages by
-                                        remember {
-                                            privateSmsDatabase
-                                                .get()
-                                                .vaultTrashDao()
-                                                .observeAllHiddenMessages()
-                                        }.collectAsStateWithLifecycle(initialValue = null)
+                                    val hasExistingProtectedVaultItems =
+                                        rememberHasExistingProtectedVaultItems(privateSmsDatabase)
                                     AppLockRoute(
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
-                                        hasExistingProtectedVaultItems =
-                                            hiddenMessages.hasExistingProtectedVaultItems(),
+                                        hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
                                         onBackClick = { navController.popBackStack() },
                                     )
                                 }
@@ -2397,13 +2404,8 @@ class MainActivity : FragmentActivity() {
                                 composable(AppRoutes.BACKUP) {
                                     val vm: BackupSettingsViewModel = hiltViewModel()
                                     val backupState by vm.uiState.collectAsStateWithLifecycle()
-                                    val hiddenMessages by
-                                        remember {
-                                            privateSmsDatabase
-                                                .get()
-                                                .vaultTrashDao()
-                                                .observeAllHiddenMessages()
-                                        }.collectAsStateWithLifecycle(initialValue = null)
+                                    val hasExistingProtectedVaultItems =
+                                        rememberHasExistingProtectedVaultItems(privateSmsDatabase)
                                     LaunchedEffect(
                                         launchedBackupFromOnboarding,
                                         backupState.lastRestoreSummary,
@@ -2431,8 +2433,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
-                                        hasExistingProtectedVaultItems =
-                                            hiddenMessages.hasExistingProtectedVaultItems(),
+                                        hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
                                     )
                                 }
 
@@ -2933,6 +2934,27 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory =
         recycleBinLeadItemTitle = null,
         hiddenThreads = emptyList(),
     )
+
+internal fun hiddenMessageIdSet(inventory: VaultTrashInventory): Set<Long> =
+    buildSet {
+        for (thread in inventory.hiddenThreads) {
+            addAll(thread.messageIds)
+        }
+    }
+
+@Composable
+private fun rememberHasExistingProtectedVaultItems(database: Lazy<PrivateSmsDatabase>): Boolean {
+    val hasProtectedItems by
+        produceState(initialValue = true, key1 = database) {
+            value =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        database.get().vaultTrashDao().hasExistingProtectedVaultItems()
+                    }.getOrDefault(true)
+                }
+        }
+    return hasProtectedItems
+}
 
 @Suppress("CyclomaticComplexMethod")
 @Composable
@@ -4340,7 +4362,6 @@ private fun InboxSortingStatusCard(
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 @Suppress("CyclomaticComplexMethod")
 internal fun InboxThreadRow(
@@ -4763,7 +4784,10 @@ private fun InboxEmptyThreadsCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {

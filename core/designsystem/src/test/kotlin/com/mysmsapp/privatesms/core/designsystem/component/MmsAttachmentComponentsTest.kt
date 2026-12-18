@@ -10,14 +10,10 @@ import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -128,60 +124,6 @@ class MmsAttachmentComponentsTest {
         composeRule.onNodeWithTag("custom_remove_0").performClick()
         composeRule.onNodeWithTag("custom_remove_1").performClick()
         assertEquals(listOf("content://test/photo.jpg", "content://test/clip.mp4"), removedUris)
-    }
-
-    @Test
-    fun splitAttachPickerMenuInvokesSplitCallbacksAndFallbackWithMinTouchHeight() {
-        var expanded by mutableStateOf(true)
-        var dismissCount = 0
-        var mediaClicks = 0
-        var filesClicks = 0
-        var fallbackClicks = 0
-
-        composeRule.setContent {
-            MySmsTheme(darkTheme = false) {
-                Box(modifier = Modifier.padding(16.dp)) {
-                    SplitAttachPickerMenu(
-                        expanded = expanded,
-                        onDismissRequest = {
-                            dismissCount++
-                            expanded = false
-                        },
-                        onFallbackAttachClick = { fallbackClicks++ },
-                        onAttachVisualMediaClick = { mediaClicks++ },
-                        onAttachDocumentClick = null,
-                        mediaItemTestTag = "test_menu_media",
-                        filesItemTestTag = "test_menu_files",
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule
-            .onNodeWithTag("test_menu_media")
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-        composeRule
-            .onNodeWithTag("test_menu_files")
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithText("Photos & videos").assertIsDisplayed()
-        composeRule.onNodeWithText("Audio & contact card").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("test_menu_media").performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, mediaClicks)
-        assertEquals(0, fallbackClicks)
-        assertEquals(1, dismissCount)
-
-        expanded = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("test_menu_files").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, filesClicks)
-        assertEquals(1, fallbackClicks)
-        assertEquals(2, dismissCount)
     }
 
     @Test

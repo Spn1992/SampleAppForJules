@@ -50,6 +50,7 @@ object NotificationActionContract {
     const val DEFAULT_OTP_EXPIRY_MILLIS = DEFAULT_OTP_EXPIRY_MINUTES * 60L * 1000L
 
     const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
+    const val METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE = "notification_preview_privacy_mode"
     const val SECURITY_PREFS_NAME = "privatesms_app_security_prefs"
 }
 

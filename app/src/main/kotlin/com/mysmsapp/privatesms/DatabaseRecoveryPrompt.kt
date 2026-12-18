@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import android.app.Activity
 import android.content.Intent
 import android.os.Process
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -46,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseResetResult
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import kotlinx.coroutines.launch
 
@@ -103,6 +107,8 @@ fun DatabaseRecoveryOverlay(
     FlagSecureScreenEffect(enabled = true)
 
     val scope = rememberCoroutineScope()
+    val resetFailedFallback = stringResource(R.string.database_recovery_reset_failed_fallback)
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     var showConfirmResetDialog by remember { mutableStateOf(false) }
     var isResetting by remember { mutableStateOf(false) }
     var resetErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -145,21 +151,24 @@ fun DatabaseRecoveryOverlay(
                                     modifier = Modifier.size(24.dp),
                                 )
                                 Text(
-                                    text = "Encrypted database recovery required",
+                                    text = stringResource(R.string.database_recovery_title),
                                     modifier = Modifier.semantics { heading() },
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
                             }
                             Text(
-                                text =
-                                    "Android Keystore could not unwrap the encryption key for your local " +
-                                        "SQLCipher database. The app did NOT delete your existing database file.",
+                                text = stringResource(R.string.database_recovery_body),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             Text(
-                                text = "Reason: ${recoveryState.reason.name} — ${recoveryState.message}",
+                                text =
+                                    stringResource(
+                                        R.string.database_recovery_reason,
+                                        recoveryState.reason.name,
+                                        recoveryState.message,
+                                    ),
                                 modifier = Modifier.testTag(DatabaseRecoveryTestTags.FAILURE_REASON),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
@@ -167,7 +176,7 @@ fun DatabaseRecoveryOverlay(
                             )
                             if (recoveryState.existingDatabasePreserved) {
                                 Text(
-                                    text = "Your unreadable local database file has been preserved on disk.",
+                                    text = stringResource(R.string.database_recovery_preserved_notice),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
@@ -185,17 +194,13 @@ fun DatabaseRecoveryOverlay(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "Your Android SMS/MMS messages are safe",
+                                text = stringResource(R.string.database_recovery_safe_title),
                                 modifier = Modifier.semantics { heading() },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text =
-                                    "Resetting the local encrypted app database only removes unreadable " +
-                                        "app-local data (saved rules, Private Vault copies, Recycle Bin, Passbook " +
-                                        "records) and generates a fresh Keystore wrapping key. Your system " +
-                                        "TelephonyProvider SMS/MMS messages are NEVER deleted.",
+                                text = stringResource(R.string.database_recovery_safe_body),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -237,7 +242,7 @@ fun DatabaseRecoveryOverlay(
                                 color = MaterialTheme.colorScheme.onError,
                             )
                         } else {
-                            Text("Reset encrypted app database")
+                            Text(stringResource(R.string.database_recovery_reset_action))
                         }
                     }
 
@@ -250,12 +255,20 @@ fun DatabaseRecoveryOverlay(
                                 .heightIn(min = 48.dp)
                                 .testTag(DatabaseRecoveryTestTags.CONTINUE_TEMP_BUTTON),
                         shape = CircleShape,
+                        border = BorderStroke(1.dp, extendedColors.controlBorder),
                     ) {
-                        Text("Continue in temporary read-only session")
+                        Text(stringResource(R.string.database_recovery_continue_temp_action))
                     }
                 }
 
                 is DatabaseKeyRecoveryState.ResetCompleted -> {
+                    val removedCount = recoveryState.removedDatabaseFiles.size
+                    val removedFilesText =
+                        pluralStringResource(
+                            R.plurals.database_recovery_removed_files_count,
+                            removedCount,
+                            removedCount,
+                        )
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -280,7 +293,7 @@ fun DatabaseRecoveryOverlay(
                                     modifier = Modifier.size(24.dp),
                                 )
                                 Text(
-                                    text = "Encrypted database reset complete",
+                                    text = stringResource(R.string.database_recovery_completed_title),
                                     modifier = Modifier.semantics { heading() },
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -288,10 +301,11 @@ fun DatabaseRecoveryOverlay(
                             }
                             Text(
                                 text =
-                                    "Provisioned a fresh Android Keystore wrapping key " +
-                                        "(v${recoveryState.newWrappingKeyVersion}) and removed " +
-                                        "${recoveryState.removedDatabaseFiles.size} unreadable local file(s). " +
-                                        "Restart the app to open your fresh encrypted database.",
+                                    stringResource(
+                                        R.string.database_recovery_completed_body,
+                                        recoveryState.newWrappingKeyVersion,
+                                        removedFilesText,
+                                    ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
@@ -307,7 +321,7 @@ fun DatabaseRecoveryOverlay(
                                 .testTag(DatabaseRecoveryTestTags.RESTART_APP_BUTTON),
                         shape = CircleShape,
                     ) {
-                        Text("Restart app")
+                        Text(stringResource(R.string.database_recovery_restart_app_action))
                     }
                 }
 
@@ -317,16 +331,12 @@ fun DatabaseRecoveryOverlay(
     }
 
     if (showConfirmResetDialog) {
-        AlertDialog(
+        PrivateSmsAlertDialog(
             modifier = Modifier.testTag(DatabaseRecoveryTestTags.CONFIRM_DIALOG),
             onDismissRequest = { if (!isResetting) showConfirmResetDialog = false },
-            title = { Text("Reset unreadable encrypted database?") },
+            title = stringResource(R.string.database_recovery_confirm_title),
             text = {
-                Text(
-                    "This deletes the unreadable local SQLCipher database file and creates a new " +
-                        "Android Keystore wrapping key. Your Android system SMS/MMS messages stay intact " +
-                        "and will not be deleted.",
-                )
+                Text(stringResource(R.string.database_recovery_confirm_body))
             },
             confirmButton = {
                 TextButton(
@@ -338,7 +348,7 @@ fun DatabaseRecoveryOverlay(
                             val result =
                                 runCatching { onConfirmReset() }.getOrElse { error ->
                                     DatabaseResetResult.Failed(
-                                        message = error.message ?: "Database reset failed unexpectedly.",
+                                        message = error.message ?: resetFailedFallback,
                                         cause = error,
                                     )
                                 }
@@ -354,7 +364,7 @@ fun DatabaseRecoveryOverlay(
                             .testTag(DatabaseRecoveryTestTags.CONFIRM_RESET_BUTTON),
                 ) {
                     Text(
-                        text = "Reset database",
+                        text = stringResource(R.string.database_recovery_confirm_action),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -364,7 +374,7 @@ fun DatabaseRecoveryOverlay(
                     onClick = { showConfirmResetDialog = false },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
