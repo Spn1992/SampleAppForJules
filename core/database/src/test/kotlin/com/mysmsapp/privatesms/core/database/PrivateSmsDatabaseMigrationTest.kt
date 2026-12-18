@@ -266,7 +266,7 @@ class PrivateSmsDatabaseMigrationTest {
                             updatedAtEpochMillis = 1_765_000_000_000L,
                         ),
                 )
-                assertEquals(1, migratedDb.reminderScheduleDao().getPendingActiveSchedules().size)
+                assertEquals(1, migratedDb.reminderScheduleDao().getPendingActiveSchedulesWithReminderType().size)
 
                 // Verify v3 scheduled_messages + scheduled_message_parts ledger CRUD
                 val smsUuid = "22222222-3333-4444-8555-666666666666"
@@ -870,10 +870,20 @@ class PrivateSmsDatabaseMigrationTest {
                     )
 
                     // Verify message_meta rows survived intact
-                    val allMetas = migratedDb.vaultTrashDao().getAllMessageMetas()
-                    assertEquals(2, allMetas.size)
-                    assertEquals(2_000L, allMetas[0].timestampMillis)
-                    assertEquals(1_000L, allMetas[1].timestampMillis)
+                    val allMetas =
+                        migratedDb.vaultTrashDao().getMessagesByState(
+                            com.mysmsapp.privatesms.core.model.MessageStorageState.PROVIDER_BACKED,
+                        ) +
+                            migratedDb.vaultTrashDao().getMessagesByState(
+                                com.mysmsapp.privatesms.core.model.MessageStorageState.VAULT_OWNED,
+                            ) +
+                            migratedDb.vaultTrashDao().getMessagesByState(
+                                com.mysmsapp.privatesms.core.model.MessageStorageState.TRASH_OWNED,
+                            )
+                    val sortedMetas = allMetas.sortedByDescending { it.timestampMillis }
+                    assertEquals(2, sortedMetas.size)
+                    assertEquals(2_000L, sortedMetas[0].timestampMillis)
+                    assertEquals(1_000L, sortedMetas[1].timestampMillis)
 
                     // Verify sms_message_meta rows survived with case-insensitive COLLATE NOCASE lookup
                     val senderMessages = migratedDb.passbookDao().observeMessagesBySender("ad-hdfcbk-t").first()
@@ -887,9 +897,9 @@ class PrivateSmsDatabaseMigrationTest {
                     assertEquals("sms-pre-1", txns.single().sourceSmsId)
 
                     // Verify reminder_schedules rows survived intact
-                    val pendingSchedules = migratedDb.reminderScheduleDao().getPendingActiveSchedules()
+                    val pendingSchedules = migratedDb.reminderScheduleDao().getPendingActiveSchedulesWithReminderType()
                     assertEquals(1, pendingSchedules.size)
-                    assertEquals("sched-pre-pending", pendingSchedules.single().scheduleId)
+                    assertEquals("sched-pre-pending", pendingSchedules.single().schedule.scheduleId)
 
                     // Verify classification_audit_records rows survived intact
                     val reachable = migratedDb.classificationAuditDao().getAllReachableInAllMessages()

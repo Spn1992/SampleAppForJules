@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
+import com.mysmsapp.privatesms.core.telephony.ReminderCleanupHook
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -55,7 +56,9 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferJournal
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import dagger.Binds
+import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -165,6 +168,7 @@ abstract class TelephonyModule {
             providerGateway: TelephonyProviderGateway,
             attachmentCrypto: TinkStreamingAttachmentCrypto,
             offlinePassbookRepository: OfflinePassbookRepository,
+            scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
         ): VaultTrashStateMachine =
             VaultTrashStateMachine(
                 dao = dao,
@@ -173,6 +177,10 @@ abstract class TelephonyModule {
                 passbookCleanupHook =
                     PassbookCleanupHook { passbookSmsIds ->
                         offlinePassbookRepository.deleteMessagesByIds(passbookSmsIds)
+                    },
+                reminderCleanupHook =
+                    ReminderCleanupHook { smsRowIds ->
+                        scheduleCoordinator.get().purgeRemindersForSourceMessageIds(smsRowIds)
                     },
             )
 

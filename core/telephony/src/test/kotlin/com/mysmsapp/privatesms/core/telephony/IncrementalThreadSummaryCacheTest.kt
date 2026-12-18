@@ -349,11 +349,16 @@ class IncrementalThreadSummaryCacheTest {
                     0L
                 }
             val unreadOnly = selection?.contains("${Telephony.Sms.READ} = 0") == true
+            val includeDrafts = selection?.contains("${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_DRAFT}") == true
             val filtered =
                 rows
                     .filter { row ->
                         row.id > afterId &&
-                            (!unreadOnly || (row.read == 0 && row.type != Telephony.Sms.MESSAGE_TYPE_DRAFT))
+                            (
+                                !unreadOnly ||
+                                    (row.read == 0 && row.type != Telephony.Sms.MESSAGE_TYPE_DRAFT) ||
+                                    (includeDrafts && row.type == Telephony.Sms.MESSAGE_TYPE_DRAFT)
+                            )
                     }.sortedBy { it.id }
             for (row in filtered) {
                 cursor.addRow(

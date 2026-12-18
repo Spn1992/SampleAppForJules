@@ -68,11 +68,7 @@ class ScopedInboxRepository(
                 return@withContext emptyList()
             }
             val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
-            val overrides =
-                database
-                    .singleMessageOverrideDao()
-                    .getAllOverrides()
-                    .associate { it.messageId to it.toModel() }
+            val overrides = loadOverridesForMessages(messages)
             val keywordRules = keywordSortingRuleDao.getEnabledSnapshot().map { it.toMatchSpec() }
 
             val batchDecisions =
@@ -332,11 +328,7 @@ class ScopedInboxRepository(
         withContext(ioDispatcher) {
             if (messages.isEmpty()) return@withContext emptyMap()
             val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
-            val overrides =
-                database
-                    .singleMessageOverrideDao()
-                    .getAllOverrides()
-                    .associate { it.messageId to it.toModel() }
+            val overrides = loadOverridesForMessages(messages)
             val keywordRules = keywordSortingRuleDao.getEnabledSnapshot().map { it.toMatchSpec() }
             val batchDecisions =
                 scorer.classifyBatch(
@@ -386,4 +378,23 @@ class ScopedInboxRepository(
             val maxKeywordRuleUpdated = keywordSortingRuleDao.getMaxUpdatedAt()
             "$ruleCount:$maxRuleUpdated:$overrideCount:$maxOverrideUpdated:$keywordRuleCount:$maxKeywordRuleUpdated"
         }
+
+    private suspend fun loadOverridesForMessages(
+        messages: List<IncomingSms>,
+    ): Map<String, com.mysmsapp.privatesms.core.model.SingleMessageOverride> {
+        val ids = messages.map { it.messageId }.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return emptyMap()
+        val dao = database.singleMessageOverrideDao()
+        val result = HashMap<String, com.mysmsapp.privatesms.core.model.SingleMessageOverride>()
+        for (chunk in ids.chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
+            for (entity in dao.getByMessageIds(chunk)) {
+                result[entity.messageId] = entity.toModel()
+            }
+        }
+        return result
+    }
+
+    companion object {
+        private const val OVERRIDE_LOOKUP_CHUNK_SIZE = 500
+    }
 }
