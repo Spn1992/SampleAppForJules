@@ -30,7 +30,7 @@ PR_MODE="false"
 if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
   PR_MODE="true"
 fi
-SKIP_ROBORAZZI="false"
+SKIP_ROBORAZZI="${SKIP_ROBORAZZI:-false}"
 GRADLE_ARGS=()
 
 usage() {
@@ -58,7 +58,8 @@ Options:
   --pr              Enable pull_request CI optimizations (auto-enabled when
                     GITHUB_EVENT_NAME=pull_request).
   --full            Force full verification even if GITHUB_EVENT_NAME=pull_request.
-  --skip-roborazzi  Skip Roborazzi verification during --stage test (for parallel CI jobs).
+  --skip-roborazzi  Skip Roborazzi verification during --stage test (for parallel CI jobs;
+                    can also be enabled via SKIP_ROBORAZZI=true).
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.

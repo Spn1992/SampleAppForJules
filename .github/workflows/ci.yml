@@ -209,7 +209,9 @@ jobs:
         uses: ./.github/actions/setup-android-gradle
 
       - name: Run build-logic, unit, Robolectric, and Compose UI tests
-        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2 --skip-roborazzi
+        env:
+          SKIP_ROBORAZZI: "true"
+        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
       - name: Upload unit test reports
         if: ${{ !cancelled() }}
