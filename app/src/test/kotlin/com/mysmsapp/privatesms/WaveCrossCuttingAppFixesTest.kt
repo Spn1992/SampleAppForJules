@@ -40,7 +40,6 @@ import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -433,12 +432,10 @@ class WaveCrossCuttingAppFixesTest {
 
     private class CountingThreadTriageStateDao(
         private val delegate: ThreadTriageStateDao,
-    ) : ThreadTriageStateDao {
+    ) : ThreadTriageStateDao by delegate {
         val getAllCalls = AtomicInteger(0)
         val getByThreadKeyCalls = AtomicInteger(0)
         val upsertAllCalls = AtomicInteger(0)
-
-        override fun observeAll(): Flow<List<ThreadTriageStateEntity>> = delegate.observeAll()
 
         override suspend fun getAll(): List<ThreadTriageStateEntity> {
             getAllCalls.incrementAndGet()
@@ -450,18 +447,9 @@ class WaveCrossCuttingAppFixesTest {
             return delegate.getByThreadKey(threadKey)
         }
 
-        override suspend fun upsert(entity: ThreadTriageStateEntity) = delegate.upsert(entity)
-
         override suspend fun upsertAll(entities: List<ThreadTriageStateEntity>) {
             upsertAllCalls.incrementAndGet()
             delegate.upsertAll(entities)
         }
-
-        override suspend fun deleteByThreadKey(threadKey: String) = delegate.deleteByThreadKey(threadKey)
-
-        override suspend fun clearArchivedForThreadKeysChunk(
-            threadKeys: List<String>,
-            updatedAtMillis: Long,
-        ): Int = delegate.clearArchivedForThreadKeysChunk(threadKeys, updatedAtMillis)
     }
 }
