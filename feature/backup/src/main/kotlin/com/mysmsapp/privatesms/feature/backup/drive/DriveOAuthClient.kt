@@ -104,7 +104,7 @@ interface DriveOAuthClient {
             runCatching { URI(redirectUriString) }.getOrNull()
                 ?: return DriveOAuthRedirectResult.Failed(
                     errorType = DriveOAuthErrorType.INVALID_GRANT,
-                    message = "Invalid OAuth redirect URI",
+                    message = "Google Drive sign-in link was invalid. Please try connecting again.",
                     isInvalidState = true,
                 )
         val params = parseQueryParams(parsedUri.rawQuery)
@@ -112,7 +112,7 @@ interface DriveOAuthClient {
         if (state.isNullOrBlank() || !constantTimeEquals(state, expectedState)) {
             return DriveOAuthRedirectResult.Failed(
                 errorType = DriveOAuthErrorType.INVALID_GRANT,
-                message = "OAuth state mismatch. Please try connecting again.",
+                message = "Google Drive sign-in could not be verified. Please try connecting again.",
                 isInvalidState = true,
             )
         }
@@ -131,7 +131,7 @@ interface DriveOAuthClient {
                 errorType = errorType,
                 message =
                     description?.takeIf { it.isNotBlank() }
-                        ?: "Google Drive sign-in failed ($error)",
+                        ?: "Google Drive sign-in could not be completed. Please try again.",
             )
         }
         val code = params["code"]
@@ -184,7 +184,7 @@ object NoOpDriveOAuthClient : DriveOAuthClient {
     override val isSupportedInFlavor: Boolean = false
 
     override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest =
-        throw UnsupportedOperationException("Google Drive OAuth is not available in this build flavor")
+        throw UnsupportedOperationException("Google Drive backup is not available in this offline version of the app.")
 
     override suspend fun exchangeAuthorizationCode(
         code: String,
@@ -194,7 +194,7 @@ object NoOpDriveOAuthClient : DriveOAuthClient {
     ): DriveOAuthResult =
         DriveOAuthResult.Failed(
             errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-            message = "Google Drive OAuth is not available in this build flavor",
+            message = "Google Drive backup is not available in this offline version of the app.",
         )
 
     override suspend fun refreshAccessToken(
@@ -203,7 +203,7 @@ object NoOpDriveOAuthClient : DriveOAuthClient {
     ): DriveOAuthResult =
         DriveOAuthResult.Failed(
             errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-            message = "Google Drive OAuth is not available in this build flavor",
+            message = "Google Drive backup is not available in this offline version of the app.",
         )
 }
 

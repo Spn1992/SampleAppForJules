@@ -225,12 +225,12 @@ internal suspend fun runBackupNowAndFormatOutcome(
         throw e
     } catch (e: SecurityException) {
         BackupExecutionOutcomeStatus(
-            message = e.message ?: "SMS permission is required to back up messages",
+            message = sanitizeBackupErrorMessage(e.message, "SMS permission is required to back up messages"),
             failedOperation = BackupRetryOperation.LocalBackup,
         )
     } catch (e: Exception) {
         BackupExecutionOutcomeStatus(
-            message = e.message ?: "Local folder backup failed",
+            message = sanitizeBackupErrorMessage(e.message, "Local folder backup could not be completed. Please try again."),
             failedOperation = BackupRetryOperation.LocalBackup,
         )
     }

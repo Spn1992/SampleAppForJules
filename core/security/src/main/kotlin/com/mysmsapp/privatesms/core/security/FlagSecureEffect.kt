@@ -27,10 +27,9 @@ object FlagSecureWindowController {
     private class WindowFlagState(
         val wasExternallySet: Boolean,
         val activeTokens: MutableSet<FlagSecureToken> = mutableSetOf(),
-        var legacyAcquireCount: Int = 0,
     ) {
         val hasActiveHolders: Boolean
-            get() = activeTokens.isNotEmpty() || legacyAcquireCount > 0
+            get() = activeTokens.isNotEmpty()
     }
 
     private val lock = Any()
@@ -52,35 +51,7 @@ object FlagSecureWindowController {
         synchronized(lock) {
             val state = windowStates[window] ?: return
             if (!state.activeTokens.remove(token)) return
-            finalizeReleaseIfEmptyLocked(window, state, preserveExternal = false)
-        }
-    }
-
-    /**
-     * Backward-compatible reference-counted acquire API for direct callers.
-     * Returns whether `FLAG_SECURE` was already set on [window] prior to this call.
-     */
-    fun acquireFlagSecure(window: Window): Boolean =
-        synchronized(lock) {
-            val alreadySet = isFlagSecureActive(window)
-            val state = getOrCreateStateLocked(window)
-            state.legacyAcquireCount += 1
-            ensureFlagSecureAppliedLocked(window)
-            alreadySet
-        }
-
-    /**
-     * Backward-compatible reference-counted release API paired with [acquireFlagSecure].
-     */
-    fun releaseFlagSecure(
-        window: Window,
-        wasPreviouslySet: Boolean,
-    ) {
-        synchronized(lock) {
-            val state = windowStates[window] ?: return
-            if (state.legacyAcquireCount <= 0) return
-            state.legacyAcquireCount -= 1
-            finalizeReleaseIfEmptyLocked(window, state, preserveExternal = wasPreviouslySet)
+            finalizeReleaseIfEmptyLocked(window, state)
         }
     }
 
@@ -100,11 +71,10 @@ object FlagSecureWindowController {
     private fun finalizeReleaseIfEmptyLocked(
         window: Window,
         state: WindowFlagState,
-        preserveExternal: Boolean,
     ) {
         if (state.hasActiveHolders) return
         windowStates.remove(window)
-        if (!state.wasExternallySet && !preserveExternal) {
+        if (!state.wasExternallySet) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }

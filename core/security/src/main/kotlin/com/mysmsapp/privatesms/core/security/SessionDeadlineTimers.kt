@@ -1,18 +1,18 @@
-package com.mysmsapp.privatesms.feature.settings
+package com.mysmsapp.privatesms.core.security
 
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
 
 /**
- * Sleeps until the next Vault inactivity auto-lock deadline returned by [nextDelayMillis]
- * instead of polling at a fixed 1 Hz cadence.
+ * Sleeps until the next inactivity auto-lock deadline returned by [nextDelayMillis] instead of
+ * polling at a fixed 1–3 Hz cadence.
  *
  * When the deadline elapses, invokes [checkAutoLockOnTimeout]. If user activity extended the
  * deadline in the meantime, [nextDelayMillis] returns the new positive remaining duration and
  * the coroutine sleeps once more until that updated deadline. Exits immediately when locked
  * (`nextDelayMillis() == null`) or if a defensive zero-delay guard trips.
  */
-internal suspend fun awaitVaultAutoLockDeadline(
+suspend fun awaitAutoLockDeadline(
     nextDelayMillis: () -> Long?,
     checkAutoLockOnTimeout: () -> Unit,
 ) {
@@ -35,7 +35,7 @@ internal suspend fun awaitVaultAutoLockDeadline(
  * boundary rather than polling at 4 Hz (`250 ms`). Emits `0L` and returns immediately when
  * not throttled.
  */
-internal suspend fun awaitSettingsThrottleCountdown(
+suspend fun awaitThrottleCountdown(
     remainingThrottleMillis: () -> Long,
     onSecondsChanged: (Long) -> Unit,
 ) {

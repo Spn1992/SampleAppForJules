@@ -170,7 +170,9 @@ internal suspend fun executePendingStreamingRestore(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        PendingRestoreStepResult.Failure(e.message ?: "Restore failed")
+        PendingRestoreStepResult.Failure(
+            sanitizeBackupErrorMessage(e.message, "Backup restore could not be completed. Please try again."),
+        )
     } finally {
         clearPendingRestoreConfirmation(pending)
     }

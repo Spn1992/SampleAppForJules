@@ -107,3 +107,35 @@ internal fun formatSafMetadata(
         }
     return "Last verified · $formattedSize (.psmsbak)"
 }
+
+private val TECHNICAL_ERROR_TOKENS =
+    listOf(
+        "exception",
+        "java.",
+        "kotlin.",
+        "android.",
+        "javax.",
+        "okhttp",
+        "sqlite",
+        "keystore",
+        "aead",
+        "cipher",
+        "stacktrace",
+        "http 4",
+        "http 5",
+        "invalid_grant",
+        "invalid_client",
+        "oauth",
+        "pkce",
+    )
+
+internal fun sanitizeBackupErrorMessage(
+    raw: String?,
+    fallback: String,
+): String {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return fallback
+    val lower = trimmed.lowercase(Locale.ROOT)
+    val containsTechnicalJargon = TECHNICAL_ERROR_TOKENS.any { token -> lower.contains(token) }
+    return if (containsTechnicalJargon) fallback else trimmed
+}

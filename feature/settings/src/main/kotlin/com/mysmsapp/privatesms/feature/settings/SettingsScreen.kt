@@ -580,6 +580,7 @@ fun SettingsRoute(
             onSavePerSimSmsSignature = viewModel::onSavePerSimSmsSignature,
             onToggleAutoDownloadMms = viewModel::onToggleAutoDownloadMms,
             onToggleAutoDownloadMmsWhenRoaming = viewModel::onToggleAutoDownloadMmsWhenRoaming,
+            onToggleGroupMmsDefault = viewModel::onToggleGroupMmsDefault,
             onUpdateMoveRule = viewModel::onUpdateMoveRule,
             onSaveKeywordRule = viewModel::onSaveKeywordRule,
             onToggleKeywordRuleEnabled = viewModel::onToggleKeywordRuleEnabled,
@@ -709,6 +710,7 @@ fun SettingsScreen(
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit = { option ->
         option.coreAction?.let(onSelectRightSwipeAction)
     },
+    onToggleGroupMmsDefault: (Boolean) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.statusAnnouncement) {
@@ -783,7 +785,7 @@ fun SettingsScreen(
         val showSimpleCharacters =
             matchesSettingsSearch(searchQuery, "simple characters gsm transliteration unicode sms")
         val showMmsAutoDownload =
-            matchesSettingsSearch(searchQuery, "mms auto download roaming media")
+            matchesSettingsSearch(searchQuery, "mms auto download roaming media group mass sms")
         val showSmsSignature =
             matchesSettingsSearch(searchQuery, "sms signature global sim")
         val showMessagingSection =
@@ -1045,6 +1047,8 @@ fun SettingsScreen(
                         autoDownloadMmsWhenRoaming = uiState.autoDownloadMmsWhenRoamingEnabled,
                         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
                         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
+                        groupMmsDefaultEnabled = uiState.groupMmsDefaultEnabled,
+                        onToggleGroupMmsDefault = onToggleGroupMmsDefault,
                     )
                 }
 
@@ -1763,7 +1767,12 @@ private fun copyDiagnosticsToClipboard(
 ) {
     runCatching {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText("MySMSApp diagnostics", report))
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText(
+                context.getString(R.string.settings_diagnostics_clip_label),
+                report,
+            ),
+        )
     }
 }
 

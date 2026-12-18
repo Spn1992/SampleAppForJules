@@ -32,6 +32,8 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
+import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
@@ -153,7 +155,7 @@ fun VaultAndRecycleBinStatefulRoute(
     // Single-deadline inactivity timeout timer while Vault is unlocked.
     LaunchedEffect(isVaultUnlocked, inactivityTimeoutMillis, authSessionManager) {
         if (!isVaultUnlocked) return@LaunchedEffect
-        awaitVaultAutoLockDeadline(
+        awaitAutoLockDeadline(
             nextDelayMillis = {
                 if (authSessionManager.isUnlocked.value) {
                     authSessionManager.nextAutoLockDelayMillis()
@@ -170,7 +172,7 @@ fun VaultAndRecycleBinStatefulRoute(
 
     // Whole-second deadline countdown for progressive PIN lockout throttling.
     LaunchedEffect(throttledUntilMillis, authSessionManager) {
-        awaitSettingsThrottleCountdown(
+        awaitThrottleCountdown(
             remainingThrottleMillis = { authSessionManager.remainingThrottleMillis(clockMillis()) },
             onSecondsChanged = { seconds -> remainingThrottleSeconds = seconds },
         )
