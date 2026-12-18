@@ -74,4 +74,93 @@ class CoreModelsTest {
             )
         assertEquals(sharedUris, mmsDraft.attachmentUris)
     }
+
+    @Test
+    fun `ScheduleFrequency MONTHLY formats summary and round-trips through JSON`() {
+        val json = Json { ignoreUnknownKeys = true }
+        assertEquals("Monthly", ScheduleFrequency.MONTHLY.label)
+
+        val monthlyWifi =
+            BackupScheduleConfig(
+                frequency = ScheduleFrequency.MONTHLY,
+                hourOfDay = 2,
+                minute = 0,
+                wifiOnlyForDriveMirror = true,
+            )
+        assertEquals("Monthly at 02:00 AM · Wi-Fi only", monthlyWifi.formatSummary())
+
+        val monthlyAnyNetwork =
+            BackupScheduleConfig(
+                frequency = ScheduleFrequency.MONTHLY,
+                hourOfDay = 14,
+                minute = 30,
+                wifiOnlyForDriveMirror = false,
+            )
+        assertEquals("Monthly at 02:30 PM", monthlyAnyNetwork.formatSummary())
+
+        val encoded = json.encodeToString(BackupScheduleConfig.serializer(), monthlyWifi)
+        val decoded = json.decodeFromString<BackupScheduleConfig>(encoded)
+        assertEquals(monthlyWifi, decoded)
+    }
+
+    @Test
+    fun `InboxThreadSummary draft fields default safely and derive hasDraft from draftPreview`() {
+        val baseThread =
+            InboxThreadSummary(
+                threadKey = "thread:1",
+                threadId = 1L,
+                senderAddress = "+919876543210",
+                displayTitle = "Asha",
+                avatarInitials = "A",
+                snippet = "See you tomorrow",
+                isMms = false,
+                timestampEpochMs = 1_764_900_000_000L,
+                formattedTimestamp = "10:00 AM",
+                unreadCount = 0,
+            )
+        assertNull(baseThread.draftPreview)
+        assertFalse(baseThread.hasDraft)
+
+        val textDraftThread =
+            baseThread.copy(
+                draftPreview = "On my way in 10 mins",
+                hasDraft = true,
+            )
+        assertEquals("On my way in 10 mins", textDraftThread.draftPreview)
+        assertTrue(textDraftThread.hasDraft)
+
+        val derivedDraftThread =
+            InboxThreadSummary(
+                threadKey = "thread:2",
+                threadId = 2L,
+                senderAddress = "+919876543210",
+                displayTitle = "Asha",
+                avatarInitials = "A",
+                snippet = "Last sent",
+                isMms = false,
+                timestampEpochMs = 1_764_900_000_000L,
+                formattedTimestamp = "10:05 AM",
+                unreadCount = 0,
+                draftPreview = "Draft reply",
+            )
+        assertTrue(derivedDraftThread.hasDraft)
+
+        val attachmentOnlyDraftThread =
+            InboxThreadSummary(
+                threadKey = "thread:3",
+                threadId = 3L,
+                senderAddress = "+919876543210",
+                displayTitle = "Asha",
+                avatarInitials = "A",
+                snippet = "Last sent",
+                isMms = false,
+                timestampEpochMs = 1_764_900_000_000L,
+                formattedTimestamp = "10:06 AM",
+                unreadCount = 0,
+                draftPreview = null,
+                hasDraft = true,
+            )
+        assertNull(attachmentOnlyDraftThread.draftPreview)
+        assertTrue(attachmentOnlyDraftThread.hasDraft)
+    }
 }
