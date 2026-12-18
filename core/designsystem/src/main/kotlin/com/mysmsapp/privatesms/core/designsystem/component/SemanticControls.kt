@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -51,7 +50,7 @@ fun SelectableRadioRow(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .background(
                     if (selected) {
                         MaterialTheme.colorScheme.surfaceContainer
@@ -130,7 +129,7 @@ fun ToggleableChecklistRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -144,7 +143,7 @@ fun ToggleableChecklistRow(
                 }
             }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = containerColor,
         border = BorderStroke(width = 1.dp, color = borderColor),
         modifier = rowModifier,
@@ -197,7 +196,7 @@ fun ToggleableSwitchRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -211,7 +210,7 @@ fun ToggleableSwitchRow(
                 }
             }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = containerColor,
         border = borderColor?.let { BorderStroke(width = 1.dp, color = it) },
         modifier = rowModifier,

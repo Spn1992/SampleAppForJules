@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ChatBubble
@@ -100,7 +99,7 @@ fun ExactTimingPausedBanner(
                 .fillMaxWidth()
                 .testTag(ScheduleStatusTestTags.EXACT_TIMING_BANNER)
                 .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.errorContainer,
     ) {
         Column(
@@ -175,7 +174,7 @@ fun LockedRebootReadyStrip(
                     contentDescription = messageText
                     liveRegion = LiveRegionMode.Polite
                 },
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border =
             BorderStroke(
@@ -218,7 +217,7 @@ fun PerSegmentNeedsAttentionCard(
             modifier
                 .fillMaxWidth()
                 .testTag("${ScheduleStatusTestTags.NEEDS_ATTENTION_CARD_PREFIX}${item.scheduleUuid}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border =
             BorderStroke(
@@ -244,7 +243,7 @@ fun PerSegmentNeedsAttentionCard(
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Column(
@@ -402,7 +401,7 @@ fun MySmsBottomNavBar(
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 64.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .selectable(
                                 selected = isSelected,
                                 role = Role.Tab,

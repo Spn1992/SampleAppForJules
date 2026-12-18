@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -114,7 +113,12 @@ fun AccessibleStatusBanner(
 ) {
     val bannerColors = colorsFor(severity)
     val hasTitle = !title.isNullOrBlank()
-    val cornerRadius = if (severity == AccessibleStatusBannerSeverity.SecurityAlert) 14.dp else 12.dp
+    val bannerShape =
+        if (severity == AccessibleStatusBannerSeverity.SecurityAlert) {
+            MaterialTheme.shapes.large
+        } else {
+            MaterialTheme.shapes.medium
+        }
     val hasActions = actionsContent != null
     val fontScale = LocalDensity.current.fontScale
 
@@ -125,7 +129,7 @@ fun AccessibleStatusBanner(
                 .semantics(mergeDescendants = !hasActions) {
                     liveRegion = liveRegionMode
                 },
-        shape = RoundedCornerShape(cornerRadius),
+        shape = bannerShape,
         color = bannerColors.containerColor,
         border = bannerColors.border,
     ) {

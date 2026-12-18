@@ -27,8 +27,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerSize
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
@@ -88,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import java.util.Arrays
 import java.util.Locale
 
@@ -411,11 +410,7 @@ fun SharedVaultPinSheet(
     }
 
     Surface(
-        shape =
-            MaterialTheme.shapes.extraLarge.copy(
-                bottomStart = CornerSize(0.dp),
-                bottomEnd = CornerSize(0.dp),
-            ),
+        shape = MaterialTheme.shapes.extraLarge.topOnly(),
         color = extended.surfaceLowest,
         border = BorderStroke(1.dp, extended.cardBorder),
         modifier =
@@ -585,7 +580,7 @@ fun SharedVaultPinSheet(
                         strings.noDeviceScreenLockNotice.isNotBlank()
                 if (showNoScreenLockNotice) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier =
                             Modifier
@@ -616,7 +611,7 @@ fun SharedVaultPinSheet(
 
                 if (!activeStatusMessage.isNullOrBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier =
                             Modifier
@@ -666,7 +661,7 @@ fun SharedVaultPinSheet(
                 PrivateSmsPrimaryButton(
                     onClick = { submit() },
                     enabled = !isBusy && !isThrottled && currentLength >= SHARED_MIN_PIN_LENGTH,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -727,7 +722,7 @@ private fun SharedVaultPinSecureInputSection(
                 imeAction = ImeAction.Done,
             ),
         onKeyboardAction = { onSubmit() },
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = PrivateSmsTextFieldDefaults.outlinedColors(),
         modifier =
             Modifier
@@ -888,7 +883,7 @@ private fun SharedPinKeypadDigitButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(percent = 50),
+        shape = CircleShape,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         colors =
             ButtonDefaults.buttonColors(

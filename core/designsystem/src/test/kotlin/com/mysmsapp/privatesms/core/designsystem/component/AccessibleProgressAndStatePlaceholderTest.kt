@@ -111,6 +111,28 @@ class AccessibleProgressAndStatePlaceholderTest {
     }
 
     @Test
+    fun `AccessibleProgressIndicator Circular supports custom color, strokeWidth, contentDescription, and Polite liveRegion`() {
+        composeRule.setContent {
+            MySmsTheme {
+                AccessibleProgressIndicator(
+                    contentDescription = "Resetting encrypted database",
+                    variant = AccessibleProgressIndicatorVariant.Circular,
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.testTag("recovery_circular_spinner"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("recovery_circular_spinner")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Resetting encrypted database")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
     fun `AccessibleProgressIndicator rejects blank contentDescription`() {
         assertThrows(IllegalArgumentException::class.java) {
             composeRule.setContent {

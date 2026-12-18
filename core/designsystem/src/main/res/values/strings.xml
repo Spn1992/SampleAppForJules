@@ -34,6 +34,23 @@
     <string name="schedule_send_cancel_label">Cancel</string>
     <string name="schedule_send_cancel_cd">Cancel scheduling</string>
     <string name="schedule_send_preset_selected_suffix">, selected</string>
+    <string name="schedule_send_pick_date_cta">Pick date</string>
+    <string name="schedule_send_pick_time_cta">Pick time</string>
+
+    <!-- Shared Date/Time Picker Modals & Delta Adjuster -->
+    <string name="date_time_picker_ok">OK</string>
+    <string name="date_time_picker_cancel">Cancel</string>
+    <string name="date_time_picker_select_time">Select time</string>
+    <string name="date_time_pick_date_label">Pick date</string>
+    <string name="date_time_pick_time_label">Pick time</string>
+    <string name="date_time_adjust_minus_1d">-1d</string>
+    <string name="date_time_adjust_plus_1d">+1d</string>
+    <string name="date_time_adjust_minus_1h">-1h</string>
+    <string name="date_time_adjust_plus_1h">+1h</string>
+    <string name="date_time_adjust_minus_15m">-15m</string>
+    <string name="date_time_adjust_plus_15m">+15m</string>
+    <string name="date_time_adjust_minus_1m">-1m</string>
+    <string name="date_time_adjust_plus_1m">+1m</string>
 
     <!-- SharedVaultPinSheet -->
     <string name="vault_pin_title_enter">Enter Vault PIN</string>

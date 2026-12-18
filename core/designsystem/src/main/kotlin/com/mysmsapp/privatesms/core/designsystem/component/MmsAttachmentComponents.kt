@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AudioFile
@@ -109,7 +108,7 @@ fun StagedAttachmentStrip(
                         modifier =
                             Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp)),
+                                .clip(MaterialTheme.shapes.medium),
                     )
                     IconButton(
                         onClick = { onRemoveAttachment(attachment.uri) },
@@ -153,7 +152,7 @@ fun StagedAttachmentStrip(
                     }
                 Surface(
                     color = colors.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                     modifier = Modifier.heightIn(min = 56.dp),
                 ) {
@@ -234,7 +233,7 @@ fun SampledLocalImageThumbnail(
     } else {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(10.dp),
+            shape = MaterialTheme.shapes.small,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = modifier,
         ) {
