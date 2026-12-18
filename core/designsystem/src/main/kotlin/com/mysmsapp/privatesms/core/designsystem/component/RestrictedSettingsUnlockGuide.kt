@@ -7,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -295,7 +294,6 @@ fun RestrictedSettingsUnlockScreen(
  * Embeddable 3-step guided checklist + App Info overflow diagram + OEM skin instructions.
  * Used directly by [RestrictedSettingsUnlockScreen] and inside `:feature:settings`.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RestrictedSettingsUnlockChecklistContent(
     appName: String,
@@ -461,7 +459,6 @@ private fun CompletedChecklistCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActiveStepTwoCard(
     appName: String,

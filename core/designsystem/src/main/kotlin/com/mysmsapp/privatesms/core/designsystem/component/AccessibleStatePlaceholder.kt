@@ -1,10 +1,12 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -77,11 +79,12 @@ fun AccessibleStatePlaceholder(
         color = containerColor,
         contentColor = contentColor,
     ) {
-        Box(
+        BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier.padding(24.dp),
         ) {
             Column(
+                modifier = Modifier.verticalScrollIfBounded(constraints.hasBoundedHeight),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -163,3 +166,11 @@ fun AccessibleStatePlaceholder(
         }
     }
 }
+
+@Composable
+private fun Modifier.verticalScrollIfBounded(hasBoundedHeight: Boolean): Modifier =
+    if (hasBoundedHeight) {
+        this.verticalScroll(rememberScrollState())
+    } else {
+        this
+    }

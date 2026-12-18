@@ -308,6 +308,7 @@ data class IncomingNotificationRoutingOptions(
 )
 
 @Singleton
+@Suppress("LongParameterList")
 class AndroidSmsNotificationDispatcher private constructor(
     private val context: Context,
     private val privacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
@@ -315,6 +316,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     private val smartReplyGenerator: SmartReplyGenerator = DeterministicSmartReplyEngine(),
     private val smartRepliesEnabledDefault: Boolean = true,
     private val routingStoresProvider: (() -> NotificationRoutingStores?)? = null,
+    private val previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)? = null,
 ) : SmsNotificationDispatcher {
     private data class ThreadMessageEntry(
         val text: String,
@@ -339,11 +341,13 @@ class AndroidSmsNotificationDispatcher private constructor(
         privacyFilter: Lazy<MessageNotificationPrivacyFilter>,
         vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
         routingStores: Lazy<NotificationRoutingStores>,
+        previewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter.get() },
         vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
         routingStoresProvider = { routingStores.get() },
+        previewPreferencesStoreProvider = { previewPreferencesStore.get() },
     )
 
     constructor(
@@ -355,6 +359,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
     )
 
+    @Suppress("LongParameterList")
     constructor(
         context: Context,
         privacyFilter: MessageNotificationPrivacyFilter,
@@ -362,6 +367,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         smartReplyGenerator: SmartReplyGenerator = DeterministicSmartReplyEngine(),
         smartRepliesEnabled: Boolean = true,
         routingStores: NotificationRoutingStores = NotificationRoutingStores(),
+        previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter },
@@ -369,6 +375,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         smartReplyGenerator = smartReplyGenerator,
         smartRepliesEnabledDefault = smartRepliesEnabled,
         routingStoresProvider = { routingStores },
+        previewPreferencesStoreProvider = previewPreferencesStore?.let { store -> { store } },
     )
 
     override fun ensureChannelsRegistered() {
@@ -511,7 +518,8 @@ class AndroidSmsNotificationDispatcher private constructor(
             )
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
-        if (isWholeAppLocked()) {
+        val previewPrivacyMode = resolveEffectivePreviewPrivacyMode()
+        if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
             threadStates.remove(notificationId)
             val notification =
                 buildRedactedLockedNotification(
@@ -527,6 +535,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
         val displayTitle = cleanDisplayName ?: sender.ifBlank { redactedNewMessage }
         val otpCode = NotificationChannelRouter.extractOtpCode(body)
+        val displayBody = maskTextIfNeeded(body, otpCode, previewPrivacyMode)
         val nowEpochMs = System.currentTimeMillis()
         val smartReplyChoices =
             resolveSmartReplyChoices(
@@ -549,7 +558,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 subId = subId,
                 entry =
                     ThreadMessageEntry(
-                        text = body,
+                        text = displayBody,
                         timestampMs = nowEpochMs,
                         senderName = displayTitle,
                     ),
@@ -567,7 +576,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 channelId = channelId,
                 sender = sender,
                 displayTitle = displayTitle,
-                previewText = body,
+                previewText = displayBody,
                 redactedText = redactedNewMessage,
                 threadId = threadId,
                 subId = subId,
@@ -702,7 +711,8 @@ class AndroidSmsNotificationDispatcher private constructor(
             )
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
         val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
-        if (isWholeAppLocked()) {
+        val previewPrivacyMode = resolveEffectivePreviewPrivacyMode()
+        if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
             threadStates.remove(notificationId)
             val notification =
                 buildRedactedLockedNotification(
@@ -727,6 +737,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 else -> redactedNewMms
             }
         val otpCode = subject?.let(NotificationChannelRouter::extractOtpCode)
+        val displayPreview = maskTextIfNeeded(preview, otpCode, previewPrivacyMode)
         val nowEpochMs = System.currentTimeMillis()
 
         val entries =
@@ -739,7 +750,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 subId = subId,
                 entry =
                     ThreadMessageEntry(
-                        text = preview,
+                        text = displayPreview,
                         timestampMs = nowEpochMs,
                         senderName = displayTitle,
                     ),
@@ -751,7 +762,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 channelId = channelId,
                 sender = normalizedSender,
                 displayTitle = displayTitle,
-                previewText = preview,
+                previewText = displayPreview,
                 redactedText = redactedNewMms,
                 threadId = threadId,
                 subId = subId,
@@ -785,16 +796,13 @@ class AndroidSmsNotificationDispatcher private constructor(
         val existing = threadStates[notificationId]
         val channelId = existing?.channelId ?: NotificationChannelRouter.CHANNEL_PERSONAL
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
-        if (isWholeAppLocked()) {
+        val previewPrivacyMode = resolveEffectivePreviewPrivacyMode()
+        if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
             threadStates.remove(notificationId)
-            val notification =
-                buildRedactedLockedNotification(
-                    notificationId = notificationId,
-                    channelId = channelId,
-                    redactedText = redactedNewMessage,
-                    silentOverride = true,
-                )
-            postSafely(notificationId, notification)
+            postSafely(
+                notificationId,
+                buildRedactedLockedNotification(notificationId, channelId, redactedNewMessage, silentOverride = true),
+            )
             return
         }
         val effectiveSender = sender.ifBlank { existing?.sender.orEmpty() }
@@ -803,8 +811,12 @@ class AndroidSmsNotificationDispatcher private constructor(
         val effectiveDisplayName =
             senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: existing?.senderDisplayName?.takeIf { it.isNotBlank() }
-        val fallbackTitle = context.getString(R.string.notification_default_conversation_title)
-        val displayTitle = effectiveDisplayName ?: effectiveSender.ifBlank { fallbackTitle }
+        val displayTitle =
+            effectiveDisplayName ?: effectiveSender.ifBlank {
+                context.getString(R.string.notification_default_conversation_title)
+            }
+        val displayReplyText =
+            maskTextIfNeeded(replyText, NotificationChannelRouter.extractOtpCode(replyText), previewPrivacyMode)
 
         val entries =
             recordThreadMessage(
@@ -816,7 +828,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 subId = effectiveSubId,
                 entry =
                     ThreadMessageEntry(
-                        text = replyText,
+                        text = displayReplyText,
                         timestampMs = System.currentTimeMillis(),
                         senderName = null,
                     ),
@@ -828,7 +840,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 channelId = channelId,
                 sender = effectiveSender,
                 displayTitle = displayTitle,
-                previewText = replyText,
+                previewText = displayReplyText,
                 redactedText = redactedNewMessage,
                 threadId = effectiveThreadId,
                 subId = effectiveSubId,
@@ -902,7 +914,9 @@ class AndroidSmsNotificationDispatcher private constructor(
         if (!NotificationChannelSupport.canPostNotifications(context)) return
 
         val channelId = NotificationChannelRouter.CHANNEL_FAILED
-        val isLocked = isWholeAppLocked()
+        val isRedacted =
+            isWholeAppLocked() ||
+                resolvePreviewPrivacyMode() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
         val displayRecipient =
             recipientDisplayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: recipient.trim()
@@ -916,10 +930,10 @@ class AndroidSmsNotificationDispatcher private constructor(
             NotificationCompat
                 .Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle(if (isLocked) AppBrandConfig.DEFAULT_APP_NAME else failedTitle)
+                .setContentTitle(if (isRedacted) AppBrandConfig.DEFAULT_APP_NAME else failedTitle)
                 .setContentText(
                     when {
-                        isLocked -> failedTitle
+                        isRedacted -> failedTitle
                         displayRecipient.isNotBlank() ->
                             context.getString(R.string.notification_failed_reply_to_recipient, displayRecipient)
                         else -> context.getString(R.string.notification_failed_message_body)
@@ -931,8 +945,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .apply {
                     buildLaunchPendingIntent(
                         requestCode = notificationIdFor(messageUri, "failed"),
-                        sender = if (isLocked) null else recipient.takeIf { it.isNotBlank() },
-                        threadId = if (isLocked) null else threadId,
+                        sender = if (isRedacted) null else recipient.takeIf { it.isNotBlank() },
+                        threadId = if (isRedacted) null else threadId,
                     )?.let {
                         setContentIntent(it)
                     }
@@ -975,6 +989,32 @@ class AndroidSmsNotificationDispatcher private constructor(
         return runCatching { provider.invoke() }.fold(
             onSuccess = { manager -> manager?.isWholeAppLocked() == true },
             onFailure = { true },
+        )
+    }
+
+    private fun resolveEffectivePreviewPrivacyMode(): NotificationPreviewPrivacyMode =
+        if (isWholeAppLocked()) {
+            NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        } else {
+            resolvePreviewPrivacyMode()
+        }
+
+    private fun maskTextIfNeeded(
+        text: String,
+        otpCode: String?,
+        mode: NotificationPreviewPrivacyMode,
+    ): String =
+        if (mode == NotificationPreviewPrivacyMode.HIDE_OTP_CODES) {
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText(text, otpCode)
+        } else {
+            text
+        }
+
+    private fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode {
+        val store = previewPreferencesStoreProvider?.let { runCatching { it.invoke() }.getOrNull() }
+        return NotificationPreviewPrivacyModeResolver.resolve(
+            preferencesStore = store,
+            stores = resolveRoutingStores(),
         )
     }
 
@@ -1585,4 +1625,10 @@ abstract class NotificationsModule {
     @Binds
     @Singleton
     abstract fun bindSmsNotificationDispatcher(impl: AndroidSmsNotificationDispatcher): SmsNotificationDispatcher
+
+    @Binds
+    @Singleton
+    abstract fun bindNotificationPreviewPreferencesStore(
+        impl: AppMetadataNotificationPreviewPreferencesStore,
+    ): NotificationPreviewPreferencesStore
 }

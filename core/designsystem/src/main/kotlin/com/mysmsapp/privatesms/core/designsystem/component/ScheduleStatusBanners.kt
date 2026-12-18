@@ -175,6 +175,7 @@ fun LockedRebootReadyStrip(
                 .testTag(ScheduleStatusTestTags.DIRECT_BOOT_STRIP)
                 .semantics(mergeDescendants = true) {
                     contentDescription = messageText
+                    liveRegion = LiveRegionMode.Polite
                 },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -186,7 +185,6 @@ object ScheduleSendTimeCalculator {
  * Used across Conversation, Compose, and Scheduler edit flows with >= 48dp touch targets,
  * TalkBack labels, SIM/part context, exact vs. approximate alarm notice, and past-date validation.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScheduleSendBottomSheet(
     selectedPreset: ScheduleSendPreset,
@@ -277,6 +275,7 @@ fun ScheduleSendBottomSheet(
                         label = { Text(stringResource(R.string.schedule_send_message_text_label)) },
                         maxLines = 3,
                         shape = RoundedCornerShape(12.dp),
+                        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                     )
                 } else if (!bodyLockedNote.isNullOrBlank()) {
                     Surface(
@@ -445,7 +444,10 @@ fun ScheduleSendBottomSheet(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp, vertical = 2.dp)
-                            .testTag(testTags.exactAlarmNotice),
+                            .testTag(testTags.exactAlarmNotice)
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
