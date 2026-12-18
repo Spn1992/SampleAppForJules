@@ -7,15 +7,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,75 +101,125 @@ fun ScreenTopBar(
             Spacer(modifier = Modifier.width(leadingSpacing))
         }
 
-        Column(
+        ScreenTopBarHeader(
+            title = title,
+            subtitle = subtitle,
+            subtitleContent = subtitleContent,
+            titleStyle = titleStyle,
+            titleColor = titleColor,
+            titleMaxLines = titleMaxLines,
+            titleOverflow = titleOverflow,
+            titleTestTag = titleTestTag,
+            subtitleStyle = subtitleStyle,
+            subtitleColor = subtitleColor,
+            subtitleMaxLines = subtitleMaxLines,
+            subtitleOverflow = subtitleOverflow,
+            subtitleTestTag = subtitleTestTag,
+            titleSubtitleSpacing = titleSubtitleSpacing,
+            onTitleClick = onTitleClick,
+            titleClickLabel = titleClickLabel,
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(titleSubtitleSpacing),
-        ) {
-            val baseTitleModifier =
-                if (titleTestTag != null) {
-                    Modifier
-                        .testTag(titleTestTag)
-                        .semantics { heading() }
-                } else {
-                    Modifier.semantics { heading() }
-                }
-            val titleModifier =
-                if (onTitleClick != null) {
-                    baseTitleModifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = titleClickLabel,
-                            onClick = onTitleClick,
-                        )
-                } else {
-                    baseTitleModifier
-                }
-            Text(
-                text = title,
-                style = titleStyle,
-                color = titleColor,
-                maxLines = titleMaxLines,
-                overflow = titleOverflow,
-                modifier = titleModifier,
-            )
-            if (subtitleContent != null) {
-                subtitleContent()
-            } else if (subtitle != null) {
-                val baseSubtitleModifier =
-                    if (subtitleTestTag != null) {
-                        Modifier.testTag(subtitleTestTag)
-                    } else {
-                        Modifier
-                    }
-                val subtitleModifier =
-                    if (onTitleClick != null) {
-                        baseSubtitleModifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = titleClickLabel,
-                                onClick = onTitleClick,
-                            )
-                    } else {
-                        baseSubtitleModifier
-                    }
-                Text(
-                    text = subtitle,
-                    style = subtitleStyle,
-                    color = subtitleColor,
-                    maxLines = subtitleMaxLines,
-                    overflow = subtitleOverflow,
-                    modifier = subtitleModifier,
-                )
-            }
-        }
+        )
 
         if (trailingActions != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(trailingActionsSpacing),
                 content = trailingActions,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScreenTopBarHeader(
+    title: String,
+    subtitle: String?,
+    subtitleContent: (@Composable () -> Unit)?,
+    titleStyle: TextStyle,
+    titleColor: Color,
+    titleMaxLines: Int,
+    titleOverflow: TextOverflow,
+    titleTestTag: String?,
+    subtitleStyle: TextStyle,
+    subtitleColor: Color,
+    subtitleMaxLines: Int,
+    subtitleOverflow: TextOverflow,
+    subtitleTestTag: String?,
+    titleSubtitleSpacing: Dp,
+    onTitleClick: (() -> Unit)?,
+    titleClickLabel: String?,
+    modifier: Modifier = Modifier,
+) {
+    val unifiedClickableHeader = onTitleClick != null && subtitleContent == null
+    val headerColumnModifier =
+        if (unifiedClickableHeader) {
+            modifier
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.extraSmall)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = titleClickLabel,
+                    onClick = onTitleClick,
+                )
+        } else {
+            modifier
+        }
+    val headerVerticalArrangement =
+        if (unifiedClickableHeader) {
+            Arrangement.spacedBy(titleSubtitleSpacing, Alignment.CenterVertically)
+        } else {
+            Arrangement.spacedBy(titleSubtitleSpacing)
+        }
+
+    Column(
+        modifier = headerColumnModifier,
+        verticalArrangement = headerVerticalArrangement,
+    ) {
+        val baseTitleModifier =
+            if (titleTestTag != null) {
+                Modifier
+                    .testTag(titleTestTag)
+                    .semantics { heading() }
+            } else {
+                Modifier.semantics { heading() }
+            }
+        val titleModifier =
+            if (onTitleClick != null && subtitleContent != null) {
+                baseTitleModifier
+                    .clip(MaterialTheme.shapes.extraSmall)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = titleClickLabel,
+                        onClick = onTitleClick,
+                    ).minimumInteractiveComponentSize()
+            } else {
+                baseTitleModifier
+            }
+        Text(
+            text = title,
+            style = titleStyle,
+            color = titleColor,
+            maxLines = titleMaxLines,
+            overflow = titleOverflow,
+            modifier = titleModifier,
+        )
+        if (subtitleContent != null) {
+            subtitleContent()
+        } else if (subtitle != null) {
+            val subtitleModifier =
+                if (subtitleTestTag != null) {
+                    Modifier.testTag(subtitleTestTag)
+                } else {
+                    Modifier
+                }
+            Text(
+                text = subtitle,
+                style = subtitleStyle,
+                color = subtitleColor,
+                maxLines = subtitleMaxLines,
+                overflow = subtitleOverflow,
+                modifier = subtitleModifier,
             )
         }
     }

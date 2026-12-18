@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -405,6 +407,7 @@ fun MySmsBottomNavBar(
     onSelectTab: (PrimaryBottomNavTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -434,31 +437,33 @@ fun MySmsBottomNavBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
+                    val pillModifier =
+                        Modifier
+                            .background(
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                shape = CircleShape,
+                            ).let { base ->
+                                if (isSelected) {
+                                    base.border(
+                                        width = 1.dp,
+                                        color = extended.activeNavIndicatorBorder,
+                                        shape = CircleShape,
+                                    )
+                                } else {
+                                    base
+                                }
+                            }.padding(horizontal = 16.dp, vertical = 4.dp)
                     Box(
-                        modifier =
-                            Modifier
-                                .background(
-                                    color =
-                                        if (isSelected) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerLow
-                                        },
-                                    shape = CircleShape,
-                                ).padding(horizontal = 16.dp, vertical = 4.dp),
+                        modifier = pillModifier,
                         contentAlignment = Alignment.Center,
                     ) {
-                        val icon =
-                            when (tab) {
-                                PrimaryBottomNavTab.MESSAGES ->
-                                    if (isSelected) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline
-                                PrimaryBottomNavTab.REMINDERS ->
-                                    if (isSelected) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone
-                                PrimaryBottomNavTab.FINANCE -> Icons.Outlined.AccountBalanceWallet
-                                PrimaryBottomNavTab.SEARCH -> Icons.Outlined.Search
-                            }
                         Icon(
-                            imageVector = icon,
+                            imageVector = bottomNavTabIcon(tab = tab, isSelected = isSelected),
                             contentDescription = null,
                             modifier = Modifier.size(22.dp),
                             tint =
@@ -473,7 +478,7 @@ fun MySmsBottomNavBar(
                         text = stringResource(tab.labelRes),
                         style =
                             MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             ),
                         color =
                             if (isSelected) {
@@ -486,4 +491,17 @@ fun MySmsBottomNavBar(
             }
         }
     }
+}
+
+private fun bottomNavTabIcon(
+    tab: PrimaryBottomNavTab,
+    isSelected: Boolean,
+) = when (tab) {
+    PrimaryBottomNavTab.MESSAGES ->
+        if (isSelected) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline
+    PrimaryBottomNavTab.REMINDERS ->
+        if (isSelected) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone
+    PrimaryBottomNavTab.FINANCE ->
+        if (isSelected) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet
+    PrimaryBottomNavTab.SEARCH -> Icons.Outlined.Search
 }

@@ -600,3 +600,104 @@ class ThemeContrastTest {
         private const val WCAG_AA_NON_TEXT = 3.0
     }
 }
+
+class ThemeBoundaryAndOverlayContrastTest {
+    private val matrices =
+        listOf(
+            Triple("Light", LightColors, LightExtendedColors),
+            Triple("Dark", DarkColors, DarkExtendedColors),
+            Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+        )
+
+    @Test
+    fun `outboundAttachmentBorder and destructiveControlBorder meet WCAG 2_2 AA across themes`() {
+        matrices.forEach { (name, scheme, extended) ->
+            assertEquals(1f, extended.outboundAttachmentBorder.alpha, "$name outboundAttachmentBorder must be opaque")
+            assertContrast(
+                "$name: outboundAttachmentBorder on outboundAttachment.container",
+                extended.outboundAttachmentBorder,
+                extended.outboundAttachment.container,
+                3.0,
+            )
+            assertEquals(1f, extended.destructiveControlBorder.alpha, "$name destructiveControlBorder must be opaque")
+            assertContrast(
+                "$name: destructiveControlBorder on surfaceContainerLow",
+                extended.destructiveControlBorder,
+                scheme.surfaceContainerLow,
+                3.0,
+            )
+            assertContrast(
+                "$name: destructiveControlBorder on errorContainer",
+                extended.destructiveControlBorder,
+                scheme.errorContainer,
+                3.0,
+            )
+        }
+    }
+
+    @Test
+    fun `activeNavIndicatorBorder, progress tracks, and mediaOverlay meet WCAG 2_2 AA across themes`() {
+        matrices.forEach { (name, scheme, extended) ->
+            assertEquals(1f, extended.activeNavIndicatorBorder.alpha, "$name activeNavIndicatorBorder must be opaque")
+            assertContrast(
+                "$name: activeNavIndicatorBorder on surfaceContainerLow",
+                extended.activeNavIndicatorBorder,
+                scheme.surfaceContainerLow,
+                3.0,
+            )
+            assertContrast(
+                "$name: activeNavIndicatorBorder on secondaryContainer",
+                extended.activeNavIndicatorBorder,
+                scheme.secondaryContainer,
+                3.0,
+            )
+            assertContrast(
+                "$name: bordered linear progress outer border on surfaceContainerLowest",
+                extended.controlBorder,
+                scheme.surfaceContainerLowest,
+                3.0,
+            )
+            assertContrast(
+                "$name: linear progress fill on surfaceContainerHigh track interior",
+                scheme.primary,
+                scheme.surfaceContainerHigh,
+                3.0,
+            )
+            assertEquals(1f, extended.mediaOverlay.content.alpha, "$name mediaOverlay.content must be opaque")
+            assertContrast(
+                "$name: mediaOverlay.content over #FFFFFF scrim",
+                extended.mediaOverlay.content,
+                extended.mediaOverlay.container.compositeOver(Color.White),
+                4.5,
+            )
+            assertContrast(
+                "$name: mediaOverlay.content over #000000 scrim",
+                extended.mediaOverlay.content,
+                extended.mediaOverlay.container.compositeOver(Color.Black),
+                4.5,
+            )
+        }
+    }
+
+    private fun assertContrast(
+        label: String,
+        foreground: Color,
+        background: Color,
+        minimumRatio: Double,
+    ) {
+        val l1 = luminance(foreground)
+        val l2 = luminance(background)
+        val ratio = (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+        assertTrue(
+            ratio >= minimumRatio,
+            "Contrast failure for $label: got ${"%.2f".format(ratio)}:1, expected >= $minimumRatio:1",
+        )
+    }
+
+    private fun luminance(color: Color): Double =
+        0.2126 * linearize(color.red.toDouble()) +
+            0.7152 * linearize(color.green.toDouble()) +
+            0.0722 * linearize(color.blue.toDouble())
+
+    private fun linearize(channel: Double): Double = if (channel <= 0.04045) channel / 12.92 else ((channel + 0.055) / 1.055).pow(2.4)
+}

@@ -2,7 +2,10 @@ package com.mysmsapp.privatesms.core.designsystem.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -13,10 +16,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 enum class ThemePreference {
@@ -79,6 +84,11 @@ data class PrivateSmsExtendedColors(
     val controlBorder: Color,
     val starAccent: Color,
     val subtleText: Color,
+    val outboundAttachmentBorder: Color =
+        outboundAttachment.content.copy(alpha = 0.65f).compositeOver(outboundAttachment.container),
+    val destructiveControlBorder: Color = LightColors.error,
+    val activeNavIndicatorBorder: Color = primaryAction.container,
+    val mediaOverlay: ColorPair = DefaultMediaOverlay,
 )
 
 internal val LightColors =
@@ -160,6 +170,36 @@ internal val AmoledColors =
 
 private val StitchPrimaryContainerSolid = Color(0xFF0F766E)
 
+private val DefaultMediaOverlay =
+    ColorPair(
+        container = Color.Black.copy(alpha = 0.72f),
+        content = Color.White,
+    )
+
+private val LightOutboundAttachment =
+    ColorPair(
+        container = Color(0xFF004F4F),
+        content = Color.White,
+    )
+
+private val DarkOutboundAttachment =
+    ColorPair(
+        container = Color(0xFF003737),
+        content = StitchOnPrimaryContainer,
+    )
+
+private fun opaqueOutboundAttachmentBorder(outboundAttachment: ColorPair): Color =
+    outboundAttachment.content.copy(alpha = 0.65f).compositeOver(outboundAttachment.container)
+
+val MySmsShapes =
+    Shapes(
+        extraSmall = RoundedCornerShape(6.dp),
+        small = RoundedCornerShape(10.dp),
+        medium = RoundedCornerShape(12.dp),
+        large = RoundedCornerShape(16.dp),
+        extraLarge = RoundedCornerShape(28.dp),
+    )
+
 val LightExtendedColors =
     PrivateSmsExtendedColors(
         primaryFixed = Color(0xFF9CF2E8),
@@ -194,14 +234,14 @@ val LightExtendedColors =
                 container = StitchPrimaryContainerSolid,
                 content = Color.White,
             ),
-        outboundAttachment =
-            ColorPair(
-                container = Color(0xFF004F4F),
-                content = Color.White,
-            ),
+        outboundAttachment = LightOutboundAttachment,
         controlBorder = LightColors.outline,
         starAccent = Color(0xFF9A5B00),
         subtleText = LightColors.onSurfaceVariant,
+        outboundAttachmentBorder = opaqueOutboundAttachmentBorder(LightOutboundAttachment),
+        destructiveControlBorder = LightColors.error,
+        activeNavIndicatorBorder = LightColors.primary,
+        mediaOverlay = DefaultMediaOverlay,
     )
 
 val DarkExtendedColors =
@@ -238,14 +278,14 @@ val DarkExtendedColors =
                 container = StitchPrimaryContainerSolid,
                 content = Color.White,
             ),
-        outboundAttachment =
-            ColorPair(
-                container = Color(0xFF003737),
-                content = StitchOnPrimaryContainer,
-            ),
+        outboundAttachment = DarkOutboundAttachment,
         controlBorder = DarkColors.outline,
         starAccent = Color(0xFFFFB95F),
         subtleText = DarkColors.onSurfaceVariant,
+        outboundAttachmentBorder = opaqueOutboundAttachmentBorder(DarkOutboundAttachment),
+        destructiveControlBorder = DarkColors.error,
+        activeNavIndicatorBorder = DarkColors.primary,
+        mediaOverlay = DefaultMediaOverlay,
     )
 
 val AmoledExtendedColors =
@@ -361,6 +401,57 @@ fun resolveUseDarkTheme(
         null -> fallbackDark
     }
 
+internal fun resolveAmoledColorScheme(baseDark: ColorScheme): ColorScheme =
+    baseDark.copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Color(0xFF0C0E0D),
+        surfaceContainer = Color(0xFF121413),
+        surfaceContainerHigh = Color(0xFF1A1C1B),
+        surfaceContainerHighest = Color(0xFF222524),
+    )
+
+internal fun resolveDynamicExtendedColors(
+    baseExtended: PrivateSmsExtendedColors,
+    colorScheme: ColorScheme,
+    isAmoled: Boolean,
+): PrivateSmsExtendedColors {
+    val dynamicOutboundAttachment =
+        ColorPair(
+            container = colorScheme.secondaryContainer,
+            content = colorScheme.onSecondaryContainer,
+        )
+    return baseExtended.copy(
+        primaryFixed = colorScheme.primaryContainer,
+        onPrimaryFixed = colorScheme.onPrimaryContainer,
+        secondaryFixed = colorScheme.secondaryContainer,
+        onSecondaryFixed = colorScheme.onSecondaryContainer,
+        onSecondaryFixedVariant = colorScheme.onSecondaryContainer,
+        surfaceLowest = if (isAmoled) Color.Black else colorScheme.surfaceContainerLowest,
+        surfaceContainerLow = if (isAmoled) Color(0xFF0C0E0D) else colorScheme.surfaceContainerLow,
+        cardBorder = colorScheme.outlineVariant,
+        primaryAction =
+            ColorPair(
+                container = colorScheme.primary,
+                content = colorScheme.onPrimary,
+            ),
+        prominentContainer =
+            ColorPair(
+                container = colorScheme.primaryContainer,
+                content = colorScheme.onPrimaryContainer,
+            ),
+        accentForeground = colorScheme.primary,
+        outboundAttachment = dynamicOutboundAttachment,
+        outboundAttachmentBorder = opaqueOutboundAttachmentBorder(dynamicOutboundAttachment),
+        controlBorder = colorScheme.outline,
+        destructiveControlBorder = colorScheme.error,
+        activeNavIndicatorBorder = colorScheme.primary,
+        mediaOverlay = DefaultMediaOverlay,
+        subtleText = colorScheme.onSurfaceVariant,
+    )
+}
+
 @Composable
 fun MySmsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -375,26 +466,20 @@ fun MySmsTheme(
             systemDark = systemDark,
             fallbackDark = darkTheme,
         )
+    val isAmoled = themePreference == ThemePreference.AMOLED
+    val useDynamicColor = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val context = LocalContext.current
     val colorScheme =
         when {
-            themePreference == ThemePreference.AMOLED -> {
-                if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    dynamicDarkColorScheme(context).copy(
-                        background = Color.Black,
-                        surface = Color.Black,
-                        surfaceContainerLowest = Color.Black,
-                        surfaceContainerLow = Color(0xFF0C0E0D),
-                        surfaceContainer = Color(0xFF121413),
-                        surfaceContainerHigh = Color(0xFF1A1C1B),
-                        surfaceContainerHighest = Color(0xFF222524),
-                    )
+            isAmoled -> {
+                if (useDynamicColor) {
+                    resolveAmoledColorScheme(dynamicDarkColorScheme(context))
                 } else {
                     AmoledColors
                 }
             }
-            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            useDynamicColor -> {
                 if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
             useDark -> DarkColors
@@ -403,34 +488,16 @@ fun MySmsTheme(
 
     val baseExtended =
         when {
-            themePreference == ThemePreference.AMOLED -> AmoledExtendedColors
+            isAmoled -> AmoledExtendedColors
             useDark -> DarkExtendedColors
             else -> LightExtendedColors
         }
     val extended =
-        if (
-            dynamicColor &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        ) {
-            baseExtended.copy(
-                primaryAction =
-                    ColorPair(
-                        container = colorScheme.primary,
-                        content = colorScheme.onPrimary,
-                    ),
-                prominentContainer =
-                    ColorPair(
-                        container = colorScheme.primaryContainer,
-                        content = colorScheme.onPrimaryContainer,
-                    ),
-                accentForeground = colorScheme.primary,
-                outboundAttachment =
-                    ColorPair(
-                        container = colorScheme.secondaryContainer,
-                        content = colorScheme.onSecondaryContainer,
-                    ),
-                controlBorder = colorScheme.outline,
-                subtleText = colorScheme.onSurfaceVariant,
+        if (useDynamicColor) {
+            resolveDynamicExtendedColors(
+                baseExtended = baseExtended,
+                colorScheme = colorScheme,
+                isAmoled = isAmoled,
             )
         } else {
             baseExtended
@@ -440,6 +507,7 @@ fun MySmsTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = MySmsTypography,
+            shapes = MySmsShapes,
             content = content,
         )
     }
