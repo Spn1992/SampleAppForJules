@@ -595,6 +595,15 @@ class BlockingViewModel(
             }
             return
         }
+        if (addRule.draftRuleType == BlockRuleType.KEYWORD && trimmed.length < BlockingRepository.MIN_KEYWORD_RULE_LENGTH) {
+            _uiState.update { current ->
+                val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+                current.copy(
+                    activeOverlay = active.copy(draftError = "Keyword must be at least 2 characters."),
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {

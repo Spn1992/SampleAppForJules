@@ -38,7 +38,6 @@ dependencies {
 
     implementation(project(":intelligence:rules"))
     implementation(project(":intelligence:extractors"))
-    implementation(project(":intelligence:scam"))
 
     implementation(project(":feature:onboarding"))
     implementation(project(":feature:inbox"))
@@ -56,11 +55,11 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.work.runtime.ktx)
 
+    testImplementation(project(":intelligence:scam"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.work.testing)

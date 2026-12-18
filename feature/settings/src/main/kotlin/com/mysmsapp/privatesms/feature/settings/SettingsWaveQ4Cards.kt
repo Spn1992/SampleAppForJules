@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
 @Composable
@@ -48,7 +47,7 @@ internal fun SettingsSmsDeliveryReportsCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            PrivateSmsToggleRow(
+            SettingsToggleRow(
                 title = stringResource(R.string.settings_delivery_reports_switch_label),
                 checked = enabled,
                 onCheckedChange = onToggleEnabled,
@@ -81,7 +80,7 @@ internal fun SettingsSimpleCharactersCard(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            PrivateSmsToggleRow(
+            SettingsToggleRow(
                 title = stringResource(R.string.settings_simple_characters_switch_label),
                 subtitle = stringResource(R.string.settings_simple_characters_subtitle),
                 checked = enabled,

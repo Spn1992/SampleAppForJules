@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
@@ -32,6 +33,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
@@ -52,6 +55,7 @@ internal fun ConversationQuickReplyToggleButton(
         modifier =
             Modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics { toggleableState = ToggleableState(expanded) }
                 .testTag("conversation_quick_reply_toggle_button"),
     ) {
         Icon(
@@ -98,6 +102,7 @@ internal fun ConversationReplyExtrasSection(
                 SuggestionChip(
                     onClick = { onSelectSmartReply(reply) },
                     label = { Text(reply) },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -171,7 +176,7 @@ internal fun ConversationAttachPickerMenu(
                     if (onAttachContactClick != null) {
                         stringResource(R.string.inbox_attach_menu_files)
                     } else {
-                        "Audio & contact card"
+                        stringResource(R.string.inbox_attach_menu_audio_contact)
                     },
                 )
             },

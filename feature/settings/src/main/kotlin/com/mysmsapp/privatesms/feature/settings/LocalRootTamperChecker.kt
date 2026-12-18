@@ -8,6 +8,8 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -23,6 +25,8 @@ data class RootTamperStatus(
  */
 interface LocalRootTamperChecker {
     fun evaluate(): RootTamperStatus
+
+    suspend fun evaluateAsync(): RootTamperStatus = evaluate()
 }
 
 @Singleton
@@ -38,6 +42,8 @@ class AndroidLocalRootTamperChecker
                 isDebugBuild = BuildConfig.DEBUG,
                 isAppFlagDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
             )
+
+        override suspend fun evaluateAsync(): RootTamperStatus = withContext(Dispatchers.IO) { evaluate() }
 
         companion object {
             val KNOWN_SU_PATHS: List<String> =

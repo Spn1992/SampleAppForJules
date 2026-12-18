@@ -12,7 +12,6 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
-import kotlinx.coroutines.delay
 
 @Composable
 internal fun rememberFinanceUnlockLauncher(
@@ -30,12 +29,10 @@ internal fun rememberFinanceUnlockLauncher(
     val authScope = rememberCoroutineScope()
 
     LaunchedEffect(financeThrottledUntilMillis, financeAuthSessionManager) {
-        while (true) {
-            val seconds = remainingThrottleSeconds(financeAuthSessionManager)
-            throttleSeconds = seconds
-            if (seconds <= 0L) break
-            delay(250L)
-        }
+        awaitThrottleCountdown(
+            remainingThrottleMillis = financeAuthSessionManager::remainingThrottleMillis,
+            onSecondsChanged = { throttleSeconds = it },
+        )
     }
 
     fun launchBiometric(mode: PassbookAuthMode) {
