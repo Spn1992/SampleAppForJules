@@ -134,15 +134,15 @@ class SettingsDataMaintenanceController
                         status = DbMaintenanceStatus.PASS,
                         message =
                             if (reclaimed > 0L) {
-                                "Database compacted (VACUUM). Reclaimed ${formatStorageSize(reclaimed)}."
+                                "Database compacted. Reclaimed ${formatStorageSize(reclaimed)}."
                             } else {
-                                "Database compacted (VACUUM). Storage is already optimal."
+                                "Database compacted. Storage is already optimal."
                             },
                     )
                 }.getOrElse {
                     DbMaintenanceResult(
                         status = DbMaintenanceStatus.ERROR,
-                        message = "Database compaction (VACUUM) failed.",
+                        message = "Database compaction failed.",
                     )
                 }
             }

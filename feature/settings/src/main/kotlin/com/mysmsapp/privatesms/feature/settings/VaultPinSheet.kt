@@ -2,15 +2,10 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
-
-enum class VaultPinSheetMode {
-    ENTER,
-    CREATE,
-    CONFIRM,
-}
 
 /**
  * Inline Vault PIN setup and entry sheet delegating to [SharedVaultPinSheet] with
@@ -32,6 +27,7 @@ fun VaultPinSheet(
     scrollable: Boolean = true,
     handleBackPress: Boolean = true,
 ) {
+    val locale = LocalLocale.current.platformLocale
     val titleEnter = stringResource(R.string.vault_pin_sheet_title_enter)
     val titleCreate = stringResource(R.string.vault_pin_sheet_title_create)
     val titleConfirm = stringResource(R.string.vault_pin_sheet_title_confirm)
@@ -73,7 +69,7 @@ fun VaultPinSheet(
                 subtitleConfirm = subtitleConfirm,
                 noDeviceScreenLockNotice = noDeviceScreenLockNotice,
                 closeContentDescription = closeCd,
-                dotsDescriptionFormat = { current, total -> String.format(dotsFormat, current, total) },
+                dotsDescriptionFormat = { current, total -> String.format(locale, dotsFormat, current, total) },
                 biometricKeyContentDescription = biometricCd,
                 backspaceContentDescription = backspaceCd,
                 submitUnlock = submitUnlock,
@@ -82,7 +78,7 @@ fun VaultPinSheet(
                 forgotPinCta = forgotCta,
                 minLengthError = minLengthError,
                 mismatchError = mismatchError,
-                throttledFormat = { seconds -> String.format(throttledFormat, seconds) },
+                throttledFormat = { seconds -> String.format(locale, throttledFormat, seconds) },
             ),
     )
 }

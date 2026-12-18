@@ -88,10 +88,11 @@ internal fun SettingsDatabaseEncryptionCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -102,7 +103,7 @@ internal fun SettingsDatabaseEncryptionCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "Database encryption & key rotation",
+                        text = stringResource(R.string.settings_db_encryption_title),
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -116,7 +117,7 @@ internal fun SettingsDatabaseEncryptionCard(
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_REFRESH_BUTTON),
                 ) {
-                    Text("Refresh")
+                    Text(stringResource(R.string.settings_data_management_refresh_cta))
                 }
             }
 
@@ -135,17 +136,18 @@ internal fun SettingsDatabaseEncryptionCard(
 
             if (!encryptionState.wrappingKeyAlias.isNullOrBlank()) {
                 Text(
-                    text = "Android Keystore alias: ${encryptionState.wrappingKeyAlias}",
+                    text =
+                        stringResource(
+                            R.string.settings_db_encryption_key_id_format,
+                            encryptionState.wrappingKeyAlias,
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             Text(
-                text =
-                    "Your local encrypted database uses a 256-bit key protected by your device's secure hardware " +
-                        "so biometric changes never lock you out. You can rotate the protection key or re-key your " +
-                        "encrypted database on demand.",
+                text = stringResource(R.string.settings_db_encryption_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -163,9 +165,9 @@ internal fun SettingsDatabaseEncryptionCard(
                 Text(
                     text =
                         if (encryptionState.operationStatus == DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY) {
-                            "Rotating protection key…"
+                            stringResource(R.string.settings_db_encryption_rotating_cta)
                         } else {
-                            "Rotate protection key"
+                            stringResource(R.string.settings_db_encryption_rotate_cta)
                         },
                 )
             }
@@ -183,9 +185,9 @@ internal fun SettingsDatabaseEncryptionCard(
                 Text(
                     text =
                         if (encryptionState.operationStatus == DatabaseKeyOperationStatus.REKEYING_DATABASE) {
-                            "Re-keying encrypted database…"
+                            stringResource(R.string.settings_db_encryption_rekeying_cta)
                         } else {
-                            "Re-key encrypted database"
+                            stringResource(R.string.settings_db_encryption_rekey_cta)
                         },
                 )
             }
@@ -240,17 +242,14 @@ internal fun SettingsOtpClipboardAutoClearCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "OTP clipboard auto-clear",
+                    text = stringResource(R.string.settings_otp_clipboard_title),
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
-                text =
-                    "Optionally clear copied OTP verification codes from the Android clipboard after a delay. " +
-                        "Copied OTPs are always marked sensitive on Android 13+ and never " +
-                        "auto-copied without your tap.",
+                text = stringResource(R.string.settings_otp_clipboard_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -310,13 +309,13 @@ internal fun SettingsSmsSignatureCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "SMS signatures",
+                        text = stringResource(R.string.settings_sms_signature_title),
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Append a global or per-SIM signature to outgoing SMS replies.",
+                        text = stringResource(R.string.settings_sms_signature_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -342,8 +341,8 @@ internal fun SettingsSmsSignatureCard(
             OutlinedTextField(
                 value = globalDraft,
                 onValueChange = { globalDraft = it },
-                label = { Text("Global SMS signature") },
-                placeholder = { Text("e.g. -- Sent from MySMSApp") },
+                label = { Text(stringResource(R.string.settings_sms_signature_global_label)) },
+                placeholder = { Text(stringResource(R.string.settings_sms_signature_global_placeholder)) },
                 singleLine = true,
                 modifier =
                     Modifier
@@ -365,13 +364,13 @@ internal fun SettingsSmsSignatureCard(
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
             ) {
-                Text("Save global signature")
+                Text(stringResource(R.string.settings_sms_signature_save_global_cta))
             }
 
             if (activeSims.isNotEmpty()) {
                 HorizontalDivider()
                 Text(
-                    text = "Per-SIM signatures (overrides global)",
+                    text = stringResource(R.string.settings_sms_signature_per_sim_header),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -385,7 +384,7 @@ internal fun SettingsSmsSignatureCard(
                 }
             } else {
                 Text(
-                    text = "Per-SIM overrides appear automatically when active SIM slots are detected.",
+                    text = stringResource(R.string.settings_sms_signature_per_sim_empty_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -405,8 +404,8 @@ private fun PerSimSignatureEditorRow(
         OutlinedTextField(
             value = draft,
             onValueChange = { draft = it },
-            label = { Text("${sim.chipLabel} signature") },
-            placeholder = { Text("Optional override for ${sim.chipLabel}") },
+            label = { Text(stringResource(R.string.settings_sms_signature_per_sim_label, sim.chipLabel)) },
+            placeholder = { Text(stringResource(R.string.settings_sms_signature_per_sim_placeholder, sim.chipLabel)) },
             singleLine = true,
             modifier =
                 Modifier
@@ -422,7 +421,7 @@ private fun PerSimSignatureEditorRow(
                     .testTag(SettingsWaveAj1TestTags.smsSimSignatureSaveButton(sim.subscriptionId)),
             shape = CircleShape,
         ) {
-            Text("Save ${sim.chipLabel} signature")
+            Text(stringResource(R.string.settings_sms_signature_per_sim_save_cta, sim.chipLabel))
         }
     }
 }

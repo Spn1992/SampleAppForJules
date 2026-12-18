@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -690,3 +693,10 @@ internal fun SettingsEraseAllPinOverlay(
         )
     }
 }
+
+internal tailrec fun Context.findSettingsHostActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findSettingsHostActivity()
+        else -> null
+    }
