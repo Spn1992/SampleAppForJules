@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Sms
@@ -58,6 +59,7 @@ internal fun OfferDetailSheet(
     onOpenSourceSms: () -> Unit,
     onToggleUsed: () -> Unit,
     onDismissOffer: () -> Unit,
+    onToggleBookmark: () -> Unit = {},
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -86,6 +88,34 @@ internal fun OfferDetailSheet(
                         text = "${offer.senderAddress} · ${offer.expiryLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onToggleBookmark,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(OffersTestTags.SHEET_BOOKMARK_BUTTON),
+                ) {
+                    Icon(
+                        imageVector =
+                            if (offer.isBookmarked) {
+                                Icons.Filled.Bookmark
+                            } else {
+                                Icons.Outlined.BookmarkBorder
+                            },
+                        contentDescription =
+                            if (offer.isBookmarked) {
+                                stringResource(R.string.offers_bookmark_remove_cd, offer.merchantDisplayName)
+                            } else {
+                                stringResource(R.string.offers_bookmark_save_cd, offer.merchantDisplayName)
+                            },
+                        tint =
+                            if (offer.isBookmarked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                     )
                 }
                 IconButton(
@@ -155,7 +185,6 @@ internal fun OfferDetailSheet(
             }
 
             val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-            @OptIn(ExperimentalLayoutApi::class)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -201,15 +230,20 @@ internal fun OffersEmptyState(
     hasSearchQuery: Boolean,
     onClearSearch: () -> Unit,
     modifier: Modifier = Modifier,
+    hasActiveFilters: Boolean = hasSearchQuery,
+    onClearFilters: () -> Unit = onClearSearch,
 ) {
     val (title, body) =
         when {
-            hasSearchQuery ->
+            hasActiveFilters ->
                 stringResource(R.string.offers_empty_search_title) to
                     stringResource(R.string.offers_empty_search_body)
             selectedFilter == OfferFilterTab.EXPIRING_SOON ->
                 stringResource(R.string.offers_empty_expiring_title) to
                     stringResource(R.string.offers_empty_expiring_body)
+            selectedFilter == OfferFilterTab.SAVED ->
+                stringResource(R.string.offers_empty_saved_title) to
+                    stringResource(R.string.offers_empty_saved_body)
             selectedFilter == OfferFilterTab.USED ->
                 stringResource(R.string.offers_empty_used_title) to
                     stringResource(R.string.offers_empty_used_body)
@@ -254,14 +288,21 @@ internal fun OffersEmptyState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (hasSearchQuery) {
+        if (hasActiveFilters) {
             Spacer(modifier = Modifier.height(14.dp))
             OutlinedButton(
-                onClick = onClearSearch,
+                onClick = onClearFilters,
                 border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text(text = stringResource(R.string.offers_empty_clear_search))
+                Text(
+                    text =
+                        if (hasSearchQuery) {
+                            stringResource(R.string.offers_empty_clear_search)
+                        } else {
+                            stringResource(R.string.offers_empty_clear_filters)
+                        },
+                )
             }
         }
     }

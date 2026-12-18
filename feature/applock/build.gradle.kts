@@ -9,7 +9,6 @@ android {
 dependencies {
     implementation(project(":core:security"))
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 

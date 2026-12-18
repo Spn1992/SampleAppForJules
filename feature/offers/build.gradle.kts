@@ -8,7 +8,6 @@ android {
 
 dependencies {
     implementation(project(":core:database"))
-    implementation(libs.androidx.lifecycle.runtime.ktx)
 
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
