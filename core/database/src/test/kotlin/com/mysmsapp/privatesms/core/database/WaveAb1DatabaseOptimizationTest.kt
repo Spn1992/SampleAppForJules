@@ -94,24 +94,19 @@ class WaveAb1DatabaseOptimizationTest {
             assertFalse(dao.hasProtectedVaultItems())
             assertTrue(dao.existsMessageInThreadWithState(10L, MessageStorageState.TRASH_OWNED))
             assertFalse(dao.existsMessageInThreadWithState(10L, MessageStorageState.VAULT_OWNED))
-            assertEquals(1, dao.countMessagesInThreadWithState(10L, MessageStorageState.TRASH_OWNED))
+            assertEquals(1, dao.countHiddenInThread(10L, MessageStorageState.TRASH_OWNED))
 
             val vaultSmsIds =
                 dao.insertRestoredVaultTrashSmsBatch(
                     listOf(
-                        sampleRestoredSmsItem(
-                            threadId = 20L,
-                            providerId = 2001L,
-                            state = MessageStorageState.VAULT_OWNED,
-                            originBeforeTrash = null,
-                        ),
+                        sampleRestoredSmsItem(20L, 2001L, MessageStorageState.VAULT_OWNED, null),
                     ),
                 )
             val vaultMmsIds = dao.insertRestoredVaultTrashMmsBatch(listOf(sampleRestoredMmsItem(threadId = 20L, providerId = 2002L)))
             assertEquals(1, vaultMmsIds.size)
             assertTrue(dao.hasProtectedVaultItems())
             assertTrue(dao.hasExistingProtectedVaultItems())
-            assertEquals(2, dao.countMessagesInThreadWithState(20L, MessageStorageState.VAULT_OWNED))
+            assertEquals(2, dao.countHiddenInThread(20L, MessageStorageState.VAULT_OWNED))
 
             dao.upsertVaultedThreadsAndTombstonesBatch(
                 vaultedThreads =
@@ -132,9 +127,35 @@ class WaveAb1DatabaseOptimizationTest {
                         ),
                     ),
             )
-            assertTrue(dao.isThreadVaulted(20L))
-            assertFalse(dao.isThreadVaulted(99L))
-            assertEquals(setOf(20L, 30L), dao.getVaultedThreadIds(listOf(10L, 20L, 30L, 99L)).toSet())
+            val vaultedThreadIds = dao.getAllVaultedThreads().map { it.threadId }.toSet()
+            assertTrue(20L in vaultedThreadIds)
+            assertFalse(99L in vaultedThreadIds)
+            assertEquals(setOf(20L, 30L), vaultedThreadIds)
+        }
+
+    private suspend fun VaultTrashDao.countHiddenInThread(
+        threadId: Long,
+        state: MessageStorageState,
+    ): Int =
+        getHiddenMessageMetasPage(afterMessageMetaId = 0L, limit = 10).count {
+            it.threadId == threadId && it.storageState == state
+        }
+
+    @Test
+    fun `AppMetadataDao upsertValue sets timestamps on insert and preserves createdAt on update`() =
+        runBlocking {
+            val dao = db.appMetadataDao()
+            dao.upsertValue(key = "retention_otp_window", value = "HOURS_24", nowMillis = 1_000L)
+            val inserted = dao.getByKey("retention_otp_window")!!
+            assertEquals("HOURS_24", inserted.metadataValue)
+            assertEquals(1_000L, inserted.createdAtEpochMillis)
+            assertEquals(1_000L, inserted.updatedAtEpochMillis)
+
+            dao.upsertValue(key = "retention_otp_window", value = "DAYS_7", nowMillis = 4_500L)
+            val updated = dao.getByKey("retention_otp_window")!!
+            assertEquals("DAYS_7", updated.metadataValue)
+            assertEquals(1_000L, updated.createdAtEpochMillis)
+            assertEquals(4_500L, updated.updatedAtEpochMillis)
         }
 
     @Test

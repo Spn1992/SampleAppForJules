@@ -386,16 +386,4 @@ class ScopedInboxRepository(
             val maxKeywordRuleUpdated = keywordSortingRuleDao.getMaxUpdatedAt()
             "$ruleCount:$maxRuleUpdated:$overrideCount:$maxOverrideUpdated:$keywordRuleCount:$maxKeywordRuleUpdated"
         }
-
-    suspend fun getAllPassbookTransactions(): List<com.mysmsapp.privatesms.core.model.FinancialTransaction> =
-        withContext(ioDispatcher) {
-            database.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
-        }
-
-    /**
-     * Constraint 3: Every message stays reachable in `All Messages` regardless of category scoring
-     * or scoped `Move to` rules; category rules never auto-delete messages.
-     */
-    fun filterAllMessagesView(evaluated: List<EvaluatedSmsMessage>): List<EvaluatedSmsMessage> =
-        evaluated.filter { it.decision.visibleInAllMessages }
 }
