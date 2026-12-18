@@ -41,6 +41,10 @@ class WaveAu3OfflineSearchA11yAndL10nTest {
                             category = SmsCategory.TRANSACTIONS,
                             mediaFilter = SearchMediaFilter.IMAGES,
                         ),
+                    onToggleStarredOnly = {},
+                    onToggleCategoryFilter = {},
+                    onSetMediaFilter = {},
+                    onClearFilters = {},
                 )
             }
         }
@@ -49,7 +53,7 @@ class WaveAu3OfflineSearchA11yAndL10nTest {
         composeRule
             .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
             .assertCountEquals(3)
-        composeRule.onNodeWithTag("search_filter_starred").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_active_filter_starred").assertIsDisplayed()
     }
 
     @Test
@@ -90,6 +94,8 @@ class WaveAu3OfflineSearchA11yAndL10nTest {
                         onQueryChange = {},
                         onOpenConversation = {},
                         filters = SearchFilterCriteria(starredOnly = true),
+                        onToggleStarredOnly = {},
+                        onClearFilters = {},
                     )
                 }
             }

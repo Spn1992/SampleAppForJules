@@ -123,6 +123,12 @@ class OfflineSearchViewModelAndScreenTest {
                     onClearQuery = { cleared = true },
                     recentQueries = listOf("invoice", "hdfc"),
                     onDeleteRecentQuery = { deletedRecent = it },
+                    onToggleCategoryFilter = {},
+                    onSetDateRange = {},
+                    onSetSimFilter = {},
+                    onSetMediaFilter = {},
+                    onToggleAmountOnly = {},
+                    onClearFilters = {},
                 )
             }
         }
@@ -131,11 +137,16 @@ class OfflineSearchViewModelAndScreenTest {
         composeRule.onNodeWithTag("offline_search_clear_button").assertIsDisplayed().performClick()
         assertTrue(cleared)
 
+        composeRule.onNodeWithTag("search_filters_trigger").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_filters_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_transactions").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("search_filter_date").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("search_filter_sim").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("search_filter_media").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_media_videos").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_date_7d").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_sim_1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_amounts").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_sheet_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("offline_search_result_10").performClick()
         assertEquals("AX-HDFCBK-S" to 77L, clickedThread)
