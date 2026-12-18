@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
@@ -37,6 +38,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -46,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -83,6 +86,7 @@ class RemindersContactIpcOffloadTest {
         }
 
     private val viewModelStore = ViewModelStore()
+    private val activeViewModelJobs = CopyOnWriteArrayList<Job>()
     private lateinit var dbFile: File
     private lateinit var database: PrivateSmsDatabase
 
@@ -104,6 +108,15 @@ class RemindersContactIpcOffloadTest {
     @After
     fun tearDown() {
         viewModelStore.clear()
+        runBlocking {
+            withTimeoutOrNull(5_000L) {
+                activeViewModelJobs.forEach { it.join() }
+            }
+        }
+        activeViewModelJobs.clear()
+        if (::database.isInitialized) {
+            database.close()
+        }
         mainExecutor.shutdown()
         ioExecutor.shutdown()
         if (!mainExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
@@ -115,8 +128,9 @@ class RemindersContactIpcOffloadTest {
             ioExecutor.awaitTermination(2, TimeUnit.SECONDS)
         }
         Dispatchers.resetMain()
-        database.close()
-        dbFile.delete()
+        if (::dbFile.isInitialized) {
+            dbFile.delete()
+        }
     }
 
     @Test
@@ -360,7 +374,9 @@ class RemindersContactIpcOffloadTest {
                         dispatcherProvider = testDispatcherProvider,
                     ) as T
             }
-        return ViewModelProvider(viewModelStore, factory)[RemindersViewModel::class.java]
+        return ViewModelProvider(viewModelStore, factory)[RemindersViewModel::class.java].also { viewModel ->
+            viewModel.viewModelScope.coroutineContext[Job]?.let { activeViewModelJobs.add(it) }
+        }
     }
 
     private class RecordingContactsResolver(
