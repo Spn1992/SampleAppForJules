@@ -8,7 +8,7 @@ import java.util.Locale
 /**
  * Deterministic parser for Indian TRAI TCCCPR DLT headers (e.g. AX-HDFCBK-S, VM-SBIINB-T,
  * GJ-MEESHO-P, AD-UIDAIG-G), legacy alphanumeric headers, 140xxxx telemarketing numbers,
- * carrier shortcodes, and personal 10-digit/+91 mobile numbers.
+ * carrier shortcodes, personal Indian mobile/landline numbers, and international E.164 numbers.
  */
 object TraiHeaderParser {
     // Matches standard DLT header: 2-char operator+circle, hyphen (optional space), 3-9 alnum entity, optional -P/-S/-T/-G suffix
@@ -27,9 +27,17 @@ object TraiHeaderParser {
     private val PROMO_140_REGEX =
         Regex("^(?:\\+?91[-\\s]?)?(140\\d{7})$")
 
-    // Indian / international personal phone numbers (10-13 digits, starting 6-9 in India)
+    // Indian 10-digit mobile numbers (starting 6-9, with optional +91/91/0 prefix)
     private val PERSONAL_PHONE_REGEX =
         Regex("^(?:\\+?91[-\\s]?|0)?([6-9]\\d{9})$")
+
+    // Indian STD landline numbers (+91 or 0 prefix followed by 10 digits, e.g. +912212345678, 022-12345678)
+    private val INDIAN_LANDLINE_REGEX =
+        Regex("^(?:\\+91|0)([1-9]\\d{9})$")
+
+    // International E.164 phone numbers (+ or 00 prefix with 7-15 digits)
+    private val INTERNATIONAL_E164_REGEX =
+        Regex("^(?:\\+|00)([1-9]\\d{6,14})$")
 
     // 5-6 digit carrier/service shortcodes (e.g. 567676, 1909)
     private val SHORT_CODE_REGEX =
@@ -38,6 +46,8 @@ object TraiHeaderParser {
     // Characters stripped from numeric phone / shortcode senders
     private val PHONE_STRIP_REGEX =
         Regex("[\\s()-]")
+
+    private const val PERSONAL_NUMBER_SUBTITLE = "Personal number"
 
     fun parse(rawSender: String): TraiHeaderInfo {
         val trimmed = rawSender.trim()
@@ -85,9 +95,11 @@ object TraiHeaderParser {
                 normalizedSender = "+91${match.groupValues[1]}",
                 suffix = TraiSuffix.NONE,
                 senderKind = SenderKind.PERSONAL_NUMBER,
-                displaySubtitle = "Personal number",
+                displaySubtitle = PERSONAL_NUMBER_SUBTITLE,
             )
         }
+
+        parseInternationalOrLandlinePhone(trimmed, compactPhone)?.let { return it }
 
         DLT_LEGACY_REGEX.matchEntire(upper)?.let { match ->
             val prefix = match.groupValues[1]
@@ -132,4 +144,28 @@ object TraiHeaderParser {
             displaySubtitle = TraiSuffix.NONE.subtitle,
         )
     }
+
+    private fun parseInternationalOrLandlinePhone(
+        trimmed: String,
+        compactPhone: String,
+    ): TraiHeaderInfo? {
+        val normalizedDigits =
+            INDIAN_LANDLINE_REGEX.matchEntire(compactPhone)?.let { "91${it.groupValues[1]}" }
+                ?: INTERNATIONAL_E164_REGEX.matchEntire(compactPhone)?.groupValues?.get(1)
+                ?: return null
+        if (isExcludedTraiSeries(normalizedDigits)) return null
+        return TraiHeaderInfo(
+            rawSender = trimmed,
+            normalizedSender = "+$normalizedDigits",
+            suffix = TraiSuffix.NONE,
+            senderKind = SenderKind.PERSONAL_NUMBER,
+            displaySubtitle = PERSONAL_NUMBER_SUBTITLE,
+        )
+    }
+
+    private fun isExcludedTraiSeries(digits: String): Boolean =
+        digits.startsWith("140") ||
+            digits.startsWith("160") ||
+            digits.startsWith("91140") ||
+            digits.startsWith("91160")
 }
