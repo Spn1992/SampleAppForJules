@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -28,6 +30,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -398,6 +401,15 @@ class AndroidSmsNotificationDispatcher private constructor(
 
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
 
+    init {
+        val weakSelf = WeakReference(this)
+        DatabaseDataErasureNotifier.registerListener {
+            val dispatcher = weakSelf.get() ?: return@registerListener
+            dispatcher.cancelAllActiveNotifications()
+            NotificationsDataErasureCleaner.wipeNotificationState(dispatcher.context)
+        }
+    }
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -607,7 +619,20 @@ class AndroidSmsNotificationDispatcher private constructor(
             )
         val effectiveCategory = routing.resolvedCategory
         val scamOrPhishing = routing.isScamOrPhishing
-        val channelId =
+        val conversationPreference =
+            stores?.conversationNotificationPreferenceDaoOrNull()?.let { prefDao ->
+                runCatching {
+                    PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                        dao = prefDao,
+                        threadId = threadId,
+                        sender = sender,
+                    )
+                }.getOrNull()
+            }
+        if (conversationPreference?.isEffectivelyMuted() == true) {
+            return
+        }
+        val baseChannelId =
             NotificationChannelRouter.selectIncomingChannelId(
                 sender = sender,
                 body = body,
@@ -615,6 +640,16 @@ class AndroidSmsNotificationDispatcher private constructor(
                 categoryOverride = routingOptions.categoryOverride,
                 isMutedSender = routingOptions.isMutedSender,
             )
+        val channelId =
+            if (conversationPreference != null && conversationPreference.hasCustomChannelOverrides()) {
+                PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                    context = context,
+                    preference = conversationPreference,
+                )
+            } else {
+                baseChannelId
+            }
+        val silentOverride = conversationPreference?.resolvedAlertLevel() == ConversationAlertLevel.SILENT
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
@@ -625,7 +660,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     notificationId = notificationId,
                     channelId = channelId,
                     redactedText = redactedNewMessage,
-                    silentOverride = false,
+                    silentOverride = silentOverride,
                 )
             postGroupSummaryNotification(channelId = channelId)
             postSafely(notificationId, notification)
@@ -677,7 +712,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             smartRepliesEnabled &&
                 !scamOrPhishing &&
                 otpCode == null &&
-                channelId == NotificationChannelRouter.CHANNEL_PERSONAL &&
+                baseChannelId == NotificationChannelRouter.CHANNEL_PERSONAL &&
                 (effectiveCategory == null || effectiveCategory == SmsCategory.PERSONAL)
         val notification =
             buildIncomingMessagingNotification(
@@ -692,7 +727,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 entries = entries,
                 otpCode = otpCode,
                 messageUri = messageUri,
-                silentOverride = false,
+                silentOverride = silentOverride,
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = isPersonalReplyEligible,
@@ -809,7 +844,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
     }
 
-    @Suppress("LongMethod", "LongParameterList")
+    @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
     override suspend fun notifyIncomingMmsSuspend(
         mmsUri: Uri?,
         sender: String?,
@@ -848,7 +883,20 @@ class AndroidSmsNotificationDispatcher private constructor(
             )
         val effectiveCategory = routing.resolvedCategory
         val scamOrPhishing = routing.isScamOrPhishing
-        val channelId =
+        val conversationPreference =
+            stores?.conversationNotificationPreferenceDaoOrNull()?.let { prefDao ->
+                runCatching {
+                    PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                        dao = prefDao,
+                        threadId = threadId,
+                        sender = normalizedSender,
+                    )
+                }.getOrNull()
+            }
+        if (conversationPreference?.isEffectivelyMuted() == true) {
+            return
+        }
+        val baseChannelId =
             NotificationChannelRouter.selectIncomingChannelId(
                 sender = sender,
                 body = subject,
@@ -856,6 +904,16 @@ class AndroidSmsNotificationDispatcher private constructor(
                 categoryOverride = routingOptions.categoryOverride,
                 isMutedSender = routingOptions.isMutedSender,
             )
+        val channelId =
+            if (conversationPreference != null && conversationPreference.hasCustomChannelOverrides()) {
+                PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                    context = context,
+                    preference = conversationPreference,
+                )
+            } else {
+                baseChannelId
+            }
+        val silentOverride = conversationPreference?.resolvedAlertLevel() == ConversationAlertLevel.SILENT
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
         val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
@@ -866,7 +924,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     notificationId = notificationId,
                     channelId = channelId,
                     redactedText = redactedNewMms,
-                    silentOverride = false,
+                    silentOverride = silentOverride,
                 )
             postGroupSummaryNotification(channelId = channelId)
             postSafely(notificationId, notification)
@@ -917,7 +975,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 entries = entries,
                 otpCode = otpCode,
                 messageUri = mmsUri,
-                silentOverride = false,
+                silentOverride = silentOverride,
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = false,
@@ -1032,7 +1090,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                     .filter { sbn ->
                         sbn.id == NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID ||
                             sbn.notification.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES ||
-                            sbn.notification.channelId in MESSAGE_NOTIFICATION_CHANNEL_IDS
+                            sbn.notification.channelId in MESSAGE_NOTIFICATION_CHANNEL_IDS ||
+                            PerThreadNotificationChannelManager.isPerThreadChannelId(sbn.notification.channelId)
                     }.map { it.id }
             }.getOrDefault(emptyList())
         for (id in activeIdsToCancel) {

@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
@@ -39,34 +40,41 @@ class NotificationRoutingStores private constructor(
     private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val classificationAuditDaoProvider: (() -> ClassificationAuditDao?)?,
     private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)? = null,
+    private val conversationNotificationPreferenceDaoProvider: (() -> ConversationNotificationPreferenceDao?)? = null,
 ) {
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         appMetadataDao: Lazy<AppMetadataDao>,
         scopedMoveRuleDao: Lazy<ScopedMoveRuleDao>,
         singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         classificationAuditDao: Lazy<ClassificationAuditDao>,
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
+        conversationNotificationPreferenceDao: Lazy<ConversationNotificationPreferenceDao>,
     ) : this(
         appMetadataDaoProvider = { appMetadataDao.get() },
         scopedMoveRuleDaoProvider = { scopedMoveRuleDao.get() },
         singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         classificationAuditDaoProvider = { classificationAuditDao.get() },
         keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
+        conversationNotificationPreferenceDaoProvider = { conversationNotificationPreferenceDao.get() },
     )
 
+    @Suppress("LongParameterList")
     constructor(
         appMetadataDao: AppMetadataDao? = null,
         scopedMoveRuleDao: ScopedMoveRuleDao? = null,
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
         classificationAuditDao: ClassificationAuditDao? = null,
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
+        conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
     ) : this(
         appMetadataDaoProvider = appMetadataDao?.let { dao -> { dao } },
         scopedMoveRuleDaoProvider = scopedMoveRuleDao?.let { dao -> { dao } },
         singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         classificationAuditDaoProvider = classificationAuditDao?.let { dao -> { dao } },
         keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
+        conversationNotificationPreferenceDaoProvider = conversationNotificationPreferenceDao?.let { dao -> { dao } },
     )
 
     internal fun appMetadataDaoOrNull(): AppMetadataDao? = appMetadataDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
@@ -81,6 +89,9 @@ class NotificationRoutingStores private constructor(
 
     internal fun keywordSortingRuleDaoOrNull(): KeywordSortingRuleDao? =
         keywordSortingRuleDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
+
+    internal fun conversationNotificationPreferenceDaoOrNull(): ConversationNotificationPreferenceDao? =
+        conversationNotificationPreferenceDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
 }
 
 internal data class ResolvedNotificationRouting(
@@ -345,8 +356,9 @@ internal object NotificationSafetyAndRoutingResolver {
         if (lookupKeys.isEmpty()) return null
         val rules =
             runCatching {
+                val rulesBySender = dao.getRulesForSenders(lookupKeys).groupBy { it.normalizedSender }
                 lookupKeys.firstNotNullOfOrNull { key ->
-                    dao.getRulesForSender(key).takeIf { it.isNotEmpty() }?.map { it.toModel() }
+                    rulesBySender[key]?.takeIf { it.isNotEmpty() }?.map { it.toModel() }
                 }
             }.getOrNull().orEmpty()
         if (rules.isEmpty()) return null

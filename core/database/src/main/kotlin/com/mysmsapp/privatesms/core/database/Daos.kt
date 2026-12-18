@@ -8,6 +8,8 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+private const val SQLITE_IN_CHUNK_SIZE: Int = 500
+
 @Dao
 @Suppress("TooManyFunctions")
 interface ScopedMoveRuleDao {
@@ -25,6 +27,18 @@ interface ScopedMoveRuleDao {
 
     @Query("SELECT * FROM scoped_move_rules WHERE normalizedSender = :normalizedSender ORDER BY updatedAtEpochMs DESC")
     suspend fun getRulesForSender(normalizedSender: String): List<ScopedMoveRuleEntity>
+
+    suspend fun getRulesForSenders(normalizedSenders: List<String>): List<ScopedMoveRuleEntity> {
+        if (normalizedSenders.isEmpty()) return emptyList()
+        val distinctSenders = normalizedSenders.distinct()
+        if (distinctSenders.size == 1) {
+            return getRulesForSender(distinctSenders.first())
+        }
+        val senderSet = distinctSenders.toHashSet()
+        return getAllRules()
+            .filter { it.normalizedSender in senderSet }
+            .sortedByDescending { it.updatedAtEpochMs }
+    }
 
     @Query("SELECT * FROM scoped_move_rules ORDER BY updatedAtEpochMs DESC")
     suspend fun getAllRules(): List<ScopedMoveRuleEntity>
@@ -85,6 +99,15 @@ interface SingleMessageOverrideDao {
     @Query("SELECT * FROM single_message_overrides WHERE messageId IN (:messageIds)")
     suspend fun getByMessageIds(messageIds: List<String>): List<SingleMessageOverrideEntity>
 
+    suspend fun getByMessageIdsChunked(messageIds: List<String>): List<SingleMessageOverrideEntity> {
+        if (messageIds.isEmpty()) return emptyList()
+        val distinctIds = messageIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getByMessageIds(distinctIds)
+        }
+        return distinctIds.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk -> getByMessageIds(chunk) }
+    }
+
     @Query("SELECT messageId FROM single_message_overrides WHERE UPPER(targetCategory) != 'SPAM'")
     suspend fun getNonSpamMessageIds(): List<String>
 
@@ -130,6 +153,15 @@ interface ClassificationAuditDao {
 
     @Query("SELECT * FROM classification_audit_records WHERE messageId IN (:messageIds)")
     suspend fun getByMessageIds(messageIds: List<String>): List<ClassificationAuditEntity>
+
+    suspend fun getByMessageIdsChunked(messageIds: List<String>): List<ClassificationAuditEntity> {
+        if (messageIds.isEmpty()) return emptyList()
+        val distinctIds = messageIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getByMessageIds(distinctIds)
+        }
+        return distinctIds.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk -> getByMessageIds(chunk) }
+    }
 
     @Query("SELECT * FROM classification_audit_records WHERE visibleInAllMessages = 1 ORDER BY evaluatedAtEpochMs DESC")
     suspend fun getAllReachableInAllMessages(): List<ClassificationAuditEntity>

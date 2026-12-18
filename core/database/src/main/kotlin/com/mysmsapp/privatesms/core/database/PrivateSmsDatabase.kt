@@ -1287,6 +1287,44 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v16 -> v17 migration adding `conversation_notification_preferences`
+     * for encrypted per-chat notification overrides (alert level, mute, custom sound/vibration,
+     * DND bypass, and dynamic per-thread channel ID).
+     */
+    val MIGRATION_16_17: Migration =
+        object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `conversation_notification_preferences` (
+                        `thread_key` TEXT NOT NULL,
+                        `alert_level` TEXT NOT NULL DEFAULT 'DEFAULT',
+                        `is_muted` INTEGER NOT NULL DEFAULT 0,
+                        `sound_uri` TEXT,
+                        `vibration_enabled` INTEGER,
+                        `bypass_dnd` INTEGER NOT NULL DEFAULT 0,
+                        `custom_channel_id` TEXT,
+                        `updated_at_epoch_millis` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`thread_key`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_conversation_notification_preferences_is_muted` " +
+                        "ON `conversation_notification_preferences` (`is_muted`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_conversation_notification_preferences_alert_level` " +
+                        "ON `conversation_notification_preferences` (`alert_level`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_conversation_notification_preferences_updated_at_epoch_millis` " +
+                        "ON `conversation_notification_preferences` (`updated_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1304,6 +1342,7 @@ object DatabaseMigrations {
             MIGRATION_13_14,
             MIGRATION_14_15,
             MIGRATION_15_16,
+            MIGRATION_16_17,
         )
 }
 
@@ -1341,8 +1380,9 @@ object DatabaseMigrations {
         PassbookMonthlyBudgetEntity::class,
         KeywordSortingRuleEntity::class,
         TrustedSenderEntity::class,
+        ConversationNotificationPreferenceEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -1391,6 +1431,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
     abstract fun trustedSenderDao(): TrustedSenderDao
+
+    abstract fun conversationNotificationPreferenceDao(): ConversationNotificationPreferenceDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -1636,6 +1678,10 @@ object DatabaseModule {
 
     @Provides
     fun provideTrustedSenderDao(database: PrivateSmsDatabase): TrustedSenderDao = database.trustedSenderDao()
+
+    @Provides
+    fun provideConversationNotificationPreferenceDao(database: PrivateSmsDatabase): ConversationNotificationPreferenceDao =
+        database.conversationNotificationPreferenceDao()
 
     @Provides
     @Singleton

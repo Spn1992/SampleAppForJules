@@ -195,6 +195,13 @@ class SharedPreferencesTelephonySyncWatermarkStore
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         }
 
+        init {
+            val weakSelf = java.lang.ref.WeakReference(this)
+            com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier.registerListener {
+                weakSelf.get()?.reset()
+            }
+        }
+
         override fun getLastSmsId(): Long = prefs.getLong(KEY_LAST_SMS_ID, 0L).coerceAtLeast(0L)
 
         override fun getLastMmsId(): Long = prefs.getLong(KEY_LAST_MMS_ID, 0L).coerceAtLeast(0L)
@@ -212,15 +219,16 @@ class SharedPreferencesTelephonySyncWatermarkStore
         }
 
         override fun reset() {
-            prefs
-                .edit()
-                .putLong(KEY_LAST_SMS_ID, 0L)
-                .putLong(KEY_LAST_MMS_ID, 0L)
-                .apply()
+            runCatching {
+                prefs
+                    .edit()
+                    .clear()
+                    .commit()
+            }
         }
 
         companion object {
-            private const val PREFS_NAME = "mysms_telephony_sync_watermarks"
+            internal const val PREFS_NAME = "mysms_telephony_sync_watermarks"
             private const val KEY_LAST_SMS_ID = "last_sms_id"
             private const val KEY_LAST_MMS_ID = "last_mms_id"
         }
