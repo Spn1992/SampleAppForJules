@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -462,7 +463,7 @@ private fun ActionSheetMainContent(
                 onClick = onEditClick,
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.50f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondaryContainer),
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -510,7 +511,7 @@ private fun ActionSheetMainContent(
                 onClick = onCancelClick,
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.errorContainer),
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.destructiveControlBorder),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -751,6 +752,7 @@ private fun SimSelectorSection(
                 Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
+                    .selectableGroup()
                     .testTag(ScheduledMessageActionSheetTestTags.SIM_SELECTOR_ROW),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -789,7 +791,9 @@ private fun ReschedulePresetAndMinuteControls(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup()
+                .testTag("scheduled_edit_presets_row"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SchedulerOptionFilterChip(
