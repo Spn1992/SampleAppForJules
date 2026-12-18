@@ -369,6 +369,7 @@ enum class ScheduleFrequency(
     MANUAL("Manual only"),
     DAILY("Daily"),
     WEEKLY("Weekly"),
+    MONTHLY("Monthly"),
 }
 
 @Serializable
