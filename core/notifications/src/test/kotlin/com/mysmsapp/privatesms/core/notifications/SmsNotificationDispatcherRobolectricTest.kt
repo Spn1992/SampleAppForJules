@@ -125,7 +125,7 @@ class SmsNotificationDispatcherRobolectricTest {
         assertNotNull("Expected MessagingStyle on incoming OTP SMS", style)
         assertEquals(1, style!!.messages.size)
         assertEquals(
-            "Your OTP is 849201 for Airtel account login.",
+            "Your OTP is •••••• for Airtel account login.",
             style.messages
                 .single()
                 .text
@@ -444,7 +444,7 @@ class SmsNotificationDispatcherRobolectricTest {
             style!!.messages.size,
         )
         assertEquals(
-            "Your OTP is 999888 for login.",
+            "Your OTP is •••••• for login.",
             style.messages
                 .single()
                 .text

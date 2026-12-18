@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,7 +31,6 @@ import androidx.compose.ui.window.DialogProperties
  * - Enforces `heightIn(min = 48.dp)` on action slots and wraps multiple actions cleanly with
  *   [FlowRow] when [neutralButton] is provided.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PrivateSmsAlertDialog(
     onDismissRequest: () -> Unit,

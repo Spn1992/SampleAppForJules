@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
 fun SignaturePreviewRow(
@@ -101,6 +103,7 @@ fun QuickReplyTemplateStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
         templates.forEachIndexed { index, template ->
             AssistChip(
                 onClick = { onSelectTemplate(template) },
@@ -111,6 +114,12 @@ fun QuickReplyTemplateStrip(
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
+                border =
+                    AssistChipDefaults.assistChipBorder(
+                        enabled = true,
+                        borderColor = controlBorder,
+                        borderWidth = 1.dp,
+                    ),
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)

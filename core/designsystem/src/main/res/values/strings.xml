@@ -34,7 +34,7 @@
     <string name="vault_pin_title_confirm">Confirm Vault PIN</string>
     <string name="vault_pin_subtitle_create">Choose a 4 to 8 digit PIN to unlock App Lock and Private Vault when biometrics are unavailable.</string>
     <string name="vault_pin_subtitle_confirm">Re-enter your new Vault PIN to confirm.</string>
-    <string name="vault_pin_no_screen_lock_notice">No device screen lock detected. Remember this PIN, because forgotten-PIN recovery requires a device screen lock.</string>
+    <string name="vault_pin_no_screen_lock_notice">No device screen lock detected. Save this PIN in a password manager, because forgotten-PIN recovery requires a device screen lock.</string>
     <string name="vault_pin_close_cd">Close PIN sheet</string>
     <string name="vault_pin_dots_cd_format">PIN entry: %1$d of %2$d digits entered</string>
     <string name="vault_pin_biometric_key_cd">Use biometrics</string>
@@ -46,6 +46,11 @@
     <string name="vault_pin_error_min_length">Enter at least 4 digits.</string>
     <string name="vault_pin_error_mismatch">PINs do not match. Try again.</string>
     <string name="vault_pin_error_throttled_format">Too many failed attempts. Try again in %1$d seconds.</string>
+    <string name="vault_pin_use_keyboard_paste_cta">Use keyboard or password manager</string>
+    <string name="vault_pin_use_keypad_cta">Use numeric keypad</string>
+    <string name="vault_pin_text_field_label">Vault PIN (4–8 digits)</string>
+    <string name="vault_pin_text_field_placeholder">Paste or type 4–8 digits</string>
+    <string name="vault_pin_error_invalid_digits">Enter 4 to 8 digits (0–9 only).</string>
 
     <!-- PrivateSmsSelectionTopBar -->
     <string name="selection_top_bar_close_cd">Close selection</string>
@@ -68,8 +73,6 @@
 
     <!-- MmsAttachmentComponents -->
     <string name="mms_attachment_remove_cd_format">Remove %1$s</string>
-    <string name="mms_attach_photos_videos">Photos &amp; videos</string>
-    <string name="mms_attach_audio_vcard">Audio &amp; contact card</string>
 
     <!-- ScheduleStatusBanners -->
     <string name="schedule_exact_timing_warning_cd">Exact timing warning</string>

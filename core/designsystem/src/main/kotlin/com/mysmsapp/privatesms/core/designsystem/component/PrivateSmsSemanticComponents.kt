@@ -18,12 +18,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -259,60 +255,6 @@ fun PrivateSmsFilterChip(
         shape = shape,
         colors = colors,
         border = border,
-    )
-}
-
-/**
- * Shared Material 3 [ExtendedFloatingActionButton] binding container and content colors
- * atomically via [ColorPair] (`primaryAction` by default) for WCAG 2.2 AA contrast across
- * Light, Dark, AMOLED, and Dynamic Color themes.
- */
-@Composable
-fun PrivateSmsExtendedFab(
-    text: @Composable () -> Unit,
-    icon: @Composable () -> Unit,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    expanded: Boolean = true,
-    shape: Shape = FloatingActionButtonDefaults.extendedFabShape,
-    colorPair: ColorPair = LocalPrivateSmsExtendedColors.current.primaryAction,
-) {
-    ExtendedFloatingActionButton(
-        text = text,
-        icon = icon,
-        onClick = onClick,
-        modifier = modifier,
-        expanded = expanded,
-        shape = shape,
-        containerColor = colorPair.container,
-        contentColor = colorPair.content,
-    )
-}
-
-/**
- * Shared Material 3 [Checkbox] binding checked container and checkmark colors atomically via
- * [ColorPair] (`primaryAction` by default) and using opaque `controlBorder` when unchecked.
- */
-@Composable
-fun PrivateSmsCheckbox(
-    checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    colorPair: ColorPair = LocalPrivateSmsExtendedColors.current.primaryAction,
-) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    Checkbox(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        enabled = enabled,
-        colors =
-            CheckboxDefaults.colors(
-                checkedColor = colorPair.container,
-                checkmarkColor = colorPair.content,
-                uncheckedColor = extended.controlBorder,
-            ),
     )
 }
 
