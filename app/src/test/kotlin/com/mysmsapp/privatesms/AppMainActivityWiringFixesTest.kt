@@ -1,0 +1,341 @@
+package com.mysmsapp.privatesms
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
+import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
+import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
+import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
+import com.mysmsapp.privatesms.feature.settings.SettingsTestTags
+import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesStore
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class AppMainActivityWiringFixesTest {
+    private var openDb: PrivateSmsDatabase? = null
+
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+
+            override fun finished(description: Description) {
+                openDb?.close()
+                openDb = null
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    @Test
+    fun rememberHydratedThreadDraftPreviews_doesNotRemergeOnUnrelatedRecomposition() {
+        val mergeCalls = AtomicInteger(0)
+        val initialThread = sampleThread(threadKey = "thread:1", preview = "Hello")
+        val updatedThread = sampleThread(threadKey = "thread:2", preview = "Updated")
+        var threadsState by mutableStateOf(listOf(initialThread))
+        var unrelatedTick by mutableIntStateOf(0)
+        var latestRenderedCount = 0
+
+        composeRule.setContent {
+            val hydrated by rememberHydratedThreadDraftPreviews(
+                threads = threadsState,
+                draftsByThreadKey = emptyMap(),
+                isRoleHeld = true,
+                mergeInMemory = { currentThreads, currentDrafts ->
+                    mergeCalls.incrementAndGet()
+                    mergeThreadDraftPreviews(currentThreads, currentDrafts)
+                },
+                hydrateFallback = { currentThreads, _ -> currentThreads },
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+            latestRenderedCount = hydrated.size
+            Text("tick=$unrelatedTick count=${hydrated.size}")
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, mergeCalls.get())
+        assertEquals(1, latestRenderedCount)
+
+        // Trigger multiple unrelated recompositions; mergeInMemory must not re-run.
+        composeRule.runOnIdle { unrelatedTick = 1 }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { unrelatedTick = 2 }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { unrelatedTick = 3 }
+        composeRule.waitForIdle()
+        assertEquals(1, mergeCalls.get())
+
+        // Changing threads must recompute exactly once.
+        composeRule.runOnIdle { threadsState = listOf(initialThread, updatedThread) }
+        composeRule.waitForIdle()
+        assertEquals(2, mergeCalls.get())
+        assertEquals(2, latestRenderedCount)
+    }
+
+    @Test
+    fun resolveEffectiveChatFontScale_alignsSettingsOptionAndPinchToZoomScale() {
+        val settingsLarge = metadataEntity("chat_font_size_option", ChatFontSizeOption.LARGE.storageValue, 2_000L)
+        val olderPinch = metadataEntity(METADATA_KEY_CHAT_FONT_SCALE, "1.35", 1_500L)
+        val newerPinch = metadataEntity(METADATA_KEY_CHAT_FONT_SCALE, "1.45", 3_000L)
+
+        // Settings LARGE applies when no pinch scale exists or Settings is newer.
+        assertEquals(1.2f, resolveEffectiveChatFontScale(settingsLarge, null, 1.0f, hasLocalPinch = false), 0.001f)
+        assertEquals(1.2f, resolveEffectiveChatFontScale(settingsLarge, olderPinch, 1.35f, hasLocalPinch = false), 0.001f)
+        // Newer pinch-to-zoom scale wins over older Settings option.
+        assertEquals(1.45f, resolveEffectiveChatFontScale(settingsLarge, newerPinch, 1.0f, hasLocalPinch = false), 0.001f)
+        // Active in-session pinch scale takes immediate precedence.
+        assertEquals(1.55f, resolveEffectiveChatFontScale(settingsLarge, olderPinch, 1.55f, hasLocalPinch = true), 0.001f)
+    }
+
+    private fun metadataEntity(
+        key: String,
+        value: String,
+        updatedAt: Long,
+    ): AppMetadataEntity =
+        AppMetadataEntity(
+            metadataKey = key,
+            metadataValue = value,
+            createdAtEpochMillis = 1_000L,
+            updatedAtEpochMillis = updatedAt,
+        )
+
+    @Test
+    fun conversationScreen_simpleCharactersChipIsInteractiveWhenCallbackIsWired() {
+        var toggledValue: Boolean? = null
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919876543210"),
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                replyDraft = "“Hello” — naïve",
+                isSmsRoleHeld = true,
+                simpleCharactersEnabled = false,
+                chatFontScale = 1.2f,
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                ConversationMoveRuleScreen(
+                    state = state,
+                    onToggleSimpleCharacters = { enabled -> toggledValue = enabled },
+                    chatFontScale = 1.2f,
+                    onChatFontScaleChanged = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("conversation_simple_characters_chip")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(true, toggledValue)
+    }
+
+    @Test
+    fun mainWorkspaceShell_lostDefaultSmsBannerTriggersInlineRoleRecoveryNotSettings() {
+        var settingsClicks = 0
+        var inlineRoleClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                MainWorkspaceShell(
+                    appName = "MySMSApp",
+                    isSmsRoleHeld = false,
+                    sortingState = InboxSortingState.PausedDefaultSmsRoleLost,
+                    activeSection = PrimarySectionTab.MESSAGES,
+                    onSelectSection = {},
+                    onOpenSettingsClick = { settingsClicks++ },
+                    onRequestDefaultSmsRole = { inlineRoleClicks++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(SettingsTestTags.BANNER_RESTORE_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, inlineRoleClicks)
+        assertEquals(0, settingsClicks)
+    }
+
+    @Test
+    fun launchInlineDefaultSmsRolePicker_launchesRoleIntentAndFallsBackOnFailure() {
+        val primaryIntent = Intent("action.PRIMARY_ROLE_REQUEST")
+        val fallbackIntent = Intent("action.FALLBACK_DEFAULT_APPS")
+        val controller =
+            object : SmsRoleController {
+                override val packageName: String = "com.mysmsapp.privatesms"
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = false
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = primaryIntent
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            }
+
+        val launchedIntents = mutableListOf<Intent>()
+        var settingsFallbackCalls = 0
+        val recordingLauncher =
+            object : ActivityResultLauncher<Intent>() {
+                override fun launch(
+                    input: Intent,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    launchedIntents += input
+                }
+
+                override fun unregister() = Unit
+
+                override val contract: ActivityResultContract<Intent, *>
+                    get() = throw UnsupportedOperationException()
+            }
+
+        launchInlineDefaultSmsRolePicker(
+            smsRoleController = controller,
+            roleLauncher = recordingLauncher,
+            createFallbackPickerIntent = { fallbackIntent },
+            onFallbackOpenSettings = { settingsFallbackCalls++ },
+        )
+        assertEquals(listOf(primaryIntent), launchedIntents)
+        assertEquals(0, settingsFallbackCalls)
+
+        // When launching both intents fails, fall back to opening Settings.
+        val failingLauncher =
+            object : ActivityResultLauncher<Intent>() {
+                override fun launch(
+                    input: Intent,
+                    options: ActivityOptionsCompat?,
+                ): Unit = throw IllegalStateException("No activity found")
+
+                override fun unregister() = Unit
+
+                override val contract: ActivityResultContract<Intent, *>
+                    get() = throw UnsupportedOperationException()
+            }
+        launchInlineDefaultSmsRolePicker(
+            smsRoleController = controller,
+            roleLauncher = failingLauncher,
+            createFallbackPickerIntent = { fallbackIntent },
+            onFallbackOpenSettings = { settingsFallbackCalls++ },
+        )
+        assertEquals(1, settingsFallbackCalls)
+    }
+
+    @Test
+    fun rootWarningDismissal_persistsAcrossColdRestartViaWholeAppFlagSecurePreferencesStore() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context).also { openDb = it }
+            val firstSessionStore = WholeAppFlagSecurePreferencesStore(db.appMetadataDao())
+
+            // Before hydration completes, warning must not flash.
+            assertFalse(
+                shouldShowDeviceIntegrityWarning(
+                    isRootOrTamperDetected = true,
+                    isDismissalStateHydrated = false,
+                    isDismissed = false,
+                ),
+            )
+            // Initial persisted value is false -> warning shows when hydrated.
+            val initialDismissed = firstSessionStore.observeRootWarningDismissed().first()
+            assertFalse(initialDismissed)
+            assertTrue(
+                shouldShowDeviceIntegrityWarning(
+                    isRootOrTamperDetected = true,
+                    isDismissalStateHydrated = true,
+                    isDismissed = initialDismissed,
+                ),
+            )
+
+            // Persist dismissal from Inbox.
+            firstSessionStore.setRootWarningDismissed(true)
+
+            // Cold restart simulation: fresh store reading the same persisted metadata DAO.
+            val restartedStore = WholeAppFlagSecurePreferencesStore(db.appMetadataDao())
+            val persistedDismissed = restartedStore.observeRootWarningDismissed().first()
+            assertTrue(persistedDismissed)
+            assertFalse(
+                shouldShowDeviceIntegrityWarning(
+                    isRootOrTamperDetected = true,
+                    isDismissalStateHydrated = true,
+                    isDismissed = persistedDismissed,
+                ),
+            )
+        }
+
+    private fun sampleThread(
+        threadKey: String,
+        preview: String,
+    ): InboxThreadSummary =
+        InboxThreadSummary(
+            threadKey = threadKey,
+            threadId = 1L,
+            senderAddress = "+919876543210",
+            displayTitle = "Alice",
+            avatarInitials = "AL",
+            snippet = preview,
+            isMms = false,
+            category = SmsCategory.PERSONAL,
+            timestampEpochMs = 1_700_000_000_000L,
+            formattedTimestamp = "10:00 AM",
+            unreadCount = 0,
+        )
+}

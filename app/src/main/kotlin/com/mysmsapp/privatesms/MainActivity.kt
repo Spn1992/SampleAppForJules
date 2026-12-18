@@ -30,9 +30,11 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -86,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -141,6 +144,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseRecoveryController
@@ -631,6 +635,7 @@ class MainActivity : FragmentActivity() {
                             }
                     }
                 var isDeviceIntegrityWarningDismissed by rememberSaveable { mutableStateOf(false) }
+                var isRootWarningDismissalHydrated by remember { mutableStateOf(false) }
                 val activityLifecycleOwner = LocalLifecycleOwner.current
 
                 // Check whole-app, Vault, and Finance inactivity timeouts on ON_RESUME.
@@ -684,12 +689,35 @@ class MainActivity : FragmentActivity() {
                                     .getExplicitWholeAppFlagSecureEnabled()
                                     ?.let(securityPreferencesStore::setWholeAppFlagSecureEnabled)
                             }
-                            runCatching {
+                            runCatchingNonCancellation {
                                 otpClipboardAutoClearPreferencesStore
                                     .get()
                                     .getExplicitDelaySeconds()
                                     ?.let(securityPreferencesStore::setOtpClipboardAutoClearSeconds)
                             }
+                        }
+                    }
+                }
+
+                // Hydrate and observe persisted root/tamper warning dismissal from WholeAppFlagSecurePreferencesStore
+                // once onboarding and auth hydration complete so Inbox and Settings stay in sync across cold restarts.
+                LaunchedEffect(onboardingState, isAuthStateHydrated) {
+                    if (onboardingState == OnboardingCompletionState.Completed && isAuthStateHydrated) {
+                        val dismissedFlow =
+                            withContext(Dispatchers.IO) {
+                                runCatchingNonCancellation {
+                                    wholeAppFlagSecurePreferencesStore.get().observeRootWarningDismissed()
+                                }.getOrNull()
+                            }
+                        if (dismissedFlow != null) {
+                            dismissedFlow.collect { dismissed ->
+                                if (dismissed) {
+                                    isDeviceIntegrityWarningDismissed = true
+                                }
+                                isRootWarningDismissalHydrated = true
+                            }
+                        } else {
+                            isRootWarningDismissalHydrated = true
                         }
                     }
                 }
@@ -722,6 +750,49 @@ class MainActivity : FragmentActivity() {
                     val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
                     val preLockScope = rememberCoroutineScope()
                     val inboxSnackbarHostState = remember { SnackbarHostState() }
+                    var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
+                    var roleRefreshGeneration by remember { mutableIntStateOf(0) }
+                    val defaultSmsRoleLauncher =
+                        androidx.activity.compose.rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.StartActivityForResult(),
+                        ) {
+                            val previouslyHeld = isRoleHeld
+                            val currentlyHeld = smsRoleController.isSmsRoleHeld()
+                            isRoleHeld = currentlyHeld
+                            roleRefreshGeneration += 1
+                            backgroundInboxSorter.syncAuthorizationState()
+                            if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
+                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                if (!previouslyHeld) {
+                                    preLockScope.launch(Dispatchers.IO) {
+                                        resumeSyncCoordinator.reconcileOnResumeIfNeeded(
+                                            roleRestored = true,
+                                            readFingerprint = {
+                                                readTelephonyProviderFingerprint(this@MainActivity.contentResolver)
+                                            },
+                                            reconcileFull = {
+                                                telephonySyncReconciler.get().reconcileWithProvider()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                    fun requestDefaultSmsRoleInline() {
+                        launchInlineDefaultSmsRolePicker(
+                            smsRoleController = smsRoleController,
+                            roleLauncher = defaultSmsRoleLauncher,
+                            createFallbackPickerIntent = {
+                                defaultSmsRoleController.get().createSwitchDefaultSmsAppSettingsIntent()
+                            },
+                            onFallbackOpenSettings = {
+                                navController.navigate(AppRoutes.SETTINGS) {
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
                     var highlightedSmsId by remember { mutableStateOf<String?>(null) }
                     var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                     var preLockPinError by remember { mutableStateOf<String?>(null) }
@@ -975,7 +1046,6 @@ class MainActivity : FragmentActivity() {
                                     val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                                     val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
                                     val draftsByThreadKey by backgroundInboxSorter.draftsByThreadKey.collectAsStateWithLifecycle()
-                                    var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
                                     var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                                     var inboxStatusBannerIsError by remember { mutableStateOf(false) }
                                     var inboxUndoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1010,12 +1080,6 @@ class MainActivity : FragmentActivity() {
                                         backStackEntry = inboxBackStackEntry,
                                         onConfirmation = { confirmation -> showInboxStatus(message = confirmation) },
                                     )
-
-                                    fun openSettingsRoute() {
-                                        navController.navigate(AppRoutes.SETTINGS) {
-                                            launchSingleTop = true
-                                        }
-                                    }
 
                                     fun showRetryableMmsFailure(
                                         thread: InboxThreadSummary,
@@ -1058,11 +1122,12 @@ class MainActivity : FragmentActivity() {
 
                                     fun triggerRetryMmsDownload(thread: InboxThreadSummary) {
                                         if (!smsRoleController.isSmsRoleHeld()) {
+                                            isRoleHeld = false
                                             showInboxStatus(
                                                 message = getString(R.string.inbox_feedback_mms_role_required),
                                                 isError = true,
-                                                actionLabel = getString(R.string.action_open_settings),
-                                                action = ::openSettingsRoute,
+                                                actionLabel = getString(R.string.action_set_default_sms),
+                                                action = ::requestDefaultSmsRoleInline,
                                             )
                                             return
                                         }
@@ -1138,33 +1203,13 @@ class MainActivity : FragmentActivity() {
                                             baseAction = swipePrefs.rightSwipeAction,
                                             overrideOption = experiencePrefs.rightSwipeOverride,
                                         )
-                                    val hydratedThreads by produceState(
-                                        initialValue =
-                                            mergeThreadDraftPreviews(
-                                                threads = threads,
-                                                draftsByThreadKey = draftsByThreadKey,
-                                            ),
-                                        key1 = threads,
-                                        key2 = draftsByThreadKey,
-                                        key3 = isRoleHeld,
-                                    ) {
-                                        val inMemoryMerged =
-                                            mergeThreadDraftPreviews(
-                                                threads = threads,
-                                                draftsByThreadKey = draftsByThreadKey,
-                                            )
-                                        value = inMemoryMerged
-                                        val hydrated =
-                                            withContext(Dispatchers.IO) {
-                                                hydrateThreadDraftPreviews(
-                                                    threads = threads,
-                                                    draftsByThreadKey = draftsByThreadKey,
-                                                )
-                                            }
-                                        if (hydrated != inMemoryMerged) {
-                                            value = hydrated
-                                        }
-                                    }
+                                    val hydratedThreads by
+                                        rememberHydratedThreadDraftPreviews(
+                                            threads = threads,
+                                            draftsByThreadKey = draftsByThreadKey,
+                                            isRoleHeld = isRoleHeld,
+                                            hydrateFallback = ::hydrateThreadDraftPreviews,
+                                        )
                                     LaunchedEffect(threads) {
                                         val archivedThreads = threads.filter { it.isArchived }
                                         if (archivedThreads.isNotEmpty()) {
@@ -1379,10 +1424,18 @@ class MainActivity : FragmentActivity() {
                                         isSmsRoleHeld = isRoleHeld,
                                         sortingState = sortState,
                                         showDeviceIntegrityWarning =
-                                            deviceIntegrityAssessment.isRootOrTamperDetected &&
-                                                !isDeviceIntegrityWarningDismissed,
+                                            shouldShowDeviceIntegrityWarning(
+                                                isRootOrTamperDetected = deviceIntegrityAssessment.isRootOrTamperDetected,
+                                                isDismissalStateHydrated = isRootWarningDismissalHydrated,
+                                                isDismissed = isDeviceIntegrityWarningDismissed,
+                                            ),
                                         onDismissDeviceIntegrityWarning = {
                                             isDeviceIntegrityWarningDismissed = true
+                                            resumeScope.launch(Dispatchers.IO) {
+                                                runCatchingNonCancellation {
+                                                    wholeAppFlagSecurePreferencesStore.get().setRootWarningDismissed(true)
+                                                }
+                                            }
                                         },
                                         threads = hydratedThreads,
                                         starredMessageIndex = starredMessageIndex,
@@ -1457,6 +1510,7 @@ class MainActivity : FragmentActivity() {
                                                 launchSingleTop = true
                                             }
                                         },
+                                        onRequestDefaultSmsRole = ::requestDefaultSmsRoleInline,
                                         onOpenVaultAndRecycleBinClick = {
                                             navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
                                                 launchSingleTop = true
@@ -1822,11 +1876,12 @@ class MainActivity : FragmentActivity() {
                                                         }
 
                                                         !smsRoleController.isSmsRoleHeld() -> {
+                                                            isRoleHeld = false
                                                             showInboxStatus(
                                                                 message = getString(R.string.inbox_feedback_read_role_required),
                                                                 isError = true,
-                                                                actionLabel = getString(R.string.action_open_settings),
-                                                                action = ::openSettingsRoute,
+                                                                actionLabel = getString(R.string.action_set_default_sms),
+                                                                action = ::requestDefaultSmsRoleInline,
                                                             )
                                                         }
                                                     }
@@ -1960,6 +2015,48 @@ class MainActivity : FragmentActivity() {
                                     val conversationScope = rememberCoroutineScope()
                                     val trashedMetaIdsByMessageId =
                                         remember { ConcurrentHashMap<String, Deferred<List<Long>>>() }
+                                    var hasLocalChatFontPinch by remember { mutableStateOf(false) }
+                                    var lastSeenSettingsFontSizeUpdatedAt by remember { mutableStateOf<Long?>(null) }
+                                    val fontMetadataPair by
+                                        produceState<Pair<AppMetadataEntity?, AppMetadataEntity?>>(
+                                            initialValue = null to null,
+                                        ) {
+                                            val dao = withContext(Dispatchers.IO) { privateSmsDatabase.get().appMetadataDao() }
+                                            combine(
+                                                dao.observeByKey(SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SIZE),
+                                                dao.observeByKey(METADATA_KEY_CHAT_FONT_SCALE),
+                                            ) { fontSizeMeta, fontScaleMeta ->
+                                                fontSizeMeta to fontScaleMeta
+                                            }.collect { pair ->
+                                                val updatedAt = pair.first?.updatedAtEpochMillis
+                                                if (updatedAt != null &&
+                                                    lastSeenSettingsFontSizeUpdatedAt != null &&
+                                                    updatedAt != lastSeenSettingsFontSizeUpdatedAt
+                                                ) {
+                                                    hasLocalChatFontPinch = false
+                                                }
+                                                lastSeenSettingsFontSizeUpdatedAt = updatedAt
+                                                value = pair
+                                            }
+                                        }
+                                    val effectiveChatFontScale =
+                                        resolveEffectiveChatFontScale(
+                                            fontSizeMeta = fontMetadataPair.first,
+                                            fontScaleMeta = fontMetadataPair.second,
+                                            liveFontScale = conversationState.chatFontScale,
+                                            hasLocalPinch = hasLocalChatFontPinch,
+                                        )
+
+                                    ConsumeComposeExitConfirmationEffect(
+                                        backStackEntry = backStackEntry,
+                                        onConfirmation = conversationViewModel::showActionFeedback,
+                                    )
+
+                                    LaunchedEffect(roleRefreshGeneration) {
+                                        if (roleRefreshGeneration > 0) {
+                                            conversationViewModel.refreshThreadAfterMutation()
+                                        }
+                                    }
 
                                     val phoneStatePermissionLauncher =
                                         androidx.activity.compose.rememberLauncherForActivityResult(
@@ -2010,345 +2107,366 @@ class MainActivity : FragmentActivity() {
                                         }
                                     FlagSecureScreenEffect(enabled = hasOtpInConversation)
 
-                                    ConversationMoveRuleScreen(
-                                        state = conversationState,
-                                        onBackClick = { navController.popBackStack() },
-                                        onSelectMessage = conversationViewModel::openMessageActions,
-                                        onLongPressMessage = conversationViewModel::openMessageActionBar,
-                                        onForwardMessage = { msg ->
-                                            conversationViewModel.dismissSheet()
-                                            navController.navigate(
-                                                ComposeDestination.createRoute(body = msg.sms.body),
+                                    val showConversationLostRoleBanner =
+                                        !isRoleHeld || !conversationState.isSmsRoleHeld
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        if (showConversationLostRoleBanner) {
+                                            LostDefaultSmsBanner(
+                                                appName = bootstrapMetadata.appName,
+                                                onRestoreClick = ::requestDefaultSmsRoleInline,
+                                                modifier =
+                                                    Modifier
+                                                        .statusBarsPadding()
+                                                        .padding(horizontal = 16.dp, vertical = 8.dp),
                                             )
-                                        },
-                                        onForwardMessageWithAttachments = { msg, attachmentUris ->
-                                            conversationViewModel.dismissSheet()
-                                            navController.navigate(
-                                                AppRoutes.composeRouteWithAttachments(
-                                                    body = msg.sms.body,
-                                                    attachmentUris = attachmentUris,
-                                                ),
-                                            )
-                                        },
-                                        onToggleStarMessage = conversationViewModel::toggleStarMessage,
-                                        onDeleteMessage = { msg ->
-                                            conversationViewModel.dismissSheet()
-                                            val trashJob =
-                                                preLockScope.async(Dispatchers.IO) {
-                                                    val movedIds = moveSingleMessageToTrash(msg.sms.messageId)
-                                                    conversationViewModel.refreshThreadAfterMutation()
-                                                    movedIds
-                                                }
-                                            trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
-                                        },
-                                        onUndoDeleteMessage = { msg ->
-                                            preLockScope.launch(Dispatchers.IO) {
-                                                val inFlightTrash = trashedMetaIdsByMessageId.remove(msg.sms.messageId)
-                                                val idsToRestore =
-                                                    resolveTrashedMetaIdsForUndo(
-                                                        messageId = msg.sms.messageId,
-                                                        inFlightTrashDeferred = inFlightTrash,
-                                                        vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
-                                                    )
-                                                if (idsToRestore.isNotEmpty()) {
-                                                    runCatching {
-                                                        vaultTrashStateMachine.get().restoreFromTrash(idsToRestore)
-                                                    }
-                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
-                                                    conversationViewModel.refreshThreadAfterMutation()
-                                                }
-                                            }
-                                        },
-                                        onMoveSelectedMessage = conversationViewModel::openMoveRuleForSelectedMessage,
-                                        onSelectDestination = conversationViewModel::selectDestination,
-                                        onSelectScope = conversationViewModel::selectScope,
-                                        onApplyScopedMove = {
-                                            conversationViewModel.applyScopedMove {
-                                                backgroundInboxSorter.refreshInboxIfAuthorized()
-                                            }
-                                        },
-                                        onJustThisMessageClick = {
-                                            conversationViewModel.applyJustThisMessageMove {
-                                                backgroundInboxSorter.refreshInboxIfAuthorized()
-                                            }
-                                        },
-                                        onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
-                                        onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
-                                        onDeleteActiveRule = { ruleId ->
-                                            conversationViewModel.removeRule(ruleId) {
-                                                backgroundInboxSorter.refreshInboxIfAuthorized()
-                                            }
-                                        },
-                                        onDismissSheet = conversationViewModel::dismissSheet,
-                                        onLoadOlderMessages = conversationViewModel::loadOlderMessages,
-                                        onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
-                                        onSendReply = conversationViewModel::onSendReply,
-                                        onAttachVisualMediaClick = {
-                                            mmsVisualMediaLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                                            )
-                                        },
-                                        onAttachDocumentClick = {
-                                            mmsDocumentLauncher.launch(
-                                                arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
-                                            )
-                                        },
-                                        onRemoveAttachment = conversationViewModel::onRemoveAttachment,
-                                        onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
-                                        onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
-                                        onReportMmsStatus = conversationViewModel::onReportMmsStatus,
-                                        onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
-                                        onSelectSim = conversationViewModel::onSelectSim,
-                                        onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
-                                        onConfirmSimPermissionRequest = {
-                                            conversationViewModel.dismissSimPermissionRationale()
-                                            phoneStatePermissionLauncher.launch(
-                                                android.Manifest.permission.READ_PHONE_STATE,
-                                            )
-                                        },
-                                        onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
-                                        onCopyOtp = { otpCode ->
-                                            SensitiveClipboardCopier.copyOtp(
-                                                context = this@MainActivity,
-                                                otpCode = otpCode,
-                                                autoClearDelaySeconds = otpClipboardAutoClearSeconds,
-                                            )
-                                            conversationViewModel.dismissSheet()
-                                            conversationViewModel.showActionFeedback(
-                                                getString(R.string.inbox_feedback_code_copied),
-                                            )
-                                        },
-                                        onCopyMessage = { messageBody ->
-                                            val isOtp =
-                                                conversationState.selectedItem?.let { selected ->
-                                                    MessageLabel.OTP in selected.decision.labels
-                                                } == true ||
-                                                    OtpCodeExtractor.isOtpMessage(messageBody)
-                                            SensitiveClipboardCopier.copyText(
-                                                context = this@MainActivity,
-                                                label = getString(R.string.inbox_feedback_message_clipboard_label),
-                                                text = messageBody,
-                                                isSensitive = isOtp,
-                                            )
-                                            conversationViewModel.dismissSheet()
-                                            conversationViewModel.showActionFeedback(
-                                                if (isOtp) {
-                                                    getString(R.string.inbox_feedback_code_copied)
-                                                } else {
-                                                    getString(R.string.inbox_feedback_message_copied)
-                                                },
-                                            )
-                                        },
-                                        onOpenMoveAndSetRuleFromActions = conversationViewModel::openMoveAndSetRuleFromActions,
-                                        onBlockSender = {
-                                            navController.navigate(
-                                                BlockingDestination.createRoute(sender = senderAddress),
-                                            ) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onReportSpam1909 = {
-                                            navController.navigate(
-                                                BlockingDestination.createRoute(
-                                                    sender = senderAddress,
-                                                    reportBody = conversationState.selectedItem?.sms?.body,
-                                                    openReport = true,
-                                                ),
-                                            ) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onBlockSenderAddress = { targetAddress ->
-                                            val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
-                                            navController.navigate(
-                                                BlockingDestination.createRoute(sender = resolvedSender),
-                                            ) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onReportSpam1909Address = { targetAddress ->
-                                            val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
-                                            navController.navigate(
-                                                BlockingDestination.createRoute(
-                                                    sender = resolvedSender,
-                                                    reportBody = conversationState.selectedItem?.sms?.body,
-                                                    openReport = true,
-                                                ),
-                                            ) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onMessageParticipant = { participant ->
-                                            val targetAddress = participant.address.trim()
-                                            if (targetAddress.isNotEmpty()) {
+                                        }
+                                        ConversationMoveRuleScreen(
+                                            state = conversationState,
+                                            onBackClick = { navController.popBackStack() },
+                                            onSelectMessage = conversationViewModel::openMessageActions,
+                                            onLongPressMessage = conversationViewModel::openMessageActionBar,
+                                            onForwardMessage = { msg ->
                                                 conversationViewModel.dismissSheet()
-                                                conversationScope.launch {
-                                                    val existingThreadId =
-                                                        withContext(Dispatchers.IO) {
-                                                            findExistingOneToOneThreadId(
-                                                                participantAddress = targetAddress,
-                                                                excludeThreadId = threadId,
-                                                                cachedThreads = backgroundInboxSorter.threads.value,
-                                                                boundedMessageQueryDao =
-                                                                    privateSmsDatabase.get().boundedMessageQueryDao(),
-                                                            )
-                                                        }
-                                                    if (existingThreadId != null && existingThreadId > 0L) {
-                                                        navController.navigate(
-                                                            AppRoutes.conversationRoute(
-                                                                senderAddress = targetAddress,
-                                                                threadId = existingThreadId,
-                                                            ),
-                                                        ) {
-                                                            launchSingleTop = true
-                                                        }
-                                                    } else {
-                                                        navController.navigate(
-                                                            ComposeDestination.createRoute(recipients = targetAddress),
-                                                        ) {
-                                                            launchSingleTop = true
-                                                        }
+                                                navController.navigate(
+                                                    ComposeDestination.createRoute(body = msg.sms.body),
+                                                )
+                                            },
+                                            onForwardMessageWithAttachments = { msg, attachmentUris ->
+                                                conversationViewModel.dismissSheet()
+                                                navController.navigate(
+                                                    AppRoutes.composeRouteWithAttachments(
+                                                        body = msg.sms.body,
+                                                        attachmentUris = attachmentUris,
+                                                    ),
+                                                )
+                                            },
+                                            onToggleStarMessage = conversationViewModel::toggleStarMessage,
+                                            onDeleteMessage = { msg ->
+                                                conversationViewModel.dismissSheet()
+                                                val trashJob =
+                                                    preLockScope.async(Dispatchers.IO) {
+                                                        val movedIds = moveSingleMessageToTrash(msg.sms.messageId)
+                                                        conversationViewModel.refreshThreadAfterMutation()
+                                                        movedIds
                                                     }
-                                                }
-                                            }
-                                        },
-                                        onSelectCustomFolder = conversationViewModel::selectCustomFolder,
-                                        onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
-                                        onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
-                                        onLockConversationToVault = {
-                                            if (!vaultAuthSessionManager.get().isPinConfigured.value) {
-                                                preLockPinError = null
-                                                pendingVaultLockAction =
-                                                    PendingVaultLockAction.Conversation(
-                                                        senderAddress = senderAddress,
-                                                        threadId = threadId,
-                                                        onLocked = { navController.popBackStack() },
-                                                    )
-                                            } else {
-                                                conversationScope.launch(Dispatchers.IO) {
-                                                    transitionSenderInVaultTrash(
-                                                        senderAddress = senderAddress,
-                                                        threadId = threadId,
-                                                        moveToTrash = false,
-                                                    )
-                                                    withContext(Dispatchers.Main) {
-                                                        navController.popBackStack()
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        onMoveConversationToTrash = {
-                                            preLockScope.launch(Dispatchers.IO) {
-                                                val movedIds =
-                                                    transitionSenderInVaultTrash(
-                                                        senderAddress = senderAddress,
-                                                        threadId = threadId,
-                                                        moveToTrash = true,
-                                                    )
-                                                withContext(Dispatchers.Main) {
-                                                    navController.popBackStack()
-                                                    showTrashUndoSnackbar(movedIds)
-                                                }
-                                            }
-                                        },
-                                        onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
-                                        onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
-                                        onSelectSchedulePreset = conversationViewModel::onSelectSchedulePreset,
-                                        onAdjustCustomSchedule = conversationViewModel::onAdjustCustomSchedule,
-                                        onConfirmScheduleReply = conversationViewModel::onConfirmScheduleReply,
-                                        onDismissScheduleConfirmation = conversationViewModel::onDismissScheduleConfirmation,
-                                        onOpenSchedulerClick = {
-                                            navController.navigate(AppRoutes.SCHEDULER) {
-                                                launchSingleTop = true
-                                            }
-                                        },
-                                        onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled,
-                                        replyDraftStateFlow = conversationViewModel.replyDraftState,
-                                        onAddAttachments = conversationViewModel::onAddAttachments,
-                                        onOpenGroupParticipants = conversationViewModel::openGroupParticipantsSheet,
-                                        onShowActionFeedback = conversationViewModel::showActionFeedback,
-                                        onOpenThreadSearch = conversationViewModel::openThreadSearch,
-                                        onCloseThreadSearch = conversationViewModel::closeThreadSearch,
-                                        onThreadSearchQueryChange = conversationViewModel::onThreadSearchQueryChange,
-                                        onNavigateToPreviousThreadMatch = conversationViewModel::navigateToPreviousThreadMatch,
-                                        onNavigateToNextThreadMatch = conversationViewModel::navigateToNextThreadMatch,
-                                        onEnterSelectionMode = conversationViewModel::enterSelectionMode,
-                                        onToggleMessageSelection = conversationViewModel::toggleMessageSelection,
-                                        onSelectAllMessages = conversationViewModel::selectAllMessages,
-                                        onClearMessageSelection = conversationViewModel::clearMessageSelection,
-                                        onBatchToggleStarSelected = conversationViewModel::batchToggleStarSelectedMessages,
-                                        onBatchDeleteSelected = {
-                                            conversationViewModel.deleteSelectedMessages { deletedMessages ->
-                                                deletedMessages.forEach { msg ->
-                                                    val trashJob =
-                                                        preLockScope.async(Dispatchers.IO) {
-                                                            moveSingleMessageToTrash(msg.sms.messageId)
-                                                        }
-                                                    trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
-                                                }
-                                            }
-                                        },
-                                        onUndoLastAction = {
-                                            conversationViewModel.undoLastAction { restoredMessages ->
+                                                trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
+                                            },
+                                            onUndoDeleteMessage = { msg ->
                                                 preLockScope.launch(Dispatchers.IO) {
-                                                    val allIdsToRestore =
-                                                        restoredMessages
-                                                            .flatMap { msg ->
-                                                                val inFlightTrash =
-                                                                    trashedMetaIdsByMessageId.remove(msg.sms.messageId)
-                                                                resolveTrashedMetaIdsForUndo(
-                                                                    messageId = msg.sms.messageId,
-                                                                    inFlightTrashDeferred = inFlightTrash,
-                                                                    vaultTrashDao =
-                                                                        privateSmsDatabase.get().vaultTrashDao(),
-                                                                )
-                                                            }.distinct()
-                                                    if (allIdsToRestore.isNotEmpty()) {
+                                                    val inFlightTrash = trashedMetaIdsByMessageId.remove(msg.sms.messageId)
+                                                    val idsToRestore =
+                                                        resolveTrashedMetaIdsForUndo(
+                                                            messageId = msg.sms.messageId,
+                                                            inFlightTrashDeferred = inFlightTrash,
+                                                            vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
+                                                        )
+                                                    if (idsToRestore.isNotEmpty()) {
                                                         runCatching {
-                                                            vaultTrashStateMachine
-                                                                .get()
-                                                                .restoreFromTrash(allIdsToRestore)
+                                                            vaultTrashStateMachine.get().restoreFromTrash(idsToRestore)
                                                         }
                                                         backgroundInboxSorter.refreshInboxIfAuthorized()
                                                         conversationViewModel.refreshThreadAfterMutation()
                                                     }
                                                 }
-                                            }
-                                        },
-                                        onDismissPendingUndo = conversationViewModel::dismissPendingUndoAction,
-                                        onInsertQuickReplyTemplate = conversationViewModel::onInsertQuickReplyTemplate,
-                                        onVoiceTypingResult = conversationViewModel::onVoiceTypingTextRecognized,
-                                        onLockConversationToVaultResult = {
-                                            if (!vaultAuthSessionManager.get().isPinConfigured.value) {
-                                                preLockPinError = null
-                                                pendingVaultLockAction =
-                                                    PendingVaultLockAction.Conversation(
-                                                        senderAddress = senderAddress,
-                                                        threadId = threadId,
-                                                        onLocked = { navController.popBackStack() },
-                                                    )
-                                                Result.success(Unit)
-                                            } else {
-                                                runCatching {
-                                                    val lockedIds =
-                                                        withContext(Dispatchers.IO) {
-                                                            transitionSenderInVaultTrash(
-                                                                senderAddress = senderAddress,
-                                                                threadId = threadId,
-                                                                moveToTrash = false,
-                                                            )
-                                                        }
-                                                    check(lockedIds.isNotEmpty())
-                                                    navController.popBackStack()
-                                                    Unit
+                                            },
+                                            onMoveSelectedMessage = conversationViewModel::openMoveRuleForSelectedMessage,
+                                            onSelectDestination = conversationViewModel::selectDestination,
+                                            onSelectScope = conversationViewModel::selectScope,
+                                            onApplyScopedMove = {
+                                                conversationViewModel.applyScopedMove {
+                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
                                                 }
-                                            }
-                                        },
-                                        onOpenMessageDetails = { conversationViewModel.openMessageDetails() },
-                                        onOpenThreadGallery = conversationViewModel::openThreadGallery,
-                                        onCloseThreadGallery = conversationViewModel::closeThreadGallery,
-                                        onJumpToMessageFromGallery = conversationViewModel::jumpToMessageFromGallery,
-                                    )
+                                            },
+                                            onJustThisMessageClick = {
+                                                conversationViewModel.applyJustThisMessageMove {
+                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                }
+                                            },
+                                            onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
+                                            onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
+                                            onDeleteActiveRule = { ruleId ->
+                                                conversationViewModel.removeRule(ruleId) {
+                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                }
+                                            },
+                                            onDismissSheet = conversationViewModel::dismissSheet,
+                                            onLoadOlderMessages = conversationViewModel::loadOlderMessages,
+                                            onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
+                                            onSendReply = conversationViewModel::onSendReply,
+                                            onAttachVisualMediaClick = {
+                                                mmsVisualMediaLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                                                )
+                                            },
+                                            onAttachDocumentClick = {
+                                                mmsDocumentLauncher.launch(
+                                                    arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
+                                                )
+                                            },
+                                            onRemoveAttachment = conversationViewModel::onRemoveAttachment,
+                                            onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
+                                            onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
+                                            onReportMmsStatus = conversationViewModel::onReportMmsStatus,
+                                            onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
+                                            onSelectSim = conversationViewModel::onSelectSim,
+                                            onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
+                                            onConfirmSimPermissionRequest = {
+                                                conversationViewModel.dismissSimPermissionRationale()
+                                                phoneStatePermissionLauncher.launch(
+                                                    android.Manifest.permission.READ_PHONE_STATE,
+                                                )
+                                            },
+                                            onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
+                                            onCopyOtp = { otpCode ->
+                                                SensitiveClipboardCopier.copyOtp(
+                                                    context = this@MainActivity,
+                                                    otpCode = otpCode,
+                                                    autoClearDelaySeconds = otpClipboardAutoClearSeconds,
+                                                )
+                                                conversationViewModel.dismissSheet()
+                                                conversationViewModel.showActionFeedback(
+                                                    getString(R.string.inbox_feedback_code_copied),
+                                                )
+                                            },
+                                            onCopyMessage = { messageBody ->
+                                                val isOtp =
+                                                    conversationState.selectedItem?.let { selected ->
+                                                        MessageLabel.OTP in selected.decision.labels
+                                                    } == true ||
+                                                        OtpCodeExtractor.isOtpMessage(messageBody)
+                                                SensitiveClipboardCopier.copyText(
+                                                    context = this@MainActivity,
+                                                    label = getString(R.string.inbox_feedback_message_clipboard_label),
+                                                    text = messageBody,
+                                                    isSensitive = isOtp,
+                                                )
+                                                conversationViewModel.dismissSheet()
+                                                conversationViewModel.showActionFeedback(
+                                                    if (isOtp) {
+                                                        getString(R.string.inbox_feedback_code_copied)
+                                                    } else {
+                                                        getString(R.string.inbox_feedback_message_copied)
+                                                    },
+                                                )
+                                            },
+                                            onOpenMoveAndSetRuleFromActions = conversationViewModel::openMoveAndSetRuleFromActions,
+                                            onBlockSender = {
+                                                navController.navigate(
+                                                    BlockingDestination.createRoute(sender = senderAddress),
+                                                ) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onReportSpam1909 = {
+                                                navController.navigate(
+                                                    BlockingDestination.createRoute(
+                                                        sender = senderAddress,
+                                                        reportBody = conversationState.selectedItem?.sms?.body,
+                                                        openReport = true,
+                                                    ),
+                                                ) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onBlockSenderAddress = { targetAddress ->
+                                                val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
+                                                navController.navigate(
+                                                    BlockingDestination.createRoute(sender = resolvedSender),
+                                                ) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onReportSpam1909Address = { targetAddress ->
+                                                val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
+                                                navController.navigate(
+                                                    BlockingDestination.createRoute(
+                                                        sender = resolvedSender,
+                                                        reportBody = conversationState.selectedItem?.sms?.body,
+                                                        openReport = true,
+                                                    ),
+                                                ) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onMessageParticipant = { participant ->
+                                                val targetAddress = participant.address.trim()
+                                                if (targetAddress.isNotEmpty()) {
+                                                    conversationViewModel.dismissSheet()
+                                                    conversationScope.launch {
+                                                        val existingThreadId =
+                                                            withContext(Dispatchers.IO) {
+                                                                findExistingOneToOneThreadId(
+                                                                    participantAddress = targetAddress,
+                                                                    excludeThreadId = threadId,
+                                                                    cachedThreads = backgroundInboxSorter.threads.value,
+                                                                    boundedMessageQueryDao =
+                                                                        privateSmsDatabase.get().boundedMessageQueryDao(),
+                                                                )
+                                                            }
+                                                        if (existingThreadId != null && existingThreadId > 0L) {
+                                                            navController.navigate(
+                                                                AppRoutes.conversationRoute(
+                                                                    senderAddress = targetAddress,
+                                                                    threadId = existingThreadId,
+                                                                ),
+                                                            ) {
+                                                                launchSingleTop = true
+                                                            }
+                                                        } else {
+                                                            navController.navigate(
+                                                                ComposeDestination.createRoute(recipients = targetAddress),
+                                                            ) {
+                                                                launchSingleTop = true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onSelectCustomFolder = conversationViewModel::selectCustomFolder,
+                                            onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
+                                            onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
+                                            onLockConversationToVault = {
+                                                if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                                    preLockPinError = null
+                                                    pendingVaultLockAction =
+                                                        PendingVaultLockAction.Conversation(
+                                                            senderAddress = senderAddress,
+                                                            threadId = threadId,
+                                                            onLocked = { navController.popBackStack() },
+                                                        )
+                                                } else {
+                                                    conversationScope.launch(Dispatchers.IO) {
+                                                        transitionSenderInVaultTrash(
+                                                            senderAddress = senderAddress,
+                                                            threadId = threadId,
+                                                            moveToTrash = false,
+                                                        )
+                                                        withContext(Dispatchers.Main) {
+                                                            navController.popBackStack()
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onMoveConversationToTrash = {
+                                                preLockScope.launch(Dispatchers.IO) {
+                                                    val movedIds =
+                                                        transitionSenderInVaultTrash(
+                                                            senderAddress = senderAddress,
+                                                            threadId = threadId,
+                                                            moveToTrash = true,
+                                                        )
+                                                    withContext(Dispatchers.Main) {
+                                                        navController.popBackStack()
+                                                        showTrashUndoSnackbar(movedIds)
+                                                    }
+                                                }
+                                            },
+                                            onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
+                                            onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
+                                            onSelectSchedulePreset = conversationViewModel::onSelectSchedulePreset,
+                                            onAdjustCustomSchedule = conversationViewModel::onAdjustCustomSchedule,
+                                            onConfirmScheduleReply = conversationViewModel::onConfirmScheduleReply,
+                                            onDismissScheduleConfirmation = conversationViewModel::onDismissScheduleConfirmation,
+                                            onOpenSchedulerClick = {
+                                                navController.navigate(AppRoutes.SCHEDULER) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled,
+                                            replyDraftStateFlow = conversationViewModel.replyDraftState,
+                                            onAddAttachments = conversationViewModel::onAddAttachments,
+                                            onOpenGroupParticipants = conversationViewModel::openGroupParticipantsSheet,
+                                            onShowActionFeedback = conversationViewModel::showActionFeedback,
+                                            onOpenThreadSearch = conversationViewModel::openThreadSearch,
+                                            onCloseThreadSearch = conversationViewModel::closeThreadSearch,
+                                            onThreadSearchQueryChange = conversationViewModel::onThreadSearchQueryChange,
+                                            onNavigateToPreviousThreadMatch = conversationViewModel::navigateToPreviousThreadMatch,
+                                            onNavigateToNextThreadMatch = conversationViewModel::navigateToNextThreadMatch,
+                                            onEnterSelectionMode = conversationViewModel::enterSelectionMode,
+                                            onToggleMessageSelection = conversationViewModel::toggleMessageSelection,
+                                            onSelectAllMessages = conversationViewModel::selectAllMessages,
+                                            onClearMessageSelection = conversationViewModel::clearMessageSelection,
+                                            onBatchToggleStarSelected = conversationViewModel::batchToggleStarSelectedMessages,
+                                            onBatchDeleteSelected = {
+                                                conversationViewModel.deleteSelectedMessages { deletedMessages ->
+                                                    deletedMessages.forEach { msg ->
+                                                        val trashJob =
+                                                            preLockScope.async(Dispatchers.IO) {
+                                                                moveSingleMessageToTrash(msg.sms.messageId)
+                                                            }
+                                                        trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
+                                                    }
+                                                }
+                                            },
+                                            onUndoLastAction = {
+                                                conversationViewModel.undoLastAction { restoredMessages ->
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        val allIdsToRestore =
+                                                            restoredMessages
+                                                                .flatMap { msg ->
+                                                                    val inFlightTrash =
+                                                                        trashedMetaIdsByMessageId.remove(msg.sms.messageId)
+                                                                    resolveTrashedMetaIdsForUndo(
+                                                                        messageId = msg.sms.messageId,
+                                                                        inFlightTrashDeferred = inFlightTrash,
+                                                                        vaultTrashDao =
+                                                                            privateSmsDatabase.get().vaultTrashDao(),
+                                                                    )
+                                                                }.distinct()
+                                                        if (allIdsToRestore.isNotEmpty()) {
+                                                            runCatching {
+                                                                vaultTrashStateMachine
+                                                                    .get()
+                                                                    .restoreFromTrash(allIdsToRestore)
+                                                            }
+                                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                            conversationViewModel.refreshThreadAfterMutation()
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onDismissPendingUndo = conversationViewModel::dismissPendingUndoAction,
+                                            onInsertQuickReplyTemplate = conversationViewModel::onInsertQuickReplyTemplate,
+                                            onVoiceTypingResult = conversationViewModel::onVoiceTypingTextRecognized,
+                                            onLockConversationToVaultResult = {
+                                                if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                                    preLockPinError = null
+                                                    pendingVaultLockAction =
+                                                        PendingVaultLockAction.Conversation(
+                                                            senderAddress = senderAddress,
+                                                            threadId = threadId,
+                                                            onLocked = { navController.popBackStack() },
+                                                        )
+                                                    Result.success(Unit)
+                                                } else {
+                                                    runCatching {
+                                                        val lockedIds =
+                                                            withContext(Dispatchers.IO) {
+                                                                transitionSenderInVaultTrash(
+                                                                    senderAddress = senderAddress,
+                                                                    threadId = threadId,
+                                                                    moveToTrash = false,
+                                                                )
+                                                            }
+                                                        check(lockedIds.isNotEmpty())
+                                                        navController.popBackStack()
+                                                        Unit
+                                                    }
+                                                }
+                                            },
+                                            onOpenMessageDetails = { conversationViewModel.openMessageDetails() },
+                                            onOpenThreadGallery = conversationViewModel::openThreadGallery,
+                                            onCloseThreadGallery = conversationViewModel::closeThreadGallery,
+                                            onJumpToMessageFromGallery = conversationViewModel::jumpToMessageFromGallery,
+                                            onToggleSimpleCharacters = conversationViewModel::setSimpleCharactersEnabled,
+                                            chatFontScale = effectiveChatFontScale,
+                                            onChatFontScaleChanged = { scale ->
+                                                hasLocalChatFontPinch = true
+                                                conversationViewModel.onChatFontScaleChanged(scale)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
                                 }
 
                                 composable(
@@ -2438,26 +2556,49 @@ class MainActivity : FragmentActivity() {
                                         ),
                                 ) { backStackEntry ->
                                     val vm: SchedulerViewModel = hiltViewModel()
+                                    val schedulerSnackbarHostState = remember { SnackbarHostState() }
+                                    val schedulerScope = rememberCoroutineScope()
                                     val selectedScheduleUuid =
                                         backStackEntry.arguments
                                             ?.getString(SchedulerDestination.ARG_SCHEDULE_UUID)
                                             ?.takeIf { it.isNotBlank() }
-                                    SchedulerRoute(
-                                        viewModel = vm,
-                                        onBackClick = { navController.popBackStack() },
-                                        onScheduleSmsClick = {
-                                            navController.navigate(
-                                                ComposeDestination.createRoute(openSchedule = true),
-                                            )
+                                    ConsumeComposeExitConfirmationEffect(
+                                        backStackEntry = backStackEntry,
+                                        onConfirmation = { confirmation ->
+                                            schedulerScope.launch {
+                                                schedulerSnackbarHostState.currentSnackbarData?.dismiss()
+                                                schedulerSnackbarHostState.showSnackbar(
+                                                    message = confirmation,
+                                                    duration = SnackbarDuration.Short,
+                                                )
+                                            }
                                         },
-                                        onEditScheduledSmsClick = { scheduleUuid ->
-                                            navController.navigate(
-                                                ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
-                                            )
-                                        },
-                                        initialSelectedScheduleUuid = selectedScheduleUuid,
-                                        showBottomNavBar = false,
                                     )
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        SchedulerRoute(
+                                            viewModel = vm,
+                                            onBackClick = { navController.popBackStack() },
+                                            onScheduleSmsClick = {
+                                                navController.navigate(
+                                                    ComposeDestination.createRoute(openSchedule = true),
+                                                )
+                                            },
+                                            onEditScheduledSmsClick = { scheduleUuid ->
+                                                navController.navigate(
+                                                    ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
+                                                )
+                                            },
+                                            initialSelectedScheduleUuid = selectedScheduleUuid,
+                                            showBottomNavBar = false,
+                                        )
+                                        SnackbarHost(
+                                            hostState = schedulerSnackbarHostState,
+                                            modifier =
+                                                Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .navigationBarsPadding(),
+                                        )
+                                    }
                                 }
 
                                 composable(AppRoutes.VAULT_AND_RECYCLE_BIN) {
@@ -3249,6 +3390,7 @@ internal fun MainWorkspaceShell(
     financeContent: @Composable () -> Unit = {},
     highlightedAllMessagesContent: @Composable (String) -> Unit = {},
     onOpenSettingsClick: () -> Unit,
+    onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     threads: List<InboxThreadSummary> = emptyList(),
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
@@ -3368,7 +3510,7 @@ internal fun MainWorkspaceShell(
                                 onOpenGuidedOffboarding = {
                                     onOpenVaultAndRecycleBinClick?.invoke()
                                 },
-                                onRequestDefaultSmsRole = onOpenSettingsClick,
+                                onRequestDefaultSmsRole = onRequestDefaultSmsRole,
                             )
                         }
                     }
@@ -4088,7 +4230,7 @@ fun InboxHomeScreen(
                     item(key = "lost_default_sms_banner") {
                         LostDefaultSmsBanner(
                             appName = appName,
-                            onRestoreClick = onOpenSettingsClick,
+                            onRestoreClick = onRequestDefaultSmsRole,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
