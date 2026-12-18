@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -253,6 +257,46 @@ class SharedVaultPinSheetInputTest {
         composeRule.waitForIdle()
 
         assertEquals("1234", submittedPin)
+    }
+
+    @Test
+    fun compactViewport_createToConfirmTransition_scrollsBackToTopSoConfirmTitleIsDisplayed() {
+        var configuredPin = ""
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.height(420.dp)) {
+                    SharedVaultPinSheet(
+                        isPinConfigured = false,
+                        remainingThrottleSeconds = 0L,
+                        errorMessage = null,
+                        isBusy = false,
+                        onClose = {},
+                        onRequestBiometricUnlock = {},
+                        onRequestDeviceLockRecovery = {},
+                        onSubmitPinForUnlock = {},
+                        onConfigureNewPin = { configuredPin = it.concatToString() },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Create Vault PIN").assertIsDisplayed()
+        listOf('4', '5', '6', '7').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Confirm Vault PIN").assertIsDisplayed()
+        listOf('4', '5', '6', '7').forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("4567", configuredPin)
     }
 
     private fun saveRootScreenshot(outputFile: File) {

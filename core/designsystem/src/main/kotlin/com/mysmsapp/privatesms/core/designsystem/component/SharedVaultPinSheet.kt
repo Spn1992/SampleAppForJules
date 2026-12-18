@@ -252,6 +252,7 @@ fun SharedVaultPinSheet(
     val extended = LocalPrivateSmsExtendedColors.current
     val initialMode = if (isPinConfigured) SharedVaultPinSheetMode.ENTER else SharedVaultPinSheetMode.CREATE
     var mode by remember(isPinConfigured) { mutableStateOf(initialMode) }
+    val scrollState = rememberScrollState()
     var useTextInputMode by remember { mutableStateOf(false) }
     val secureTextFieldState = rememberTextFieldState()
     val currentBuffer = remember { CharArray(SHARED_MAX_PIN_LENGTH) }
@@ -280,6 +281,10 @@ fun SharedVaultPinSheet(
             clearTransientInput()
             clearPendingCreateBuffer()
         }
+    }
+
+    LaunchedEffect(mode) {
+        scrollState.scrollTo(0)
     }
 
     LaunchedEffect(useTextInputMode, secureTextFieldState.text) {
@@ -442,7 +447,7 @@ fun SharedVaultPinSheet(
                     .fillMaxWidth()
                     .let { base ->
                         if (scrollable && constraints.hasBoundedHeight) {
-                            base.verticalScroll(rememberScrollState())
+                            base.verticalScroll(scrollState)
                         } else {
                             base
                         }
