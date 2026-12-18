@@ -173,7 +173,9 @@ class ConversationMessageActionsAndOtpTest {
         composeRule.onNodeWithText("Today").assertIsDisplayed()
         val expectedDraftStatus =
             "Draft saved · " +
-                SmsSegmentCounter.calculate("Thanks, please check my statement").formatSummary()
+                SmsSegmentCounter
+                    .calculate("Thanks, please check my statement")
+                    .formatSummary(includeRemaining = true)
         composeRule.onNodeWithText(expectedDraftStatus).assertIsDisplayed()
     }
 

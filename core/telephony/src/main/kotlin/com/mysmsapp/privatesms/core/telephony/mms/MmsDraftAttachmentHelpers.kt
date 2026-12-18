@@ -5,6 +5,82 @@ import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import java.util.Locale
+
+/**
+ * Result of strictly loading every staged [DraftMmsAttachment] before MMS dispatch.
+ * Never silently drops unreadable attachments.
+ */
+sealed interface StrictMmsAttachmentBatchResult {
+    data class Loaded(
+        val inputs: List<MmsAttachmentInput>,
+    ) : StrictMmsAttachmentBatchResult
+
+    data class Failed(
+        val unreadableAttachments: List<DraftMmsAttachment>,
+    ) : StrictMmsAttachmentBatchResult {
+        fun formatErrorMessage(): String {
+            val names =
+                unreadableAttachments
+                    .map { sanitizeDraftAttachmentDisplayName(it.displayName) }
+                    .distinct()
+            return when (names.size) {
+                0 -> "Could not read selected attachment. Please pick the file again."
+                1 -> "Could not read attachment (${names.first()}). Remove or re-select it before sending."
+                else ->
+                    "Could not read ${names.size} attachments (${names.joinToString(", ")}). " +
+                        "Remove or re-select them before sending."
+            }
+        }
+    }
+}
+
+private fun sanitizeDraftAttachmentDisplayName(rawName: String): String {
+    val trimmed = rawName.trim()
+    if (trimmed.isEmpty()) return DEFAULT_FALLBACK_ATTACHMENT_NAME
+    val lower = trimmed.lowercase(Locale.ROOT)
+    if (lower.startsWith("content://") || lower.startsWith("file://")) {
+        return DEFAULT_FALLBACK_ATTACHMENT_NAME
+    }
+    return trimmed
+}
+
+/**
+ * Strictly loads every attachment in [attachments] via [attachmentUriLoader].
+ * If any attachment cannot be parsed or read, returns [StrictMmsAttachmentBatchResult.Failed]
+ * with all unreadable entries instead of silently dropping them.
+ */
+fun loadDraftMmsAttachmentsStrict(
+    attachments: List<DraftMmsAttachment>,
+    attachmentUriLoader: MmsAttachmentUriLoader?,
+): StrictMmsAttachmentBatchResult {
+    if (attachments.isEmpty()) {
+        return StrictMmsAttachmentBatchResult.Loaded(emptyList())
+    }
+    if (attachmentUriLoader == null) {
+        return StrictMmsAttachmentBatchResult.Failed(attachments)
+    }
+    val loaded = ArrayList<MmsAttachmentInput>(attachments.size)
+    val unreadable = ArrayList<DraftMmsAttachment>()
+    for (attachment in attachments) {
+        val parsedUri = runCatching { Uri.parse(attachment.uri) }.getOrNull()
+        val input =
+            parsedUri?.let { uri ->
+                runCatching { attachmentUriLoader.readAttachmentInput(uri) }.getOrNull()
+            }
+        if (input != null) {
+            loaded += input
+        } else {
+            unreadable += attachment
+        }
+    }
+    return if (unreadable.isNotEmpty()) {
+        StrictMmsAttachmentBatchResult.Failed(unreadable)
+    } else {
+        StrictMmsAttachmentBatchResult.Loaded(loaded)
+    }
+}
 
 /**
  * Pure result of adding or removing a [DraftMmsAttachment] in a draft attachment list.

@@ -32,20 +32,24 @@ import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.StrictMmsAttachmentBatchResult
 import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
+import com.mysmsapp.privatesms.core.telephony.mms.loadDraftMmsAttachmentsStrict
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
@@ -53,12 +57,8 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordina
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
-import com.mysmsapp.privatesms.feature.compose.KEY_SIMPLE_CHARACTERS_ENABLED
 import com.mysmsapp.privatesms.feature.compose.SharedSchedulePresetValidator
-import com.mysmsapp.privatesms.feature.compose.SimpleCharacterConverter
-import com.mysmsapp.privatesms.feature.compose.StrictMmsAttachmentLoadResult
 import com.mysmsapp.privatesms.feature.compose.calculateDraftMmsBudgetOrNull
-import com.mysmsapp.privatesms.feature.compose.loadMmsAttachmentsStrict
 import com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -241,14 +241,17 @@ class LiveConversationViewModel(
                             readMetadata = { key -> dao.getByKey(key)?.metadataValue },
                         )
                     val simpleChars =
-                        dao.getByKey(KEY_SIMPLE_CHARACTERS_ENABLED)?.metadataValue?.toBooleanStrictOrNull() ?: false
+                        dao
+                            .getByKey(TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED)
+                            ?.metadataValue
+                            ?.toBooleanStrictOrNull() ?: false
                     val fontScale =
                         dao
                             .getByKey(KEY_CHAT_FONT_SCALE)
                             ?.metadataValue
                             ?.toFloatOrNull()
-                            ?.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX)
-                            ?: 1.0f
+                            ?.let(::sanitizeChatFontScale)
+                            ?: CHAT_FONT_SCALE_DEFAULT
                     Triple(sigSettings, simpleChars, fontScale)
                 }
             _uiState.update { current ->
@@ -278,7 +281,7 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             withContext(ioDispatcher) {
                 dao.upsertValue(
-                    key = KEY_SIMPLE_CHARACTERS_ENABLED,
+                    key = TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED,
                     value = enabled.toString(),
                     nowMillis = System.currentTimeMillis(),
                 )
@@ -287,7 +290,7 @@ class LiveConversationViewModel(
     }
 
     fun onChatFontScaleChanged(scale: Float) {
-        val clamped = scale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX)
+        val clamped = sanitizeChatFontScale(scale)
         hasUserAdjustedChatFontScale = true
         _uiState.update { it.copy(chatFontScale = clamped) }
         val dao = appMetadataDao ?: return
@@ -1881,7 +1884,7 @@ class LiveConversationViewModel(
             )
         val effectiveScheduledBody =
             if (snapshot.simpleCharactersEnabled) {
-                SimpleCharacterConverter.convert(signedScheduledBody)
+                SmsSimpleCharacterTransliterator.transliterate(signedScheduledBody)
             } else {
                 signedScheduledBody
             }
@@ -2255,7 +2258,7 @@ class LiveConversationViewModel(
                 activeSignature = snapshot.activeSignature,
             )
         return if (snapshot.simpleCharactersEnabled && !isGroupThread && snapshot.pendingAttachments.isEmpty()) {
-            SimpleCharacterConverter.convert(signedBody)
+            SmsSimpleCharacterTransliterator.transliterate(signedBody)
         } else {
             signedBody
         }
@@ -2427,7 +2430,7 @@ class LiveConversationViewModel(
         val loadResult =
             try {
                 withContext(ioDispatcher) {
-                    loadMmsAttachmentsStrict(attachments, loader)
+                    loadDraftMmsAttachmentsStrict(attachments, loader)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -2439,14 +2442,14 @@ class LiveConversationViewModel(
                 return null
             }
         return when (loadResult) {
-            is StrictMmsAttachmentLoadResult.Unreadable -> {
+            is StrictMmsAttachmentBatchResult.Failed -> {
                 reportMmsAttachmentLoadError(
                     message = loadResult.formatErrorMessage(),
                     canRetry = true,
                 )
                 null
             }
-            is StrictMmsAttachmentLoadResult.Loaded -> loadResult.inputs
+            is StrictMmsAttachmentBatchResult.Loaded -> loadResult.inputs
         }
     }
 

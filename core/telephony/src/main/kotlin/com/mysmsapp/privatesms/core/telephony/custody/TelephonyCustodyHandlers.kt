@@ -43,6 +43,7 @@ import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
 import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver
@@ -1122,6 +1123,12 @@ class OutboundSmsCustodyHandler(
         }
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabled()
+        val effectiveBody =
+            if (preferenceReader.isSmsSimpleCharactersEnabled()) {
+                SmsSimpleCharacterTransliterator.transliterate(body)
+            } else {
+                body
+            }
         val dispatchedUris = ArrayList<Uri>()
         val failedUris = ArrayList<Uri>()
 
@@ -1129,7 +1136,7 @@ class OutboundSmsCustodyHandler(
             val outboxUri =
                 providerStore.insertOutboxRow(
                     recipient = recipient,
-                    body = body,
+                    body = effectiveBody,
                     subId = subId,
                     timestampEpochMs = timestampEpochMs,
                     requestDeliveryReport = requestDeliveryReport,
@@ -1141,7 +1148,7 @@ class OutboundSmsCustodyHandler(
                 dispatchSmsWithStatusIntents(
                     subId = subId,
                     recipient = recipient,
-                    body = body,
+                    body = effectiveBody,
                     smsUri = outboxUri,
                     timestampEpochMs = timestampEpochMs,
                     requestDeliveryReport = requestDeliveryReport,
@@ -1158,7 +1165,7 @@ class OutboundSmsCustodyHandler(
                     } else {
                         providerStore.insertFailedRow(
                             recipient = recipient,
-                            body = body,
+                            body = effectiveBody,
                             subId = subId,
                             timestampEpochMs = timestampEpochMs,
                         )

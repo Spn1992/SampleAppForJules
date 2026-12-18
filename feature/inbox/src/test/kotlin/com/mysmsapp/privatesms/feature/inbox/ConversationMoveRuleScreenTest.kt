@@ -411,7 +411,7 @@ class ConversationMoveRuleScreenTest {
         composeRule.onNodeWithText("10:13 AM · SIM 1 · Sent").assertIsDisplayed()
         composeRule.onNodeWithText("Failed to send · SIM 1").assertIsDisplayed()
         composeRule.onNodeWithText("SIM 2 · Jio").assertIsDisplayed()
-        composeRule.onNodeWithText("75 chars · 2 SMS (UCS-2)").assertIsDisplayed()
+        composeRule.onNodeWithText("75 chars · 59 left · 2 SMS (UCS-2)").assertIsDisplayed()
 
         // Guardrail: never render "Delivered"
         composeRule.onNodeWithText("Delivered", substring = true).assertDoesNotExist()
