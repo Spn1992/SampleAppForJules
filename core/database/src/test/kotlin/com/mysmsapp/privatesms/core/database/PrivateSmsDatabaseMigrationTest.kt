@@ -1585,6 +1585,165 @@ class PrivateSmsDatabaseMigrationTest {
         )
     }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_15_16 upgrades v15 non-destructively, creates trusted_senders and composite index, and backfills offer categories`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v15DbName = "migration_v15_to_v16_test.db"
+            context.deleteDatabase(v15DbName)
+            val dbFile = context.getDatabasePath(v15DbName)
+            dbFile.parentFile?.mkdirs()
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v15DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(15) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                    DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                    DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                    DatabaseMigrations.MIGRATION_9_10.migrate(db)
+                                    DatabaseMigrations.MIGRATION_10_11.migrate(db)
+                                    DatabaseMigrations.MIGRATION_11_12.migrate(db)
+                                    DatabaseMigrations.MIGRATION_12_13.migrate(db)
+                                    DatabaseMigrations.MIGRATION_13_14.migrate(db)
+                                    DatabaseMigrations.MIGRATION_14_15.migrate(db)
+                                    seedPreV10Rows(db)
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `extracted_offers` (
+                                            `offer_id`, `source_sms_id`, `sender_address`, `merchant_normalized`,
+                                            `merchant_display_name`, `coupon_code`, `discount_summary`, `expiry_epoch_millis`,
+                                            `confidence`, `status`, `source_body_preview`, `received_at_epoch_millis`,
+                                            `created_at_epoch_millis`, `updated_at_epoch_millis`
+                                        ) VALUES
+                                            ('off-v15-swiggy', 'sms-pre-1', 'VM-SWIGGY-P', 'swiggy', 'Swiggy', 'SWIG100', 'Rs 100 off', 1770000000000, 0.95, 'ACTIVE', 'Swiggy promo', 1000, 1000, 1000),
+                                            ('off-v15-myntra', 'sms-pre-2', 'AD-MYNTRA-P', 'myntra', 'Myntra', 'MYN20', '20% off', 1770000000000, 0.95, 'ACTIVE', 'Myntra promo', 2000, 2000, 2000),
+                                            ('off-v15-unknown', 'sms-pre-2', 'AD-LOCAL-P', 'local_mart', 'Local Mart', 'LOC5', '5% off', NULL, 0.80, 'ACTIVE', 'Local promo', 2000, 2000, 2000)
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v15DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                // 1. Existing v15 rows survive and extracted_offers categories are backfilled
+                val swiggy = migratedDb.extractedOfferDao().getById("off-v15-swiggy")!!
+                assertEquals(ExtractedOfferCategory.FOOD, swiggy.category)
+                assertFalse(swiggy.isSaved)
+                assertEquals(null, swiggy.savedAtEpochMillis)
+
+                val myntra = migratedDb.extractedOfferDao().getById("off-v15-myntra")!!
+                assertEquals(ExtractedOfferCategory.SHOPPING, myntra.category)
+
+                val unknown = migratedDb.extractedOfferDao().getById("off-v15-unknown")!!
+                assertEquals(ExtractedOfferCategory.OTHER, unknown.category)
+
+                // 2. Verify all new v16 indexes exist
+                val sqliteDb = migratedDb.openHelper.writableDatabase
+                val indexNames = queryAllIndexNames(sqliteDb)
+                assertTrue(indexNames.contains("index_message_meta_storage_state_message_meta_id"))
+                assertTrue(indexNames.contains("index_trusted_senders_normalized_address"))
+                assertTrue(indexNames.contains("index_trusted_senders_created_at_epoch_millis"))
+                assertTrue(indexNames.contains("index_extracted_offers_category"))
+                assertTrue(indexNames.contains("index_extracted_offers_is_saved_saved_at_epoch_millis"))
+
+                // 3. Verify trusted_senders CRUD works on migrated DB
+                migratedDb.trustedSenderDao().upsert(
+                    TrustedSenderEntity(
+                        trustedId = "ts-1",
+                        displayAddress = "+91 98201 44120",
+                        normalizedAddress = "+919820144120",
+                        note = "Family",
+                        createdAtEpochMillis = 1_770_000_000_000L,
+                        updatedAtEpochMillis = 1_770_000_000_000L,
+                    ),
+                )
+                assertTrue(migratedDb.trustedSenderDao().existsByNormalizedAddress("+919820144120"))
+
+                // 4. EXPLAIN QUERY PLAN assertions for composite (storage_state, message_meta_id) index
+                assertWaveAr1MessageMetaQueryPlans(sqliteDb)
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v15DbName)
+            }
+        }
+
+    private fun assertWaveAr1MessageMetaQueryPlans(sqliteDb: SupportSQLiteDatabase) {
+        val providerQueries =
+            listOf(
+                "SELECT * FROM message_meta WHERE storage_state = 'PROVIDER_BACKED' AND message_meta_id > 0 ORDER BY message_meta_id ASC LIMIT 100",
+                "SELECT message_meta_id, protocol, provider_message_id FROM message_meta WHERE storage_state = 'PROVIDER_BACKED' AND message_meta_id > 0 ORDER BY message_meta_id ASC LIMIT 100",
+                "SELECT message_meta_id, address, display_title FROM message_meta WHERE storage_state = 'PROVIDER_BACKED' AND message_meta_id > 0 ORDER BY message_meta_id ASC LIMIT 100",
+                "SELECT message_meta_id, protocol, provider_message_id, subscription_id, sim_slot FROM message_meta WHERE storage_state = 'PROVIDER_BACKED' AND provider_message_id IS NOT NULL AND (subscription_id IS NULL OR sim_slot IS NULL) AND message_meta_id > 0 ORDER BY message_meta_id ASC LIMIT 100",
+            )
+        for (sql in providerQueries) {
+            val plan = explainQueryPlan(sqliteDb, sql)
+            assertTrue(
+                "Expected index_message_meta_storage_state_message_meta_id, got: $plan",
+                plan.contains("index_message_meta_storage_state_message_meta_id"),
+            )
+            assertFalse("Must not USE TEMP B-TREE FOR ORDER BY, got: $plan", plan.contains("USE TEMP B-TREE FOR ORDER BY"))
+        }
+
+        val hiddenUnionPlan =
+            explainQueryPlan(
+                sqliteDb,
+                """
+                SELECT * FROM (
+                    SELECT * FROM (
+                        SELECT * FROM message_meta
+                        WHERE storage_state = 'VAULT_OWNED' AND message_meta_id > 0
+                        ORDER BY message_meta_id ASC
+                        LIMIT 100
+                    )
+                    UNION ALL
+                    SELECT * FROM (
+                        SELECT * FROM message_meta
+                        WHERE storage_state = 'TRASH_OWNED' AND message_meta_id > 0
+                        ORDER BY message_meta_id ASC
+                        LIMIT 100
+                    )
+                )
+                ORDER BY message_meta_id ASC
+                LIMIT 100
+                """.trimIndent(),
+            )
+        assertTrue(
+            "Expected index_message_meta_storage_state_message_meta_id in UNION ALL hidden page plan, got: $hiddenUnionPlan",
+            hiddenUnionPlan.contains("index_message_meta_storage_state_message_meta_id"),
+        )
+        assertFalse("Must not SCAN message_meta in hidden page plan, got: $hiddenUnionPlan", hiddenUnionPlan.contains("SCAN message_meta"))
+    }
+
     private fun seedPreV10Rows(db: SupportSQLiteDatabase) {
         seedPreV10MessagesAndPassbook(db)
         seedPreV10RemindersAndAudit(db)

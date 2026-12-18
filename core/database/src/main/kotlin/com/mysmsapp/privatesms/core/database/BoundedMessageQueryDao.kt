@@ -4,7 +4,6 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Query
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 
 data class ProviderBackedSearchRow(
     @Embedded
@@ -171,12 +170,6 @@ interface BoundedMessageQueryDao {
         """,
     )
     suspend fun getProviderBackedByAddress(address: String): List<MessageMetaEntity>
-
-    @Query("SELECT COUNT(*) FROM message_meta WHERE storage_state = :state")
-    suspend fun countByStorageState(state: MessageStorageState): Int
-
-    @Query("SELECT EXISTS(SELECT 1 FROM message_meta WHERE storage_state = :state LIMIT 1)")
-    suspend fun existsByStorageState(state: MessageStorageState): Boolean
 
     companion object {
         const val DEFAULT_PAGE_LIMIT = 200

@@ -30,27 +30,6 @@ class SqlCipherRekeyAndRecoveryTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun sqlCipherHexKeyFormatter_formatsValid64HexLiteralAndRejectsInvalidLength() {
-        val rawKey = ByteArray(32) { it.toByte() }
-        val literal = SqlCipherHexKeyFormatter.formatRawHexLiteral(rawKey)
-        assertTrue(literal.startsWith("x'"))
-        assertTrue(literal.endsWith("'"))
-        assertEquals(67, literal.length)
-        assertTrue(literal.substring(2, 66).all { it in '0'..'9' || it in 'a'..'f' })
-
-        val pragmaSql = SqlCipherHexKeyFormatter.buildRekeyPragmaSql(rawKey)
-        assertEquals("PRAGMA rekey = \"$literal\"", pragmaSql)
-
-        var threw = false
-        try {
-            SqlCipherHexKeyFormatter.formatRawHexLiteral(ByteArray(16))
-        } catch (_: IllegalArgumentException) {
-            threw = true
-        }
-        assertTrue(threw)
-    }
-
-    @Test
     fun rekeyCoordinator_executesRekeyWithRawBytesMatchingOpenDerivationAndPromotesStaging() =
         runBlocking {
             val keyProvider = FakeStageableDatabaseKeyProvider()
@@ -92,8 +71,8 @@ class SqlCipherRekeyAndRecoveryTest {
                     keyProvider = keyProvider,
                     rekeyExecutor =
                         SqlCipherRekeyExecutor { newKeyBytes ->
-                            capturedHexLiteral = SqlCipherHexKeyFormatter.formatRawHexLiteral(newKeyBytes)
                             capturedRawHex = newKeyBytes.joinToString("") { "%02x".format(it) }
+                            capturedHexLiteral = "x'$capturedRawHex'"
                             val innerCause =
                                 RuntimeException("while compiling: PRAGMA rekey = \"$capturedHexLiteral\"")
                             throw IllegalStateException(

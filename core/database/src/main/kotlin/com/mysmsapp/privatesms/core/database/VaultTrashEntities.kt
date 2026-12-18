@@ -51,6 +51,7 @@ class DatabaseTypeConverters {
         Index(value = ["storage_state", "address"]),
         Index(value = ["storage_state", "origin_before_trash"]),
         Index(value = ["storage_state", "purge_eligible_at_millis"]),
+        Index(value = ["storage_state", "message_meta_id"]),
     ],
 )
 data class MessageMetaEntity(

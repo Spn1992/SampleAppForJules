@@ -40,14 +40,10 @@ class DefaultInboxTabPreferencesStore
             tab: InboxFilterTab,
             nowMillis: Long = System.currentTimeMillis(),
         ) {
-            val existing = appMetadataDao.getByKey(KEY_DEFAULT_INBOX_TAB)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_DEFAULT_INBOX_TAB,
-                    metadataValue = tab.name,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = KEY_DEFAULT_INBOX_TAB,
+                value = tab.name,
+                nowMillis = nowMillis,
             )
         }
 
@@ -125,14 +121,10 @@ class RetentionPreferencesStore
             value: String,
             nowMillis: Long,
         ) {
-            val existing = appMetadataDao.getByKey(key)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = key,
-                    metadataValue = value,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = key,
+                value = value,
+                nowMillis = nowMillis,
             )
         }
 

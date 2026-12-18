@@ -14,6 +14,46 @@ object ExtractedOfferStatus {
     const val DISMISSED = "DISMISSED"
 }
 
+object ExtractedOfferCategory {
+    const val FOOD = "FOOD"
+    const val GROCERY = "GROCERY"
+    const val SHOPPING = "SHOPPING"
+    const val TRAVEL = "TRAVEL"
+    const val ENTERTAINMENT = "ENTERTAINMENT"
+    const val HEALTH = "HEALTH"
+    const val FINANCE = "FINANCE"
+    const val OTHER = "OTHER"
+
+    val KNOWN_MERCHANT_CATEGORIES: Map<String, String> =
+        mapOf(
+            "swiggy" to FOOD,
+            "zomato" to FOOD,
+            "dominos" to FOOD,
+            "bigbasket" to GROCERY,
+            "blinkit" to GROCERY,
+            "zepto" to GROCERY,
+            "myntra" to SHOPPING,
+            "ajio" to SHOPPING,
+            "amazon" to SHOPPING,
+            "flipkart" to SHOPPING,
+            "nykaa" to SHOPPING,
+            "lenskart" to SHOPPING,
+            "meesho" to SHOPPING,
+            "uber" to TRAVEL,
+            "ola" to TRAVEL,
+            "makemytrip" to TRAVEL,
+            "bookmyshow" to ENTERTAINMENT,
+            "pharmeasy" to HEALTH,
+            "tata_1mg" to HEALTH,
+            "paytm" to FINANCE,
+            "phonepe" to FINANCE,
+            "cred" to FINANCE,
+        )
+
+    fun forMerchant(merchantNormalized: String): String =
+        KNOWN_MERCHANT_CATEGORIES[merchantNormalized.trim().lowercase(java.util.Locale.ROOT)] ?: OTHER
+}
+
 /**
  * Persisted promotional coupon/offer mined strictly on-device from local promotional SMS.
  * Cascade-deleted automatically when the parent `sms_message_meta` row is pruned, vaulted,
@@ -39,6 +79,8 @@ object ExtractedOfferStatus {
             orders = [Index.Order.ASC, Index.Order.DESC],
         ),
         Index(value = ["received_at_epoch_millis"]),
+        Index(value = ["category"]),
+        Index(value = ["is_saved", "saved_at_epoch_millis"]),
     ],
 )
 data class ExtractedOfferEntity(
@@ -71,6 +113,12 @@ data class ExtractedOfferEntity(
     val createdAtEpochMillis: Long,
     @ColumnInfo(name = "updated_at_epoch_millis")
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(name = "category", defaultValue = "'OTHER'")
+    val category: String = ExtractedOfferCategory.OTHER,
+    @ColumnInfo(name = "is_saved", defaultValue = "0")
+    val isSaved: Boolean = false,
+    @ColumnInfo(name = "saved_at_epoch_millis")
+    val savedAtEpochMillis: Long? = null,
 ) {
     companion object {
         fun deterministicOfferId(
@@ -102,6 +150,9 @@ data class ExtractedOfferEntity(
                 receivedAtEpochMillis = receivedAtEpochMillis,
                 createdAtEpochMillis = nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
+                category = ExtractedOfferCategory.forMerchant(coupon.merchantNormalized),
+                isSaved = false,
+                savedAtEpochMillis = null,
             )
     }
 }
