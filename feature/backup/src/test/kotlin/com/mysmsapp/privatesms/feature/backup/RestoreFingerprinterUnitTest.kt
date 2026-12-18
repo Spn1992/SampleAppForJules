@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator

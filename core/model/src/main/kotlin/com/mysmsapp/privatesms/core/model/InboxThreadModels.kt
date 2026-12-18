@@ -34,6 +34,8 @@ enum class InboxFilterTab(
 enum class InboxSwipeAction(
     val label: String,
 ) {
+    OFF("Off"),
+    PIN("Pin / Unpin"),
     MARK_READ_UNREAD("Mark read / unread"),
     ARCHIVE("Archive"),
     MOVE_TO("Move to"),
@@ -106,6 +108,8 @@ data class InboxThreadSummary(
     val isArchived: Boolean = false,
     val isMuted: Boolean = false,
     val customFolderName: String? = null,
+    val draftPreview: String? = null,
+    val hasDraft: Boolean = !draftPreview.isNullOrBlank(),
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0

@@ -1156,8 +1156,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                     )
                 }
-            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
-                dao.upsertUserOverrides(chunk)
+            for (entity in entities) {
+                dao.upsertUserOverride(entity)
             }
             entities.size
         }
