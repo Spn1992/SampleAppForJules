@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
 import com.mysmsapp.privatesms.feature.backup.MmsFingerprintInput
@@ -421,6 +422,8 @@ interface SmsRestoreStore {
 
     suspend fun restoreBlockRulesBatch(rules: List<BlockRuleBackupRecord>): Int = 0
 
+    suspend fun restoreKeywordSortingRulesBatch(rules: List<KeywordSortingRuleBackupRecord>): Int = 0
+
     suspend fun restoreCustomFoldersBatch(folders: List<CustomFolderBackupRecord>): Int = 0
 
     suspend fun restoreStarredMessagesBatch(
@@ -470,6 +473,7 @@ class InMemorySmsRestoreStore(
     private val settings = LinkedHashMap<String, String>()
     private val scopedRules = mutableListOf<ScopedSenderRuleBackupRecord>()
     private val blockRules = mutableListOf<BlockRuleBackupRecord>()
+    private val keywordSortingRules = mutableListOf<KeywordSortingRuleBackupRecord>()
     private val customFolders = mutableListOf<CustomFolderBackupRecord>()
     private val starredMessages = mutableListOf<StarredMessageBackupRecord>()
     private val singleMessageOverrides = mutableListOf<SingleMessageOverrideBackupRecord>()
@@ -611,6 +615,11 @@ class InMemorySmsRestoreStore(
         return rules.size
     }
 
+    override suspend fun restoreKeywordSortingRulesBatch(rules: List<KeywordSortingRuleBackupRecord>): Int {
+        keywordSortingRules.addAll(rules)
+        return rules.size
+    }
+
     override suspend fun restoreCustomFoldersBatch(folders: List<CustomFolderBackupRecord>): Int {
         customFolders.addAll(folders)
         return folders.size
@@ -656,6 +665,8 @@ class InMemorySmsRestoreStore(
     fun restoredScopedSenderRules(): List<ScopedSenderRuleBackupRecord> = scopedRules.toList()
 
     fun restoredBlockRules(): List<BlockRuleBackupRecord> = blockRules.toList()
+
+    fun restoredKeywordSortingRules(): List<KeywordSortingRuleBackupRecord> = keywordSortingRules.toList()
 
     fun restoredCustomFolders(): List<CustomFolderBackupRecord> = customFolders.toList()
 
@@ -1251,6 +1262,7 @@ class BackupRestoreManager(
             is NdjsonArchiveRecord.Reminder -> acc.incomingReminders.add(record.record)
             is NdjsonArchiveRecord.Finance -> acc.incomingFinance.add(record.record)
             is NdjsonArchiveRecord.BlockRule,
+            is NdjsonArchiveRecord.KeywordSortingRule,
             is NdjsonArchiveRecord.CustomFolder,
             is NdjsonArchiveRecord.StarredMessage,
             is NdjsonArchiveRecord.SingleMessageOverride,
@@ -1272,6 +1284,13 @@ class BackupRestoreManager(
                 if (acc.blockRuleBuffer.size >= ORG_RECORD_BATCH_SIZE) {
                     acc.blockRulesRestored += store.restoreBlockRulesBatch(acc.blockRuleBuffer)
                     acc.blockRuleBuffer.clear()
+                }
+            }
+            is NdjsonArchiveRecord.KeywordSortingRule -> {
+                acc.keywordSortingRuleBuffer.add(record.record)
+                if (acc.keywordSortingRuleBuffer.size >= ORG_RECORD_BATCH_SIZE) {
+                    acc.keywordSortingRulesRestored += store.restoreKeywordSortingRulesBatch(acc.keywordSortingRuleBuffer)
+                    acc.keywordSortingRuleBuffer.clear()
                 }
             }
             is NdjsonArchiveRecord.CustomFolder -> {
@@ -1438,6 +1457,7 @@ private class StreamingApplyAccumulator(
     val incomingFinance = ArrayList<FinanceTransactionRecord>()
 
     val blockRuleBuffer = ArrayList<BlockRuleBackupRecord>()
+    val keywordSortingRuleBuffer = ArrayList<KeywordSortingRuleBackupRecord>()
     val customFolderBuffer = ArrayList<CustomFolderBackupRecord>()
     val starredMessageBuffer = ArrayList<StarredMessageBackupRecord>()
     val singleMessageOverrideBuffer = ArrayList<SingleMessageOverrideBackupRecord>()
@@ -1446,6 +1466,7 @@ private class StreamingApplyAccumulator(
     val passbookCategoryOverrideBuffer = ArrayList<PassbookCategoryOverrideBackupRecord>()
 
     var blockRulesRestored = 0
+    var keywordSortingRulesRestored = 0
     var customFoldersRestored = 0
     var starredMessagesRestored = 0
     var singleMessageOverridesRestored = 0
@@ -1534,6 +1555,10 @@ private suspend fun flushOrganizationRecords(
         acc.blockRulesRestored += store.restoreBlockRulesBatch(acc.blockRuleBuffer)
         acc.blockRuleBuffer.clear()
     }
+    if (acc.keywordSortingRuleBuffer.isNotEmpty()) {
+        acc.keywordSortingRulesRestored += store.restoreKeywordSortingRulesBatch(acc.keywordSortingRuleBuffer)
+        acc.keywordSortingRuleBuffer.clear()
+    }
     if (acc.customFolderBuffer.isNotEmpty()) {
         acc.customFoldersRestored += store.restoreCustomFoldersBatch(acc.customFolderBuffer)
         acc.customFolderBuffer.clear()
@@ -1562,6 +1587,24 @@ private suspend fun flushOrganizationRecords(
         } else {
             0
         }
+    flushPassbookOverrideBuffers(store, acc)
+    return RestoredOrganizationCounts(
+        blockRulesRestored = acc.blockRulesRestored,
+        keywordSortingRulesRestored = acc.keywordSortingRulesRestored,
+        customFoldersRestored = acc.customFoldersRestored,
+        starredMessagesRestored = acc.starredMessagesRestored,
+        singleMessageOverridesRestored = acc.singleMessageOverridesRestored,
+        threadTriageStatesRestored = acc.threadTriageStatesRestored,
+        settingsRestored = settingsRestored,
+        passbookTransactionOverridesRestored = acc.passbookTransactionOverridesRestored,
+        passbookCategoryOverridesRestored = acc.passbookCategoryOverridesRestored,
+    )
+}
+
+private suspend fun flushPassbookOverrideBuffers(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+) {
     if (acc.passbookTransactionOverrideBuffer.isNotEmpty()) {
         for (chunk in acc.passbookTransactionOverrideBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
             acc.passbookTransactionOverridesRestored += store.restorePassbookTransactionOverridesBatch(chunk)
@@ -1574,16 +1617,6 @@ private suspend fun flushOrganizationRecords(
         }
         acc.passbookCategoryOverrideBuffer.clear()
     }
-    return RestoredOrganizationCounts(
-        blockRulesRestored = acc.blockRulesRestored,
-        customFoldersRestored = acc.customFoldersRestored,
-        starredMessagesRestored = acc.starredMessagesRestored,
-        singleMessageOverridesRestored = acc.singleMessageOverridesRestored,
-        threadTriageStatesRestored = acc.threadTriageStatesRestored,
-        settingsRestored = settingsRestored,
-        passbookTransactionOverridesRestored = acc.passbookTransactionOverridesRestored,
-        passbookCategoryOverridesRestored = acc.passbookCategoryOverridesRestored,
-    )
 }
 
 private suspend fun mergeAuxiliaryRecords(

@@ -362,6 +362,9 @@ class BackupOrchestrator
                                     for (blockRule in dataSource.blockRules()) {
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.BlockRule(blockRule))
                                     }
+                                    for (keywordRule in dataSource.keywordSortingRules()) {
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.KeywordSortingRule(keywordRule))
+                                    }
                                     for (customFolder in dataSource.customFolders()) {
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.CustomFolder(customFolder))
                                     }

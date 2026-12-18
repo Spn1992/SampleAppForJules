@@ -526,7 +526,7 @@ class NotificationActionReceiver(
                     val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
 
                     if (sender.isNotEmpty() && blockDao != null) {
-                        val normalized = sender.replace(Regex("[\\s-]+"), "").uppercase(Locale.US)
+                        val normalized = sender.replace(Regex("[\\s-]+"), "").uppercase(Locale.ROOT)
                         val now = System.currentTimeMillis()
                         val existing =
                             blockDao

@@ -8,6 +8,7 @@ import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -20,6 +21,7 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.evaluateInboundSmsSafety
 import com.mysmsapp.privatesms.core.telephony.custody.isThreadOrSenderMuted
@@ -240,6 +242,7 @@ object NoOpMmsTransferLifecycleHooks : MmsTransferLifecycleHooks
 @Singleton
 @Suppress("LongParameterList")
 class DefaultMmsTransferLifecycleHooks private constructor(
+    private val context: Context?,
     private val notificationDispatcher: SmsNotificationDispatcher,
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
@@ -253,10 +256,13 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     private val threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
     private val scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)?,
     private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)?,
+    private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
+    private val isUserUnlocked: () -> Boolean,
 ) : MmsTransferLifecycleHooks {
     @Inject
     constructor(
+        @ApplicationContext context: Context,
         notificationDispatcher: SmsNotificationDispatcher,
         backgroundInboxSorter: BackgroundInboxSorter,
         notificationPrivacyFilter: Lazy<MessageNotificationPrivacyFilter>,
@@ -268,8 +274,10 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         threadTriageStateDao: Lazy<ThreadTriageStateDao>,
         scopedMoveRuleDao: Lazy<ScopedMoveRuleDao>,
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
+        singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
     ) : this(
+        context = context,
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
         notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
@@ -283,7 +291,9 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         threadTriageStateDaoProvider = { threadTriageStateDao.get() },
         scopedMoveRuleDaoProvider = { scopedMoveRuleDao.get() },
         keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
+        singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         trustedSenderDaoProvider = { trustedSenderDao.get() },
+        isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )
 
     constructor(
@@ -301,7 +311,10 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         scopedMoveRuleDao: ScopedMoveRuleDao? = null,
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
         trustedSenderDao: TrustedSenderDao? = null,
+        singleMessageOverrideDao: SingleMessageOverrideDao? = null,
+        isUserUnlocked: () -> Boolean = { true },
     ) : this(
+        context = null,
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
         notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
@@ -315,7 +328,9 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         threadTriageStateDaoProvider = threadTriageStateDao?.let { dao -> { dao } },
         scopedMoveRuleDaoProvider = scopedMoveRuleDao?.let { dao -> { dao } },
         keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
+        singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
+        isUserUnlocked = isUserUnlocked,
     )
 
     override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {
@@ -394,7 +409,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         val previewText = event.subject.orEmpty()
         val isQuarantined =
             shouldQuarantineUnknownSender(
-                context = null,
+                context = context,
                 preferenceReader = preferenceReader,
                 contactsResolver = contactsResolver,
                 senderAddress = event.senderAddress,
@@ -444,7 +459,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     ): Boolean {
         val isQuarantined =
             shouldQuarantineUnknownSender(
-                context = null,
+                context = context,
                 preferenceReader = preferenceReader,
                 contactsResolver = contactsResolver,
                 senderAddress = senderAddress,
@@ -466,6 +481,8 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                     ),
                 scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
                 keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
+                singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+                isUserUnlocked = isUserUnlocked,
             )
         routeUnknownSenderMessageToQuarantine(
             passbookDaoProvider = passbookDaoProvider,
@@ -498,7 +515,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         mmsUri: Uri,
         messageBody: String?,
     ): Boolean {
-        if (isThreadOrSenderMuted(threadTriageStateDaoProvider, threadId, senderAddress)) {
+        if (isThreadOrSenderMuted(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)) {
             return false
         }
         return notificationAllowPredicate?.let { predicate ->
@@ -549,6 +566,8 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                     ),
                 scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
                 keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
+                singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+                isUserUnlocked = isUserUnlocked,
             )
         runCatching {
             val otpMetadata =

@@ -18,8 +18,13 @@ internal fun rulesTokenNewerThan(
 ): Boolean {
     if (rulesToken.isNullOrBlank()) return false
     val parts = rulesToken.split(':')
-    if (parts.size != 4) return false
-    val maxRuleUpdated = parts[1].toLongOrNull() ?: 0L
-    val maxOverrideUpdated = parts[3].toLongOrNull() ?: 0L
-    return maxOf(maxRuleUpdated, maxOverrideUpdated) > maxSummaryUpdatedAtMs
+    if (parts.size < 4 || parts.size % 2 != 0) return false
+    var maxUpdatedAt = 0L
+    for (index in 1 until parts.size step 2) {
+        val updatedAt = parts[index].toLongOrNull() ?: 0L
+        if (updatedAt > maxUpdatedAt) {
+            maxUpdatedAt = updatedAt
+        }
+    }
+    return maxUpdatedAt > maxSummaryUpdatedAtMs
 }

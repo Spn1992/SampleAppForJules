@@ -111,6 +111,12 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("keyword_sorting_rule")
+    data class KeywordSortingRule(
+        val record: KeywordSortingRuleBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("custom_folder")
     data class CustomFolder(
         val record: CustomFolderBackupRecord,

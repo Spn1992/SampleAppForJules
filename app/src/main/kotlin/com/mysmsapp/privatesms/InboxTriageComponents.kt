@@ -257,20 +257,6 @@ internal fun localizedSwipeActionLabelForThread(
         InboxSwipeAction.MOVE_TO_TRASH -> stringResource(R.string.inbox_action_move_to_trash)
     }
 
-internal fun swipeActionLabelForThread(
-    action: InboxSwipeAction,
-    thread: InboxThreadSummary,
-): String =
-    when (action) {
-        InboxSwipeAction.OFF -> "Off"
-        InboxSwipeAction.PIN -> if (thread.isPinned) "Unpin" else "Pin"
-        InboxSwipeAction.MARK_READ_UNREAD -> if (thread.isUnread) "Mark read" else "Mark unread"
-        InboxSwipeAction.ARCHIVE -> if (thread.isArchived) "Unarchive" else "Archive"
-        InboxSwipeAction.MOVE_TO -> "Move to"
-        InboxSwipeAction.STAR -> if (thread.isStarred) "Unstar" else "Star"
-        InboxSwipeAction.MOVE_TO_TRASH -> "Move to Trash"
-    }
-
 private fun swipeActionIconForThread(
     action: InboxSwipeAction,
     thread: InboxThreadSummary,

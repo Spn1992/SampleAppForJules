@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
@@ -40,6 +41,7 @@ import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
+import com.mysmsapp.privatesms.feature.backup.toKeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
@@ -124,6 +126,11 @@ internal class StreamingDeviceBackupDataSource(
                     updatedAtEpochMillis = entity.updatedAtEpochMillis,
                 )
             }
+        }.asSequence()
+
+    override fun keywordSortingRules(): Sequence<KeywordSortingRuleBackupRecord> =
+        runBlocking {
+            database.keywordSortingRuleDao().getAllSnapshot().map { it.toKeywordSortingRuleBackupRecord() }
         }.asSequence()
 
     override fun customFolders(): Sequence<CustomFolderBackupRecord> =

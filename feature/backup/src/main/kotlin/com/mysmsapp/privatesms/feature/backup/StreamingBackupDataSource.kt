@@ -107,6 +107,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun blockRules(): Sequence<BlockRuleBackupRecord> = emptySequence()
 
+    fun keywordSortingRules(): Sequence<KeywordSortingRuleBackupRecord> = emptySequence()
+
     fun customFolders(): Sequence<CustomFolderBackupRecord> = emptySequence()
 
     fun starredMessages(): Sequence<StarredMessageBackupRecord> = emptySequence()
