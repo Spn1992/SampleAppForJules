@@ -143,6 +143,45 @@ class WaveAk2ComposeHardeningAndReliabilityTest {
         }
 
     @Test
+    fun draftStorage_persistPreservesCreatedAtEpochMillisAcrossUpdates() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                var currentTime = 1_000L
+                val dao = db.appMetadataDao()
+                val storage =
+                    ComposeDraftStorage(
+                        appMetadataDao = dao,
+                        telephonyThreadRepository = null,
+                        ioDispatcher = Dispatchers.Unconfined,
+                        nowEpochMillis = { currentTime },
+                    )
+                val firstAttachment = DraftMmsAttachment("content://media/external/images/media/1", "first.jpg", "image/jpeg", 1_024L)
+                val secondAttachment = DraftMmsAttachment("content://media/external/images/media/2", "second.jpg", "image/jpeg", 2_048L)
+
+                storage.persist("+919876543210", listOf("+919876543210"), "Initial draft", false, listOf(firstAttachment))
+                currentTime = 5_000L
+                storage.persist("+919876543211", listOf("+919876543211"), "Updated draft", false, listOf(secondAttachment))
+
+                val expectedValues =
+                    mapOf(
+                        ComposeDraftStorage.KEY_RECIPIENTS to "+919876543211",
+                        ComposeDraftStorage.KEY_BODY to "Updated draft",
+                        ComposeDraftStorage.KEY_ATTACHMENTS to ComposeDraftStorage.encodeAttachments(listOf(secondAttachment)),
+                    )
+                expectedValues.forEach { (key, expectedValue) ->
+                    val row = dao.getByKey(key)!!
+                    assertEquals(expectedValue, row.metadataValue)
+                    assertEquals(1_000L, row.createdAtEpochMillis)
+                    assertEquals(5_000L, row.updatedAtEpochMillis)
+                }
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
     fun composeScreen_scheduledEditShowsReadOnlyNoteAndAttachmentsShowScheduleNote() {
         val uiState =
             ComposeUiState(
