@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -168,14 +167,10 @@ class SettingsExperiencePreferencesStore
             value: String,
             nowMillis: Long,
         ) {
-            val existing = appMetadataDao.getByKey(key)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = key,
-                    metadataValue = value,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = key,
+                value = value,
+                nowMillis = nowMillis,
             )
         }
 

@@ -4,7 +4,6 @@ import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.common.SignatureSettings
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -75,14 +74,10 @@ class SmsSignaturePreferencesStore
             value: String,
             nowMillis: Long,
         ) {
-            val existing = appMetadataDao.getByKey(key)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = key,
-                    metadataValue = value,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = key,
+                value = value,
+                nowMillis = nowMillis,
             )
         }
     }

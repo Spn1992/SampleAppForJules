@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -50,14 +49,10 @@ class OtpClipboardAutoClearPreferencesStore
             nowMillis: Long = System.currentTimeMillis(),
         ) {
             val sanitized = normalizeDelaySeconds(seconds)
-            val existing = appMetadataDao.getByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                    metadataValue = sanitized.toString(),
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                value = sanitized.toString(),
+                nowMillis = nowMillis,
             )
         }
 

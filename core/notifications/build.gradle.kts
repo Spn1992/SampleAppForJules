@@ -11,6 +11,7 @@ dependencies {
     api(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:database"))
+    implementation(project(":core:logging"))
     implementation(project(":core:security"))
     implementation(project(":intelligence:rules"))
     implementation(libs.androidx.core.ktx)

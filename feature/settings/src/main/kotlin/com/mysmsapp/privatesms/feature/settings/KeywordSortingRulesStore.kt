@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -133,6 +132,53 @@ class KeywordSortingRulesStore {
         return updated
     }
 
+    suspend fun deleteRulesByCustomFolderName(
+        folderName: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<SavedKeywordRuleSummary> {
+        val trimmed = folderName.trim()
+        if (trimmed.isEmpty()) return getRules()
+        val dao = keywordSortingRuleDao
+        if (dao != null) {
+            migrateLegacyMetadataIfNeeded(dao)
+            dao.deleteByCustomFolderName(trimmed)
+            return dao.getAllSnapshot().map { it.toSummary() }
+        }
+        val updated = getRules().filterNot { it.customFolderName.equals(trimmed, ignoreCase = true) }
+        saveRulesToLegacyMetadata(updated, nowMillis)
+        return updated
+    }
+
+    suspend fun renameCustomFolder(
+        oldFolderName: String,
+        newFolderName: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): List<SavedKeywordRuleSummary> {
+        val oldTrimmed = oldFolderName.trim()
+        val newTrimmed = newFolderName.trim()
+        if (oldTrimmed.isEmpty() || newTrimmed.isEmpty() || oldTrimmed == newTrimmed) return getRules()
+        val dao = keywordSortingRuleDao
+        if (dao != null) {
+            migrateLegacyMetadataIfNeeded(dao)
+            dao.renameCustomFolder(
+                oldFolderName = oldTrimmed,
+                newFolderName = newTrimmed,
+                updatedAtEpochMs = nowMillis,
+            )
+            return dao.getAllSnapshot().map { it.toSummary() }
+        }
+        val updated =
+            getRules().map { existing ->
+                if (existing.customFolderName.equals(oldTrimmed, ignoreCase = true)) {
+                    existing.copy(customFolderName = newTrimmed)
+                } else {
+                    existing
+                }
+            }
+        saveRulesToLegacyMetadata(updated, nowMillis)
+        return updated
+    }
+
     private suspend fun migrateLegacyMetadataIfNeeded(dao: KeywordSortingRuleDao) {
         if (legacyMigrationCompleted.get()) return
         migrationMutex.withLock {
@@ -161,14 +207,10 @@ class KeywordSortingRulesStore {
         rules: List<SavedKeywordRuleSummary>,
         nowMillis: Long,
     ) {
-        val existing = appMetadataDao.getByKey(KEY_KEYWORD_SORTING_RULES)
-        appMetadataDao.upsert(
-            AppMetadataEntity(
-                metadataKey = KEY_KEYWORD_SORTING_RULES,
-                metadataValue = encodeRules(rules),
-                createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                updatedAtEpochMillis = nowMillis,
-            ),
+        appMetadataDao.upsertValue(
+            key = KEY_KEYWORD_SORTING_RULES,
+            value = encodeRules(rules),
+            nowMillis = nowMillis,
         )
     }
 

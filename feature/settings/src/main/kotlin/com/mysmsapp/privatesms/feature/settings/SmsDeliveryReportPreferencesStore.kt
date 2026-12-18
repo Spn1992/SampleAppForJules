@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -30,14 +29,10 @@ class SmsDeliveryReportPreferencesStore
             enabled: Boolean,
             nowMillis: Long = System.currentTimeMillis(),
         ) {
-            val existing = appMetadataDao.getByKey(KEY_SMS_DELIVERY_REPORTS_ENABLED)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = KEY_SMS_DELIVERY_REPORTS_ENABLED,
-                    metadataValue = enabled.toString(),
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = KEY_SMS_DELIVERY_REPORTS_ENABLED,
+                value = enabled.toString(),
+                nowMillis = nowMillis,
             )
         }
 

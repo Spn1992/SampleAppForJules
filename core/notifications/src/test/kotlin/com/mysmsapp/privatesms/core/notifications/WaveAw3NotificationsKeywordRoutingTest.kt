@@ -1,0 +1,343 @@
+package com.mysmsapp.privatesms.core.notifications
+
+import android.Manifest
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScopedMoveRule
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class WaveAw3NotificationsKeywordRoutingTest {
+    private lateinit var context: Context
+    private lateinit var db: PrivateSmsDatabase
+    private lateinit var dispatcher: AndroidSmsNotificationDispatcher
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        val privacyFilter =
+            MessageNotificationPrivacyFilter(
+                dao = db.vaultTrashDao(),
+                threadTriageStateDao = db.threadTriageStateDao(),
+                blockRuleDao = db.blockRuleDao(),
+            )
+        val routingStores =
+            NotificationRoutingStores(
+                appMetadataDao = db.appMetadataDao(),
+                scopedMoveRuleDao = db.scopedMoveRuleDao(),
+                singleMessageOverrideDao = db.singleMessageOverrideDao(),
+                classificationAuditDao = db.classificationAuditDao(),
+                keywordSortingRuleDao = db.keywordSortingRuleDao(),
+            )
+        dispatcher =
+            AndroidSmsNotificationDispatcher(
+                context = context,
+                privacyFilter = privacyFilter,
+                routingStores = routingStores,
+            )
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private fun notificationForThread(
+        threadId: Long,
+        sender: String,
+    ): Notification {
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val notificationId = dispatcher.threadNotificationId(threadId, sender)
+        return manager.activeNotifications.first { it.id == notificationId }.notification
+    }
+
+    private fun keywordRule(
+        ruleId: String,
+        keyword: String,
+        category: SmsCategory,
+        isEnabled: Boolean = true,
+        priority: Int = 0,
+    ): KeywordSortingRuleEntity =
+        KeywordSortingRuleEntity(
+            ruleId = ruleId,
+            keyword = keyword,
+            targetCategory = category.name,
+            customFolderName = null,
+            matchMode = KeywordMatchMode.CONTAINS.name,
+            isEnabled = isEnabled,
+            priority = priority,
+            createdAtEpochMs = 1_000L,
+            updatedAtEpochMs = 1_000L,
+        )
+
+    @Test
+    fun `enabled keyword rule routes incoming SMS and MMS to target category channel`() =
+        runBlocking {
+            db.keywordSortingRuleDao().upsert(
+                keywordRule("kw-invoice", "invoice", SmsCategory.TRANSACTIONS),
+            )
+            db.keywordSortingRuleDao().upsert(
+                keywordRule("kw-digest", "newsletter", SmsCategory.PROMOTIONS),
+            )
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8101"),
+                sender = "+919800008101",
+                body = "Your monthly invoice is ready.",
+                threadId = 811L,
+                senderDisplayName = "Billing",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_TRANSACTIONS,
+                notificationForThread(811L, "+919800008101").channelId,
+            )
+
+            dispatcher.notifyIncomingMms(
+                mmsUri = Uri.parse("content://mms/inbox/8102"),
+                sender = "+919800008102",
+                subject = "Weekly newsletter digest",
+                retryableDownloadPending = false,
+                threadId = 812L,
+                senderDisplayName = "Updates",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_PROMOTIONS,
+                notificationForThread(812L, "+919800008102").channelId,
+            )
+        }
+
+    @Test
+    fun `disabled keyword rule is ignored and caller category applies`() =
+        runBlocking {
+            db.keywordSortingRuleDao().upsert(
+                keywordRule("kw-off", "voucher", SmsCategory.PROMOTIONS, isEnabled = false),
+            )
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8103"),
+                sender = "+919800008103",
+                body = "Here is your voucher code for dinner",
+                threadId = 813L,
+                senderDisplayName = "Aarav",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_PERSONAL,
+                notificationForThread(813L, "+919800008103").channelId,
+            )
+        }
+
+    @Test
+    fun `single message override and scoped move rule take precedence over keyword rule`() =
+        runBlocking {
+            db.keywordSortingRuleDao().upsert(
+                keywordRule("kw-promo", "statement", SmsCategory.PROMOTIONS),
+            )
+            db.scopedMoveRuleDao().upsertRule(
+                ScopedMoveRuleEntity.fromModel(
+                    ScopedMoveRule(
+                        ruleId = "scoped-tx",
+                        normalizedSender = "AD-ACMEBK-S",
+                        displaySender = "AD-ACMEBK-S",
+                        scope = RuleScope.ALL_NON_OTP,
+                        targetCategory = SmsCategory.TRANSACTIONS,
+                        customFolderName = null,
+                        normalizedTemplateHash = "",
+                        intentLabels = emptySet(),
+                        createdAtEpochMs = 1_000L,
+                        updatedAtEpochMs = 1_000L,
+                    ),
+                ),
+            )
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8104"),
+                sender = "AD-ACMEBK-S",
+                body = "Your statement is ready",
+                threadId = 814L,
+                senderDisplayName = "Acme Bank",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_TRANSACTIONS,
+                notificationForThread(814L, "AD-ACMEBK-S").channelId,
+            )
+
+            val singleUri = Uri.parse("content://sms/inbox/8105")
+            db.singleMessageOverrideDao().upsertOverride(
+                SingleMessageOverrideEntity(
+                    messageId = singleUri.toString(),
+                    targetCategory = SmsCategory.PERSONAL.name,
+                    customFolderName = null,
+                    updatedAtEpochMs = 2_000L,
+                ),
+            )
+            dispatcher.notifyIncomingSms(
+                messageUri = singleUri,
+                sender = "AD-ACMEBK-S",
+                body = "Your statement is ready",
+                threadId = 815L,
+                senderDisplayName = "Acme Bank",
+                category = SmsCategory.PROMOTIONS,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_PERSONAL,
+                notificationForThread(815L, "AD-ACMEBK-S").channelId,
+            )
+        }
+
+    @Test
+    fun `keyword rules respect OTP protection TRAI promotional cap spam reply suppression and muted senders`() =
+        runBlocking {
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-otp", "login", SmsCategory.PROMOTIONS))
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-sale", "sale", SmsCategory.TRANSACTIONS))
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-spam", "crypto", SmsCategory.SPAM))
+
+            // OTP stays on OTP channel
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8106"),
+                sender = "AD-HDFCBK-S",
+                body = "Your OTP is 654321 for login.",
+                threadId = 816L,
+                senderDisplayName = "HDFC",
+                category = SmsCategory.TRANSACTIONS,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_OTP,
+                notificationForThread(816L, "AD-HDFCBK-S").channelId,
+            )
+
+            // TRAI -P promotional sender cannot be promoted to Transactions channel
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8107"),
+                sender = "VM-SHOP-P",
+                body = "Mega sale ends tonight!",
+                threadId = 817L,
+                senderDisplayName = "Shop",
+                category = SmsCategory.PROMOTIONS,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_PROMOTIONS,
+                notificationForThread(817L, "VM-SHOP-P").channelId,
+            )
+
+            // Keyword rule targeting SPAM suppresses inline Reply and uses silent Promotions channel
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8108"),
+                sender = "+919800008108",
+                body = "Join this crypto group today",
+                threadId = 818L,
+                senderDisplayName = "Unknown",
+                category = SmsCategory.PERSONAL,
+            )
+            val spamNotif = notificationForThread(818L, "+919800008108")
+            assertEquals(NotificationChannelRouter.CHANNEL_PROMOTIONS, spamNotif.channelId)
+            assertNull(spamNotif.actions?.firstOrNull { it.title?.toString() == "Reply" })
+
+            // Muted sender remains completely suppressed even when keyword rule matches
+            db.threadTriageStateDao().upsert(
+                ThreadTriageStateEntity(
+                    threadKey = "sender:+919800008109",
+                    isMuted = true,
+                    updatedAtMillis = 1_000L,
+                ),
+            )
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val beforeCount = manager.activeNotifications.size
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8109"),
+                sender = "+919800008109",
+                body = "Join this crypto group today",
+                threadId = 819L,
+                senderDisplayName = "Muted",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(beforeCount, manager.activeNotifications.size)
+        }
+
+    @Test
+    fun `keyword rules do not demote protected bank debit or security alert messages`() =
+        runBlocking {
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-demote-promo", "hdfc", SmsCategory.PROMOTIONS))
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-demote-spam", "unauthorized", SmsCategory.SPAM))
+
+            // Protected bank debit anchor matching a PROMOTIONS keyword rule still routes to Transactions
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8110"),
+                sender = "AX-HDFCBK-S",
+                body = "Rs. 1,250.00 debited from HDFC A/c XX4821 at SWIGGY on 05-Dec-2026.",
+                threadId = 820L,
+                senderDisplayName = "HDFC Bank",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_TRANSACTIONS,
+                notificationForThread(820L, "AX-HDFCBK-S").channelId,
+            )
+
+            // Protected security alert anchor matching a SPAM keyword rule still routes to Transactions
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8111"),
+                sender = "VM-ICICIB-T",
+                body = "Security alert: Unauthorized login attempt detected on your NetBanking account.",
+                threadId = 821L,
+                senderDisplayName = "ICICI Bank",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_TRANSACTIONS,
+                notificationForThread(821L, "VM-ICICIB-T").channelId,
+            )
+        }
+
+    @Test
+    fun `preview privacy store preserves createdAt timestamp via AppMetadataDao upsertValue`() =
+        runBlocking {
+            val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
+            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            val firstRecord =
+                db.appMetadataDao().getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)!!
+
+            store.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+            val updatedRecord =
+                db.appMetadataDao().getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)!!
+
+            assertEquals(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name, updatedRecord.metadataValue)
+            assertEquals(firstRecord.createdAtEpochMillis, updatedRecord.createdAtEpochMillis)
+            assertTrue(updatedRecord.updatedAtEpochMillis >= firstRecord.updatedAtEpochMillis)
+        }
+}
