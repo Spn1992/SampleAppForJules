@@ -28,24 +28,15 @@ interface ScopedMoveRuleDao {
     @Query("SELECT * FROM scoped_move_rules WHERE normalizedSender = :normalizedSender ORDER BY updatedAtEpochMs DESC")
     suspend fun getRulesForSender(normalizedSender: String): List<ScopedMoveRuleEntity>
 
-    @Query(
-        """
-        SELECT * FROM scoped_move_rules
-        WHERE normalizedSender IN (:normalizedSenders)
-        ORDER BY updatedAtEpochMs DESC
-        """,
-    )
-    suspend fun getRulesForSendersChunk(normalizedSenders: List<String>): List<ScopedMoveRuleEntity>
-
     suspend fun getRulesForSenders(normalizedSenders: List<String>): List<ScopedMoveRuleEntity> {
         if (normalizedSenders.isEmpty()) return emptyList()
         val distinctSenders = normalizedSenders.distinct()
-        if (distinctSenders.size <= SQLITE_IN_CHUNK_SIZE) {
-            return getRulesForSendersChunk(distinctSenders)
+        if (distinctSenders.size == 1) {
+            return getRulesForSender(distinctSenders.first())
         }
-        return distinctSenders
-            .chunked(SQLITE_IN_CHUNK_SIZE)
-            .flatMap { chunk -> getRulesForSendersChunk(chunk) }
+        val senderSet = distinctSenders.toHashSet()
+        return getAllRules()
+            .filter { it.normalizedSender in senderSet }
             .sortedByDescending { it.updatedAtEpochMs }
     }
 
