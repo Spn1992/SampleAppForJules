@@ -12,9 +12,11 @@
     <string name="inbox_open_offers_cd">Open Offers</string>
     <string name="inbox_open_vault_cd">Vault &amp; Recycle Bin</string>
     <string name="inbox_open_settings_cd">Open Settings</string>
+    <string name="inbox_mark_all_read_cd">Mark all as read</string>
     <string name="inbox_new_message">New message</string>
 
     <!-- Inbox selection actions -->
+    <string name="inbox_action_swipe_off">Off</string>
     <string name="inbox_action_pin">Pin</string>
     <string name="inbox_action_unpin">Unpin</string>
     <string name="inbox_action_star">Star</string>
@@ -64,20 +66,26 @@
     <string name="inbox_thread_deselect_cd">Deselect %1$s</string>
     <string name="inbox_thread_open_cd">Open %1$s conversation</string>
     <string name="inbox_thread_select_cd">Select %1$s for more actions</string>
+    <string name="inbox_thread_more_actions_cd">More actions for %1$s</string>
     <string name="inbox_indicator_pinned">Pinned</string>
     <string name="inbox_indicator_starred">Starred</string>
     <string name="inbox_indicator_muted">Muted</string>
     <string name="inbox_indicator_mms">MMS attachment</string>
     <string name="inbox_badge_otp">OTP</string>
     <string name="inbox_badge_autopay">AutoPay</string>
+    <string name="inbox_badge_draft">Draft</string>
+    <string name="inbox_badge_archived">Archived</string>
     <string name="inbox_badge_downloading">Downloading…</string>
     <string name="inbox_badge_retry_mms">Retry MMS</string>
     <string name="inbox_retry_mms_cd">Retry MMS download for %1$s</string>
+    <string name="inbox_archived_entry_title">Archived (%1$d)</string>
+    <string name="inbox_archived_entry_cd">Open Archived conversations, %1$d archived</string>
 
     <!-- Inbox empty state -->
     <string name="inbox_empty_unread_title">No unread conversations in %1$s</string>
     <string name="inbox_empty_title">No conversations in %1$s</string>
     <string name="inbox_empty_starred_subtitle">Star a conversation or long-press any message to keep it handy here.</string>
+    <string name="inbox_empty_archived_subtitle">Conversations you archive appear here and automatically return when you reply or receive a new message.</string>
     <string name="inbox_empty_default_subtitle">Incoming SMS and MMS messages on this device appear here automatically.</string>
     <string name="inbox_empty_view_all">View All Messages</string>
 

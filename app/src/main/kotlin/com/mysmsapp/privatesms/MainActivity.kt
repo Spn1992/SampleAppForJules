@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -118,6 +119,7 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -202,6 +204,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -237,6 +240,8 @@ import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
 import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.OtpClipboardAutoClearPreferencesStore
+import com.mysmsapp.privatesms.feature.settings.SettingsExperiencePreferences
+import com.mysmsapp.privatesms.feature.settings.SettingsExperiencePreferencesStore
 import com.mysmsapp.privatesms.feature.settings.SettingsRoute
 import com.mysmsapp.privatesms.feature.settings.SettingsViewModel
 import com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinStatefulRoute
@@ -315,6 +320,7 @@ object AppRoutes {
     }
 }
 
+@Suppress("TooManyFunctions")
 object InboxTestTags {
     const val LOADING_GATE = "main_onboarding_loading_gate"
     const val OPEN_SETTINGS_BUTTON = "inbox_open_settings_button"
@@ -347,6 +353,8 @@ object InboxTestTags {
     const val OFFLINE_SEARCH_RESULTS = "offline_search_results_list"
     const val DEVICE_INTEGRITY_WARNING_BANNER = "device_integrity_warning_banner"
     const val DEVICE_INTEGRITY_DISMISS_BUTTON = "device_integrity_dismiss_button"
+    const val MARK_ALL_READ_BUTTON = "inbox_mark_all_read_button"
+    const val ARCHIVED_CHATS_ENTRY = "inbox_archived_chats_entry"
 
     fun filterChip(tab: InboxFilterTab): String = "inbox_filter_chip_${tab.name.lowercase()}"
 
@@ -356,7 +364,20 @@ object InboxTestTags {
 
     fun threadSelectAvatar(threadKey: String): String = "inbox_thread_select_avatar_$threadKey"
 
+    fun threadOverflowMenu(threadKey: String): String = "inbox_thread_overflow_menu_$threadKey"
+
+    fun threadOverflowAction(
+        threadKey: String,
+        action: String,
+    ): String = "inbox_thread_overflow_${action}_$threadKey"
+
     fun unreadBadge(threadKey: String): String = "inbox_unread_badge_$threadKey"
+
+    fun draftBadge(threadKey: String): String = "inbox_draft_badge_$threadKey"
+
+    fun draftPreview(threadKey: String): String = "inbox_draft_preview_$threadKey"
+
+    fun archivedBadge(threadKey: String): String = "inbox_archived_badge_$threadKey"
 
     fun pinIndicator(threadKey: String): String = "inbox_pin_indicator_$threadKey"
 
@@ -449,6 +470,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var swipeGesturePreferencesStore: Lazy<SwipeGesturePreferencesStore>
+
+    @Inject
+    lateinit var settingsExperiencePreferencesStore: Lazy<SettingsExperiencePreferencesStore>
 
     @Inject
     lateinit var defaultInboxTabPreferencesStore: Lazy<DefaultInboxTabPreferencesStore>
@@ -950,6 +974,7 @@ class MainActivity : FragmentActivity() {
                                     val context = LocalContext.current
                                     val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                                     val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
+                                    val draftsByThreadKey by backgroundInboxSorter.draftsByThreadKey.collectAsStateWithLifecycle()
                                     var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
                                     var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
                                     var inboxStatusBannerIsError by remember { mutableStateOf(false) }
@@ -1087,6 +1112,62 @@ class MainActivity : FragmentActivity() {
                                     val swipePrefs by swipePrefsFlow.collectAsStateWithLifecycle(
                                         initialValue = SwipeGesturePreferences(),
                                     )
+                                    val experiencePrefsFlow =
+                                        remember {
+                                            flow {
+                                                emitAll(
+                                                    settingsExperiencePreferencesStore.get().observePreferences(),
+                                                )
+                                            }
+                                        }
+                                    val experiencePrefs by experiencePrefsFlow.collectAsStateWithLifecycle(
+                                        initialValue = SettingsExperiencePreferences(),
+                                    )
+                                    val effectiveLeftSwipeAction =
+                                        resolveEffectiveSwipeAction(
+                                            baseAction = swipePrefs.leftSwipeAction,
+                                            overrideOption = experiencePrefs.leftSwipeOverride,
+                                        )
+                                    val effectiveRightSwipeAction =
+                                        resolveEffectiveSwipeAction(
+                                            baseAction = swipePrefs.rightSwipeAction,
+                                            overrideOption = experiencePrefs.rightSwipeOverride,
+                                        )
+                                    val hydratedThreads by produceState(
+                                        initialValue =
+                                            mergeThreadDraftPreviews(
+                                                threads = threads,
+                                                draftsByThreadKey = draftsByThreadKey,
+                                            ),
+                                        key1 = threads,
+                                        key2 = draftsByThreadKey,
+                                        key3 = isRoleHeld,
+                                    ) {
+                                        val inMemoryMerged =
+                                            mergeThreadDraftPreviews(
+                                                threads = threads,
+                                                draftsByThreadKey = draftsByThreadKey,
+                                            )
+                                        value = inMemoryMerged
+                                        val hydrated =
+                                            withContext(Dispatchers.IO) {
+                                                hydrateThreadDraftPreviews(
+                                                    threads = threads,
+                                                    draftsByThreadKey = draftsByThreadKey,
+                                                )
+                                            }
+                                        if (hydrated != inMemoryMerged) {
+                                            value = hydrated
+                                        }
+                                    }
+                                    LaunchedEffect(threads) {
+                                        val archivedThreads = threads.filter { it.isArchived }
+                                        if (archivedThreads.isNotEmpty()) {
+                                            withContext(Dispatchers.IO) {
+                                                autoUnarchiveThreadsWithNewActivity(archivedThreads)
+                                            }
+                                        }
+                                    }
                                     val defaultInboxTabFlow =
                                         remember {
                                             flow { emitAll(defaultInboxTabPreferencesStore.get().observeDefaultTab()) }
@@ -1298,7 +1379,7 @@ class MainActivity : FragmentActivity() {
                                         onDismissDeviceIntegrityWarning = {
                                             isDeviceIntegrityWarningDismissed = true
                                         },
-                                        threads = threads,
+                                        threads = hydratedThreads,
                                         starredMessageIndex = starredMessageIndex,
                                         defaultInboxTab = defaultInboxTab,
                                         customFolders = customFolders,
@@ -1323,8 +1404,8 @@ class MainActivity : FragmentActivity() {
                                             },
                                         retryingMmsThreadKeys = retryingMmsThreadKeys,
                                         onRetryMmsClick = ::triggerRetryMmsDownload,
-                                        leftSwipeAction = swipePrefs.leftSwipeAction,
-                                        rightSwipeAction = swipePrefs.rightSwipeAction,
+                                        leftSwipeAction = effectiveLeftSwipeAction,
+                                        rightSwipeAction = effectiveRightSwipeAction,
                                         snackbarHostState = inboxSnackbarHostState,
                                         activeSection = activeSection,
                                         onSelectSection = ::selectHubSection,
@@ -1610,10 +1691,18 @@ class MainActivity : FragmentActivity() {
                                             resumeScope.launch(Dispatchers.IO) {
                                                 val result =
                                                     runCatching {
+                                                        val timestampByKey =
+                                                            targetThreads.associate {
+                                                                it.threadKey to it.timestampEpochMs
+                                                            }
                                                         updateThreadTriageFlags(targetThreads) { existing, now ->
+                                                            val latestMsgMs =
+                                                                timestampByKey[existing.threadKey] ?: 0L
+                                                            val effectiveUpdatedAt =
+                                                                if (archived) maxOf(now, latestMsgMs) else now
                                                             existing.copy(
                                                                 isArchived = archived,
-                                                                updatedAtMillis = now,
+                                                                updatedAtMillis = effectiveUpdatedAt,
                                                             )
                                                         }
                                                     }
@@ -2696,6 +2785,65 @@ class MainActivity : FragmentActivity() {
         return moved
     }
 
+    private fun hydrateThreadDraftPreviews(
+        threads: List<InboxThreadSummary>,
+        draftsByThreadKey: Map<String, ThreadDraftSummary>,
+    ): List<InboxThreadSummary> {
+        if (threads.isEmpty()) return threads
+        val needsFallbackLookup =
+            threads.any { thread ->
+                !thread.hasDraft &&
+                    thread.draftPreview.isNullOrBlank() &&
+                    draftsByThreadKey[thread.threadKey]?.draftBody.isNullOrBlank()
+            }
+        val fallbackDraftsByKey =
+            if (needsFallbackLookup) {
+                loadFallbackReplyDraftsByKey()
+            } else {
+                emptyMap()
+            }
+        return mergeThreadDraftPreviews(
+            threads = threads,
+            draftsByThreadKey = draftsByThreadKey,
+            fallbackDraftsByKey = fallbackDraftsByKey,
+        )
+    }
+
+    private fun loadFallbackReplyDraftsByKey(): Map<String, String> =
+        runCatching {
+            val db = privateSmsDatabase.get().openHelper.readableDatabase
+            buildMap {
+                db
+                    .query(
+                        "SELECT metadata_key, metadata_value FROM app_metadata WHERE metadata_key LIKE 'reply_draft:%'",
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val key = cursor.getString(0)
+                            val value = cursor.getString(1)
+                            if (!key.isNullOrBlank() && !value.isNullOrBlank()) {
+                                put(key, value)
+                            }
+                        }
+                    }
+            }
+        }.getOrDefault(emptyMap())
+
+    private suspend fun autoUnarchiveThreadsWithNewActivity(archivedThreads: List<InboxThreadSummary>) {
+        val dao = runCatching { privateSmsDatabase.get().threadTriageStateDao() }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        val toUnarchive = mutableListOf<ThreadTriageStateEntity>()
+        for (thread in archivedThreads) {
+            val existing = dao.getByThreadKey(thread.threadKey) ?: continue
+            if (existing.isArchived && thread.timestampEpochMs > existing.updatedAtMillis) {
+                toUnarchive += existing.copy(isArchived = false, updatedAtMillis = now)
+            }
+        }
+        if (toUnarchive.isNotEmpty()) {
+            dao.upsertAll(toUnarchive)
+            backgroundInboxSorter.refreshInboxIfAuthorized()
+        }
+    }
+
     private suspend fun updateThreadTriageFlags(
         threads: List<InboxThreadSummary>,
         transform: (ThreadTriageStateEntity, Long) -> ThreadTriageStateEntity,
@@ -3118,6 +3266,7 @@ internal fun MainWorkspaceShell(
     onToggleArchiveThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onToggleMuteThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onToggleReadThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
+    onMarkAllRead: (List<InboxThreadSummary>) -> Unit = { targets -> onToggleReadThreads(targets, true) },
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
@@ -3195,6 +3344,7 @@ internal fun MainWorkspaceShell(
                                 onToggleArchiveThreads = onToggleArchiveThreads,
                                 onToggleMuteThreads = onToggleMuteThreads,
                                 onToggleReadThreads = onToggleReadThreads,
+                                onMarkAllRead = onMarkAllRead,
                                 onMoveThreadsToCategory = onMoveThreadsToCategory,
                                 retryingMmsThreadKeys = retryingMmsThreadKeys,
                                 onRetryMmsClick = onRetryMmsClick,
@@ -3301,6 +3451,7 @@ fun InboxHomeScreen(
     onToggleArchiveThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onToggleMuteThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onToggleReadThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
+    onMarkAllRead: (List<InboxThreadSummary>) -> Unit = { targets -> onToggleReadThreads(targets, true) },
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
@@ -3351,13 +3502,13 @@ fun InboxHomeScreen(
 
     val effectiveStatusBanner = statusBannerMessage ?: localOtpCopiedBanner
 
-    val tabMatchingUnreadCount =
+    val tabMatchingUnreadThreads =
         remember(threads, selectedTab, selectedCustomFolder, starredMessageIndex) {
             val folder = selectedCustomFolder
             if (folder != null) {
-                threads.count { !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.isUnread }
+                threads.filter { !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.isUnread }
             } else {
-                threads.count {
+                threads.filter {
                     threadMatchesInboxFilter(
                         thread = it,
                         tab = selectedTab,
@@ -3367,6 +3518,8 @@ fun InboxHomeScreen(
                 }
             }
         }
+    val tabMatchingUnreadCount = tabMatchingUnreadThreads.size
+    val archivedThreadCount = remember(threads) { threads.count { it.isArchived } }
     val visibleThreads =
         remember(threads, selectedTab, selectedCustomFolder, unreadOnly, starredMessageIndex) {
             val folder = selectedCustomFolder
@@ -3398,6 +3551,8 @@ fun InboxHomeScreen(
 
     val triggerThreadAction: (InboxThreadSummary, InboxSwipeAction) -> Unit = { thread, action ->
         when (action) {
+            InboxSwipeAction.OFF -> Unit
+            InboxSwipeAction.PIN -> onTogglePinThreads(listOf(thread), !thread.isPinned)
             InboxSwipeAction.MARK_READ_UNREAD -> {
                 if (isSmsRoleHeld) {
                     onToggleReadThreads(listOf(thread), thread.isUnread)
@@ -3693,6 +3848,27 @@ fun InboxHomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         OfflinePrivateBadge()
+                        if (tabMatchingUnreadThreads.isNotEmpty()) {
+                            IconButton(
+                                enabled = isSmsRoleHeld,
+                                onClick = { onMarkAllRead(tabMatchingUnreadThreads) },
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag(InboxTestTags.MARK_ALL_READ_BUTTON),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DoneAll,
+                                    contentDescription = stringResource(R.string.inbox_mark_all_read_cd),
+                                    tint =
+                                        if (isSmsRoleHeld) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                )
+                            }
+                        }
                         if (selectedTab == InboxFilterTab.PROMOTIONS) {
                             IconButton(
                                 onClick = onOpenOffersClick,
@@ -3997,6 +4173,19 @@ fun InboxHomeScreen(
                     }
                 }
 
+                if (archivedThreadCount > 0 && (selectedCustomFolder != null || selectedTab != InboxFilterTab.ARCHIVED)) {
+                    item(key = "archived_chats_entry") {
+                        InboxArchivedChatsEntry(
+                            archivedCount = archivedThreadCount,
+                            onClick = {
+                                selectedCustomFolder = null
+                                selectedTab = InboxFilterTab.ARCHIVED
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
                 if (sortingState !is InboxSortingState.UpToDate) {
                     item(key = "sorting_status_card") {
                         InboxSortingStatusCard(
@@ -4012,6 +4201,7 @@ fun InboxHomeScreen(
                             activeFilterLabel = selectedCustomFolder ?: selectedTab.label,
                             isAllMessagesSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ALL_MESSAGES,
                             isStarredSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED,
+                            isArchivedSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ARCHIVED,
                             unreadOnly = unreadOnly,
                             onShowAllClick = {
                                 selectedCustomFolder = null
@@ -4032,6 +4222,17 @@ fun InboxHomeScreen(
                         val isThreadSelected = thread.threadKey in selectedThreadKeys
                         val isThreadRetryingMms = thread.threadKey in retryingMmsThreadKeys
                         val hasStarredContent = threadHasStarredContent(thread, starredMessageIndex)
+                        val rowMenuActions =
+                            InboxThreadMenuActions(
+                                onTogglePin = { onTogglePinThreads(listOf(thread), !thread.isPinned) },
+                                onToggleStar = { onToggleStarThreads(listOf(thread), !thread.isStarred) },
+                                onToggleRead = { onToggleReadThreads(listOf(thread), thread.isUnread) },
+                                onToggleArchive = { onToggleArchiveThreads(listOf(thread), !thread.isArchived) },
+                                onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isMuted) },
+                                onMoveTo = { moveToSheetThreads = listOf(thread) },
+                                onLockToVault = { onLockThreadsToVault(listOf(thread)) },
+                                onMoveToTrash = { onMoveThreadsToTrash(listOf(thread)) },
+                            )
                         InboxSwipeableThreadRow(
                             thread = thread,
                             isSelectionMode = isSelectionMode,
@@ -4049,6 +4250,8 @@ fun InboxHomeScreen(
                                 leftSwipeAction = leftSwipeAction,
                                 rightSwipeAction = rightSwipeAction,
                                 isSmsRoleHeld = isSmsRoleHeld,
+                                showOverflowMenu = !isSelectionMode,
+                                menuActions = rowMenuActions,
                                 onTriggerSwipeAction = { action -> triggerThreadAction(thread, action) },
                                 onClick = {
                                     if (isSelectionMode) {
@@ -4344,6 +4547,8 @@ internal fun InboxThreadRow(
     leftSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_LEFT,
     rightSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_RIGHT,
     isSmsRoleHeld: Boolean = true,
+    showOverflowMenu: Boolean = false,
+    menuActions: InboxThreadMenuActions = InboxThreadMenuActions(),
     onTriggerSwipeAction: (InboxSwipeAction) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -4415,7 +4620,7 @@ internal fun InboxThreadRow(
                         true
                     },
                 )
-                if (!leftSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld) {
+                if (leftSwipeAction != InboxSwipeAction.OFF && (!leftSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)) {
                     add(
                         CustomAccessibilityAction(label = leftSwipeLabel) {
                             onTriggerSwipeAction(leftSwipeAction)
@@ -4423,7 +4628,10 @@ internal fun InboxThreadRow(
                         },
                     )
                 }
-                if (rightSwipeAction != leftSwipeAction && (!rightSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)) {
+                val rightActionEnabled =
+                    rightSwipeAction != InboxSwipeAction.OFF &&
+                        (!rightSwipeAction.requiresDefaultSmsRole || isSmsRoleHeld)
+                if (rightActionEnabled && rightSwipeAction != leftSwipeAction) {
                     add(
                         CustomAccessibilityAction(label = rightSwipeLabel) {
                             onTriggerSwipeAction(rightSwipeAction)
@@ -4605,36 +4813,66 @@ internal fun InboxThreadRow(
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (thread.isMms) {
-                        PrivateSmsAccentIcon(
-                            imageVector = Icons.Filled.Image,
-                            contentDescription = stringResource(R.string.inbox_indicator_mms),
-                            modifier =
-                                Modifier
-                                    .padding(top = 2.dp)
-                                    .size(16.dp),
+                    if (thread.hasDraft) {
+                        InboxThreadBadge(
+                            text = stringResource(R.string.inbox_badge_draft),
+                            backgroundColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            bold = true,
+                            modifier = Modifier.testTag(InboxTestTags.draftBadge(thread.threadKey)),
+                        )
+                        val draftText = thread.draftPreview?.takeIf { it.isNotBlank() } ?: thread.snippet
+                        Text(
+                            text = draftText,
+                            modifier = Modifier.testTag(InboxTestTags.draftPreview(thread.threadKey)),
+                            style =
+                                MaterialTheme.typography.bodyMedium.copy(
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        if (thread.isMms) {
+                            PrivateSmsAccentIcon(
+                                imageVector = Icons.Filled.Image,
+                                contentDescription = stringResource(R.string.inbox_indicator_mms),
+                                modifier =
+                                    Modifier
+                                        .padding(top = 2.dp)
+                                        .size(16.dp),
+                            )
+                        }
+                        Text(
+                            text = thread.snippet,
+                            style =
+                                MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (thread.isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                            color =
+                                if (thread.isUnread) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = thread.snippet,
-                        style =
-                            MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = if (thread.isUnread) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                        color =
-                            if (thread.isUnread) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
                 if (thread.isUnread) {
                     InboxNumericUnreadBadge(
                         unreadCount = thread.unreadCount,
                         modifier = Modifier.testTag(InboxTestTags.unreadBadge(thread.threadKey)),
+                    )
+                }
+                if (showOverflowMenu) {
+                    InboxThreadOverflowMenu(
+                        thread = thread,
+                        isSmsRoleHeld = isSmsRoleHeld,
+                        actions = menuActions,
                     )
                 }
             }
@@ -4645,6 +4883,7 @@ internal fun InboxThreadRow(
             val hasBadges =
                 thread.isOtp ||
                     thread.hasAutoPayNotice ||
+                    thread.isArchived ||
                     simBadgeLabel != null ||
                     showMmsBadge
             if (hasBadges) {
@@ -4653,6 +4892,15 @@ internal fun InboxThreadRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (thread.isArchived) {
+                        InboxThreadBadge(
+                            text = stringResource(R.string.inbox_badge_archived),
+                            backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            bold = false,
+                            modifier = Modifier.testTag(InboxTestTags.archivedBadge(thread.threadKey)),
+                        )
+                    }
                     if (thread.isOtp) {
                         InboxThreadBadge(
                             text = stringResource(R.string.inbox_badge_otp),
@@ -4728,8 +4976,10 @@ private fun InboxThreadBadge(
     backgroundColor: Color,
     contentColor: Color,
     bold: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
+        modifier = modifier,
         shape = CircleShape,
         color = backgroundColor,
     ) {
@@ -4750,6 +5000,7 @@ private fun InboxEmptyThreadsCard(
     activeFilterLabel: String,
     isAllMessagesSelected: Boolean,
     isStarredSelected: Boolean = false,
+    isArchivedSelected: Boolean = false,
     unreadOnly: Boolean = false,
     onShowAllClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -4767,7 +5018,12 @@ private fun InboxEmptyThreadsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                imageVector = if (isStarredSelected && !unreadOnly) Icons.Outlined.StarOutline else Icons.Outlined.Sms,
+                imageVector =
+                    when {
+                        isStarredSelected && !unreadOnly -> Icons.Outlined.StarOutline
+                        isArchivedSelected && !unreadOnly -> Icons.Outlined.Archive
+                        else -> Icons.Outlined.Sms
+                    },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp),
@@ -4785,10 +5041,10 @@ private fun InboxEmptyThreadsCard(
             )
             Text(
                 text =
-                    if (isStarredSelected && !unreadOnly) {
-                        stringResource(R.string.inbox_empty_starred_subtitle)
-                    } else {
-                        stringResource(R.string.inbox_empty_default_subtitle)
+                    when {
+                        isStarredSelected && !unreadOnly -> stringResource(R.string.inbox_empty_starred_subtitle)
+                        isArchivedSelected && !unreadOnly -> stringResource(R.string.inbox_empty_archived_subtitle)
+                        else -> stringResource(R.string.inbox_empty_default_subtitle)
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = LocalPrivateSmsExtendedColors.current.subtleText,

@@ -2,11 +2,13 @@ package com.mysmsapp.privatesms
 
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -22,6 +24,7 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -53,6 +56,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    private val threadTriageStateDao: ThreadTriageStateDao? = null,
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
@@ -61,6 +65,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         scheduleCoordinator: DirectBootScheduleCoordinator,
         contactsResolver: ContactsResolver,
         activeSimProvider: ActiveSimProvider,
+        threadTriageStateDao: ThreadTriageStateDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -72,6 +77,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         clockMillis = { System.currentTimeMillis() },
         contactsResolver = contactsResolver,
         activeSimProvider = activeSimProvider,
+        threadTriageStateDao = threadTriageStateDao,
     )
 
     private val passbookDirty = AtomicBoolean(false)
@@ -99,8 +105,30 @@ class SqlCipherTelephonySmsBatchIngestor(
         if (evaluated.any { isFinancialDecision(it.decision) || it.decision.phishingBanner != null }) {
             passbookDirty.set(true)
         }
+        autoUnarchiveThreadsForNewMessages(visibleMessages, nowMs)
         extractSmartCards(evaluated, nowMs)
         return decisionById
+    }
+
+    private suspend fun autoUnarchiveThreadsForNewMessages(
+        messages: List<IngestedTelephonyMessage>,
+        nowMs: Long,
+    ) {
+        val dao = threadTriageStateDao ?: return
+        val maxTimestampByKey = buildMaxTimestampByThreadKey(messages)
+        if (maxTimestampByKey.isEmpty()) return
+        val toUnarchive =
+            maxTimestampByKey.mapNotNull { (threadKey, latestMsgMs) ->
+                val existing = dao.getByThreadKey(threadKey)
+                if (existing != null && existing.isArchived && latestMsgMs > existing.updatedAtMillis) {
+                    existing.copy(isArchived = false, updatedAtMillis = nowMs)
+                } else {
+                    null
+                }
+            }
+        if (toUnarchive.isNotEmpty()) {
+            dao.upsertAll(toUnarchive)
+        }
     }
 
     internal fun mapToIncomingSmsBatch(messages: List<IngestedTelephonyMessage>): List<IncomingSms> {
@@ -290,5 +318,49 @@ class SqlCipherTelephonySmsBatchIngestor(
                 MessageLabel.MANDATE,
                 MessageLabel.LOAN,
             )
+    }
+}
+
+private const val GROUPING_PHONE_DIGITS = 10
+
+private fun buildMaxTimestampByThreadKey(messages: List<IngestedTelephonyMessage>): Map<String, Long> {
+    val maxTimestampByKey = HashMap<String, Long>()
+    for (msg in messages) {
+        for (threadKey in resolveCandidateThreadKeysForMessage(msg)) {
+            val currentMax = maxTimestampByKey[threadKey]
+            if (currentMax == null || msg.timestampEpochMs > currentMax) {
+                maxTimestampByKey[threadKey] = msg.timestampEpochMs
+            }
+        }
+    }
+    return maxTimestampByKey
+}
+
+private fun resolveCandidateThreadKeysForMessage(msg: IngestedTelephonyMessage): List<String> {
+    if (msg.threadId > 0L) {
+        return listOf("thread:${msg.threadId}")
+    }
+    val trimmed = msg.senderAddress.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    return buildSet {
+        val groupingKey = normalizeSenderForGrouping(trimmed)
+        if (groupingKey.isNotEmpty() && groupingKey != "unknown") {
+            add("sender:$groupingKey")
+        }
+        val canonicalKey = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
+        if (canonicalKey.isNotEmpty()) {
+            add("sender:$canonicalKey")
+        }
+    }.toList()
+}
+
+private fun normalizeSenderForGrouping(sender: String): String {
+    val trimmed = sender.trim()
+    if (trimmed.isEmpty()) return "unknown"
+    val digitsOnly = trimmed.filter { it.isDigit() }
+    return if (digitsOnly.length >= GROUPING_PHONE_DIGITS && trimmed.none { it.isLetter() }) {
+        digitsOnly.takeLast(GROUPING_PHONE_DIGITS)
+    } else {
+        trimmed.uppercase(Locale.ROOT)
     }
 }

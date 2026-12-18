@@ -217,8 +217,6 @@ class WaveAh1InboxScamOtpFixesTest {
             outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
             ioDispatcher = testDispatcher,
             draftSaveDebounceMs = 0L,
-            classificationAuditDao = db.classificationAuditDao(),
-            extractedOfferDao = db.extractedOfferDao(),
         )
 
     @Test
