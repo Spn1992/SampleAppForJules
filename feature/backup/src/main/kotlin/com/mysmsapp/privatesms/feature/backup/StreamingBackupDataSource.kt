@@ -105,6 +105,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun smsCustomFolderName(providerMessageId: Long): String? = null
 
+    fun smsThreadId(providerMessageId: Long): Long? = null
+
     fun blockRules(): Sequence<BlockRuleBackupRecord> = emptySequence()
 
     fun keywordSortingRules(): Sequence<KeywordSortingRuleBackupRecord> = emptySequence()
@@ -116,6 +118,10 @@ interface StreamingBackupDataSource : AutoCloseable {
     fun singleMessageOverrides(): Sequence<SingleMessageOverrideBackupRecord> = emptySequence()
 
     fun threadTriageStates(): Sequence<ThreadTriageStateBackupRecord> = emptySequence()
+
+    fun conversationNotificationPreferences(): Sequence<ConversationNotificationPreferenceBackupRecord> = emptySequence()
+
+    fun pendingScheduledSms(): Sequence<PendingScheduledSmsBackupRecord> = emptySequence()
 
     fun reminders(): Sequence<ReminderRecord> = emptySequence()
 

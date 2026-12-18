@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.StandardBackupTransportModule
 import com.mysmsapp.privatesms.feature.backup.saf.parseBlobShaFromName
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -36,7 +37,9 @@ import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @Serializable
 private data class DriveFileListResponse(
@@ -698,7 +701,7 @@ class OkHttpGoogleDriveSyncClient(
                         .header("Authorization", "Bearer $accessToken")
                         .delete()
                         .build()
-                httpClient.newCall(delReq).execute().use { resp ->
+                executeCancellable(delReq).use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (resp.isSuccessful || resp.code == HTTP_NOT_FOUND) {
                         logger.info(
@@ -718,6 +721,8 @@ class OkHttpGoogleDriveSyncClient(
                         DriveDeleteOutcome.Failure(errType, "delete_http_${resp.code}")
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: IOException) {
                 logger.warn("drive_archive_delete_network_unavailable")
                 DriveDeleteOutcome.Failure(
@@ -727,98 +732,17 @@ class OkHttpGoogleDriveSyncClient(
             }
         }
 
-    @Suppress("LongMethod", "CyclomaticComplexMethod")
     override suspend fun deleteAllRemoteBackups(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
     ): DriveDeleteAllOutcome =
         withContext(Dispatchers.IO) {
             validateAllowedScope(scopeMode)
+            currentCoroutineContext().ensureActive()
             try {
-                val rootFolderId =
-                    when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
-                        is FolderResolution.Ok -> root.folderId
-                        is FolderResolution.NotFound ->
-                            return@withContext DriveDeleteAllOutcome.Success(
-                                deletedArchiveCount = 0,
-                                deletedBlobCount = 0,
-                            )
-                        is FolderResolution.Error ->
-                            return@withContext DriveDeleteAllOutcome.Failure(
-                                errorType = root.failure.errorType,
-                                diagnosticCode = root.failure.diagnosticCode,
-                            )
-                    }
-
-                val archivesOutcome = listRemoteArchives(accessToken, scopeMode)
-                val archives =
-                    when (archivesOutcome) {
-                        is DriveArchiveListOutcome.Success -> archivesOutcome.archives
-                        is DriveArchiveListOutcome.Failure ->
-                            return@withContext DriveDeleteAllOutcome.Failure(
-                                errorType = archivesOutcome.errorType,
-                                diagnosticCode = archivesOutcome.diagnosticCode,
-                            )
-                    }
-
-                var deletedArchives = 0
-                for (archive in archives) {
-                    when (val del = deleteRemoteArchive(accessToken, scopeMode, archive.fileId)) {
-                        is DriveDeleteOutcome.Success -> deletedArchives++
-                        is DriveDeleteOutcome.Failure ->
-                            return@withContext DriveDeleteAllOutcome.Failure(
-                                errorType = del.errorType,
-                                diagnosticCode = del.diagnosticCode,
-                            )
-                    }
-                }
-
-                var deletedBlobs = 0
-                val blobsFolderId =
-                    when (
-                        val blobs =
-                            resolveSubfolder(
-                                accessToken,
-                                scopeMode,
-                                rootFolderId,
-                                DriveSyncClient.BLOBS_SUBFOLDER_NAME,
-                                createIfMissing = false,
-                            )
-                    ) {
-                        is FolderResolution.Ok -> blobs.folderId
-                        else -> null
-                    }
-                if (blobsFolderId != null) {
-                    val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId).items
-                    for (blobItem in remoteBlobs) {
-                        val delReq =
-                            Request
-                                .Builder()
-                                .url("$baseApiUrl/drive/v3/files/${blobItem.id}")
-                                .header("Authorization", "Bearer $accessToken")
-                                .delete()
-                                .build()
-                        httpClient.newCall(delReq).execute().use { resp ->
-                            if (resp.isSuccessful || resp.code == HTTP_NOT_FOUND) {
-                                deletedBlobs++
-                            }
-                        }
-                    }
-                    blobFileIdCache.remove(FolderCacheKey(scopeMode, tokenFingerprint(accessToken)))
-                }
-
-                logger.info(
-                    event = "drive_delete_all_completed",
-                    attributes =
-                        mapOf(
-                            "deletedArchives" to deletedArchives.toString(),
-                            "deletedBlobs" to deletedBlobs.toString(),
-                        ),
-                )
-                DriveDeleteAllOutcome.Success(
-                    deletedArchiveCount = deletedArchives,
-                    deletedBlobCount = deletedBlobs,
-                )
+                executeDeleteAllRemoteBackups(accessToken, scopeMode)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: IOException) {
                 logger.warn("drive_delete_all_network_unavailable")
                 DriveDeleteAllOutcome.Failure(
@@ -827,6 +751,139 @@ class OkHttpGoogleDriveSyncClient(
                 )
             }
         }
+
+    private suspend fun executeDeleteAllRemoteBackups(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+    ): DriveDeleteAllOutcome {
+        val rootFolderId =
+            when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
+                is FolderResolution.Ok -> root.folderId
+                is FolderResolution.NotFound ->
+                    return DriveDeleteAllOutcome.Success(deletedArchiveCount = 0, deletedBlobCount = 0)
+                is FolderResolution.Error ->
+                    return DriveDeleteAllOutcome.Failure(
+                        errorType = root.failure.errorType,
+                        diagnosticCode = root.failure.diagnosticCode,
+                    )
+            }
+
+        val archives =
+            when (val archivesOutcome = listRemoteArchives(accessToken, scopeMode)) {
+                is DriveArchiveListOutcome.Success -> archivesOutcome.archives
+                is DriveArchiveListOutcome.Failure ->
+                    return DriveDeleteAllOutcome.Failure(
+                        errorType = archivesOutcome.errorType,
+                        diagnosticCode = archivesOutcome.diagnosticCode,
+                    )
+            }
+
+        val deletedArchives =
+            when (val archiveDeleteResult = deleteArchivesConcurrently(accessToken, scopeMode, archives)) {
+                is ArchiveBatchDeleteResult.Success -> archiveDeleteResult.deletedCount
+                is ArchiveBatchDeleteResult.Failure ->
+                    return DriveDeleteAllOutcome.Failure(
+                        errorType = archiveDeleteResult.failure.errorType,
+                        diagnosticCode = archiveDeleteResult.failure.diagnosticCode,
+                    )
+            }
+
+        currentCoroutineContext().ensureActive()
+        val deletedBlobs = deleteAllRemoteBlobsInRoot(accessToken, scopeMode, rootFolderId)
+        logger.info(
+            event = "drive_delete_all_completed",
+            attributes =
+                mapOf(
+                    "deletedArchives" to deletedArchives.toString(),
+                    "deletedBlobs" to deletedBlobs.toString(),
+                ),
+        )
+        return DriveDeleteAllOutcome.Success(
+            deletedArchiveCount = deletedArchives,
+            deletedBlobCount = deletedBlobs,
+        )
+    }
+
+    private sealed interface ArchiveBatchDeleteResult {
+        data class Success(
+            val deletedCount: Int,
+        ) : ArchiveBatchDeleteResult
+
+        data class Failure(
+            val failure: DriveDeleteOutcome.Failure,
+        ) : ArchiveBatchDeleteResult
+    }
+
+    private suspend fun deleteArchivesConcurrently(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        archives: List<DriveRemoteArchive>,
+    ): ArchiveBatchDeleteResult {
+        if (archives.isEmpty()) return ArchiveBatchDeleteResult.Success(0)
+        val semaphore = Semaphore(maxConcurrentDeletes)
+        val deletedCount = AtomicInteger(0)
+        val firstFailure = AtomicReference<DriveDeleteOutcome.Failure?>(null)
+        val childJobs = CopyOnWriteArrayList<Job>()
+
+        coroutineScope {
+            for (archive in archives) {
+                val job =
+                    launch(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            if (firstFailure.get() != null) return@withPermit
+                            when (val del = deleteRemoteArchive(accessToken, scopeMode, archive.fileId)) {
+                                is DriveDeleteOutcome.Success -> deletedCount.incrementAndGet()
+                                is DriveDeleteOutcome.Failure -> {
+                                    if (firstFailure.compareAndSet(null, del)) {
+                                        childJobs.forEach { it.cancel() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                childJobs.add(job)
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        val failure = firstFailure.get()
+        return if (failure != null) {
+            ArchiveBatchDeleteResult.Failure(failure)
+        } else {
+            ArchiveBatchDeleteResult.Success(deletedCount.get())
+        }
+    }
+
+    private suspend fun deleteAllRemoteBlobsInRoot(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        rootFolderId: String,
+    ): Int {
+        val blobsFolderId =
+            when (
+                val blobs =
+                    resolveSubfolder(
+                        accessToken,
+                        scopeMode,
+                        rootFolderId,
+                        DriveSyncClient.BLOBS_SUBFOLDER_NAME,
+                        createIfMissing = false,
+                    )
+            ) {
+                is FolderResolution.Ok -> blobs.folderId
+                else -> return 0
+            }
+        val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId).items
+        val deletedBlobs =
+            deleteFilesConcurrently(
+                accessToken = accessToken,
+                scopeMode = scopeMode,
+                fileIds = remoteBlobs.map { it.id },
+                treatNotFoundAsDeleted = true,
+            )
+        blobFileIdCache.remove(FolderCacheKey(scopeMode, tokenFingerprint(accessToken)))
+        return deletedBlobs
+    }
 
     private fun verifyEncryptedMagicPrefix(openArchiveStream: () -> InputStream) {
         val prefix = ByteArray(8)
@@ -1191,15 +1248,18 @@ class OkHttpGoogleDriveSyncClient(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         fileIds: List<String>,
+        treatNotFoundAsDeleted: Boolean = false,
         onDeleted: (String) -> Unit = {},
     ): Int {
         if (fileIds.isEmpty()) return 0
+        currentCoroutineContext().ensureActive()
         val semaphore = Semaphore(maxConcurrentDeletes)
         val deletedCount = AtomicInteger(0)
         coroutineScope {
             for (fileId in fileIds) {
                 launch(Dispatchers.IO) {
                     semaphore.withPermit {
+                        currentCoroutineContext().ensureActive()
                         val delReq =
                             Request
                                 .Builder()
@@ -1208,7 +1268,7 @@ class OkHttpGoogleDriveSyncClient(
                                 .delete()
                                 .build()
                         executeCancellable(delReq).use { delResp ->
-                            if (delResp.isSuccessful) {
+                            if (delResp.isSuccessful || (treatNotFoundAsDeleted && delResp.code == HTTP_NOT_FOUND)) {
                                 deletedCount.incrementAndGet()
                                 onDeleted(fileId)
                             } else if (delResp.code == HTTP_UNAUTHORIZED || delResp.code == HTTP_FORBIDDEN) {

@@ -169,6 +169,18 @@ sealed interface NdjsonArchiveRecord {
     data class SavedOfferBookmark(
         val record: SavedOfferBookmarkBackupRecord,
     ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("conversation_notification_preference")
+    data class ConversationNotificationPreference(
+        val record: ConversationNotificationPreferenceBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("pending_scheduled_sms")
+    data class PendingScheduledSms(
+        val record: PendingScheduledSmsBackupRecord,
+    ) : NdjsonArchiveRecord
 }
 
 data class ExtractedManifestBlobs(
