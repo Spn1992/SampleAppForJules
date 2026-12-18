@@ -326,21 +326,6 @@ class PassbookIncrementalSyncTest {
                         return realDao.getRemindersSnapshot()
                     }
 
-                    override suspend fun clearTransactions(): Int {
-                        clearCalls.incrementAndGet()
-                        return realDao.clearTransactions()
-                    }
-
-                    override suspend fun clearAccounts(): Int {
-                        clearCalls.incrementAndGet()
-                        return realDao.clearAccounts()
-                    }
-
-                    override suspend fun clearReminders(): Int {
-                        clearCalls.incrementAndGet()
-                        return realDao.clearReminders()
-                    }
-
                     override suspend fun upsertTransactions(transactions: List<FinancialTransactionEntity>) {
                         txnWrites.addAndGet(transactions.size)
                         realDao.upsertTransactions(transactions)

@@ -234,8 +234,3 @@ internal suspend fun runBackupNowAndFormatOutcome(
             failedOperation = BackupRetryOperation.LocalBackup,
         )
     }
-
-internal suspend fun runBackupNowAndFormatStatus(
-    orchestrator: com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator,
-    nowEpochMs: Long,
-): String = runBackupNowAndFormatOutcome(orchestrator, nowEpochMs).message

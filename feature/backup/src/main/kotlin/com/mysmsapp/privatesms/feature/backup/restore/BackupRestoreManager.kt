@@ -38,15 +38,18 @@ import com.mysmsapp.privatesms.feature.backup.MmsPartDigest
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
+import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.export.SmsBackupRestoreXmlImporter
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportProgress
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
@@ -75,6 +78,11 @@ interface SidecarBlobSource {
     fun blobExists(sha256Hex: String): Boolean
 
     fun openBlobInputStream(sha256Hex: String): InputStream
+
+    val supportsConcurrentDownloads: Boolean
+        get() = false
+
+    suspend fun openBlobInputStreamSuspend(sha256Hex: String): InputStream = openBlobInputStream(sha256Hex)
 }
 
 class SafSidecarBlobSource(
@@ -140,6 +148,8 @@ interface SmsRestoreSession : AutoCloseable {
     ): SmsBatchMergeStats = mergeSmsBatch(batch.map { it.first }, conflictPolicy)
 
     fun resolveSmsProviderIdByFingerprint(fingerprint: String): Long? = null
+
+    fun resolveThreadIdByNormalizedAddress(normalizedAddress: String): Long? = null
 
     override fun close() = Unit
 }
@@ -341,9 +351,15 @@ interface SmsRestoreStore {
         blobSource: SidecarBlobSource?,
     ): VaultTrashRestoreItemResult = VaultTrashRestoreItemResult()
 
-    suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean = false
+    suspend fun restoreVaultedThread(
+        record: VaultedThreadRecord,
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
+    ): Boolean = false
 
-    suspend fun restoreSuppressionTombstone(record: SuppressionTombstoneRecord): Boolean = false
+    suspend fun restoreSuppressionTombstone(
+        record: SuppressionTombstoneRecord,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Boolean = false
 
     suspend fun restoreVaultTrashSmsBatch(records: List<VaultTrashSmsRecord>): VaultTrashBatchRestoreResult {
         var vaultCount = 0
@@ -402,14 +418,16 @@ interface SmsRestoreStore {
     suspend fun restoreVaultedThreadsAndTombstonesBatch(
         vaultedThreads: List<VaultedThreadRecord>,
         tombstones: List<SuppressionTombstoneRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Pair<Int, Int> {
         var threadsRestored = 0
         for (thread in vaultedThreads) {
-            if (restoreVaultedThread(thread)) threadsRestored++
+            if (restoreVaultedThread(thread, resolveThreadIdByNormalizedAddress)) threadsRestored++
         }
         var tombstonesRestored = 0
         for (tombstone in tombstones) {
-            if (restoreSuppressionTombstone(tombstone)) tombstonesRestored++
+            if (restoreSuppressionTombstone(tombstone, resolveSmsProviderId)) tombstonesRestored++
         }
         return threadsRestored to tombstonesRestored
     }
@@ -436,11 +454,20 @@ interface SmsRestoreStore {
         resolveSmsProviderId: (String) -> Long? = { null },
     ): Int = 0
 
-    suspend fun restoreThreadTriageStatesBatch(states: List<ThreadTriageStateBackupRecord>): Int = 0
+    suspend fun restoreThreadTriageStatesBatch(
+        states: List<ThreadTriageStateBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
+    ): Int = 0
 
     suspend fun restorePassbookTransactionOverridesBatch(overrides: List<PassbookTransactionOverrideBackupRecord>): Int = 0
 
     suspend fun restorePassbookCategoryOverridesBatch(overrides: List<PassbookCategoryOverrideBackupRecord>): Int = 0
+
+    suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int = 0
+
+    suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int = 0
+
+    suspend fun restoreSavedOfferBookmarksBatch(offers: List<SavedOfferBookmarkBackupRecord>): Int = 0
 }
 
 private object NullOutputStream : OutputStream() {
@@ -480,6 +507,9 @@ class InMemorySmsRestoreStore(
     private val threadTriageStates = mutableListOf<ThreadTriageStateBackupRecord>()
     private val passbookTransactionOverrides = mutableListOf<PassbookTransactionOverrideBackupRecord>()
     private val passbookCategoryOverrides = mutableListOf<PassbookCategoryOverrideBackupRecord>()
+    private val trustedSenders = mutableListOf<TrustedSenderBackupRecord>()
+    private val passbookMonthlyBudgets = mutableListOf<PassbookMonthlyBudgetBackupRecord>()
+    private val savedOfferBookmarks = mutableListOf<SavedOfferBookmarkBackupRecord>()
 
     override suspend fun currentMessages(): List<SmsMessageRecord> = messages.toList()
 
@@ -580,12 +610,18 @@ class InMemorySmsRestoreStore(
         )
     }
 
-    override suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean {
+    override suspend fun restoreVaultedThread(
+        record: VaultedThreadRecord,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Boolean {
         vaultedThreads.add(record)
         return true
     }
 
-    override suspend fun restoreSuppressionTombstone(record: SuppressionTombstoneRecord): Boolean {
+    override suspend fun restoreSuppressionTombstone(
+        record: SuppressionTombstoneRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Boolean {
         suppressionTombstones.add(record)
         return true
     }
@@ -641,7 +677,10 @@ class InMemorySmsRestoreStore(
         return items.size
     }
 
-    override suspend fun restoreThreadTriageStatesBatch(states: List<ThreadTriageStateBackupRecord>): Int {
+    override suspend fun restoreThreadTriageStatesBatch(
+        states: List<ThreadTriageStateBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
         threadTriageStates.addAll(states)
         return states.size
     }
@@ -656,11 +695,32 @@ class InMemorySmsRestoreStore(
         return overrides.size
     }
 
+    override suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int {
+        trustedSenders.addAll(senders)
+        return senders.size
+    }
+
+    override suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int {
+        passbookMonthlyBudgets.addAll(budgets)
+        return budgets.size
+    }
+
+    override suspend fun restoreSavedOfferBookmarksBatch(offers: List<SavedOfferBookmarkBackupRecord>): Int {
+        savedOfferBookmarks.addAll(offers)
+        return offers.size
+    }
+
     fun restoredSettings(): Map<String, String> = settings.toMap()
 
     fun restoredPassbookTransactionOverrides(): List<PassbookTransactionOverrideBackupRecord> = passbookTransactionOverrides.toList()
 
     fun restoredPassbookCategoryOverrides(): List<PassbookCategoryOverrideBackupRecord> = passbookCategoryOverrides.toList()
+
+    fun restoredTrustedSenders(): List<TrustedSenderBackupRecord> = trustedSenders.toList()
+
+    fun restoredPassbookMonthlyBudgets(): List<PassbookMonthlyBudgetBackupRecord> = passbookMonthlyBudgets.toList()
+
+    fun restoredSavedOfferBookmarks(): List<SavedOfferBookmarkBackupRecord> = savedOfferBookmarks.toList()
 
     fun restoredScopedSenderRules(): List<ScopedSenderRuleBackupRecord> = scopedRules.toList()
 
@@ -1123,6 +1183,7 @@ class BackupRestoreManager(
                 processStreamingRecord(record, acc, conflictPolicy, blobSource, session, scan.blobTable, streamingMms)
             }
             flushStreamingSmsBatch(acc, session, conflictPolicy)
+            flushPendingMmsBatch(acc, scan.blobTable, blobSource, streamingMms)
 
             if (!streamingMms && (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0)) {
                 acc.mergedMms.sortBy { it.timestampEpochMs }
@@ -1130,8 +1191,8 @@ class BackupRestoreManager(
             }
 
             // Flush Vault/Trash SMS and MMS BEFORE vaulted threads and suppression tombstones
-            // so originalToRestoredMetaId resolves every tombstone reference accurately.
-            flushVaultTrashBuffers(store, acc, scan.blobTable, blobSource, includeTombstones = true)
+            // so originalToRestoredMetaId and target SMS/MMS provider indices resolve every reference accurately.
+            flushVaultTrashBuffers(store, acc, scan.blobTable, blobSource, includeTombstones = true, session = session)
 
             val auxCounts =
                 mergeAuxiliaryRecords(
@@ -1179,6 +1240,9 @@ class BackupRestoreManager(
                     "settingsRestored" to orgCounts.settingsRestored.toString(),
                     "passbookTransactionOverridesRestored" to orgCounts.passbookTransactionOverridesRestored.toString(),
                     "passbookCategoryOverridesRestored" to orgCounts.passbookCategoryOverridesRestored.toString(),
+                    "trustedSendersRestored" to orgCounts.trustedSendersRestored.toString(),
+                    "passbookMonthlyBudgetsRestored" to orgCounts.passbookMonthlyBudgetsRestored.toString(),
+                    "savedOfferBookmarksRestored" to orgCounts.savedOfferBookmarksRestored.toString(),
                     "schemaVersion" to schemaVersion.toString(),
                 ),
         )
@@ -1243,16 +1307,7 @@ class BackupRestoreManager(
                 }
             }
             is NdjsonArchiveRecord.Mms ->
-                if (streamingMms) {
-                    applyStreamingMmsRecord(store, record.record, acc, blobTable, blobSource)
-                } else {
-                    applyIncomingMmsRecord(
-                        incomingMms = record.record,
-                        acc = acc,
-                        blobTable = blobTable,
-                        blobSource = blobSource,
-                    )
-                }
+                processMmsStreamingRecord(record.record, acc, blobTable, blobSource, streamingMms)
             is NdjsonArchiveRecord.VaultTrashSms,
             is NdjsonArchiveRecord.VaultTrashMms,
             is NdjsonArchiveRecord.VaultedThread,
@@ -1261,16 +1316,33 @@ class BackupRestoreManager(
             is NdjsonArchiveRecord.Rule -> accumulateRuleRecord(record, acc)
             is NdjsonArchiveRecord.Reminder -> acc.incomingReminders.add(record.record)
             is NdjsonArchiveRecord.Finance -> acc.incomingFinance.add(record.record)
-            is NdjsonArchiveRecord.BlockRule,
-            is NdjsonArchiveRecord.KeywordSortingRule,
-            is NdjsonArchiveRecord.CustomFolder,
-            is NdjsonArchiveRecord.StarredMessage,
-            is NdjsonArchiveRecord.SingleMessageOverride,
-            is NdjsonArchiveRecord.ThreadTriageState,
-            is NdjsonArchiveRecord.PassbookTransactionOverride,
-            is NdjsonArchiveRecord.PassbookCategoryOverride,
-            -> processOrganizationStreamingRecord(record, acc)
             is NdjsonArchiveRecord.BlobRef -> Unit
+            else -> processOrganizationStreamingRecord(record, acc)
+        }
+    }
+
+    private suspend fun processMmsStreamingRecord(
+        mms: MmsMessageRecord,
+        acc: StreamingApplyAccumulator,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        streamingMms: Boolean,
+    ) {
+        when {
+            blobSource?.supportsConcurrentDownloads == true -> {
+                acc.pendingMmsBatch.add(mms)
+                if (acc.pendingMmsBatch.size >= MMS_CONCURRENT_RESTORE_BATCH_SIZE) {
+                    flushPendingMmsBatch(acc, blobTable, blobSource, streamingMms)
+                }
+            }
+            streamingMms -> applyStreamingMmsRecord(store, mms, acc, blobTable, blobSource)
+            else ->
+                applyIncomingMmsRecord(
+                    incomingMms = mms,
+                    acc = acc,
+                    blobTable = blobTable,
+                    blobSource = blobSource,
+                )
         }
     }
 
@@ -1279,39 +1351,83 @@ class BackupRestoreManager(
         acc: StreamingApplyAccumulator,
     ) {
         when (record) {
-            is NdjsonArchiveRecord.BlockRule -> {
-                acc.blockRuleBuffer.add(record.record)
-                if (acc.blockRuleBuffer.size >= ORG_RECORD_BATCH_SIZE) {
-                    acc.blockRulesRestored += store.restoreBlockRulesBatch(acc.blockRuleBuffer)
-                    acc.blockRuleBuffer.clear()
-                }
-            }
-            is NdjsonArchiveRecord.KeywordSortingRule -> {
-                acc.keywordSortingRuleBuffer.add(record.record)
-                if (acc.keywordSortingRuleBuffer.size >= ORG_RECORD_BATCH_SIZE) {
-                    acc.keywordSortingRulesRestored += store.restoreKeywordSortingRulesBatch(acc.keywordSortingRuleBuffer)
-                    acc.keywordSortingRuleBuffer.clear()
-                }
-            }
-            is NdjsonArchiveRecord.CustomFolder -> {
-                acc.customFolderBuffer.add(record.record)
-                if (acc.customFolderBuffer.size >= ORG_RECORD_BATCH_SIZE) {
-                    acc.customFoldersRestored += store.restoreCustomFoldersBatch(acc.customFolderBuffer)
-                    acc.customFolderBuffer.clear()
-                }
-            }
+            is NdjsonArchiveRecord.BlockRule ->
+                acc.blockRulesRestored +=
+                    bufferAndFlushOrgBatch(acc.blockRuleBuffer, record.record, store::restoreBlockRulesBatch)
+            is NdjsonArchiveRecord.KeywordSortingRule ->
+                acc.keywordSortingRulesRestored +=
+                    bufferAndFlushOrgBatch(
+                        acc.keywordSortingRuleBuffer,
+                        record.record,
+                        store::restoreKeywordSortingRulesBatch,
+                    )
+            is NdjsonArchiveRecord.CustomFolder ->
+                acc.customFoldersRestored +=
+                    bufferAndFlushOrgBatch(acc.customFolderBuffer, record.record, store::restoreCustomFoldersBatch)
             is NdjsonArchiveRecord.StarredMessage -> acc.starredMessageBuffer.add(record.record)
             is NdjsonArchiveRecord.SingleMessageOverride -> acc.singleMessageOverrideBuffer.add(record.record)
-            is NdjsonArchiveRecord.ThreadTriageState -> {
-                acc.threadTriageBuffer.add(record.record)
-                if (acc.threadTriageBuffer.size >= ORG_RECORD_BATCH_SIZE) {
-                    acc.threadTriageStatesRestored += store.restoreThreadTriageStatesBatch(acc.threadTriageBuffer)
-                    acc.threadTriageBuffer.clear()
-                }
-            }
+            is NdjsonArchiveRecord.ThreadTriageState -> acc.threadTriageBuffer.add(record.record)
             is NdjsonArchiveRecord.PassbookTransactionOverride -> acc.passbookTransactionOverrideBuffer.add(record.record)
             is NdjsonArchiveRecord.PassbookCategoryOverride -> acc.passbookCategoryOverrideBuffer.add(record.record)
+            is NdjsonArchiveRecord.TrustedSender -> acc.trustedSenderBuffer.add(record.record)
+            is NdjsonArchiveRecord.PassbookMonthlyBudget -> acc.passbookMonthlyBudgetBuffer.add(record.record)
+            is NdjsonArchiveRecord.SavedOfferBookmark -> acc.savedOfferBookmarkBuffer.add(record.record)
             else -> Unit
+        }
+    }
+
+    private suspend inline fun <T> bufferAndFlushOrgBatch(
+        buffer: MutableList<T>,
+        item: T,
+        flush: suspend (List<T>) -> Int,
+    ): Int {
+        buffer.add(item)
+        if (buffer.size < ORG_RECORD_BATCH_SIZE) return 0
+        val count = flush(buffer)
+        buffer.clear()
+        return count
+    }
+
+    private suspend fun flushPendingMmsBatch(
+        acc: StreamingApplyAccumulator,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        streamingMms: Boolean,
+    ) {
+        if (acc.pendingMmsBatch.isEmpty()) return
+        val batch = acc.pendingMmsBatch.toList()
+        acc.pendingMmsBatch.clear()
+        val batchShas =
+            batch.flatMapTo(HashSet()) { mms ->
+                mms.parts.mapNotNull { it.blobSha256 }
+            }
+        val prefetched =
+            if (blobSource != null && blobSource.supportsConcurrentDownloads && batchShas.isNotEmpty()) {
+                prefetchSidecarBlobs(
+                    requestedShas = batchShas,
+                    blobTable = blobTable,
+                    blobSource = blobSource,
+                    ioDispatcher = dispatcherProvider.io,
+                )
+            } else {
+                null
+            }
+        val effectiveBlobSource = prefetched ?: blobSource
+        try {
+            for (mms in batch) {
+                if (streamingMms) {
+                    applyStreamingMmsRecord(store, mms, acc, blobTable, effectiveBlobSource)
+                } else {
+                    applyIncomingMmsRecord(
+                        incomingMms = mms,
+                        acc = acc,
+                        blobTable = blobTable,
+                        blobSource = effectiveBlobSource,
+                    )
+                }
+            }
+        } finally {
+            prefetched?.close()
         }
     }
 
@@ -1449,6 +1565,7 @@ private class StreamingApplyAccumulator(
     val vaultTrashMmsBuffer = ArrayList<VaultTrashMmsRecord>(VAULT_MMS_BATCH_SIZE)
     val vaultedThreadBuffer = ArrayList<VaultedThreadRecord>(VAULT_META_BATCH_SIZE)
     val suppressionTombstoneBuffer = ArrayList<SuppressionTombstoneRecord>(VAULT_META_BATCH_SIZE)
+    val pendingMmsBatch = ArrayList<MmsMessageRecord>(MMS_CONCURRENT_RESTORE_BATCH_SIZE)
 
     val incomingSettings = LinkedHashMap<String, String>()
     val incomingRules = ArrayList<SenderRuleRecord>()
@@ -1464,6 +1581,9 @@ private class StreamingApplyAccumulator(
     val threadTriageBuffer = ArrayList<ThreadTriageStateBackupRecord>()
     val passbookTransactionOverrideBuffer = ArrayList<PassbookTransactionOverrideBackupRecord>()
     val passbookCategoryOverrideBuffer = ArrayList<PassbookCategoryOverrideBackupRecord>()
+    val trustedSenderBuffer = ArrayList<TrustedSenderBackupRecord>()
+    val passbookMonthlyBudgetBuffer = ArrayList<PassbookMonthlyBudgetBackupRecord>()
+    val savedOfferBookmarkBuffer = ArrayList<SavedOfferBookmarkBackupRecord>()
 
     var blockRulesRestored = 0
     var keywordSortingRulesRestored = 0
@@ -1473,6 +1593,9 @@ private class StreamingApplyAccumulator(
     var threadTriageStatesRestored = 0
     var passbookTransactionOverridesRestored = 0
     var passbookCategoryOverridesRestored = 0
+    var trustedSendersRestored = 0
+    var passbookMonthlyBudgetsRestored = 0
+    var savedOfferBookmarksRestored = 0
 
     fun applyVaultTrashBatchResult(result: VaultTrashBatchRestoreResult) {
         vaultItemsRestored += result.vaultItemsRestored
@@ -1564,7 +1687,10 @@ private suspend fun flushOrganizationRecords(
         acc.customFolderBuffer.clear()
     }
     if (acc.threadTriageBuffer.isNotEmpty()) {
-        acc.threadTriageStatesRestored += store.restoreThreadTriageStatesBatch(acc.threadTriageBuffer)
+        for (chunk in acc.threadTriageBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            acc.threadTriageStatesRestored +=
+                store.restoreThreadTriageStatesBatch(chunk, session::resolveThreadIdByNormalizedAddress)
+        }
         acc.threadTriageBuffer.clear()
     }
     if (acc.starredMessageBuffer.isNotEmpty()) {
@@ -1598,6 +1724,9 @@ private suspend fun flushOrganizationRecords(
         settingsRestored = settingsRestored,
         passbookTransactionOverridesRestored = acc.passbookTransactionOverridesRestored,
         passbookCategoryOverridesRestored = acc.passbookCategoryOverridesRestored,
+        trustedSendersRestored = acc.trustedSendersRestored,
+        passbookMonthlyBudgetsRestored = acc.passbookMonthlyBudgetsRestored,
+        savedOfferBookmarksRestored = acc.savedOfferBookmarksRestored,
     )
 }
 
@@ -1616,6 +1745,24 @@ private suspend fun flushPassbookOverrideBuffers(
             acc.passbookCategoryOverridesRestored += store.restorePassbookCategoryOverridesBatch(chunk)
         }
         acc.passbookCategoryOverrideBuffer.clear()
+    }
+    if (acc.trustedSenderBuffer.isNotEmpty()) {
+        for (chunk in acc.trustedSenderBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            acc.trustedSendersRestored += store.restoreTrustedSendersBatch(chunk)
+        }
+        acc.trustedSenderBuffer.clear()
+    }
+    if (acc.passbookMonthlyBudgetBuffer.isNotEmpty()) {
+        for (chunk in acc.passbookMonthlyBudgetBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            acc.passbookMonthlyBudgetsRestored += store.restorePassbookMonthlyBudgetsBatch(chunk)
+        }
+        acc.passbookMonthlyBudgetBuffer.clear()
+    }
+    if (acc.savedOfferBookmarkBuffer.isNotEmpty()) {
+        for (chunk in acc.savedOfferBookmarkBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            acc.savedOfferBookmarksRestored += store.restoreSavedOfferBookmarksBatch(chunk)
+        }
+        acc.savedOfferBookmarkBuffer.clear()
     }
 }
 
@@ -1816,28 +1963,22 @@ private suspend fun processVaultTrashStreamingRecord(
         }
         is NdjsonArchiveRecord.VaultedThread -> {
             acc.vaultedThreadBuffer.add(record.record)
-            if (acc.vaultedThreadBuffer.size >= VAULT_META_BATCH_SIZE) {
-                val (threadsRestored, _) = store.restoreVaultedThreadsAndTombstonesBatch(acc.vaultedThreadBuffer, emptyList())
-                acc.vaultedThreadsRestored += threadsRestored
-                acc.vaultedThreadBuffer.clear()
-            }
         }
         is NdjsonArchiveRecord.SuppressionTombstone -> {
             acc.suppressionTombstoneBuffer.add(record.record)
-            if (acc.suppressionTombstoneBuffer.size >= VAULT_META_BATCH_SIZE) {
-                flushVaultTrashBuffers(store, acc, blobTable, blobSource, includeTombstones = true)
-            }
         }
         else -> Unit
     }
 }
 
+@Suppress("LongParameterList")
 private suspend fun flushVaultTrashBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
     blobTable: Map<String, SidecarBlobReference>,
     blobSource: SidecarBlobSource?,
     includeTombstones: Boolean,
+    session: SmsRestoreSession? = null,
 ) {
     if (acc.vaultTrashSmsBuffer.isNotEmpty()) {
         acc.applyVaultTrashBatchResult(store.restoreVaultTrashSmsBatch(acc.vaultTrashSmsBuffer))
@@ -1848,10 +1989,14 @@ private suspend fun flushVaultTrashBuffers(
         acc.vaultTrashMmsBuffer.clear()
     }
     if (includeTombstones && (acc.vaultedThreadBuffer.isNotEmpty() || acc.suppressionTombstoneBuffer.isNotEmpty())) {
+        val resolveSmsId: (String) -> Long? = session?.let { it::resolveSmsProviderIdByFingerprint } ?: { null }
+        val resolveThreadId: (String) -> Long? = session?.let { it::resolveThreadIdByNormalizedAddress } ?: { null }
         val (threadsRestored, tombstonesRestored) =
             store.restoreVaultedThreadsAndTombstonesBatch(
                 vaultedThreads = acc.vaultedThreadBuffer,
                 tombstones = acc.suppressionTombstoneBuffer,
+                resolveSmsProviderId = resolveSmsId,
+                resolveThreadIdByNormalizedAddress = resolveThreadId,
             )
         acc.vaultedThreadsRestored += threadsRestored
         acc.tombstonesRestored += tombstonesRestored

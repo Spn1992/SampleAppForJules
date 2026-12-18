@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseRecoveryController
 import com.mysmsapp.privatesms.core.database.SqlCipherRekeyCoordinator
 import com.mysmsapp.privatesms.core.database.SqlCipherRekeyResult
+import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
 import com.mysmsapp.privatesms.core.security.DatabaseKeyHealth
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import com.mysmsapp.privatesms.core.security.WrappingKeyRotationResult
@@ -81,9 +82,9 @@ class SettingsDatabaseEncryptionController(
             when (val recoveryState = recoveryController.recoveryState.value) {
                 is DatabaseKeyRecoveryState.KeyUnwrapFailed ->
                     DatabaseEncryptionUiState(
-                        statusLabel = "Recovery required (${recoveryState.reason.name})",
+                        statusLabel = "Recovery required: ${describeFailureReason(recoveryState.reason)}",
                         isRecoveryMode = true,
-                        operationMessage = recoveryState.message,
+                        operationMessage = recoveryGuidanceFor(recoveryState.reason),
                     )
 
                 is DatabaseKeyRecoveryState.ResetCompleted ->
@@ -120,11 +121,11 @@ class SettingsDatabaseEncryptionController(
 
             is DatabaseKeyHealth.Corrupted ->
                 DatabaseEncryptionUiState(
-                    statusLabel = "Encryption key error (${health.reason.name})",
+                    statusLabel = "Encryption key error: ${describeFailureReason(health.reason)}",
                     wrappingKeyVersion = health.wrappingKeyVersion,
                     wrappingKeyAlias = health.wrappingKeyAlias,
                     isRecoveryMode = true,
-                    operationMessage = health.message,
+                    operationMessage = recoveryGuidanceFor(health.reason),
                 )
         }
 
@@ -149,7 +150,9 @@ class SettingsDatabaseEncryptionController(
                 is WrappingKeyRotationResult.Failed ->
                     DatabaseEncryptionOperationOutcome(
                         success = false,
-                        message = "Protection key rotation failed (${result.reason.name}): ${result.message}",
+                        message =
+                            "Could not rotate the device protection key: " +
+                                "${describeFailureReason(result.reason)}. Try again after restarting the app.",
                     )
             }
         }
@@ -168,16 +171,39 @@ class SettingsDatabaseEncryptionController(
                 is SqlCipherRekeyResult.Failed -> {
                     val stagingNote =
                         if (result.stagingPreservedForRecovery) {
-                            " Staged key preserved for automatic next-launch recovery."
+                            " Your existing data is safe and the pending key update will be recovered automatically on next launch."
                         } else {
-                            ""
+                            " Your existing encrypted database was not changed."
                         }
                     DatabaseEncryptionOperationOutcome(
                         success = false,
-                        message = "${result.message}$stagingNote",
+                        message = "Could not re-key the encrypted database.$stagingNote",
                     )
                 }
             }
+        }
+
+    private fun describeFailureReason(reason: DatabaseKeyFailureReason): String =
+        when (reason) {
+            DatabaseKeyFailureReason.KEYSTORE_KEY_MISSING -> "device encryption key is missing"
+            DatabaseKeyFailureReason.AEAD_TAG_MISMATCH -> "encryption key verification failed"
+            DatabaseKeyFailureReason.ENVELOPE_CORRUPTED -> "saved encryption key data is damaged"
+            DatabaseKeyFailureReason.KEYSTORE_ERROR -> "device security storage is unavailable"
+            DatabaseKeyFailureReason.IO_ERROR -> "could not read encryption key storage"
+        }
+
+    private fun recoveryGuidanceFor(reason: DatabaseKeyFailureReason): String =
+        when (reason) {
+            DatabaseKeyFailureReason.KEYSTORE_KEY_MISSING ->
+                "Your device security key could not be found. Restart the app or reset encrypted local storage from recovery."
+            DatabaseKeyFailureReason.AEAD_TAG_MISMATCH ->
+                "The saved encryption key could not be verified. Restart the app or restore from an encrypted backup."
+            DatabaseKeyFailureReason.ENVELOPE_CORRUPTED ->
+                "The saved encryption key file is damaged. Restore from an encrypted backup or reset local storage."
+            DatabaseKeyFailureReason.KEYSTORE_ERROR ->
+                "Device security storage is temporarily unavailable. Restart your phone and try again."
+            DatabaseKeyFailureReason.IO_ERROR ->
+                "Could not access local encryption key storage. Free up storage space and try again."
         }
 }
 

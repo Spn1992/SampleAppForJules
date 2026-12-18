@@ -3,8 +3,8 @@ package com.mysmsapp.privatesms.core.notifications
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,6 +39,16 @@ enum class NotificationPreviewPrivacyMode {
             val normalized = raw?.trim()?.uppercase()
             return entries.firstOrNull { it.name == normalized } ?: DEFAULT
         }
+
+        fun resolveEffectiveMode(
+            persistedModeRaw: String?,
+            hideSensitivePreviewsRaw: String?,
+        ): NotificationPreviewPrivacyMode {
+            if (hideSensitivePreviewsRaw?.trim()?.equals("true", ignoreCase = true) == true) {
+                return HIDE_SENDER_AND_CONTENT
+            }
+            return fromPersistedValue(persistedModeRaw)
+        }
     }
 }
 
@@ -61,50 +71,83 @@ class AppMetadataNotificationPreviewPreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) : NotificationPreviewPreferencesStore {
         override fun observeMode(): Flow<NotificationPreviewPrivacyMode> =
-            appMetadataDao
-                .observeByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)
-                .map { entity -> NotificationPreviewPrivacyMode.fromPersistedValue(entity?.metadataValue) }
-                .distinctUntilChanged()
+            combine(
+                appMetadataDao.observeByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE),
+                appMetadataDao.observeByKey(NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS),
+            ) { modeEntity, hideEntity ->
+                NotificationPreviewPrivacyMode.resolveEffectiveMode(
+                    persistedModeRaw = modeEntity?.metadataValue,
+                    hideSensitivePreviewsRaw = hideEntity?.metadataValue,
+                )
+            }.distinctUntilChanged()
 
         override suspend fun getMode(): NotificationPreviewPrivacyMode {
+            val hideEntity = appMetadataDao.getByKey(NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS)
+            if (hideEntity?.metadataValue?.trim()?.equals("true", ignoreCase = true) == true) {
+                return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+            }
             val entity = appMetadataDao.getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)
             return NotificationPreviewPrivacyMode.fromPersistedValue(entity?.metadataValue)
         }
 
         override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
+            val nowMillis = System.currentTimeMillis()
             appMetadataDao.upsertValue(
                 key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
                 value = mode.name,
-                nowMillis = System.currentTimeMillis(),
+                nowMillis = nowMillis,
             )
+            if (mode != NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
+                val hideEntity = appMetadataDao.getByKey(NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS)
+                if (hideEntity?.metadataValue?.trim()?.equals("true", ignoreCase = true) == true) {
+                    appMetadataDao.upsertValue(
+                        key = NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS,
+                        value = "false",
+                        nowMillis = nowMillis,
+                    )
+                }
+            }
         }
     }
 
 internal object NotificationPreviewPrivacyModeResolver {
     private const val OTP_MASK_PLACEHOLDER = "••••••"
 
-    fun resolve(
+    suspend fun resolveSuspend(
         preferencesStore: NotificationPreviewPreferencesStore?,
         stores: NotificationRoutingStores?,
     ): NotificationPreviewPrivacyMode {
         if (preferencesStore != null) {
             return runCatching {
-                runBlocking(Dispatchers.IO) {
-                    preferencesStore.getMode()
-                }
+                preferencesStore.getMode()
             }.getOrElse { NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT }
         }
         val dao = stores?.appMetadataDaoOrNull() ?: return NotificationPreviewPrivacyMode.DEFAULT
         return runCatching {
-            runBlocking(Dispatchers.IO) {
-                val raw =
-                    dao
-                        .getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)
-                        ?.metadataValue
-                NotificationPreviewPrivacyMode.fromPersistedValue(raw)
+            val hideRaw =
+                dao
+                    .getByKey(NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS)
+                    ?.metadataValue
+            if (hideRaw?.trim()?.equals("true", ignoreCase = true) == true) {
+                return@runCatching NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
             }
+            val raw =
+                dao
+                    .getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)
+                    ?.metadataValue
+            NotificationPreviewPrivacyMode.fromPersistedValue(raw)
         }.getOrElse { NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT }
     }
+
+    fun resolve(
+        preferencesStore: NotificationPreviewPreferencesStore?,
+        stores: NotificationRoutingStores?,
+    ): NotificationPreviewPrivacyMode =
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                resolveSuspend(preferencesStore = preferencesStore, stores = stores)
+            }
+        }.getOrElse { NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT }
 
     fun maskOtpCodeInText(
         text: String,

@@ -49,34 +49,10 @@ internal fun mergeHydratedBackupSettingsUiState(
         contentSelection = hydrated.contentSelection,
     )
 
-internal fun refreshBackupSettingsUiState(
-    current: BackupSettingsUiState,
-    configRepository: BackupConfigRepository,
-    nowEpochMs: Long,
-): BackupSettingsUiState {
-    val saf = configRepository.getSafFolderConfig()
-    val drive = configRepository.getDriveSyncStatus()
-    return current.copy(
-        safFolder = saf,
-        lastVerifiedLabel = formatSafMetadata(saf),
-        driveStatus = if (current.isDriveSupportedInFlavor) drive else drive.copy(enabled = false),
-        driveBannerAlert =
-            if (current.isDriveSupportedInFlavor) {
-                DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs)
-            } else {
-                null
-            },
-        scheduleConfig = configRepository.getScheduleConfig(),
-        contentSelection = configRepository.getContentSelection(),
-    )
-}
-
 internal data class BackupExecutionOutcomeStatus(
     val message: String,
     val failedOperation: BackupRetryOperation? = null,
 )
-
-internal fun formatBackupExecutionStatus(report: BackupExecutionReport): String = formatBackupExecutionOutcome(report).message
 
 internal fun formatBackupExecutionOutcome(report: BackupExecutionReport): BackupExecutionOutcomeStatus {
     val msgLabel = if (report.messageCount == 1) "1 message" else "${report.messageCount} messages"

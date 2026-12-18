@@ -469,9 +469,21 @@ class WaveAw2QuarantineAndSmsFeaturesTest {
         Proxy.newProxyInstance(
             SingleMessageOverrideDao::class.java.classLoader,
             arrayOf(SingleMessageOverrideDao::class.java),
-        ) { _, method, _ ->
+        ) { _, method, args ->
             when (method.name) {
                 "getAllOverrides" -> overrides
+                "getNonSpamMessageIds" ->
+                    overrides
+                        .filterNot { it.targetCategory.equals("SPAM", ignoreCase = true) }
+                        .map { it.messageId }
+                "getByMessageId" -> {
+                    val id = args?.firstOrNull() as? String
+                    overrides.firstOrNull { it.messageId == id }
+                }
+                "getByMessageIds" -> {
+                    val ids = (args?.firstOrNull() as? Collection<*>)?.mapNotNull { it as? String }?.toSet().orEmpty()
+                    overrides.filter { it.messageId in ids }
+                }
                 else -> null
             }
         } as SingleMessageOverrideDao

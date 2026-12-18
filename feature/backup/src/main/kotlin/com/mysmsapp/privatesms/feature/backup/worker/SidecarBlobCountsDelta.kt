@@ -72,6 +72,7 @@ internal fun writeVaultAndTrashRecords(
     existingBlobRefs: Map<String, SidecarBlobReference>,
     referencedBlobTable: MutableMap<String, SidecarBlobReference>,
     backupId: UUID,
+    includeMmsAttachments: Boolean = true,
 ): SidecarBlobCountsDelta {
     var newlyEncrypted = 0
     var existingSkipped = 0
@@ -90,36 +91,14 @@ internal fun writeVaultAndTrashRecords(
                     existingBlobRefs = existingBlobRefs,
                     referencedBlobTable = referencedBlobTable,
                     backupId = backupId,
+                    includeMmsAttachments = includeMmsAttachments,
                 )
             resolvedParts.add(partRecord)
             newlyEncrypted += delta.newlyEncrypted
             existingSkipped += delta.existingSkipped
         }
         ndjsonWriter.writeRecord(
-            NdjsonArchiveRecord.VaultTrashMms(
-                VaultTrashMmsRecord(
-                    originalMessageMetaId = vaultMms.originalMessageMetaId,
-                    threadId = vaultMms.threadId,
-                    address = vaultMms.address,
-                    storageState = vaultMms.storageState,
-                    originBeforeTrash = vaultMms.originBeforeTrash,
-                    timestampMillis = vaultMms.timestampMillis,
-                    isRead = vaultMms.isRead,
-                    displayTitle = vaultMms.displayTitle,
-                    previewSummary = vaultMms.previewSummary,
-                    attachmentCount = vaultMms.attachmentCount,
-                    mmsPhotoCount = vaultMms.mmsPhotoCount,
-                    trashedAtMillis = vaultMms.trashedAtMillis,
-                    purgeEligibleAtMillis = vaultMms.purgeEligibleAtMillis,
-                    createdAtMillis = vaultMms.createdAtMillis,
-                    updatedAtMillis = vaultMms.updatedAtMillis,
-                    subscriptionId = vaultMms.subscriptionId,
-                    simSlot = vaultMms.simSlot,
-                    pdu = vaultMms.pdu,
-                    addresses = vaultMms.addresses,
-                    parts = resolvedParts,
-                ),
-            ),
+            NdjsonArchiveRecord.VaultTrashMms(vaultMms.toVaultTrashMmsRecord(resolvedParts)),
         )
     }
 
@@ -137,6 +116,32 @@ internal fun writeVaultAndTrashRecords(
     )
 }
 
+private fun com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource.toVaultTrashMmsRecord(
+    resolvedParts: List<ArchivedMmsPartRecord>,
+): VaultTrashMmsRecord =
+    VaultTrashMmsRecord(
+        originalMessageMetaId = originalMessageMetaId,
+        threadId = threadId,
+        address = address,
+        storageState = storageState,
+        originBeforeTrash = originBeforeTrash,
+        timestampMillis = timestampMillis,
+        isRead = isRead,
+        displayTitle = displayTitle,
+        previewSummary = previewSummary,
+        attachmentCount = attachmentCount,
+        mmsPhotoCount = mmsPhotoCount,
+        trashedAtMillis = trashedAtMillis,
+        purgeEligibleAtMillis = purgeEligibleAtMillis,
+        createdAtMillis = createdAtMillis,
+        updatedAtMillis = updatedAtMillis,
+        subscriptionId = subscriptionId,
+        simSlot = simSlot,
+        pdu = pdu,
+        addresses = addresses,
+        parts = resolvedParts,
+    )
+
 @Suppress("LongParameterList")
 private fun resolveVaultTrashMmsPart(
     part: VaultTrashMmsPartBackupSource,
@@ -144,11 +149,18 @@ private fun resolveVaultTrashMmsPart(
     existingBlobRefs: Map<String, SidecarBlobReference>,
     referencedBlobTable: MutableMap<String, SidecarBlobReference>,
     backupId: UUID,
+    includeMmsAttachments: Boolean,
 ): Pair<ArchivedMmsPartRecord, SidecarBlobCountsDelta> {
     val streamOpener = part.openBinaryStream
     if (streamOpener == null) {
         return part.toArchivedMmsPartRecord(
-            blobSha256 = part.expectedPlaintextSha256?.lowercase(),
+            blobSha256 = if (includeMmsAttachments) part.expectedPlaintextSha256?.lowercase() else null,
+            plaintextByteSize = part.expectedPlaintextByteSize,
+        ) to SidecarBlobCountsDelta()
+    }
+    if (!includeMmsAttachments) {
+        return part.toArchivedMmsPartRecord(
+            blobSha256 = null,
             plaintextByteSize = part.expectedPlaintextByteSize,
         ) to SidecarBlobCountsDelta()
     }

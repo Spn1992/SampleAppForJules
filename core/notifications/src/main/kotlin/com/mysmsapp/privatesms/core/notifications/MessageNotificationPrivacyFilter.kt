@@ -186,7 +186,7 @@ class MessageNotificationPrivacyFilter private constructor(
         lowerSender: String,
         normalizedSender: String,
     ): Boolean =
-        triageDao.getAll().any { entity ->
+        triageDao.getMutedStates().any { entity ->
             if (!entity.isMuted) return@any false
             val rawKey = entity.threadKey.trim()
             if (rawKey.startsWith("thread:", ignoreCase = true)) return@any false

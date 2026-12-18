@@ -13,10 +13,12 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
+import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
@@ -25,6 +27,7 @@ import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -38,6 +41,7 @@ import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -59,11 +63,14 @@ import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
@@ -90,6 +97,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val logger: PrivacySafeLogger
     private val scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>?
     private val dispatcherProvider: DispatcherProvider
+    private val addressNormalizer = SenderAddressNormalizer()
     private val mmsAndVaultHelper: PersistentMmsAndVaultRestoreHelper
 
     @Inject
@@ -117,6 +125,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 attachmentCrypto = attachmentCrypto,
                 smsRoleController = smsRoleController,
                 logger = logger,
+                ioDispatcher = dispatcherProvider.io,
             )
     }
 
@@ -142,6 +151,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 attachmentCrypto = null,
                 smsRoleController = smsRoleController,
                 logger = logger,
+                ioDispatcher = dispatcherProvider.io,
             )
     }
 
@@ -168,6 +178,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 attachmentCrypto = attachmentCrypto,
                 smsRoleController = smsRoleController,
                 logger = logger,
+                ioDispatcher = dispatcherProvider.io,
             )
     }
 
@@ -175,11 +186,15 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val providerIdByFingerprint: MutableMap<String, Long?>,
         val providerIdBySlot: MutableMap<String, Long?>,
         val fingerprintBySlot: MutableMap<String, String>,
+        val threadIdByNormalizedAddress: MutableMap<String, Long>,
+        var hasInsertedSinceThreadScan: Boolean = false,
     ) {
         fun clear() {
             providerIdByFingerprint.clear()
             providerIdBySlot.clear()
             fingerprintBySlot.clear()
+            threadIdByNormalizedAddress.clear()
+            hasInsertedSinceThreadScan = false
         }
     }
 
@@ -236,6 +251,18 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
 
         override fun resolveSmsProviderIdByFingerprint(fingerprint: String): Long? = index?.providerIdByFingerprint?.get(fingerprint)
+
+        override fun resolveThreadIdByNormalizedAddress(normalizedAddress: String): Long? {
+            val normalized = addressNormalizer.normalize(normalizedAddress)
+            if (normalized.isEmpty()) return null
+            val activeIndex = index ?: buildStreamingSessionIndex().also { index = it }
+            activeIndex.threadIdByNormalizedAddress[normalized]?.let { return it }
+            if (activeIndex.hasInsertedSinceThreadScan) {
+                refreshThreadIdMap(activeIndex)
+                activeIndex.hasInsertedSinceThreadScan = false
+            }
+            return activeIndex.threadIdByNormalizedAddress[normalized]
+        }
 
         override fun close() {
             index?.clear()
@@ -328,14 +355,20 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             mmsAndVaultHelper.restoreVaultTrashMms(record, blobTable, blobSource)
         }
 
-    override suspend fun restoreVaultedThread(record: VaultedThreadRecord): Boolean =
+    override suspend fun restoreVaultedThread(
+        record: VaultedThreadRecord,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Boolean =
         withContext(dispatcherProvider.io) {
-            mmsAndVaultHelper.restoreVaultedThread(record)
+            mmsAndVaultHelper.restoreVaultedThread(record, resolveThreadIdByNormalizedAddress)
         }
 
-    override suspend fun restoreSuppressionTombstone(record: SuppressionTombstoneRecord): Boolean =
+    override suspend fun restoreSuppressionTombstone(
+        record: SuppressionTombstoneRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Boolean =
         withContext(dispatcherProvider.io) {
-            mmsAndVaultHelper.restoreSuppressionTombstone(record)
+            mmsAndVaultHelper.restoreSuppressionTombstone(record, resolveSmsProviderId)
         }
 
     override suspend fun restoreVaultTrashSmsBatch(records: List<VaultTrashSmsRecord>): VaultTrashBatchRestoreResult =
@@ -355,9 +388,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restoreVaultedThreadsAndTombstonesBatch(
         vaultedThreads: List<VaultedThreadRecord>,
         tombstones: List<SuppressionTombstoneRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
     ): Pair<Int, Int> =
         withContext(dispatcherProvider.io) {
-            mmsAndVaultHelper.restoreVaultedThreadsAndTombstonesBatch(vaultedThreads, tombstones)
+            mmsAndVaultHelper.restoreVaultedThreadsAndTombstonesBatch(
+                vaultedThreads = vaultedThreads,
+                tombstones = tombstones,
+                resolveSmsProviderId = resolveSmsProviderId,
+                resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            )
         }
 
     override suspend fun restoreAppSettings(settings: Map<String, String>): Int {
@@ -505,14 +545,22 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override suspend fun restoreThreadTriageStatesBatch(states: List<ThreadTriageStateBackupRecord>): Int {
+    override suspend fun restoreThreadTriageStatesBatch(
+        states: List<ThreadTriageStateBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
         if (states.isEmpty()) return 0
         return withContext(dispatcherProvider.io) {
-            val dao = databaseProvider.get().threadTriageStateDao()
             val entities =
-                states.map { record ->
+                states.mapNotNull { record ->
+                    val remappedKey =
+                        remapThreadTriageKey(
+                            rawThreadKey = record.threadKey,
+                            normalizedAddressKey = record.normalizedAddressKey,
+                            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                        ) ?: return@mapNotNull null
                     ThreadTriageStateEntity(
-                        threadKey = record.threadKey,
+                        threadKey = remappedKey,
                         isPinned = record.isPinned,
                         pinnedAtMillis = record.pinnedAtMillis ?: 0L,
                         isStarred = record.isStarred,
@@ -521,11 +569,28 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         updatedAtMillis = record.updatedAtMillis,
                     )
                 }
+            if (entities.isEmpty()) return@withContext 0
+            val dao = databaseProvider.get().threadTriageStateDao()
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
                 dao.upsertAll(chunk)
             }
             entities.size
         }
+    }
+
+    private fun remapThreadTriageKey(
+        rawThreadKey: String,
+        normalizedAddressKey: String?,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): String? {
+        val trimmedKey = rawThreadKey.trim()
+        if (trimmedKey.isEmpty()) return null
+        if (!trimmedKey.startsWith(THREAD_KEY_PREFIX)) {
+            return trimmedKey
+        }
+        val addressKey = normalizedAddressKey?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val targetThreadId = resolveThreadIdByNormalizedAddress(addressKey)?.takeIf { it > 0L } ?: return null
+        return "$THREAD_KEY_PREFIX$targetThreadId"
     }
 
     private fun resolveRelinkedMessageId(
@@ -727,8 +792,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         index.providerIdByFingerprint[item.fingerprint] = newLocalId
         index.providerIdBySlot[item.slotKey] = newLocalId
         index.fingerprintBySlot[item.slotKey] = item.fingerprint
+        index.hasInsertedSinceThreadScan = true
         if (newLocalId != null && hasRestorableClassificationMetadata(item.incoming, item.customFolderName)) {
             state.metadataLinksToPersist += ClassificationMetadataLink(newLocalId, item.incoming, item.customFolderName)
+        }
+    }
+
+    private fun refreshThreadIdMap(index: SmsRestoreSessionIndex) {
+        runCatching {
+            context.contentResolver
+                .query(Telephony.Sms.CONTENT_URI, THREAD_ADDRESS_PROJECTION, null, null, null)
+                ?.use { cursor ->
+                    val threadIdCol = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
+                    val addressCol = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+                    if (threadIdCol < 0 || addressCol < 0) return@use
+                    while (cursor.moveToNext()) {
+                        val threadId = cursor.getLongOrNull(threadIdCol) ?: continue
+                        if (threadId <= 0L) continue
+                        val normalized = addressNormalizer.normalize(cursor.getStringOrEmpty(addressCol))
+                        if (normalized.isNotEmpty()) {
+                            index.threadIdByNormalizedAddress[normalized] = threadId
+                        }
+                    }
+                }
         }
     }
 
@@ -821,6 +907,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
 
     private data class SmsIndexColumnIndices(
         val idCol: Int,
+        val threadIdCol: Int,
         val addressCol: Int,
         val bodyCol: Int,
         val dateCol: Int,
@@ -839,10 +926,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     providerIdByFingerprint = HashMap(initialCapacity),
                     providerIdBySlot = HashMap(initialCapacity),
                     fingerprintBySlot = HashMap(initialCapacity),
+                    threadIdByNormalizedAddress = HashMap(),
                 )
             val cols =
                 SmsIndexColumnIndices(
                     idCol = c.getColumnIndex(Telephony.Sms._ID),
+                    threadIdCol = c.getColumnIndex(Telephony.Sms.THREAD_ID),
                     addressCol = c.getColumnIndex(Telephony.Sms.ADDRESS),
                     bodyCol = c.getColumnIndex(Telephony.Sms.BODY),
                     dateCol = c.getColumnIndex(Telephony.Sms.DATE),
@@ -861,6 +950,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             providerIdByFingerprint = HashMap(),
             providerIdBySlot = HashMap(),
             fingerprintBySlot = HashMap(),
+            threadIdByNormalizedAddress = HashMap(),
         )
 
     private fun querySmsIndexCursor(): Cursor? =
@@ -880,6 +970,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         index: SmsRestoreSessionIndex,
     ) {
         val id = c.getLongOrNull(cols.idCol)
+        val threadId = c.getLongOrNull(cols.threadIdCol)
         val address = c.getStringOrEmpty(cols.addressCol).trim()
         val body = c.getStringOrEmpty(cols.bodyCol)
         val date = c.getLongOrDefault(cols.dateCol, 0L)
@@ -893,6 +984,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         index.providerIdByFingerprint[fp] = id
         index.providerIdBySlot[slot] = id
         index.fingerprintBySlot[slot] = fp
+        if (threadId != null && threadId > 0L) {
+            val normalizedAddress = addressNormalizer.normalize(address)
+            if (normalizedAddress.isNotEmpty()) {
+                index.threadIdByNormalizedAddress[normalizedAddress] = threadId
+            }
+        }
     }
 
     private fun Cursor.getLongOrNull(col: Int): Long? = if (col >= 0 && !isNull(col)) getLong(col) else null
@@ -1212,6 +1309,119 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
+    override suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int {
+        if (senders.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().trustedSenderDao()
+            val existingByNormalized = dao.getAll().associateBy { it.normalizedAddress }
+            var restored = 0
+            for (record in senders) {
+                val normalized = record.normalizedAddress.trim()
+                val display = record.displayAddress.trim()
+                val trustedId = record.trustedId.trim()
+                if (normalized.isEmpty() || display.isEmpty() || trustedId.isEmpty()) continue
+                val existing = existingByNormalized[normalized]
+                if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+                    continue
+                }
+                dao.upsert(
+                    TrustedSenderEntity(
+                        trustedId = existing?.trustedId ?: trustedId,
+                        displayAddress = display,
+                        normalizedAddress = normalized,
+                        note = record.note,
+                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: record.createdAtEpochMillis,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    ),
+                )
+                restored++
+            }
+            restored
+        }
+    }
+
+    override suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int {
+        if (budgets.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().passbookMonthlyBudgetDao()
+            val existingByKey = dao.getAllSnapshot().associateBy { it.scopeKey to it.yearMonth }
+            var restored = 0
+            for (record in budgets) {
+                val scopeKey = record.scopeKey.trim()
+                val yearMonth = record.yearMonth.trim()
+                if (scopeKey.isEmpty() || record.limitPaise <= 0L) continue
+                val existing = existingByKey[scopeKey to yearMonth]
+                if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+                    continue
+                }
+                dao.upsert(
+                    PassbookMonthlyBudgetEntity(
+                        scopeKey = scopeKey,
+                        yearMonth = yearMonth,
+                        limitPaise = record.limitPaise,
+                        dismissedAlertLevel = record.dismissedAlertLevel,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    ),
+                )
+                restored++
+            }
+            restored
+        }
+    }
+
+    override suspend fun restoreSavedOfferBookmarksBatch(offers: List<SavedOfferBookmarkBackupRecord>): Int {
+        if (offers.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val db = databaseProvider.get()
+            val offerDao = db.extractedOfferDao()
+            val passbookDao = db.passbookDao()
+            val existingById = offerDao.getAllOffersSnapshot().associateBy { it.offerId }
+            val parentMetas = mutableListOf<SmsMessageMetaEntity>()
+            val entities = mutableListOf<ExtractedOfferEntity>()
+            for (record in offers) {
+                val mapped = mapRestorableSavedOffer(record, existingById) ?: continue
+                parentMetas += mapped.first
+                entities += mapped.second
+            }
+            parentMetas.chunked(DB_BATCH_CHUNK_SIZE).forEach { passbookDao.insertSmsMessagesIgnore(it) }
+            entities.chunked(DB_BATCH_CHUNK_SIZE).forEach { offerDao.upsertAll(it) }
+            entities.size
+        }
+    }
+
+    private fun mapRestorableSavedOffer(
+        record: SavedOfferBookmarkBackupRecord,
+        existingById: Map<String, ExtractedOfferEntity>,
+    ): Pair<SmsMessageMetaEntity, ExtractedOfferEntity>? {
+        val offerId = record.offerId.trim()
+        val sourceSmsId = record.sourceSmsId.trim()
+        if (offerId.isEmpty() || sourceSmsId.isEmpty() || !record.isSaved) return null
+        val existing = existingById[offerId]
+        if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
+        val parentMeta = buildRestoredParentSmsMeta(sourceSmsId, record.senderAddress, record.receivedAtEpochMillis)
+        val entity =
+            ExtractedOfferEntity(
+                offerId = offerId,
+                sourceSmsId = sourceSmsId,
+                senderAddress = record.senderAddress,
+                merchantNormalized = record.merchantNormalized,
+                merchantDisplayName = record.merchantDisplayName,
+                couponCode = record.couponCode,
+                discountSummary = record.discountSummary,
+                expiryEpochMillis = record.expiryEpochMillis,
+                confidence = record.confidence,
+                status = record.status,
+                sourceBodyPreview = record.sourceBodyPreview,
+                receivedAtEpochMillis = record.receivedAtEpochMillis,
+                createdAtEpochMillis = record.createdAtEpochMillis,
+                updatedAtEpochMillis = record.updatedAtEpochMillis,
+                category = record.category,
+                isSaved = true,
+                savedAtEpochMillis = record.savedAtEpochMillis ?: record.updatedAtEpochMillis,
+            )
+        return parentMeta to entity
+    }
+
     private fun mapRestoredFinanceTransaction(
         tx: FinanceTransactionRecord,
         existingAccountsByKey: Map<Triple<String, String, AccountKind>, FinancialAccountEntity>,
@@ -1521,12 +1731,15 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         private const val INSERT_BATCH_CHUNK_SIZE = 100
         private const val DB_BATCH_CHUNK_SIZE = 250
         private const val AUDIT_LOOKUP_CHUNK_SIZE = 500
+        private const val THREAD_KEY_PREFIX = "thread:"
 
         private val EMPTY_CHECK_PROJECTION = arrayOf(Telephony.Sms._ID)
+        private val THREAD_ADDRESS_PROJECTION = arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS)
 
         private val INDEX_SMS_PROJECTION =
             arrayOf(
                 Telephony.Sms._ID,
+                Telephony.Sms.THREAD_ID,
                 Telephony.Sms.ADDRESS,
                 Telephony.Sms.BODY,
                 Telephony.Sms.DATE,

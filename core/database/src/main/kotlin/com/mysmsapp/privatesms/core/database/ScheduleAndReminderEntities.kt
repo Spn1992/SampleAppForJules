@@ -291,42 +291,134 @@ interface ReminderScheduleDao {
     )
 
     @Transaction
-    @Query("SELECT * FROM reminders ORDER BY event_epoch_millis ASC")
+    @Query(
+        """
+        SELECT r.* FROM reminders r
+        WHERE (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+        )
+        ORDER BY r.event_epoch_millis ASC
+        """,
+    )
     fun observeAllRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
 
     @Transaction
     @Query(
         """
-        SELECT * FROM reminders
-        WHERE status IN ('SUGGESTED', 'ACTIVE', 'COMPLETED')
-        ORDER BY event_epoch_millis ASC
+        SELECT r.* FROM reminders r
+        WHERE r.status IN ('SUGGESTED', 'ACTIVE', 'COMPLETED')
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
+        ORDER BY r.event_epoch_millis ASC
         """,
     )
     fun observeNonDismissedRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
 
     @Transaction
-    @Query("SELECT * FROM reminders WHERE reminder_id = :reminderId LIMIT 1")
+    @Query(
+        """
+        SELECT r.* FROM reminders r
+        WHERE r.reminder_id = :reminderId
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
+        LIMIT 1
+        """,
+    )
     suspend fun getReminderWithSchedules(reminderId: String): ReminderWithSchedules?
+
+    @Transaction
+    @Query("SELECT * FROM reminders WHERE source_message_id IN (:sourceMessageIds)")
+    suspend fun getRemindersWithSchedulesBySourceMessageIds(sourceMessageIds: List<Long>): List<ReminderWithSchedules>
+
+    @Query("DELETE FROM reminders WHERE source_message_id IN (:sourceMessageIds)")
+    suspend fun deleteRemindersBySourceMessageIds(sourceMessageIds: List<Long>): Int
+
+    @Query(
+        """
+        SELECT DISTINCT suppressed_provider_id FROM suppression_tombstone
+        WHERE protocol = 'SMS'
+          AND ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND suppressed_provider_id IN (:sourceMessageIds)
+        UNION
+        SELECT DISTINCT provider_message_id FROM message_meta
+        WHERE protocol = 'SMS'
+          AND storage_state != 'PROVIDER_BACKED'
+          AND provider_message_id IN (:sourceMessageIds)
+        """,
+    )
+    suspend fun getSuppressedSourceMessageIds(sourceMessageIds: List<Long>): List<Long>
 
     @Query("SELECT * FROM reminder_schedules WHERE schedule_id = :scheduleId LIMIT 1")
     suspend fun getScheduleById(scheduleId: String): ReminderScheduleEntity?
 
     @Query(
         """
-        SELECT rs.* FROM reminder_schedules rs
-        INNER JOIN reminders r ON r.reminder_id = rs.reminder_id
-        WHERE r.status = 'ACTIVE' AND rs.fired_at_epoch_millis IS NULL
-        ORDER BY COALESCE(rs.snoozed_until_millis, rs.trigger_epoch_millis) ASC
-        """,
-    )
-    suspend fun getPendingActiveSchedules(): List<ReminderScheduleEntity>
-
-    @Query(
-        """
         SELECT rs.*, r.reminder_type AS reminder_type
         FROM reminder_schedules rs
         INNER JOIN reminders r ON r.reminder_id = rs.reminder_id
-        WHERE r.status = 'ACTIVE' AND rs.fired_at_epoch_millis IS NULL
+        WHERE r.status = 'ACTIVE'
+          AND rs.fired_at_epoch_millis IS NULL
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
         ORDER BY COALESCE(rs.snoozed_until_millis, rs.trigger_epoch_millis) ASC
         """,
     )

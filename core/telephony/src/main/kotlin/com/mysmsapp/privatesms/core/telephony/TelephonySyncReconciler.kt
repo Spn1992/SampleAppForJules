@@ -280,23 +280,29 @@ class TelephonySyncReconciler(
         }
     }
 
-    suspend fun reconcileWithProvider(triggeredUri: String? = null): SyncReconciliationReport {
+    suspend fun reconcileWithProvider(
+        triggeredUri: String? = null,
+        includeHiddenCounts: Boolean = true,
+    ): SyncReconciliationReport {
         val dispatcher = ioDispatcher
         return if (dispatcher != null) {
-            withContext(dispatcher) { reconcileDispatched(triggeredUri) }
+            withContext(dispatcher) { reconcileDispatched(triggeredUri, includeHiddenCounts) }
         } else {
-            reconcileDispatched(triggeredUri)
+            reconcileDispatched(triggeredUri, includeHiddenCounts)
         }
     }
 
-    private suspend fun reconcileDispatched(triggeredUri: String?): SyncReconciliationReport {
+    private suspend fun reconcileDispatched(
+        triggeredUri: String?,
+        includeHiddenCounts: Boolean,
+    ): SyncReconciliationReport {
         val singleRowTarget = parseSingleRowUri(triggeredUri)
         if (singleRowTarget != null && triggeredUri != null) {
-            return reconcileSingleRow(triggeredUri, singleRowTarget)
+            return reconcileSingleRow(triggeredUri, singleRowTarget, includeHiddenCounts)
         }
         val (report, pendingAutoVaultIds) =
             collectionSyncMutex.withLock {
-                reconcileCollectionLocked(triggeredUri)
+                reconcileCollectionLocked(triggeredUri, includeHiddenCounts)
             }
         if (pendingAutoVaultIds.isNotEmpty()) {
             stateMachine.lockToVault(pendingAutoVaultIds)
@@ -331,31 +337,23 @@ class TelephonySyncReconciler(
         val nextWatermark: Long,
     )
 
-    private suspend fun countHiddenMessagesBounded(): HiddenStateCounts {
-        var vaultOwned = 0
-        var trashOwned = 0
-        var afterId = 0L
-        while (true) {
-            val page = dao.getHiddenMessageMetasPage(afterId, HIDDEN_META_PAGE_SIZE)
-            if (page.isEmpty()) break
-            for (meta in page) {
-                when (meta.storageState) {
-                    MessageStorageState.VAULT_OWNED -> vaultOwned += 1
-                    MessageStorageState.TRASH_OWNED -> trashOwned += 1
-                    MessageStorageState.PROVIDER_BACKED -> Unit
-                }
-            }
-            if (page.size < HIDDEN_META_PAGE_SIZE) break
-            afterId = page.last().messageMetaId
+    private suspend fun countHiddenMessagesBounded(includeHiddenCounts: Boolean = true): HiddenStateCounts {
+        if (!includeHiddenCounts) {
+            return HiddenStateCounts(vaultOwned = 0, trashOwned = 0)
         }
-        return HiddenStateCounts(vaultOwned = vaultOwned, trashOwned = trashOwned)
+        val counts = dao.getHiddenMessageSummaryCounts()
+        return HiddenStateCounts(
+            vaultOwned = counts.vaultCount,
+            trashOwned = counts.trashCount,
+        )
     }
 
     private suspend fun reconcileSingleRow(
         triggeredUri: String,
         target: ParsedSingleRowUri,
+        includeHiddenCounts: Boolean = true,
     ): SyncReconciliationReport {
-        val hiddenCounts = countHiddenMessagesBounded()
+        val hiddenCounts = countHiddenMessagesBounded(includeHiddenCounts)
         val hasTombstone =
             dao.findTombstoneByUri(triggeredUri) != null ||
                 dao.findTombstoneByProviderId(target.protocol, target.providerId) != null
@@ -585,14 +583,17 @@ class TelephonySyncReconciler(
     }
 
     @Suppress("LongMethod")
-    private suspend fun reconcileCollectionLocked(triggeredUri: String?): Pair<SyncReconciliationReport, List<Long>> {
+    private suspend fun reconcileCollectionLocked(
+        triggeredUri: String?,
+        includeHiddenCounts: Boolean = true,
+    ): Pair<SyncReconciliationReport, List<Long>> {
         ensureBaselineHydrated()
         val diffState = CollectionDiffState()
         if (triggeredUri != null && dao.findTombstoneByUri(triggeredUri) != null) {
             diffState.suppressedMatches += 1
         }
 
-        val hiddenCounts = countHiddenMessagesBounded()
+        val hiddenCounts = countHiddenMessagesBounded(includeHiddenCounts)
         val tombstones = dao.getAllSuppressionTombstones()
         val suppressedSmsIds =
             tombstones

@@ -62,6 +62,7 @@ interface ScopedMoveRuleDao {
 }
 
 @Dao
+@Suppress("TooManyFunctions")
 interface SingleMessageOverrideDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOverride(entity: SingleMessageOverrideEntity)
@@ -77,6 +78,15 @@ interface SingleMessageOverrideDao {
 
     @Query("SELECT * FROM single_message_overrides")
     suspend fun getAllOverrides(): List<SingleMessageOverrideEntity>
+
+    @Query("SELECT * FROM single_message_overrides WHERE messageId = :messageId LIMIT 1")
+    suspend fun getByMessageId(messageId: String): SingleMessageOverrideEntity?
+
+    @Query("SELECT * FROM single_message_overrides WHERE messageId IN (:messageIds)")
+    suspend fun getByMessageIds(messageIds: List<String>): List<SingleMessageOverrideEntity>
+
+    @Query("SELECT messageId FROM single_message_overrides WHERE UPPER(targetCategory) != 'SPAM'")
+    suspend fun getNonSpamMessageIds(): List<String>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(entities: List<SingleMessageOverrideEntity>)
@@ -436,15 +446,6 @@ interface PassbookDao {
 
     @Query("DELETE FROM financial_accounts WHERE accountId IN (:accountIds)")
     suspend fun deleteAccountsByIds(accountIds: List<String>): Int
-
-    @Query("DELETE FROM smart_reminders")
-    suspend fun clearReminders(): Int
-
-    @Query("DELETE FROM financial_transactions")
-    suspend fun clearTransactions(): Int
-
-    @Query("DELETE FROM financial_accounts")
-    suspend fun clearAccounts(): Int
 
     @Query(
         """
@@ -858,7 +859,29 @@ interface ReminderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(reminder: ReminderEntity)
 
-    @Query("SELECT * FROM reminders ORDER BY event_epoch_millis ASC")
+    @Query(
+        """
+        SELECT r.* FROM reminders r
+        WHERE (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+        )
+        ORDER BY r.event_epoch_millis ASC
+        """,
+    )
     suspend fun getAllReminders(): List<ReminderEntity>
 }
 

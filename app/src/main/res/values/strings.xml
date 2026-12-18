@@ -6,6 +6,7 @@
     <string name="action_undo">Undo</string>
     <string name="action_retry">Retry</string>
     <string name="action_open_settings">Open Settings</string>
+    <string name="action_set_default_sms">Set as default</string>
     <string name="action_copy">Copy</string>
 
     <!-- Inbox top bar & FAB -->
