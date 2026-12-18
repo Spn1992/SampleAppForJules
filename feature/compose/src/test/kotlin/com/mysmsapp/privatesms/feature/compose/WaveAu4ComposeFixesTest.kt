@@ -160,7 +160,7 @@ class WaveAu4ComposeFixesTest {
         viewModel.onSendClicked()
         composeRule.waitUntil(timeoutMillis = 3_000L) { sentConfirmations.isNotEmpty() }
 
-        assertEquals(listOf("Message is on its way."), sentConfirmations)
+        assertEquals(listOf("Sending message."), sentConfirmations)
         assertEquals(listOf("Scheduled SMS for Tomorrow, 8:30 AM."), scheduledConfirmations)
     }
 
