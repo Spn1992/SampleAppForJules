@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.reminders
 
 import androidx.annotation.StringRes
@@ -146,12 +148,34 @@ enum class ReminderFilterCategory(
         }
 }
 
+sealed interface ReminderSubtitleDisplay {
+    data class Suggested(
+        val formattedEventDateTime: String,
+    ) : ReminderSubtitleDisplay
+
+    data object PrivateLocal : ReminderSubtitleDisplay
+}
+
+sealed interface ReminderScheduleDisplay {
+    data class Active(
+        val formattedTriggerDateTime: String,
+        @StringRes val modeRes: Int,
+    ) : ReminderScheduleDisplay
+
+    data class Completed(
+        @StringRes val completedLabelRes: Int,
+        val formattedUpdatedDateTime: String,
+    ) : ReminderScheduleDisplay
+}
+
 data class ReminderCardUiModel(
     val reminderId: String,
     val reminderType: ReminderType,
     val title: String,
     val subtitle: String,
     val scheduleSummary: String,
+    val subtitleDisplay: ReminderSubtitleDisplay? = null,
+    val scheduleDisplay: ReminderScheduleDisplay? = null,
     val hydratedFromDirectBoot: Boolean = false,
     val providerName: String? = null,
     val amountPaise: Long? = null,
@@ -177,6 +201,7 @@ data class RemindersUiState(
     val completedReminders: List<ReminderCardUiModel> = emptyList(),
     val needsAttentionMessages: List<NeedsAttentionMessageCardUiModel> = emptyList(),
     val errorMessage: String? = null,
+    @StringRes val errorMessageRes: Int? = null,
     val canRetryError: Boolean = false,
 ) {
     companion object {
@@ -196,8 +221,8 @@ data class RemindersUiState(
                 reminderId = "99999999-1111-4222-8333-eeeeeeeeeeee",
                 reminderType = ReminderType.TRAVEL,
                 title = "IndiGo 6E-204 · BLR to DEL",
-                subtitle = "Detected from SMS · Dec 18, 7:15 AM · Confirm to arm alert",
-                scheduleSummary = "Dec 18, 7:15 AM · Confirm to arm alert",
+                subtitle = "Detected from SMS · Dec 18, 7:15 AM · Confirm to enable alert",
+                scheduleSummary = "Dec 18, 7:15 AM · Confirm to enable alert",
                 providerName = "IndiGo",
                 eventEpochMillis = 1_766_022_300_000L,
                 sourceMessageId = 501L,
@@ -216,7 +241,7 @@ data class RemindersUiState(
                 reminderType = ReminderType.TRAVEL,
                 title = "Shatabdi Express 12009 · Mumbai Central",
                 subtitle = "IRCTC · PNR 8421904412 · Coach C4 Seat 21",
-                scheduleSummary = "Today, 5:45 AM · Hydrated after Direct Boot alert",
+                scheduleSummary = "Today, 5:45 AM · Alert shown while locked",
                 hydratedFromDirectBoot = true,
                 providerName = "IRCTC",
                 eventEpochMillis = 1_765_844_100_000L,
@@ -308,8 +333,9 @@ fun RemindersRoute(
         },
         onEditReminderWithRecurrence = viewModel::onEditReminder,
         onSmartAssistActionClick = { action ->
+            val resolvedActionLabel = action.labelRes?.let(resources::getString) ?: action.label
             runCatching { context.startActivity(SmartAssistActionHelper.createViewUrlIntent(action.url)) }
-                .onFailure { showLaunchFailure(resources.getString(R.string.reminders_error_no_browser, action.label)) }
+                .onFailure { showLaunchFailure(resources.getString(R.string.reminders_error_no_browser, resolvedActionLabel)) }
         },
         onShareBillClick = { reminder ->
             val shareIntent =
@@ -501,9 +527,12 @@ fun RemindersScreen(
                     )
                 }
 
-                val errorMessage = state.errorMessage
-                if (!errorMessage.isNullOrBlank()) {
+                val hasErrorMessage = state.errorMessageRes != null || !state.errorMessage.isNullOrBlank()
+                if (hasErrorMessage) {
                     item(key = "reminders_error_banner") {
+                        val errorMessage =
+                            state.errorMessageRes?.let { stringResource(it) }
+                                ?: state.errorMessage.orEmpty()
                         RemindersErrorBanner(
                             message = errorMessage,
                             canRetry = state.canRetryError,
@@ -722,6 +751,7 @@ fun RemindersScreen(
                             AccessibleProgressIndicator(
                                 contentDescription = loadingLabel,
                                 variant = AccessibleProgressIndicatorVariant.Circular,
+                                trackColor = MaterialTheme.colorScheme.outline,
                             )
                             Text(
                                 text = loadingLabel,
@@ -1010,7 +1040,7 @@ private fun SuggestedReminderCard(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = item.subtitle,
+                        text = resolveReminderSubtitle(item),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1083,10 +1113,14 @@ private fun AutoPayNoticeCard(
         }
 
     val openSourceSmsLabel = stringResource(R.string.reminders_open_source_sms_action)
+    val formattedDueDate =
+        remember(item.dueAtEpochMillis) {
+            SmsDateFormatter.formatDayMonth(item.dueAtEpochMillis)
+        }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             modifier
                 .fillMaxWidth()
@@ -1116,7 +1150,7 @@ private fun AutoPayNoticeCard(
                         stringResource(
                             R.string.reminders_autopay_provider_schedule,
                             item.provider,
-                            SmsDateFormatter.formatDayMonth(item.dueAtEpochMillis),
+                            formattedDueDate,
                         ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1202,12 +1236,12 @@ private fun CompletedReminderCard(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = item.subtitle,
+                        text = resolveReminderSubtitle(item),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = item.scheduleSummary,
+                        text = resolveReminderScheduleSummary(item),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -1355,7 +1389,7 @@ private fun ReminderDetailCard(
                         }
                     }
                     Text(
-                        text = item.subtitle,
+                        text = resolveReminderSubtitle(item),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1370,7 +1404,7 @@ private fun ReminderDetailCard(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = item.scheduleSummary,
+                            text = resolveReminderScheduleSummary(item),
                             style = MaterialTheme.typography.labelMedium,
                             color = LocalPrivateSmsExtendedColors.current.accentForeground,
                         )
@@ -1418,7 +1452,7 @@ private fun ReminderDetailCard(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            HorizontalDivider(color = LocalPrivateSmsExtendedColors.current.controlBorder)
 
             if (item.reminderType == ReminderType.BILL) {
                 FlowRow(
@@ -1481,7 +1515,10 @@ private fun ReminderDetailCard(
                                         .heightIn(min = 48.dp)
                                         .testTag("smart_assist_${action.id}_${item.reminderId}"),
                             ) {
-                                Text(action.label, style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = action.labelRes?.let { stringResource(it) } ?: action.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
                             }
                         }
                     }
@@ -1609,6 +1646,34 @@ private fun ReminderDetailCard(
         }
     }
 }
+
+@Composable
+private fun resolveReminderSubtitle(item: ReminderCardUiModel): String =
+    when (val display = item.subtitleDisplay) {
+        is ReminderSubtitleDisplay.Suggested ->
+            stringResource(R.string.reminders_subtitle_suggested_format, display.formattedEventDateTime)
+        ReminderSubtitleDisplay.PrivateLocal ->
+            stringResource(R.string.reminders_subtitle_private_local)
+        null -> item.subtitle
+    }
+
+@Composable
+private fun resolveReminderScheduleSummary(item: ReminderCardUiModel): String =
+    when (val display = item.scheduleDisplay) {
+        is ReminderScheduleDisplay.Active ->
+            stringResource(
+                R.string.reminders_schedule_summary_format,
+                display.formattedTriggerDateTime,
+                stringResource(display.modeRes),
+            )
+        is ReminderScheduleDisplay.Completed ->
+            stringResource(
+                R.string.reminders_schedule_summary_format,
+                stringResource(display.completedLabelRes),
+                display.formattedUpdatedDateTime,
+            )
+        null -> item.scheduleSummary
+    }
 
 private fun shouldShowEmptyRemindersState(
     isLoading: Boolean,

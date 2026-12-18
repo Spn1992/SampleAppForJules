@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,6 +53,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 @Composable
 internal fun OfflineSearchHeader() {
@@ -391,21 +393,29 @@ internal fun OfflineSearchResultCard(
         item.address.isNotBlank() &&
             !titleText.equals(item.address.trim(), ignoreCase = true)
     val highlightedTitle =
-        buildHighlightedPreview(
-            text = titleText,
-            query = query,
-            highlightBg = colors.secondaryContainer,
-            highlightFg = colors.onSecondaryContainer,
-            locale = locale,
-        )
+        remember(titleText, query, colors.secondaryContainer, colors.onSecondaryContainer, locale) {
+            buildHighlightedPreview(
+                text = titleText,
+                query = query,
+                highlightBg = colors.secondaryContainer,
+                highlightFg = colors.onSecondaryContainer,
+                locale = locale,
+            )
+        }
     val highlightedPreview =
-        buildHighlightedPreview(
-            text = item.previewSummary,
-            query = query,
-            highlightBg = colors.secondaryContainer,
-            highlightFg = colors.onSecondaryContainer,
-            locale = locale,
-        )
+        remember(item.previewSummary, query, colors.secondaryContainer, colors.onSecondaryContainer, locale) {
+            buildHighlightedPreview(
+                text = item.previewSummary,
+                query = query,
+                highlightBg = colors.secondaryContainer,
+                highlightFg = colors.onSecondaryContainer,
+                locale = locale,
+            )
+        }
+    val formattedTimestamp =
+        remember(item.timestampMillis, locale) {
+            formatSearchTimestamp(item.timestampMillis, locale = locale)
+        }
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Surface(
         color = colors.surfaceContainerLow,
@@ -443,7 +453,7 @@ internal fun OfflineSearchResultCard(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = formatSearchTimestamp(item.timestampMillis, locale = locale),
+                        text = formattedTimestamp,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.padding(start = 8.dp),
@@ -520,6 +530,26 @@ private fun SearchMetadataBadge(
     }
 }
 
+private val SEARCH_WHITESPACE_REGEX = Regex("\\s+")
+private const val SEARCH_TIME_PATTERN = "h:mm a"
+private const val SEARCH_DATE_PATTERN = "MMM d"
+private val SEARCH_TIME_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private val SEARCH_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+internal fun searchTimestampFormatter(
+    isSameDay: Boolean,
+    locale: Locale = Locale.getDefault(),
+): DateTimeFormatter =
+    if (isSameDay) {
+        SEARCH_TIME_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+            DateTimeFormatter.ofPattern(SEARCH_TIME_PATTERN, targetLocale)
+        }
+    } else {
+        SEARCH_DATE_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+            DateTimeFormatter.ofPattern(SEARCH_DATE_PATTERN, targetLocale)
+        }
+    }
+
 internal fun buildHighlightedPreview(
     text: String,
     query: String,
@@ -530,7 +560,7 @@ internal fun buildHighlightedPreview(
     val tokens =
         query
             .trim()
-            .split(Regex("\\s+"))
+            .split(SEARCH_WHITESPACE_REGEX)
             .filter { it.isNotBlank() }
     if (tokens.isEmpty() || text.isEmpty()) {
         return AnnotatedString(text)
@@ -565,8 +595,8 @@ internal fun formatSearchTimestamp(
     if (timestampMillis <= 0L) return ""
     val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
     val messageTime = Instant.ofEpochMilli(timestampMillis).atZone(zoneId)
-    val pattern = if (nowDate == messageTime.toLocalDate()) "h:mm a" else "MMM d"
-    return messageTime.format(DateTimeFormatter.ofPattern(pattern, locale))
+    val isSameDay = nowDate == messageTime.toLocalDate()
+    return messageTime.format(searchTimestampFormatter(isSameDay = isSameDay, locale = locale))
 }
 
 internal val SmsCategory.badgeLabelRes: Int

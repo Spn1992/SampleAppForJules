@@ -61,4 +61,14 @@
     <string name="offers_empty_clear_filters">Clear filters</string>
     <string name="offers_error_retry">Retry</string>
     <string name="offers_error_dismiss">Dismiss</string>
+    <string name="offers_error_load">Unable to load saved offers right now.</string>
+    <string name="offers_error_mutation">Could not update offer status.</string>
+    <string name="offers_expiry_none">No expiry</string>
+    <string name="offers_expiry_expired">Expired</string>
+    <string name="offers_expiry_tonight">Expires tonight</string>
+    <string name="offers_expiry_on_date">Expires %1$s</string>
+    <plurals name="offers_expiry_days_left">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
 </resources>

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.offers
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
@@ -54,6 +55,22 @@ sealed interface OffersUiEvent {
     ) : OffersUiEvent
 }
 
+sealed interface OfferExpiryDisplay {
+    data object NoExpiry : OfferExpiryDisplay
+
+    data object Expired : OfferExpiryDisplay
+
+    data object ExpiresTonight : OfferExpiryDisplay
+
+    data class DaysLeft(
+        val days: Int,
+    ) : OfferExpiryDisplay
+
+    data class OnDate(
+        val formattedDate: String,
+    ) : OfferExpiryDisplay
+}
+
 data class OfferCardItem(
     val offerId: String,
     val sourceSmsId: String,
@@ -72,6 +89,7 @@ data class OfferCardItem(
     val receivedAtEpochMillis: Long,
     val category: OfferCategory = OfferCategory.OTHER,
     val isBookmarked: Boolean = false,
+    val expiryDisplay: OfferExpiryDisplay? = null,
 )
 
 data class OffersUiState(
@@ -90,6 +108,7 @@ data class OffersUiState(
     val usedCount: Int = 0,
     val selectedOffer: OfferCardItem? = null,
     val errorMessage: String? = null,
+    @StringRes val errorMessageRes: Int? = null,
     val canRetryLastMutation: Boolean = false,
     val hasLoadError: Boolean = false,
 ) {
@@ -149,13 +168,18 @@ class OffersViewModel
         private sealed interface OffersErrorState {
             val message: String
 
+            @get:StringRes
+            val messageRes: Int
+
             data class LoadFailure(
                 override val message: String,
+                @StringRes override val messageRes: Int = R.string.offers_error_load,
             ) : OffersErrorState
 
             data class MutationFailure(
                 override val message: String,
                 val failedMutation: FailedStatusMutation,
+                @StringRes override val messageRes: Int = R.string.offers_error_mutation,
             ) : OffersErrorState
         }
 
@@ -335,6 +359,7 @@ class OffersViewModel
                 errorFlow,
             ) { filteredState, selectedOfferId, errorState ->
                 val errorMessage = errorState?.message
+                val errorMessageRes = errorState?.messageRes
                 val canRetryLastMutation = errorState is OffersErrorState.MutationFailure
                 when (filteredState) {
                     is FilteredOffersStreamState.Loading ->
@@ -345,6 +370,7 @@ class OffersViewModel
                             selectedBrand = filteredState.selectedBrand,
                             selectedCategory = filteredState.selectedCategory,
                             errorMessage = errorMessage,
+                            errorMessageRes = errorMessageRes,
                             canRetryLastMutation = canRetryLastMutation,
                             hasLoadError = false,
                         )
@@ -357,6 +383,7 @@ class OffersViewModel
                             selectedBrand = filteredState.selectedBrand,
                             selectedCategory = filteredState.selectedCategory,
                             errorMessage = errorMessage,
+                            errorMessageRes = errorMessageRes,
                             canRetryLastMutation = canRetryLastMutation,
                             hasLoadError = true,
                         )
@@ -387,6 +414,7 @@ class OffersViewModel
                             usedCount = filtered.snapshot.usedCount,
                             selectedOffer = selectedOffer,
                             errorMessage = errorMessage,
+                            errorMessageRes = errorMessageRes,
                             canRetryLastMutation = canRetryLastMutation,
                             hasLoadError = false,
                         )

@@ -310,7 +310,7 @@ private fun SettledActivityEmptyCard(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -368,7 +368,7 @@ private fun SettledActivityRowSurface(
             isLast -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
             else -> RectangleShape
         }
-    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val borderColor = MaterialTheme.colorScheme.outline
     Surface(
         shape = rowShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -394,7 +394,7 @@ private fun SettledActivityRowSurface(
         Column {
             if (index > 0) {
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    color = MaterialTheme.colorScheme.outline,
                     thickness = 1.dp,
                 )
             }

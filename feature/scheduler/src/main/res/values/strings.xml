@@ -69,4 +69,19 @@
     <string name="scheduler_dialog_ok">OK</string>
     <string name="scheduler_dialog_cancel">Cancel</string>
     <string name="scheduler_error_exact_alarm_settings">Could not open Exact Alarm settings on this device.</string>
+    <string name="scheduler_error_load">Unable to load scheduled messages. Tap Retry to try again.</string>
+    <string name="scheduler_error_refresh">Unable to refresh scheduled messages.</string>
+    <string name="scheduler_error_retry_parts">Unable to retry failed SMS parts.</string>
+    <string name="scheduler_error_cancel">Unable to cancel scheduled SMS.</string>
+    <string name="scheduler_error_update">Unable to update scheduled SMS.</string>
+    <string name="scheduler_status_cancelled">Scheduled SMS cancelled.</string>
+    <string name="scheduler_status_choose_future_time">Choose a future date and time.</string>
+    <string name="scheduler_status_updated_format">Updated scheduled SMS for %1$s.</string>
+    <string name="scheduler_timing_sending_format">%1$s · Sending now</string>
+    <string name="scheduler_timing_approximate_format">%1$s · Approximate window (±10 min)</string>
+    <string name="scheduler_timing_exact_format">%1$s · Exact time</string>
+    <plurals name="scheduler_sent_sms_parts">
+        <item quantity="one">%1$s · Sent (%2$d SMS part)</item>
+        <item quantity="other">%1$s · Sent (%2$d SMS parts)</item>
+    </plurals>
 </resources>
