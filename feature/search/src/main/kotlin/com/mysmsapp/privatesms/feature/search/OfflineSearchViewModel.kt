@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.search
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -28,6 +29,7 @@ data class OfflineSearchUiState(
     val isDualSimAvailable: Boolean = true,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    @StringRes val errorMessageRes: Int? = null,
 )
 
 @HiltViewModel
@@ -75,7 +77,7 @@ class OfflineSearchViewModel(
 
     fun onQueryChange(newQuery: String) {
         pendingRetryAction = null
-        _uiState.update { it.copy(query = newQuery, errorMessage = null) }
+        _uiState.update { it.copy(query = newQuery, errorMessage = null, errorMessageRes = null) }
         scheduleSearch(debounce = true, recordRecent = false)
     }
 
@@ -101,7 +103,7 @@ class OfflineSearchViewModel(
         pendingRetryAction = null
         val hasFilters = _uiState.value.filters.hasActiveFilters
         if (hasFilters) {
-            _uiState.update { it.copy(query = "", errorMessage = null) }
+            _uiState.update { it.copy(query = "", errorMessage = null, errorMessageRes = null) }
             scheduleSearch(debounce = false, recordRecent = false)
         } else {
             _uiState.update {
@@ -111,6 +113,7 @@ class OfflineSearchViewModel(
                     categoriesByMetaId = emptyMap(),
                     isLoading = false,
                     errorMessage = null,
+                    errorMessageRes = null,
                 )
             }
         }
@@ -118,7 +121,7 @@ class OfflineSearchViewModel(
 
     fun selectRecentQuery(recentQuery: String) {
         pendingRetryAction = null
-        _uiState.update { it.copy(query = recentQuery, errorMessage = null) }
+        _uiState.update { it.copy(query = recentQuery, errorMessage = null, errorMessageRes = null) }
         scheduleSearch(debounce = false, recordRecent = true)
     }
 
@@ -130,11 +133,14 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess {
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null) }
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
             }.onFailure {
                 pendingRetryAction = { deleteRecentQuery(recentQuery) }
                 _uiState.update {
-                    it.copy(errorMessage = DELETE_RECENT_ERROR_MESSAGE)
+                    it.copy(
+                        errorMessage = DELETE_RECENT_ERROR_MESSAGE,
+                        errorMessageRes = R.string.offline_search_error_delete_recent,
+                    )
                 }
             }
         }
@@ -148,11 +154,14 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess {
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null) }
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
             }.onFailure {
                 pendingRetryAction = { clearAllRecentQueries() }
                 _uiState.update {
-                    it.copy(errorMessage = CLEAR_RECENTS_ERROR_MESSAGE)
+                    it.copy(
+                        errorMessage = CLEAR_RECENTS_ERROR_MESSAGE,
+                        errorMessageRes = R.string.offline_search_error_clear_recents,
+                    )
                 }
             }
         }
@@ -270,18 +279,11 @@ class OfflineSearchViewModel(
         val snapshot = _uiState.value
         val trimmed = snapshot.query.trim()
         if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) {
-            _uiState.update {
-                it.copy(
-                    results = emptyList(),
-                    categoriesByMetaId = emptyMap(),
-                    isLoading = false,
-                    errorMessage = null,
-                )
-            }
+            clearSearchResults()
             return
         }
 
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
         searchJob =
             viewModelScope.launch {
                 if (debounce && debounceMillis > 0L) {
@@ -311,6 +313,7 @@ class OfflineSearchViewModel(
                                 categoriesByMetaId = found.categoriesByMetaId,
                                 isLoading = false,
                                 errorMessage = null,
+                                errorMessageRes = null,
                             )
                         }
                     }.onFailure {
@@ -319,10 +322,23 @@ class OfflineSearchViewModel(
                             it.copy(
                                 isLoading = false,
                                 errorMessage = SEARCH_ERROR_MESSAGE,
+                                errorMessageRes = R.string.offline_search_error_search,
                             )
                         }
                     }
             }
+    }
+
+    private fun clearSearchResults() {
+        _uiState.update {
+            it.copy(
+                results = emptyList(),
+                categoriesByMetaId = emptyMap(),
+                isLoading = false,
+                errorMessage = null,
+                errorMessageRes = null,
+            )
+        }
     }
 
     companion object {

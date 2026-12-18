@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CurrencyRupee
@@ -26,8 +25,6 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.UnfoldMore
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +50,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import java.time.Instant
@@ -128,10 +128,11 @@ internal fun OfflineSearchFilterRow(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (filters.hasActiveFilters) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.offline_search_filter_active_label),
@@ -158,27 +159,18 @@ internal fun OfflineSearchFilterRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = filters.starredOnly,
                 onClick = onToggleStarredOnly,
-                border =
-                    FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = filters.starredOnly,
-                        borderColor = colors.outline,
-                    ),
                 leadingIcon = {
                     Icon(
-                        imageVector = if (filters.starredOnly) Icons.Default.Check else Icons.Outlined.StarOutline,
+                        imageVector = Icons.Outlined.StarOutline,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
                 },
                 label = { Text(stringResource(R.string.offline_search_filter_starred)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("search_filter_starred"),
+                modifier = Modifier.testTag("search_filter_starred"),
             )
             CategoryFilterChip(
                 selected = filters.category == SmsCategory.TRANSACTIONS,
@@ -198,27 +190,18 @@ internal fun OfflineSearchFilterRow(
                 testTag = "search_filter_personal",
                 onClick = { onToggleCategoryFilter(SmsCategory.PERSONAL) },
             )
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = filters.unreadOnly,
                 onClick = onToggleUnreadOnly,
-                border =
-                    FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = filters.unreadOnly,
-                        borderColor = colors.outline,
-                    ),
                 leadingIcon = {
                     Icon(
-                        imageVector = if (filters.unreadOnly) Icons.Default.Check else Icons.Outlined.MarkEmailUnread,
+                        imageVector = Icons.Outlined.MarkEmailUnread,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
                 },
                 label = { Text(stringResource(R.string.offline_search_filter_unread)) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("search_filter_unread"),
+                modifier = Modifier.testTag("search_filter_unread"),
             )
         }
 
@@ -249,7 +232,6 @@ private fun OfflineSearchAttributeFilterRow(
     onToggleLinksOnly: () -> Unit,
     onToggleAmountOnly: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val mediaLabel = stringResource(filters.mediaFilter.labelRes)
     val mediaState = stringResource(R.string.offline_search_cycle_media_state, mediaLabel)
     val mediaAction = stringResource(R.string.offline_search_cycle_media_action)
@@ -268,23 +250,12 @@ private fun OfflineSearchAttributeFilterRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
+        PrivateSmsFilterChip(
             selected = filters.mediaFilter != SearchMediaFilter.ANY,
             onClick = onCycleMediaFilter,
-            border =
-                FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = filters.mediaFilter != SearchMediaFilter.ANY,
-                    borderColor = colors.outline,
-                ),
             leadingIcon = {
                 Icon(
-                    imageVector =
-                        if (filters.mediaFilter != SearchMediaFilter.ANY) {
-                            Icons.Default.Check
-                        } else {
-                            Icons.Outlined.Image
-                        },
+                    imageVector = Icons.Outlined.Image,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -299,29 +270,17 @@ private fun OfflineSearchAttributeFilterRow(
             label = { Text(mediaLabel) },
             modifier =
                 Modifier
-                    .heightIn(min = 48.dp)
                     .semantics {
                         stateDescription = mediaState
                         onClick(label = mediaAction, action = null)
                     }.testTag("search_filter_media"),
         )
-        FilterChip(
+        PrivateSmsFilterChip(
             selected = filters.dateRange != SearchDateRange.ANY,
             onClick = onCycleDateRange,
-            border =
-                FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = filters.dateRange != SearchDateRange.ANY,
-                    borderColor = colors.outline,
-                ),
             leadingIcon = {
                 Icon(
-                    imageVector =
-                        if (filters.dateRange != SearchDateRange.ANY) {
-                            Icons.Default.Check
-                        } else {
-                            Icons.Outlined.CalendarToday
-                        },
+                    imageVector = Icons.Outlined.CalendarToday,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -336,30 +295,18 @@ private fun OfflineSearchAttributeFilterRow(
             label = { Text(dateLabel) },
             modifier =
                 Modifier
-                    .heightIn(min = 48.dp)
                     .semantics {
                         stateDescription = dateState
                         onClick(label = dateAction, action = null)
                     }.testTag("search_filter_date"),
         )
         if (isDualSimAvailable) {
-            FilterChip(
+            PrivateSmsFilterChip(
                 selected = filters.simFilter != SearchSimFilter.ANY,
                 onClick = onCycleSimFilter,
-                border =
-                    FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = filters.simFilter != SearchSimFilter.ANY,
-                        borderColor = colors.outline,
-                    ),
                 leadingIcon = {
                     Icon(
-                        imageVector =
-                            if (filters.simFilter != SearchSimFilter.ANY) {
-                                Icons.Default.Check
-                            } else {
-                                Icons.Outlined.SimCard
-                            },
+                        imageVector = Icons.Outlined.SimCard,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -374,30 +321,18 @@ private fun OfflineSearchAttributeFilterRow(
                 label = { Text(simLabel) },
                 modifier =
                     Modifier
-                        .heightIn(min = 48.dp)
                         .semantics {
                             stateDescription = simState
                             onClick(label = simAction, action = null)
                         }.testTag("search_filter_sim"),
             )
         }
-        FilterChip(
+        PrivateSmsFilterChip(
             selected = filters.contactFilter.isNotBlank() || isContactFilterExpanded,
             onClick = onToggleContactFilterExpanded,
-            border =
-                FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = filters.contactFilter.isNotBlank() || isContactFilterExpanded,
-                    borderColor = colors.outline,
-                ),
             leadingIcon = {
                 Icon(
-                    imageVector =
-                        if (filters.contactFilter.isNotBlank() || isContactFilterExpanded) {
-                            Icons.Default.Check
-                        } else {
-                            Icons.Outlined.Person
-                        },
+                    imageVector = Icons.Outlined.Person,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
@@ -412,54 +347,33 @@ private fun OfflineSearchAttributeFilterRow(
                         },
                 )
             },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_contact"),
+            modifier = Modifier.testTag("search_filter_contact"),
         )
-        FilterChip(
+        PrivateSmsFilterChip(
             selected = filters.linksOnly,
             onClick = onToggleLinksOnly,
-            border =
-                FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = filters.linksOnly,
-                    borderColor = colors.outline,
-                ),
             leadingIcon = {
                 Icon(
-                    imageVector = if (filters.linksOnly) Icons.Default.Check else Icons.Outlined.Link,
+                    imageVector = Icons.Outlined.Link,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
             },
             label = { Text(stringResource(R.string.offline_search_filter_links)) },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_links"),
+            modifier = Modifier.testTag("search_filter_links"),
         )
-        FilterChip(
+        PrivateSmsFilterChip(
             selected = filters.amountOnly,
             onClick = onToggleAmountOnly,
-            border =
-                FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = filters.amountOnly,
-                    borderColor = colors.outline,
-                ),
             leadingIcon = {
                 Icon(
-                    imageVector = if (filters.amountOnly) Icons.Default.Check else Icons.Outlined.CurrencyRupee,
+                    imageVector = Icons.Outlined.CurrencyRupee,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                 )
             },
             label = { Text(stringResource(R.string.offline_search_filter_amounts)) },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("search_filter_amounts"),
+            modifier = Modifier.testTag("search_filter_amounts"),
         )
     }
 }
@@ -475,6 +389,7 @@ internal fun OfflineSearchContactFilterField(
         onValueChange = onContactFilterChange,
         singleLine = true,
         shape = RoundedCornerShape(16.dp),
+        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
         label = { Text(stringResource(R.string.offline_search_contact_filter_label)) },
         placeholder = { Text(stringResource(R.string.offline_search_contact_filter_placeholder)) },
         leadingIcon = {
@@ -514,32 +429,11 @@ private fun CategoryFilterChip(
     testTag: String,
     onClick: () -> Unit,
 ) {
-    FilterChip(
+    PrivateSmsFilterChip(
         selected = selected,
         onClick = onClick,
-        border =
-            FilterChipDefaults.filterChipBorder(
-                enabled = true,
-                selected = selected,
-                borderColor = MaterialTheme.colorScheme.outline,
-            ),
-        leadingIcon =
-            if (selected) {
-                {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            } else {
-                null
-            },
         label = { Text(label) },
-        modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .testTag(testTag),
+        modifier = Modifier.testTag(testTag),
     )
 }
 
@@ -572,10 +466,11 @@ internal fun OfflineSearchResultCard(
             highlightFg = colors.onSecondaryContainer,
             locale = locale,
         )
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.outline),
+        border = BorderStroke(1.dp, controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()

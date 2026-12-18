@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.BlockRuleType
@@ -14,7 +15,24 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import javax.inject.Inject
+
+sealed interface BlockingTextResource {
+    data class Plain(
+        @StringRes val resId: Int,
+    ) : BlockingTextResource
+
+    data class WithArg(
+        @StringRes val resId: Int,
+        val arg: String,
+    ) : BlockingTextResource
+
+    data class WithRuleType(
+        @StringRes val resId: Int,
+        val ruleType: BlockRuleType,
+    ) : BlockingTextResource
+}
 
 enum class BlockingTab {
     QUARANTINED,
@@ -32,6 +50,7 @@ sealed interface BlockingContentState {
 
     data class Error(
         val message: String,
+        val messageRes: BlockingTextResource? = null,
     ) : BlockingContentState
 }
 
@@ -46,6 +65,7 @@ sealed interface QuarantinedContentState {
 
     data class Error(
         val message: String,
+        val messageRes: BlockingTextResource? = null,
     ) : QuarantinedContentState
 }
 
@@ -76,12 +96,14 @@ sealed interface BlockingOverlayState {
         val draftRuleType: BlockRuleType = BlockRuleType.SENDER,
         val draftPattern: String = "",
         val draftError: String? = null,
+        val draftErrorRes: BlockingTextResource? = null,
     ) : BlockingOverlayState
 
     data class Report1909(
         val draft: Report1909Draft,
         val errorMessage: String? = null,
         val isSubmitting: Boolean = false,
+        val errorMessageRes: BlockingTextResource? = null,
     ) : BlockingOverlayState
 
     data class ReviewingQuarantined(
@@ -110,6 +132,8 @@ data class BlockingUiState(
     val trustedSenders: List<String> = emptyList(),
     val trustedSenderInput: String = "",
     val trustedSenderInputError: String? = null,
+    val statusBannerRes: BlockingTextResource? = null,
+    val trustedSenderInputErrorRes: BlockingTextResource? = null,
 )
 
 @HiltViewModel
@@ -166,6 +190,7 @@ class BlockingViewModel(
             it.copy(
                 trustedSenderInput = value,
                 trustedSenderInputError = null,
+                trustedSenderInputErrorRes = null,
             )
         }
     }
@@ -174,7 +199,11 @@ class BlockingViewModel(
         val raw = _uiState.value.trustedSenderInput.trim()
         if (raw.length < 2) {
             _uiState.update {
-                it.copy(trustedSenderInputError = "Enter a valid phone number or sender ID.")
+                it.copy(
+                    trustedSenderInputError = "Enter a valid phone number or sender ID.",
+                    trustedSenderInputErrorRes =
+                        BlockingTextResource.Plain(R.string.blocking_error_invalid_trusted_sender),
+                )
             }
             return
         }
@@ -190,13 +219,20 @@ class BlockingViewModel(
                     it.copy(
                         trustedSenderInput = "",
                         trustedSenderInputError = null,
+                        trustedSenderInputErrorRes = null,
                         statusBannerMessage = "Added $raw to trusted senders.",
+                        statusBannerRes =
+                            BlockingTextResource.WithArg(R.string.blocking_status_trusted_sender_added, raw),
                         statusBannerIsError = false,
                     )
                 }
             } else {
                 _uiState.update {
-                    it.copy(trustedSenderInputError = "This sender is already in your trusted list.")
+                    it.copy(
+                        trustedSenderInputError = "This sender is already in your trusted list.",
+                        trustedSenderInputErrorRes =
+                            BlockingTextResource.Plain(R.string.blocking_error_trusted_sender_duplicate),
+                    )
                 }
             }
         }
@@ -214,6 +250,8 @@ class BlockingViewModel(
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Removed $sender from trusted senders.",
+                        statusBannerRes =
+                            BlockingTextResource.WithArg(R.string.blocking_status_trusted_sender_removed, sender),
                         statusBannerIsError = false,
                     )
                 }
@@ -253,6 +291,16 @@ class BlockingViewModel(
                                     "Unknown-sender quarantine saved, but Contacts permission is required before unsaved senders can be quarantined."
                                 else -> "Unknown senders will be quarantined for review."
                             },
+                        statusBannerRes =
+                            when {
+                                !enabled ->
+                                    BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_off)
+                                !hasContacts ->
+                                    BlockingTextResource.Plain(
+                                        R.string.blocking_status_quarantine_unknown_contacts_needed,
+                                    )
+                                else -> BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_on)
+                            },
                         statusBannerIsError = enabled && !hasContacts,
                     )
                 }
@@ -260,6 +308,8 @@ class BlockingViewModel(
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Could not update unknown-sender quarantine setting. Please try again.",
+                        statusBannerRes =
+                            BlockingTextResource.Plain(R.string.blocking_error_quarantine_unknown_update),
                         statusBannerIsError = true,
                     )
                 }
@@ -333,7 +383,8 @@ class BlockingViewModel(
                             current.copy(
                                 contentState =
                                     BlockingContentState.Error(
-                                        "Could not load your local block rules. Tap Retry to try again.",
+                                        message = "Could not load your local block rules. Tap Retry to try again.",
+                                        messageRes = BlockingTextResource.Plain(R.string.blocking_error_load_rules),
                                     ),
                             )
                         }
@@ -355,7 +406,9 @@ class BlockingViewModel(
                             current.copy(
                                 quarantinedState =
                                     QuarantinedContentState.Error(
-                                        "Could not load quarantined messages. Tap Retry to try again.",
+                                        message = "Could not load quarantined messages. Tap Retry to try again.",
+                                        messageRes =
+                                            BlockingTextResource.Plain(R.string.blocking_error_load_quarantined),
                                     ),
                             )
                         }
@@ -456,10 +509,23 @@ class BlockingViewModel(
                     reason is QuarantineReason.BlockedRule && reason.ruleType != BlockRuleType.SENDER
                 val bannerText =
                     if (broadRulePreserved) {
-                        val ruleLabel = (reason as QuarantineReason.BlockedRule).ruleType.displayLabel.lowercase()
+                        val ruleLabel =
+                            (reason as QuarantineReason.BlockedRule)
+                                .ruleType
+                                .displayLabel
+                                .lowercase(Locale.getDefault())
                         "Message restored to inbox. Your $ruleLabel block rule remains active."
                     } else {
                         "Message restored to inbox."
+                    }
+                val bannerRes =
+                    if (broadRulePreserved) {
+                        BlockingTextResource.WithRuleType(
+                            resId = R.string.blocking_status_restored_with_rule,
+                            ruleType = (reason as QuarantineReason.BlockedRule).ruleType,
+                        )
+                    } else {
+                        BlockingTextResource.Plain(R.string.blocking_status_restored)
                     }
                 _uiState.update { current ->
                     val nextOverlay =
@@ -473,6 +539,7 @@ class BlockingViewModel(
                     current.copy(
                         activeOverlay = nextOverlay,
                         statusBannerMessage = bannerText,
+                        statusBannerRes = bannerRes,
                         statusBannerIsError = false,
                     )
                 }
@@ -480,6 +547,7 @@ class BlockingViewModel(
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Could not restore message. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_restore),
                         statusBannerIsError = true,
                     )
                 }
@@ -508,6 +576,7 @@ class BlockingViewModel(
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Quarantined message deleted.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_quarantined_deleted),
                         statusBannerIsError = false,
                     )
                 }
@@ -516,6 +585,7 @@ class BlockingViewModel(
                     it.copy(
                         statusBannerMessage =
                             "Could not permanently delete message. Make sure this app is your default SMS app and try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_delete_quarantined),
                         statusBannerIsError = true,
                     )
                 }
@@ -574,14 +644,18 @@ class BlockingViewModel(
     fun onDraftRuleTypeSelected(type: BlockRuleType) {
         _uiState.update { current ->
             val addRule = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
-            current.copy(activeOverlay = addRule.copy(draftRuleType = type, draftError = null))
+            current.copy(
+                activeOverlay = addRule.copy(draftRuleType = type, draftError = null, draftErrorRes = null),
+            )
         }
     }
 
     fun onDraftPatternChanged(pattern: String) {
         _uiState.update { current ->
             val addRule = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
-            current.copy(activeOverlay = addRule.copy(draftPattern = pattern, draftError = null))
+            current.copy(
+                activeOverlay = addRule.copy(draftPattern = pattern, draftError = null, draftErrorRes = null),
+            )
         }
     }
 
@@ -591,7 +665,13 @@ class BlockingViewModel(
         if (trimmed.isEmpty()) {
             _uiState.update { current ->
                 val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
-                current.copy(activeOverlay = active.copy(draftError = "Enter a value to block."))
+                current.copy(
+                    activeOverlay =
+                        active.copy(
+                            draftError = "Enter a value to block.",
+                            draftErrorRes = BlockingTextResource.Plain(R.string.blocking_error_rule_value_empty),
+                        ),
+                )
             }
             return
         }
@@ -599,7 +679,11 @@ class BlockingViewModel(
             _uiState.update { current ->
                 val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
                 current.copy(
-                    activeOverlay = active.copy(draftError = "Keyword must be at least 2 characters."),
+                    activeOverlay =
+                        active.copy(
+                            draftError = "Keyword must be at least 2 characters.",
+                            draftErrorRes = BlockingTextResource.Plain(R.string.blocking_error_keyword_min_length),
+                        ),
                 )
             }
             return
@@ -614,6 +698,7 @@ class BlockingViewModel(
                     it.copy(
                         activeOverlay = BlockingOverlayState.None,
                         statusBannerMessage = "Rule saved on this device.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_rule_saved),
                         statusBannerIsError = false,
                     )
                 }
@@ -621,7 +706,11 @@ class BlockingViewModel(
                 _uiState.update { current ->
                     val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
                     current.copy(
-                        activeOverlay = active.copy(draftError = "Could not save rule. Please try again."),
+                        activeOverlay =
+                            active.copy(
+                                draftError = "Could not save rule. Please try again.",
+                                draftErrorRes = BlockingTextResource.Plain(R.string.blocking_error_save_rule),
+                            ),
                     )
                 }
             }
@@ -646,6 +735,7 @@ class BlockingViewModel(
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Block rule removed.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_rule_removed),
                         statusBannerIsError = false,
                     )
                 }
@@ -653,6 +743,7 @@ class BlockingViewModel(
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Could not remove rule. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_remove_rule),
                         statusBannerIsError = true,
                     )
                 }
@@ -688,6 +779,7 @@ class BlockingViewModel(
                     report.copy(
                         draft = report.draft.copy(senderAddress = senderAddress),
                         errorMessage = null,
+                        errorMessageRes = null,
                     ),
             )
         }
@@ -701,6 +793,7 @@ class BlockingViewModel(
                     report.copy(
                         draft = report.draft.copy(messageExcerpt = excerpt),
                         errorMessage = null,
+                        errorMessageRes = null,
                     ),
             )
         }
@@ -720,24 +813,19 @@ class BlockingViewModel(
         val report = _uiState.value.activeOverlay as? BlockingOverlayState.Report1909 ?: return
         val draft = report.draft
         if (!draft.isValid) {
-            _uiState.update { current ->
-                val active = current.activeOverlay as? BlockingOverlayState.Report1909 ?: return@update current
-                current.copy(
-                    activeOverlay =
-                        active.copy(
-                            errorMessage =
-                                "Enter both the spam sender and a brief complaint description before sending to 1909.",
-                        ),
+            updateReport1909Overlay { active ->
+                active.copy(
+                    errorMessage =
+                        "Enter both the spam sender and a brief complaint description before sending to 1909.",
+                    errorMessageRes =
+                        BlockingTextResource.Plain(R.string.blocking_error_report_1909_incomplete),
                 )
             }
             return
         }
         val payload = draft.buildComplaintPayload()
-        _uiState.update { current ->
-            val active = current.activeOverlay as? BlockingOverlayState.Report1909 ?: return@update current
-            current.copy(
-                activeOverlay = active.copy(isSubmitting = true, errorMessage = null),
-            )
+        updateReport1909Overlay { active ->
+            active.copy(isSubmitting = true, errorMessage = null, errorMessageRes = null)
         }
         viewModelScope.launch {
             val result =
@@ -750,6 +838,7 @@ class BlockingViewModel(
                         it.copy(
                             activeOverlay = BlockingOverlayState.None,
                             statusBannerMessage = "Spam report SMS queued to 1909.",
+                            statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_report_1909_queued),
                             statusBannerIsError = false,
                         )
                     }
@@ -757,15 +846,14 @@ class BlockingViewModel(
 
                 is Report1909DispatchResult.Failed -> {
                     val errorMessage = "Could not queue 1909 report: ${result.reason}"
-                    _uiState.update { current ->
-                        val active =
-                            current.activeOverlay as? BlockingOverlayState.Report1909
-                                ?: return@update current
-                        current.copy(
-                            activeOverlay =
-                                active.copy(
-                                    isSubmitting = false,
-                                    errorMessage = errorMessage,
+                    updateReport1909Overlay { active ->
+                        active.copy(
+                            isSubmitting = false,
+                            errorMessage = errorMessage,
+                            errorMessageRes =
+                                BlockingTextResource.WithArg(
+                                    R.string.blocking_error_report_1909_failed,
+                                    result.reason,
                                 ),
                         )
                     }
@@ -774,8 +862,17 @@ class BlockingViewModel(
         }
     }
 
+    private fun updateReport1909Overlay(transform: (BlockingOverlayState.Report1909) -> BlockingOverlayState.Report1909) {
+        _uiState.update { current ->
+            val active = current.activeOverlay as? BlockingOverlayState.Report1909 ?: return@update current
+            current.copy(activeOverlay = transform(active))
+        }
+    }
+
     fun dismissStatusBanner() {
-        _uiState.update { it.copy(statusBannerMessage = null, statusBannerIsError = false) }
+        _uiState.update {
+            it.copy(statusBannerMessage = null, statusBannerRes = null, statusBannerIsError = false)
+        }
     }
 
     private fun publishFilteredRules() {

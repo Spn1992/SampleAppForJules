@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,6 +58,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 
@@ -87,7 +89,7 @@ fun OfflineSearchRoute(
         categoriesByMetaId = state.categoriesByMetaId,
         isDualSimAvailable = state.isDualSimAvailable,
         isLoading = state.isLoading,
-        errorMessage = state.errorMessage,
+        errorMessage = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage,
         filters = state.filters,
         recentQueries = state.recentQueries,
         onClearQuery = viewModel::clearQuery,
@@ -398,14 +400,16 @@ private fun OfflineSearchRecentSection(
         return
     }
 
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = stringResource(R.string.offline_search_recent_header),
@@ -435,7 +439,7 @@ private fun OfflineSearchRecentSection(
                 Surface(
                     color = colors.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.outline),
+                    border = BorderStroke(1.dp, controlBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(

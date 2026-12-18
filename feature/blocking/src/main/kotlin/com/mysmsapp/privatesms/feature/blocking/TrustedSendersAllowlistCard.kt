@@ -29,7 +29,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
 internal fun TrustedSendersAllowlistCard(
@@ -42,10 +45,11 @@ internal fun TrustedSendersAllowlistCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.outline),
+        border = BorderStroke(1.dp, controlBorder),
         modifier =
             modifier
                 .fillMaxWidth()
@@ -87,6 +91,7 @@ internal fun TrustedSendersAllowlistCard(
                 supportingText = inputError?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
+                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -133,10 +138,11 @@ private fun TrustedSenderChip(
     onRemoveClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = colors.surface,
-        border = BorderStroke(1.dp, colors.outline),
+        border = BorderStroke(1.dp, controlBorder),
         modifier = Modifier.testTag("blocking_trusted_sender_item_$sender"),
     ) {
         Row(
@@ -148,6 +154,9 @@ private fun TrustedSenderChip(
                 text = sender,
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             IconButton(
                 onClick = onRemoveClick,

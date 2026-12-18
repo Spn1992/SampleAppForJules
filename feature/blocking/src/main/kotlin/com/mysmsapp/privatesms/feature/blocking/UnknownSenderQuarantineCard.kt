@@ -11,8 +11,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,8 +23,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
 internal fun UnknownSenderQuarantineCard(
@@ -35,14 +34,15 @@ internal fun UnknownSenderQuarantineCard(
     isContactsPermissionGranted: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.outline),
+        border = BorderStroke(1.dp, controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
                 .testTag("blocking_unknown_sender_quarantine_card"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -55,7 +55,7 @@ internal fun UnknownSenderQuarantineCard(
                             value = enabled,
                             role = Role.Switch,
                             onValueChange = onToggle,
-                        ).padding(horizontal = 12.dp, vertical = 8.dp)
+                        ).padding(horizontal = 12.dp, vertical = 6.dp)
                         .testTag("blocking_unknown_sender_quarantine_switch"),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -68,25 +68,16 @@ internal fun UnknownSenderQuarantineCard(
                         text = stringResource(R.string.blocking_quarantine_unknown_title),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = stringResource(R.string.blocking_quarantine_unknown_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Switch(
+                PrivateSmsSwitch(
                     checked = enabled,
                     onCheckedChange = null,
-                    colors =
-                        SwitchDefaults.colors(
-                            checkedThumbColor = colors.onPrimary,
-                            checkedTrackColor = colors.primary,
-                        ),
                     modifier = Modifier.clearAndSetSemantics {},
                 )
             }

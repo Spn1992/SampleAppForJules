@@ -8,14 +8,37 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+internal val BlockRuleType.labelRes: Int
+    get() =
+        when (this) {
+            BlockRuleType.SENDER -> R.string.blocking_rule_type_sender
+            BlockRuleType.HEADER -> R.string.blocking_rule_type_header
+            BlockRuleType.PREFIX -> R.string.blocking_rule_type_prefix
+            BlockRuleType.KEYWORD -> R.string.blocking_rule_type_keyword
+        }
+
+@Composable
+internal fun BlockingTextResource.resolve(): String =
+    when (this) {
+        is BlockingTextResource.Plain -> stringResource(resId)
+        is BlockingTextResource.WithArg -> stringResource(resId, arg)
+        is BlockingTextResource.WithRuleType -> {
+            val locale = LocalLocale.current.platformLocale
+            val ruleLabel = stringResource(ruleType.labelRes).lowercase(locale)
+            stringResource(resId, ruleLabel)
+        }
+    }
 
 internal fun formatQuarantineTimestamp(
     epochMillis: Long,
@@ -44,7 +67,7 @@ internal fun ConfirmDeleteRuleDialog(
                     stringResource(
                         R.string.blocking_confirm_delete_rule_body,
                         rule.pattern,
-                        rule.type.displayLabel,
+                        stringResource(rule.type.labelRes),
                     ),
             )
         },

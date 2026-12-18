@@ -28,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -40,14 +39,11 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -82,6 +78,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
 fun BlockingRoute(
@@ -280,7 +280,7 @@ fun BlockingScreen(
                                 },
                             )
                         }
-                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
+                        HorizontalDivider(color = colors.outlineVariant)
                     }
                 }
             },
@@ -309,7 +309,8 @@ fun BlockingScreen(
                         .fillMaxSize()
                         .padding(innerPadding),
             ) {
-                state.statusBannerMessage?.let { bannerText ->
+                val resolvedBannerMessage = state.statusBannerRes?.resolve() ?: state.statusBannerMessage
+                resolvedBannerMessage?.let { bannerText ->
                     AccessibleStatusBanner(
                         message = bannerText,
                         severity =
@@ -412,7 +413,7 @@ private fun BlockingOverlays(
             AddBlockRuleOverlay(
                 selectedType = activeOverlay.draftRuleType,
                 pattern = activeOverlay.draftPattern,
-                errorText = activeOverlay.draftError,
+                errorText = activeOverlay.draftErrorRes?.resolve() ?: activeOverlay.draftError,
                 onSelectType = onDraftRuleTypeSelected,
                 onPatternChanged = onDraftPatternChanged,
                 onSave = onSaveDraftRule,
@@ -424,7 +425,7 @@ private fun BlockingOverlays(
             Report1909ConfirmationOverlay(
                 draft = activeOverlay.draft,
                 isSubmitting = activeOverlay.isSubmitting,
-                errorMessage = activeOverlay.errorMessage,
+                errorMessage = activeOverlay.errorMessageRes?.resolve() ?: activeOverlay.errorMessage,
                 onSenderChanged = onUpdateReport1909Sender,
                 onExcerptChanged = onUpdateReport1909Excerpt,
                 onConfirmSend = onConfirmSendReport1909,
@@ -486,7 +487,7 @@ private fun QuarantinedMessagesTabContent(
         is QuarantinedContentState.Error -> {
             AccessibleStatePlaceholder(
                 kind = AccessibleStatePlaceholderKind.Error,
-                message = quarantinedState.message,
+                message = quarantinedState.messageRes?.resolve() ?: quarantinedState.message,
                 icon = Icons.Outlined.ErrorOutline,
                 actionLabel = stringResource(R.string.blocking_retry),
                 onActionClick = onRetryLoad,
@@ -576,6 +577,7 @@ private fun QuarantinedMessageCard(
     onDeleteClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     val locale = LocalLocale.current.platformLocale
     val formattedTime =
         remember(item.timestampEpochMillis, locale) {
@@ -588,7 +590,7 @@ private fun QuarantinedMessageCard(
             is QuarantineReason.BlockedRule ->
                 stringResource(
                     R.string.blocking_reason_blocked_rule_format,
-                    reason.ruleType.displayLabel,
+                    stringResource(reason.ruleType.labelRes),
                     reason.pattern,
                 )
         }
@@ -596,7 +598,7 @@ private fun QuarantinedMessageCard(
         if (item.reason == QuarantineReason.UnknownSender) {
             colors.secondaryContainer
         } else {
-            colors.errorContainer.copy(alpha = 0.7f)
+            colors.errorContainer
         }
     val reasonContentColor =
         if (item.reason == QuarantineReason.UnknownSender) {
@@ -608,7 +610,7 @@ private fun QuarantinedMessageCard(
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.outline),
+        border = BorderStroke(1.dp, controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -650,7 +652,7 @@ private fun QuarantinedMessageCard(
                     text = reasonLabel,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = reasonContentColor,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
@@ -670,14 +672,9 @@ private fun QuarantinedMessageCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(
+                PrivateSmsOutlinedButton(
                     onClick = onReviewClick,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, colors.outline),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("quarantined_review_${item.smsId}"),
+                    modifier = Modifier.testTag("quarantined_review_${item.smsId}"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Visibility,
@@ -688,14 +685,9 @@ private fun QuarantinedMessageCard(
                     Text(stringResource(R.string.blocking_review))
                 }
 
-                OutlinedButton(
+                PrivateSmsOutlinedButton(
                     onClick = onRestoreClick,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, colors.outline),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("quarantined_restore_${item.smsId}"),
+                    modifier = Modifier.testTag("quarantined_restore_${item.smsId}"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.RestoreFromTrash,
@@ -747,7 +739,7 @@ private fun QuarantinedMessageReviewModal(
             is QuarantineReason.BlockedRule ->
                 stringResource(
                     R.string.blocking_reason_matched_rule_format,
-                    reason.ruleType.displayLabel.lowercase(locale),
+                    stringResource(reason.ruleType.labelRes).lowercase(locale),
                     reason.pattern,
                 )
         }
@@ -774,7 +766,7 @@ private fun QuarantinedMessageReviewModal(
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "$formattedTime · $reasonDescription",
+                text = stringResource(R.string.blocking_review_meta_format, formattedTime, reasonDescription),
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
             )
@@ -806,26 +798,16 @@ private fun QuarantinedMessageReviewModal(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
+                PrivateSmsOutlinedButton(
                     onClick = onReport1909Click,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, colors.outline),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("quarantined_review_report_button"),
+                    modifier = Modifier.testTag("quarantined_review_report_button"),
                 ) {
                     Text(stringResource(R.string.blocking_report_1909))
                 }
-                OutlinedButton(
+                PrivateSmsOutlinedButton(
                     onClick = onDeleteClick,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, colors.error),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("quarantined_review_delete_button"),
+                    isError = true,
+                    modifier = Modifier.testTag("quarantined_review_delete_button"),
                 ) {
                     Text(stringResource(R.string.blocking_delete))
                 }
@@ -858,148 +840,78 @@ private fun BlockRulesTabContent(
     onRemoveTrustedSender: (String) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Carrier-level delivery honesty notice
-        Surface(
-            color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .testTag("blocking_carrier_honesty_card"),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.blocking_carrier_honesty_notice),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-        }
+    val resolvedTrustedSenderError =
+        state.trustedSenderInputErrorRes?.resolve() ?: state.trustedSenderInputError
 
-        if (state.contentState !is BlockingContentState.Error) {
-            UnknownSenderQuarantineCard(
-                enabled = state.quarantineUnknownSenders,
-                onToggle = onToggleQuarantineUnknownSenders,
-                isContactsPermissionGranted = state.isContactsPermissionGranted,
-            )
-        }
-
-        // Rule type filter row
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterChip(
-                selected = state.selectedFilter == null,
-                onClick = { onSelectFilter(null) },
-                label = { Text(stringResource(R.string.blocking_filter_all)) },
-                leadingIcon =
-                    if (state.selectedFilter == null) {
-                        {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                border =
-                    FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = state.selectedFilter == null,
-                        borderColor = colors.outline,
-                    ),
+    when (val content = state.contentState) {
+        BlockingContentState.Loading -> {
+            Column(
                 modifier =
                     Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("blocking_filter_ALL"),
-            )
-            for (ruleType in BlockRuleType.entries) {
-                val isSelected = state.selectedFilter == ruleType
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelectFilter(ruleType) },
-                    label = { Text(ruleType.displayLabel) },
-                    leadingIcon =
-                        if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    border =
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = colors.outline,
-                        ),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("blocking_filter_${ruleType.name}"),
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+            ) {
+                BlockRulesHeaderSection(
+                    state = state,
+                    onSelectFilter = onSelectFilter,
+                    onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                 )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        when (val content = state.contentState) {
-            BlockingContentState.Loading -> {
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Loading,
                     message = stringResource(R.string.blocking_loading_rules),
                     modifier =
                         Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp)
                             .testTag("blocking_loading_state"),
                 )
             }
+        }
 
-            is BlockingContentState.Error -> {
+        is BlockingContentState.Error -> {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+            ) {
+                BlockRulesHeaderSection(
+                    state = state,
+                    onSelectFilter = onSelectFilter,
+                    onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                )
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Error,
-                    message = content.message,
+                    message = content.messageRes?.resolve() ?: content.message,
                     icon = Icons.Outlined.ErrorOutline,
                     actionLabel = stringResource(R.string.blocking_retry),
                     onActionClick = onRetryLoad,
                     actionTestTag = "blocking_retry_button",
                     modifier =
                         Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp)
                             .testTag("blocking_error_state"),
                 )
             }
+        }
 
-            BlockingContentState.Empty -> {
+        BlockingContentState.Empty -> {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+            ) {
+                BlockRulesHeaderSection(
+                    state = state,
+                    onSelectFilter = onSelectFilter,
+                    onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                )
                 Box(
                     modifier =
                         Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .fillMaxWidth()
                             .padding(24.dp)
                             .testTag("blocking_empty_state"),
                     contentAlignment = Alignment.Center,
@@ -1037,13 +949,9 @@ private fun BlockRulesTabContent(
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
-                        OutlinedButton(
+                        PrivateSmsOutlinedButton(
                             onClick = onOpenAddRule,
-                            border = BorderStroke(1.dp, colors.outline),
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("blocking_empty_add_button"),
+                            modifier = Modifier.testTag("blocking_empty_add_button"),
                         ) {
                             Text(stringResource(R.string.blocking_add_rule_cta))
                         }
@@ -1051,7 +959,7 @@ private fun BlockRulesTabContent(
                         TrustedSendersAllowlistCard(
                             trustedSenders = state.trustedSenders,
                             inputValue = state.trustedSenderInput,
-                            inputError = state.trustedSenderInputError,
+                            inputError = resolvedTrustedSenderError,
                             onInputChanged = onTrustedSenderInputChanged,
                             onAddClick = onAddTrustedSender,
                             onRemoveClick = onRemoveTrustedSender,
@@ -1059,38 +967,41 @@ private fun BlockRulesTabContent(
                     }
                 }
             }
+        }
 
-            is BlockingContentState.Populated -> {
-                LazyColumn(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .testTag("blocking_rules_list"),
-                    contentPadding =
-                        PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 4.dp,
-                            bottom = 96.dp,
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(content.rules, key = { it.ruleId }) { rule ->
+        is BlockingContentState.Populated -> {
+            LazyColumn(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .testTag("blocking_rules_list"),
+                contentPadding = PaddingValues(bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                item(key = "block_rules_header") {
+                    BlockRulesHeaderSection(
+                        state = state,
+                        onSelectFilter = onSelectFilter,
+                        onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                    )
+                }
+                items(content.rules, key = { it.ruleId }) { rule ->
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         BlockRuleCard(
                             rule = rule,
                             onRemoveClick = { onRemoveRule(rule) },
                         )
                     }
-                    item(key = "trusted_senders_allowlist") {
-                        TrustedSendersAllowlistCard(
-                            trustedSenders = state.trustedSenders,
-                            inputValue = state.trustedSenderInput,
-                            inputError = state.trustedSenderInputError,
-                            onInputChanged = onTrustedSenderInputChanged,
-                            onAddClick = onAddTrustedSender,
-                            onRemoveClick = onRemoveTrustedSender,
-                        )
-                    }
+                }
+                item(key = "trusted_senders_allowlist") {
+                    TrustedSendersAllowlistCard(
+                        trustedSenders = state.trustedSenders,
+                        inputValue = state.trustedSenderInput,
+                        inputError = resolvedTrustedSenderError,
+                        onInputChanged = onTrustedSenderInputChanged,
+                        onAddClick = onAddTrustedSender,
+                        onRemoveClick = onRemoveTrustedSender,
+                    )
                 }
             }
         }
@@ -1103,10 +1014,11 @@ private fun BlockRuleCard(
     onRemoveClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.outline),
+        border = BorderStroke(1.dp, controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -1129,7 +1041,7 @@ private fun BlockRuleCard(
                     shape = CircleShape,
                 ) {
                     Text(
-                        text = rule.type.displayLabel,
+                        text = stringResource(rule.type.labelRes),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -1204,39 +1116,25 @@ private fun AddBlockRuleOverlay(
             ) {
                 for (type in BlockRuleType.entries) {
                     val isSelected = type == selectedType
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = isSelected,
                         onClick = { onSelectType(type) },
-                        label = { Text(type.displayLabel) },
-                        leadingIcon =
-                            if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                        border =
-                            FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = isSelected,
-                                borderColor = colors.outline,
-                            ),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("draft_rule_type_${type.name}"),
+                        label = { Text(stringResource(type.labelRes)) },
+                        modifier = Modifier.testTag("draft_rule_type_${type.name}"),
                     )
                 }
             }
             OutlinedTextField(
                 value = pattern,
                 onValueChange = onPatternChanged,
-                label = { Text(stringResource(R.string.blocking_rule_value_label_format, selectedType.displayLabel)) },
+                label = {
+                    Text(
+                        stringResource(
+                            R.string.blocking_rule_value_label_format,
+                            stringResource(selectedType.labelRes),
+                        ),
+                    )
+                },
                 placeholder = {
                     Text(
                         when (selectedType) {
@@ -1251,6 +1149,7 @@ private fun AddBlockRuleOverlay(
                 supportingText = errorText?.let { err -> { Text(err) } },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
+                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -1355,6 +1254,7 @@ private fun Report1909ConfirmationOverlay(
                     },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
+                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -1373,6 +1273,7 @@ private fun Report1909ConfirmationOverlay(
                     },
                 maxLines = 3,
                 shape = RoundedCornerShape(12.dp),
+                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()

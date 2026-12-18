@@ -16,8 +16,9 @@ android {
 dependencies {
     api(project(":core:model"))
     api(project(":core:common"))
-    implementation(project(":core:logging"))
+    compileOnly(project(":core:logging"))
     implementation(project(":intelligence:rules"))
 
+    testImplementation(project(":core:logging"))
     testImplementation(libs.org.json)
 }
