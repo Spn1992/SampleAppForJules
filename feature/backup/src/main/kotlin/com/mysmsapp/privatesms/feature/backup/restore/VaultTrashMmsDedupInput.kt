@@ -10,9 +10,9 @@ import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
-import com.mysmsapp.privatesms.feature.backup.SenderAddressNormalizer
 import java.security.MessageDigest
 
 internal data class VaultTrashMmsDedupInput(
