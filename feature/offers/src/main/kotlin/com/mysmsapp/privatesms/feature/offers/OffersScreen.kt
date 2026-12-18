@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.offers
 
 import android.content.ClipData
@@ -65,8 +67,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -259,9 +263,11 @@ fun OffersScreen(
                 )
             }
 
-            if (!state.errorMessage.isNullOrBlank()) {
+            val resolvedErrorMessage =
+                state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
+            if (!resolvedErrorMessage.isNullOrBlank()) {
                 OffersErrorBanner(
-                    message = state.errorMessage,
+                    message = resolvedErrorMessage,
                     canRetry = state.canRetryError,
                     onRetry = onRetryError,
                     onDismiss = onDismissError,
@@ -605,6 +611,19 @@ private fun OffersContentGrid(
 }
 
 @Composable
+internal fun resolveOfferExpiryLabel(offer: OfferCardItem): String =
+    when (val display = offer.expiryDisplay) {
+        null -> offer.expiryLabel
+        OfferExpiryDisplay.NoExpiry -> stringResource(R.string.offers_expiry_none)
+        OfferExpiryDisplay.Expired -> stringResource(R.string.offers_expiry_expired)
+        OfferExpiryDisplay.ExpiresTonight -> stringResource(R.string.offers_expiry_tonight)
+        is OfferExpiryDisplay.DaysLeft ->
+            pluralStringResource(R.plurals.offers_expiry_days_left, display.days, display.days)
+        is OfferExpiryDisplay.OnDate ->
+            stringResource(R.string.offers_expiry_on_date, display.formattedDate)
+    }
+
+@Composable
 private fun ExpiringTonightBanner(
     offer: OfferCardItem,
     onCardClick: () -> Unit,
@@ -612,102 +631,121 @@ private fun ExpiringTonightBanner(
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val inspectLabel = stringResource(R.string.offers_inspect_offer_action, offer.merchantDisplayName)
+    val expiryText = resolveOfferExpiryLabel(offer)
+    val stackVertically = LocalDensity.current.fontScale >= 1.4f
+    val bannerInfo: @Composable (Modifier) -> Unit = { infoModifier ->
+        Column(
+            modifier =
+                infoModifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = inspectLabel,
+                        onClick = onCardClick,
+                    ).testTag(OffersTestTags.EXPIRING_BANNER),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = offer.merchantDisplayName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiary,
+                ) {
+                    Text(
+                        text = expiryText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onTertiary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Text(
+                text = offer.discountSummary,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    val copyAction: @Composable () -> Unit = {
+        val code = offer.couponCode
+        if (code != null) {
+            val copyCd = stringResource(R.string.offers_copy_code_cd, code, offer.merchantDisplayName)
+            Button(
+                onClick = { onCopyCode(code) },
+                shape = CircleShape,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = extendedColors.primaryAction.container,
+                        contentColor = extendedColors.primaryAction.content,
+                    ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = copyCd
+                        }.testTag(OffersTestTags.copyPill(offer.offerId)),
+            ) {
+                Text(
+                    text = code,
+                    style =
+                        MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        if (stackVertically) {
             Column(
                 modifier =
                     Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = inspectLabel,
-                            onClick = onCardClick,
-                        ).testTag(OffersTestTags.EXPIRING_BANNER),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = offer.merchantDisplayName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.tertiary,
-                    ) {
-                        Text(
-                            text = offer.expiryLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = offer.discountSummary,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                bannerInfo(Modifier.fillMaxWidth())
+                copyAction()
             }
-            val code = offer.couponCode
-            if (code != null) {
-                val copyCd = stringResource(R.string.offers_copy_code_cd, code, offer.merchantDisplayName)
-                Spacer(modifier = Modifier.width(12.dp))
-                Button(
-                    onClick = { onCopyCode(code) },
-                    shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = extendedColors.primaryAction.container,
-                            contentColor = extendedColors.primaryAction.content,
-                        ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics {
-                                contentDescription = copyCd
-                            }.testTag(OffersTestTags.copyPill(offer.offerId)),
-                ) {
-                    Text(
-                        text = code,
-                        style =
-                            MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+        } else {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                bannerInfo(Modifier.weight(1f))
+                copyAction()
             }
         }
     }
@@ -784,7 +822,7 @@ private fun CouponGridCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = offer.expiryLabel,
+                            text = resolveOfferExpiryLabel(offer),
                             style = MaterialTheme.typography.labelSmall,
                             color =
                                 if (offer.isExpiringTonight) {

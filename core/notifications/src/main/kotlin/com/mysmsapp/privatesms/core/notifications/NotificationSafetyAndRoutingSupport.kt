@@ -89,46 +89,55 @@ internal data class ResolvedNotificationRouting(
 )
 
 internal object OtpClipboardAutoClearDelayResolver {
+    suspend fun resolveConfiguredDelaySecondsSuspend(
+        context: Context,
+        stores: NotificationRoutingStores?,
+    ): Int? =
+        runCatching {
+            val dao = stores?.appMetadataDaoOrNull()
+            val persistedFromDb =
+                if (dao != null) {
+                    runCatching {
+                        dao
+                            .getByKey(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                            ?.metadataValue
+                            ?.toIntOrNull()
+                            ?.coerceAtLeast(0)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+            if (persistedFromDb != null) {
+                return@runCatching persistedFromDb
+            }
+            val prefs =
+                context.getSharedPreferences(
+                    NotificationActionContract.SECURITY_PREFS_NAME,
+                    Context.MODE_PRIVATE,
+                )
+            if (prefs.contains(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)) {
+                prefs
+                    .getInt(
+                        NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                        NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                    ).coerceAtLeast(0)
+            } else {
+                null
+            }
+        }.getOrNull()
+
     fun resolveConfiguredDelaySeconds(
         context: Context,
         stores: NotificationRoutingStores?,
     ): Int? =
         runCatching {
             runBlocking(Dispatchers.IO) {
-                val dao = stores?.appMetadataDaoOrNull()
-                val persistedFromDb =
-                    if (dao != null) {
-                        runCatching {
-                            dao
-                                .getByKey(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
-                                ?.metadataValue
-                                ?.toIntOrNull()
-                                ?.coerceAtLeast(0)
-                        }.getOrNull()
-                    } else {
-                        null
-                    }
-                if (persistedFromDb != null) {
-                    return@runBlocking persistedFromDb
-                }
-                val prefs =
-                    context.getSharedPreferences(
-                        NotificationActionContract.SECURITY_PREFS_NAME,
-                        Context.MODE_PRIVATE,
-                    )
-                if (prefs.contains(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)) {
-                    prefs
-                        .getInt(
-                            NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                            NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                        ).coerceAtLeast(0)
-                } else {
-                    null
-                }
+                resolveConfiguredDelaySecondsSuspend(context = context, stores = stores)
             }
         }.getOrNull()
 }
 
+@Suppress("TooManyFunctions")
 internal object NotificationSafetyAndRoutingResolver {
     private val SCAM_LURE_PATTERN =
         Regex(
@@ -170,7 +179,7 @@ internal object NotificationSafetyAndRoutingResolver {
     private val baselineScorer: JointSmsScorer by lazy { JointSmsScorer() }
 
     @Suppress("LongParameterList")
-    fun resolve(
+    suspend fun resolveSuspend(
         messageUri: Uri?,
         sender: String,
         body: String,
@@ -182,7 +191,7 @@ internal object NotificationSafetyAndRoutingResolver {
     ): ResolvedNotificationRouting {
         val candidateIds = candidateMessageIds(messageUri)
         val (resolvedCategory, auditPhishingOrSpam) =
-            resolvePersistedRoutingAndAudit(
+            resolvePersistedRoutingAndAuditSuspend(
                 candidateIds = candidateIds,
                 sender = sender,
                 body = body,
@@ -201,6 +210,30 @@ internal object NotificationSafetyAndRoutingResolver {
             isScamOrPhishing = scamOrPhishing,
         )
     }
+
+    @Suppress("LongParameterList")
+    fun resolve(
+        messageUri: Uri?,
+        sender: String,
+        body: String,
+        category: SmsCategory?,
+        categoryOverride: SmsCategory?,
+        isScamFlagged: Boolean,
+        phishingBanner: PhishingBanner?,
+        stores: NotificationRoutingStores?,
+    ): ResolvedNotificationRouting =
+        runBlocking(Dispatchers.IO) {
+            resolveSuspend(
+                messageUri = messageUri,
+                sender = sender,
+                body = body,
+                category = category,
+                categoryOverride = categoryOverride,
+                isScamFlagged = isScamFlagged,
+                phishingBanner = phishingBanner,
+                stores = stores,
+            )
+        }
 
     internal fun candidateMessageIds(messageUri: Uri?): List<String> {
         val raw = messageUri?.toString()?.trim().orEmpty()
@@ -255,7 +288,7 @@ internal object NotificationSafetyAndRoutingResolver {
     }
 
     @Suppress("LongParameterList")
-    private fun resolvePersistedRoutingAndAudit(
+    private suspend fun resolvePersistedRoutingAndAuditSuspend(
         candidateIds: List<String>,
         sender: String,
         body: String,
@@ -267,16 +300,14 @@ internal object NotificationSafetyAndRoutingResolver {
             return (categoryOverride ?: callerCategory) to false
         }
         return runCatching {
-            runBlocking(Dispatchers.IO) {
-                val resolvedCategory =
-                    categoryOverride
-                        ?: findSingleMessageOverride(candidateIds, stores)
-                        ?: findMatchingScopedRuleCategory(sender, body, stores)
-                        ?: findMatchingKeywordRuleCategory(sender, body, stores)
-                        ?: callerCategory
-                val auditPhishingOrSpam = isAuditPhishingOrSpam(candidateIds, stores)
-                resolvedCategory to auditPhishingOrSpam
-            }
+            val resolvedCategory =
+                categoryOverride
+                    ?: findSingleMessageOverride(candidateIds, stores)
+                    ?: findMatchingScopedRuleCategory(sender, body, stores)
+                    ?: findMatchingKeywordRuleCategory(sender, body, stores)
+                    ?: callerCategory
+            val auditPhishingOrSpam = isAuditPhishingOrSpam(candidateIds, stores)
+            resolvedCategory to auditPhishingOrSpam
         }.getOrElse { (categoryOverride ?: callerCategory) to false }
     }
 
@@ -286,11 +317,10 @@ internal object NotificationSafetyAndRoutingResolver {
     ): SmsCategory? {
         if (candidateIds.isEmpty()) return null
         val dao = stores.singleMessageOverrideDaoOrNull() ?: return null
-        val candidateSet = candidateIds.toSet()
         return runCatching {
-            dao
-                .getAllOverrides()
-                .firstOrNull { it.messageId in candidateSet }
+            val overridesById = dao.getByMessageIds(candidateIds).associateBy { it.messageId }
+            candidateIds
+                .firstNotNullOfOrNull { id -> overridesById[id] }
                 ?.toModel()
                 ?.targetCategory
         }.getOrNull()

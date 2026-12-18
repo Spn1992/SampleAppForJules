@@ -40,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -397,21 +398,24 @@ private fun OfflineSearchErrorBanner(
     errorMessage: String,
     onRetry: () -> Unit,
 ) {
+    val stackActions = LocalDensity.current.fontScale >= 1.3f
+    val retryButton: @Composable () -> Unit = {
+        Button(
+            onClick = onRetry,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("offline_search_retry_button"),
+        ) {
+            Text(stringResource(R.string.offline_search_retry_cta))
+        }
+    }
     AccessibleStatusBanner(
         message = errorMessage,
         severity = AccessibleStatusBannerSeverity.Error,
         modifier = Modifier.testTag("offline_search_error_state"),
-        trailingContent = {
-            Button(
-                onClick = onRetry,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("offline_search_retry_button"),
-            ) {
-                Text(stringResource(R.string.offline_search_retry_cta))
-            }
-        },
+        trailingContent = if (stackActions) null else retryButton,
+        actionsContent = if (stackActions) ({ retryButton() }) else null,
     )
 }
 

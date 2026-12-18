@@ -57,7 +57,7 @@ class PkceBrowserDriveOAuthClient(
             "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID)."
         }
         require(redirectUri.isNotBlank()) {
-            "Google Drive OAuth redirect URI is not configured."
+            "Google Drive sign-in is not available in this build."
         }
         validateAllowedScope(scopeMode)
         val codeVerifier = generateUrlSafeRandom(CODE_VERIFIER_BYTE_LENGTH)
@@ -91,7 +91,7 @@ class PkceBrowserDriveOAuthClient(
 
     private fun validateAllowedScope(scopeMode: DriveSyncScopeMode) {
         require(scopeMode.oauthScope in ALLOWED_SCOPES) {
-            "Disallowed Google Drive OAuth scope requested"
+            "Unsupported Google Drive folder option selected."
         }
     }
 
@@ -140,7 +140,7 @@ class PkceBrowserDriveOAuthClient(
             if (refreshToken.isBlank()) {
                 return@withContext DriveOAuthResult.Failed(
                     errorType = DriveOAuthErrorType.INVALID_GRANT,
-                    message = "No Google Drive refresh token available",
+                    message = "Google Drive sign-in expired. Please reconnect Google Drive.",
                 )
             }
             val formBody =
@@ -201,27 +201,22 @@ class PkceBrowserDriveOAuthClient(
                 httpStatus = statusCode,
                 responseBody = rawBody,
             )
-        val parsedError =
-            runCatching {
-                json.decodeFromString<GoogleTokenResponse>(rawBody)
-            }.getOrNull()
         logger.warn(
             event = "${eventPrefix}_failed",
             attributes = mapOf("statusCode" to statusCode.toString()),
         )
         val message =
-            parsedError?.errorDescription?.takeIf { it.isNotBlank() }
-                ?: when (errorType) {
-                    DriveOAuthErrorType.INVALID_GRANT ->
-                        "Google Drive authorization expired or was revoked. Tap Reconnect to sign in again."
-                    DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
-                        "Google Drive OAuth client configuration mismatch."
-                    DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
-                        "Google Drive authorization is missing required scope permissions. Tap Reconnect to sign in again."
-                    DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-                    DriveOAuthErrorType.NONE,
-                    -> "Google Drive authorization failed (HTTP $statusCode)."
-                }
+            when (errorType) {
+                DriveOAuthErrorType.INVALID_GRANT ->
+                    "Google Drive sign-in expired or was revoked. Tap Reconnect to sign in again."
+                DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
+                    "Google Drive connection does not match this app. Tap Reconnect to sign in again."
+                DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
+                    "Google Drive is missing folder permissions. Tap Reconnect to sign in again."
+                DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                DriveOAuthErrorType.NONE,
+                -> "Google Drive sign-in could not be completed. Please try again."
+            }
         return DriveOAuthResult.Failed(errorType = errorType, message = message)
     }
 
@@ -241,7 +236,7 @@ class PkceBrowserDriveOAuthClient(
             logger.warn(event = "${eventPrefix}_missing_token")
             return DriveOAuthResult.Failed(
                 errorType = DriveOAuthErrorType.INVALID_GRANT,
-                message = "Google Drive authorization did not return an access token",
+                message = "Google Drive sign-in did not finish. Please try connecting again.",
             )
         }
 

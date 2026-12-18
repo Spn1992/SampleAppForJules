@@ -64,6 +64,19 @@ fun interface PassbookCleanupHook {
 }
 
 /**
+ * Callback invoked whenever SMS messages are hidden into Private Vault, soft-deleted to Recycle
+ * Bin, or permanently purged so derived reminders, armed alarms, Direct Boot triggers, and posted
+ * reminder notifications are deleted and cancelled atomically.
+ */
+fun interface ReminderCleanupHook {
+    suspend fun onMessagesHiddenOrPurged(smsRowIds: List<Long>)
+
+    companion object {
+        val NO_OP = ReminderCleanupHook { _ -> }
+    }
+}
+
+/**
  * Explicit state machine coordinating all eight Private Vault (`VAULT_OWNED`) and
  * 30-day Recycle Bin (`TRASH_OWNED`) transitions across `TelephonyProvider`, SQLCipher,
  * and Google Tink `StreamingAead` app-private media storage.
@@ -76,6 +89,7 @@ class VaultTrashStateMachine(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val databaseCommitInterceptor: DatabaseCommitInterceptor = DatabaseCommitInterceptor.NO_OP,
     private val passbookCleanupHook: PassbookCleanupHook = PassbookCleanupHook.NO_OP,
+    private val reminderCleanupHook: ReminderCleanupHook = ReminderCleanupHook.NO_OP,
 ) {
     private val transitionMutex = Mutex()
 
@@ -379,18 +393,7 @@ class VaultTrashStateMachine(
         return buildInventoryFromEntities(hidden, isBiometricLocked)
     }
 
-    private suspend fun countHiddenMessagesBounded(): Int {
-        var total = 0
-        var afterId = 0L
-        while (true) {
-            val page = dao.getHiddenMessageMetasPage(afterId, HIDDEN_COUNT_PAGE_SIZE)
-            if (page.isEmpty()) break
-            total += page.size
-            if (page.size < HIDDEN_COUNT_PAGE_SIZE) break
-            afterId = page.last().messageMetaId
-        }
-        return total
-    }
+    private suspend fun countHiddenMessagesBounded(): Int = dao.getHiddenMessageSummaryCounts().totalHiddenCount
 
     // --- Internal Transition Helpers ---
 
@@ -618,6 +621,9 @@ class VaultTrashStateMachine(
 
         // Phase 4: Cascade-delete derived Passbook rows only after provider deletion succeeded.
         passbookCleanupHook.onMessagesHiddenOrPurged(listOf(formatPassbookSmsId(meta.protocol, providerId)))
+        if (meta.protocol == MessageProtocol.SMS && providerId > 0L) {
+            reminderCleanupHook.onMessagesHiddenOrPurged(listOf(providerId))
+        }
 
         return committedMeta.toDomainModel()
     }
@@ -800,6 +806,10 @@ class VaultTrashStateMachine(
         val passbookIds = resolvePassbookSmsIds(listOf(meta))
         if (passbookIds.isNotEmpty()) {
             passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds)
+            val smsIds = extractSmsRowIds(passbookIds)
+            if (smsIds.isNotEmpty()) {
+                reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)
+            }
         }
         return updatedMeta.toDomainModel()
     }
@@ -821,6 +831,10 @@ class VaultTrashStateMachine(
 
         if (passbookIds.isNotEmpty()) {
             passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds)
+            val smsIds = extractSmsRowIds(passbookIds)
+            if (smsIds.isNotEmpty()) {
+                reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)
+            }
         }
 
         // Unlink Tink StreamingAead ciphertext files from app-private storage (zero TelephonyProvider I/O)
@@ -829,6 +843,16 @@ class VaultTrashStateMachine(
         }
         return ids.size
     }
+
+    private fun extractSmsRowIds(passbookIds: List<String>): List<Long> =
+        passbookIds
+            .mapNotNull { id ->
+                if (id.startsWith("sms:")) {
+                    id.substring("sms:".length).toLongOrNull()?.takeIf { it > 0L }
+                } else {
+                    null
+                }
+            }.distinct()
 
     private suspend fun resolvePassbookSmsIds(metas: List<MessageMetaEntity>): List<String> {
         if (metas.isEmpty()) return emptyList()
@@ -951,8 +975,6 @@ class VaultTrashStateMachine(
     }
 
     companion object {
-        private const val HIDDEN_COUNT_PAGE_SIZE = 500
-
         fun computeSmsFingerprint(sms: SmsEnvelope): String {
             val digest = MessageDigest.getInstance("SHA-256")
             val payload = "SMS|${sms.address}|${sms.dateMillis}|${sms.smsType}|${sms.body}"

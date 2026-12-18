@@ -125,6 +125,20 @@ class TrashPurgeWorkerFactory
                         PassbookCleanupHook { passbookSmsIds ->
                             db.passbookDao().deleteMessagesAndDerivedByIds(passbookSmsIds)
                         },
+                    reminderCleanupHook =
+                        ReminderCleanupHook { smsRowIds ->
+                            if (smsRowIds.isNotEmpty()) {
+                                val reminderDao = db.reminderScheduleDao()
+                                val affected = reminderDao.getRemindersWithSchedulesBySourceMessageIds(smsRowIds)
+                                val scheduleIds = affected.flatMap { it.schedules }.map { it.scheduleId }
+                                if (scheduleIds.isNotEmpty()) {
+                                    com.mysmsapp.privatesms.core.notifications
+                                        .ScheduleNotificationHelper(appContext)
+                                        .cancelReminderNotifications(scheduleIds)
+                                }
+                                reminderDao.deleteRemindersBySourceMessageIds(smsRowIds)
+                            }
+                        },
                 )
             return TrashPurgeWorker(
                 appContext = appContext,

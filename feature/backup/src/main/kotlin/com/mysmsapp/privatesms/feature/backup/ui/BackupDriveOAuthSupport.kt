@@ -31,7 +31,7 @@ internal suspend fun exchangeDriveAuthCodeSafely(
     } catch (e: Exception) {
         DriveOAuthResult.Failed(
             errorType = DriveOAuthErrorType.INVALID_GRANT,
-            message = e.message ?: "Google Drive sign-in failed",
+            message = sanitizeBackupErrorMessage(e.message, "Google Drive sign-in could not be completed. Please try again."),
         )
     }
 

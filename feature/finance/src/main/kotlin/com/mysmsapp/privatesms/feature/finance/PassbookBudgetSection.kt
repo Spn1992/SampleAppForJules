@@ -165,7 +165,7 @@ internal fun PassbookBudgetHeroStrip(
                             .height(8.dp)
                             .clip(CircleShape),
                     color = budgetProgressIndicatorColor(overallProgress.alertLevel),
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    trackColor = MaterialTheme.colorScheme.outline,
                 )
                 Text(
                     text = statusLabel,
@@ -310,7 +310,7 @@ internal fun PassbookCategoryBudgetsCard(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier =
             modifier
                 .fillMaxWidth()
@@ -395,7 +395,7 @@ internal fun PassbookCategoryBudgetsCard(
                                 .height(6.dp)
                                 .clip(CircleShape),
                         color = budgetProgressIndicatorColor(progress.alertLevel),
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        trackColor = MaterialTheme.colorScheme.outline,
                     )
                     Text(
                         text = statusLabel,

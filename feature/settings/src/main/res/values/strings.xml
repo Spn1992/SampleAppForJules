@@ -30,7 +30,6 @@
 
     <string name="offboarding_flow_title">Restore hidden messages before switching default SMS app</string>
     <string name="offboarding_flow_subtitle">Selected chats will be decrypted and restored into Android SMS/MMS storage before opening the system SMS app picker.</string>
-    <string name="offboarding_counts_banner">Hidden inventory: %1$d Private Vault threads (%2$d MMS photos) · %3$d Recycle Bin messages</string>
     <string name="offboarding_select_all">Select all hidden chats</string>
     <string name="offboarding_clear_selection">Clear selection</string>
     <string name="offboarding_backup_first_cta">Save encrypted backup first</string>
@@ -109,13 +108,13 @@
     <string name="settings_appearance_mode_amoled">AMOLED</string>
     <string name="settings_dynamic_color_title">Dynamic colour</string>
     <string name="settings_dynamic_color_subtitle">Match wallpaper colours on Android 12+</string>
-    <string name="settings_dynamic_color_switch_cd">Dynamic colour</string>
     <string name="settings_summary_network_access_offline">Network access: Disabled (offline-only build)</string>
     <string name="settings_summary_network_access_standard">Network access: Backup only (optional encrypted Google Drive sync)</string>
     <string name="settings_summary_version_format">App version: %1$s</string>
     <string name="settings_summary_version_unknown">Unavailable</string>
     <string name="settings_summary_contacts_format">Contacts permission: %1$s</string>
     <string name="settings_summary_copy_diagnostics_cta">Copy Diagnostics</string>
+    <string name="settings_diagnostics_clip_label">MySMSApp diagnostics</string>
 
     <string name="settings_contacts_title">Contacts Permission</string>
     <string name="settings_contacts_subtitle">Allow offline Contacts access to show saved names instead of phone numbers across your inbox and conversations.</string>
@@ -151,6 +150,7 @@
     <string name="settings_notifications_system_settings_cta">System settings</string>
     <string name="settings_notifications_all_channels_cta">All Notification Channels</string>
     <string name="settings_notifications_channel_open_cd">Open system notification settings for %1$s</string>
+    <string name="settings_notifications_channel_row_cd">%1$s. Status: %2$s</string>
 
     <string name="settings_auto_delete_title">Auto-Delete &amp; Cleanup</string>
     <string name="settings_auto_delete_subtitle">Automatically move older messages to the 30-day Recycle Bin. Starred and Private Vault messages are never auto-deleted.</string>
@@ -178,7 +178,6 @@
     <string name="settings_delivery_reports_title">SMS Delivery Reports</string>
     <string name="settings_delivery_reports_subtitle">Request carrier delivery confirmation when sending SMS messages. Availability depends on your mobile carrier.</string>
     <string name="settings_delivery_reports_switch_label">Request delivery reports</string>
-    <string name="settings_delivery_reports_switch_cd">Request SMS delivery reports</string>
 
     <string name="settings_spam_and_blocked_title">Spam &amp; Blocked</string>
     <string name="settings_spam_and_blocked_subtitle">Review quarantined spam messages and manage blocked senders offline.</string>
@@ -244,6 +243,10 @@
     <string name="settings_mms_auto_download_roaming_subtitle">Automatically retrieve MMS while roaming. Carrier roaming data charges may apply.</string>
     <string name="settings_mms_auto_download_roaming_disabled_hint">Turn on Auto-download MMS first to allow automatic downloads while roaming.</string>
     <string name="settings_mms_auto_download_roaming_switch_cd">Auto-download MMS when roaming</string>
+    <string name="settings_group_mms_default_title">Group MMS by default</string>
+    <string name="settings_group_mms_default_enabled_subtitle">Send multi-recipient messages as a single Group MMS thread by default.</string>
+    <string name="settings_group_mms_default_disabled_subtitle">Send multi-recipient messages as individual Mass SMS messages by default.</string>
+    <string name="settings_group_mms_default_switch_cd">Send multi-recipient messages as Group MMS by default</string>
 
     <!-- Wave AM1: Keyword rules & in-place rule editing -->
     <string name="settings_smart_sorting_add_keyword_cta">Add keyword rule</string>
@@ -272,7 +275,6 @@
     <string name="settings_erase_all_biometric_subtitle">Verify your identity before erasing all app-managed data</string>
     <string name="settings_erase_all_biometric_negative">Use Vault PIN</string>
     <string name="settings_erase_all_biometric_cancel">Cancel</string>
-    <string name="settings_erase_all_auth_cancelled">Authentication cancelled. App-managed data was not erased.</string>
     <string name="settings_erase_all_auth_failed">Authentication failed. App-managed data was not erased.</string>
     <string name="settings_erase_all_auth_unavailable">Biometrics unavailable. Enter your Vault PIN to confirm data erasure.</string>
     <string name="settings_whole_app_flag_secure_switch_cd">Block screenshots app-wide</string>

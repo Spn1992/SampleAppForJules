@@ -71,18 +71,23 @@ import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -104,7 +109,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -138,9 +142,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -357,6 +365,9 @@ data class ConversationMoveUiState(
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
     val simpleCharactersEnabled: Boolean = false,
     val chatFontScale: Float = 1.0f,
+    val isMarkedNotSpam: Boolean = false,
+    val snoozedUntilEpochMillis: Long? = null,
+    val isSpamThread: Boolean = false,
 ) {
     val activeSignature: String?
         get() =
@@ -544,6 +555,11 @@ fun ConversationMoveRuleScreen(
     chatFontScale: Float = state.chatFontScale,
     pinchToZoomEnabled: Boolean = true,
     onChatFontScaleChanged: ((Float) -> Unit)? = null,
+    onReportNotSpam: (() -> Unit)? = null,
+    onSnoozeChat: ((ChatSnoozePreset) -> Unit)? = null,
+    onClearChatSnooze: (() -> Unit)? = null,
+    onScheduleRemindMe: ((EvaluatedSmsMessage?, RemindMePreset) -> Unit)? = null,
+    onEmptySpam: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -566,6 +582,16 @@ fun ConversationMoveRuleScreen(
     }
     var showLocalMessageDetailsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showLocalThreadGallery by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var localThreadGalleryInitialTab by remember(state.threadHeader.rawSender) {
+        mutableStateOf(ThreadGalleryTab.MEDIA)
+    }
+    var showTextSizeControlBar by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var showChatSnoozeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var localSnoozedUntilEpochMillis by remember(state.threadHeader.rawSender) { mutableStateOf<Long?>(null) }
+    var showRemindMeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var remindMeTargetMessage by remember(state.threadHeader.rawSender) { mutableStateOf<EvaluatedSmsMessage?>(null) }
+    var localDismissedPhishingBanner by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var showEmptySpamDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
@@ -735,7 +761,74 @@ fun ConversationMoveRuleScreen(
             showLocalMessageDetailsSheet = true
         }
     }
+    val trashMovedSnackbarText = stringResource(R.string.inbox_trash_message_moved_snackbar)
+    val markedNotSpamFeedbackText = stringResource(R.string.inbox_feedback_marked_not_spam)
+    val unsnoozedFeedbackText = stringResource(R.string.inbox_feedback_unsnoozed)
+    val spamClearedFeedbackText = stringResource(R.string.inbox_feedback_spam_cleared)
+    val effectiveSnoozedUntil = state.snoozedUntilEpochMillis ?: localSnoozedUntilEpochMillis
+    val handleReportNotSpam: () -> Unit = {
+        localDismissedPhishingBanner = true
+        if (onReportNotSpam != null) {
+            onReportNotSpam()
+        } else {
+            reportActionFeedback(markedNotSpamFeedbackText)
+        }
+    }
+    val handleSnoozeChat: (ChatSnoozePreset) -> Unit = { preset ->
+        showChatSnoozeSheet = false
+        if (onSnoozeChat != null) {
+            onSnoozeChat(preset)
+        } else {
+            val until = computeChatSnoozeUntilEpochMillis(preset)
+            localSnoozedUntilEpochMillis = until
+            val formatted = formatScheduleTargetTime(until)
+            reportActionFeedback("Notifications snoozed until $formatted")
+        }
+    }
+    val handleClearChatSnooze: () -> Unit = {
+        showChatSnoozeSheet = false
+        localSnoozedUntilEpochMillis = null
+        if (onClearChatSnooze != null) {
+            onClearChatSnooze()
+        } else {
+            reportActionFeedback(unsnoozedFeedbackText)
+        }
+    }
+    val handleScheduleRemindMe: (RemindMePreset) -> Unit = { preset ->
+        val target = remindMeTargetMessage
+        showRemindMeSheet = false
+        remindMeTargetMessage = null
+        if (onScheduleRemindMe != null) {
+            onScheduleRemindMe(target, preset)
+        } else {
+            val targetTime = computeRemindMeEpochMillis(preset)
+            val formatted = formatScheduleTargetTime(targetTime)
+            reportActionFeedback("Reminder set for $formatted")
+        }
+    }
+    val handleConfirmEmptySpam: () -> Unit = {
+        showEmptySpamDialog = false
+        if (onEmptySpam != null) {
+            onEmptySpam()
+        } else {
+            val spamMessages =
+                state.messages.filter {
+                    it.decision.phishingBanner != null || state.isSpamThread
+                }
+            spamMessages.forEach(onDeleteMessage)
+            reportActionFeedback(spamClearedFeedbackText)
+        }
+    }
     val handleOpenThreadGallery: () -> Unit = {
+        localThreadGalleryInitialTab = ThreadGalleryTab.MEDIA
+        if (onOpenThreadGallery != null) {
+            onOpenThreadGallery()
+        } else {
+            showLocalThreadGallery = true
+        }
+    }
+    val handleOpenStarredMessages: () -> Unit = {
+        localThreadGalleryInitialTab = ThreadGalleryTab.STARRED
         if (onOpenThreadGallery != null) {
             onOpenThreadGallery()
         } else {
@@ -896,7 +989,13 @@ fun ConversationMoveRuleScreen(
             if (state.isThreadGalleryOpen) {
                 state.threadGalleryContent
             } else {
-                remember(state.messages, state.mmsMetaByMessageId, state.contactDisplayName, state.contactLookupKey) {
+                remember(
+                    state.messages,
+                    state.mmsMetaByMessageId,
+                    state.contactDisplayName,
+                    state.contactLookupKey,
+                    state.starredMessageIds,
+                ) {
                     ThreadGalleryExtractor.extractFromUiState(state)
                 }
             }
@@ -904,6 +1003,7 @@ fun ConversationMoveRuleScreen(
             threadTitle = state.headerDisplayTitle,
             content = galleryContent,
             isLoading = state.isThreadGalleryOpen && state.isThreadGalleryLoading,
+            initialTab = localThreadGalleryInitialTab,
             onDismiss = handleCloseThreadGallery,
             onOpenPhoto = { parts, initialIndex ->
                 viewerPhotoSession = parts to initialIndex
@@ -911,6 +1011,7 @@ fun ConversationMoveRuleScreen(
             onOpenMediaFile = { part -> handleMediaLaunch(part, MmsMediaAction.VIEW) },
             onOpenLink = { linkItem -> handleBubbleUrlClick(linkItem.normalizedUrl, linkItem.isOtpMessage) },
             onShowInChat = handleJumpToMessageFromGallery,
+            onUnstarMessage = onToggleStarMessage,
         )
     }
 
@@ -934,11 +1035,12 @@ fun ConversationMoveRuleScreen(
                         pendingDeleteMessage = null
                         onDeleteMessage(messageToDelete)
                         coroutineScope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
                             val result =
                                 snackbarHostState.showSnackbar(
-                                    message = "Message moved to Trash",
+                                    message = trashMovedSnackbarText,
                                     actionLabel = if (onUndoDeleteMessage != null) "Undo" else null,
-                                    duration = SnackbarDuration.Short,
+                                    duration = TRASH_UNDO_SNACKBAR_DURATION,
                                 )
                             if (result == SnackbarResult.ActionPerformed) {
                                 onUndoDeleteMessage?.invoke(messageToDelete)
@@ -1110,6 +1212,51 @@ fun ConversationMoveRuleScreen(
         )
     }
 
+    if (showChatSnoozeSheet) {
+        ChatSnoozeBottomSheet(
+            isCurrentlySnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+            onSelectPreset = handleSnoozeChat,
+            onClearSnooze = handleClearChatSnooze,
+            onDismiss = { showChatSnoozeSheet = false },
+        )
+    }
+
+    if (showRemindMeSheet) {
+        RemindMeBottomSheet(
+            previewText = remindMeTargetMessage?.sms?.body,
+            onSelectPreset = handleScheduleRemindMe,
+            onDismiss = {
+                showRemindMeSheet = false
+                remindMeTargetMessage = null
+            },
+        )
+    }
+
+    val hasPhishingBanner = activePhishingBanner != null && !state.isMarkedNotSpam && !localDismissedPhishingBanner
+    val canEmptySpam = hasPhishingBanner || state.isSpamThread
+    if (showEmptySpamDialog) {
+        val spamMessageCount =
+            state.messages
+                .count { it.decision.phishingBanner != null || state.isSpamThread }
+                .coerceAtLeast(1)
+        EmptySpamConfirmationDialog(
+            spamCount = spamMessageCount,
+            onConfirm = handleConfirmEmptySpam,
+            onDismiss = { showEmptySpamDialog = false },
+        )
+    }
+
+    var localChatFontScale by remember {
+        mutableFloatStateOf(sanitizeChatFontScale(chatFontScale))
+    }
+    var isPinchingChatFontScale by remember { mutableStateOf(false) }
+    LaunchedEffect(chatFontScale) {
+        if (!isPinchingChatFontScale) {
+            localChatFontScale = sanitizeChatFontScale(chatFontScale)
+        }
+    }
+    val currentOnChatFontScaleChanged by rememberUpdatedState(onChatFontScaleChanged)
+
     Box(
         modifier =
             modifier
@@ -1132,6 +1279,19 @@ fun ConversationMoveRuleScreen(
                                 onSelectAll = handleSelectAll,
                                 onBatchToggleStar = handleBatchToggleStar,
                                 onBatchDeleteRequest = { showBatchDeleteDialog = true },
+                                onBlockSender =
+                                    if (!state.isGroupMmsThread) {
+                                        {
+                                            handleClearSelection()
+                                            onBlockSender()
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                onReportNotSpam = {
+                                    handleClearSelection()
+                                    handleReportNotSpam()
+                                },
                             ),
                     )
                 }
@@ -1172,8 +1332,41 @@ fun ConversationMoveRuleScreen(
                         onBlockSender = onBlockSender,
                         onReportSpam1909 = onReportSpam1909,
                         onMoveConversationToTrash = onMoveConversationToTrash,
+                        triageActions =
+                            ConversationTopBarTriageActions(
+                                starredCount = state.starredMessageIds.size,
+                                isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+                                showEmptySpam = canEmptySpam,
+                                onOpenStarredMessages = handleOpenStarredMessages,
+                                onOpenTextSizeControls = { showTextSizeControlBar = !showTextSizeControlBar },
+                                onOpenSnoozeSheet = { showChatSnoozeSheet = true },
+                                onOpenRemindMeSheet = {
+                                    remindMeTargetMessage = selectedItem ?: state.messages.lastOrNull()
+                                    showRemindMeSheet = true
+                                },
+                                onRequestEmptySpam = { showEmptySpamDialog = true },
+                            ),
                     )
                 }
+            }
+
+            if (showTextSizeControlBar) {
+                ConversationTextSizeControlBar(
+                    chatFontScale = localChatFontScale,
+                    onScaleChange = { nextScale ->
+                        val sanitized = sanitizeChatFontScale(nextScale)
+                        localChatFontScale = sanitized
+                        currentOnChatFontScaleChanged?.invoke(sanitized)
+                    },
+                    onClose = { showTextSizeControlBar = false },
+                )
+            }
+
+            if (effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L) {
+                ConversationSnoozeBanner(
+                    snoozedUntilEpochMillis = effectiveSnoozedUntil,
+                    onUnsnooze = handleClearChatSnooze,
+                )
             }
 
             val messageListState =
@@ -1185,7 +1378,6 @@ fun ConversationMoveRuleScreen(
                     )
                 }
             val hasDatePill = !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
-            val hasPhishingBanner = activePhishingBanner != null
             val headerCount = (if (hasDatePill) 1 else 0) + (if (hasPhishingBanner) 1 else 0)
             val listState = rememberLazyListState()
             var previousOldestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
@@ -1268,17 +1460,6 @@ fun ConversationMoveRuleScreen(
                 }
             }
 
-            var localChatFontScale by remember {
-                mutableFloatStateOf(sanitizeChatFontScale(chatFontScale))
-            }
-            var isPinchingChatFontScale by remember { mutableStateOf(false) }
-            LaunchedEffect(chatFontScale) {
-                if (!isPinchingChatFontScale) {
-                    localChatFontScale = sanitizeChatFontScale(chatFontScale)
-                }
-            }
-            val currentOnChatFontScaleChanged by rememberUpdatedState(onChatFontScaleChanged)
-
             LazyColumn(
                 state = listState,
                 modifier =
@@ -1333,7 +1514,10 @@ fun ConversationMoveRuleScreen(
                 if (hasPhishingBanner) {
                     item(key = "conversation_phishing_banner") {
                         PromotionalPhishingWarningBanner(
-                            banner = activePhishingBanner,
+                            banner = checkNotNull(activePhishingBanner),
+                            onBlockSender = if (!state.isGroupMmsThread) onBlockSender else null,
+                            onReportNotSpam = handleReportNotSpam,
+                            onEmptySpam = { showEmptySpamDialog = true },
                             modifier = Modifier.padding(bottom = 12.dp),
                         )
                     }
@@ -1669,6 +1853,11 @@ fun ConversationMoveRuleScreen(
                 onBlockSenderAddress = onBlockSenderAddress,
                 onReportSpam1909Address = onReportSpam1909Address,
                 onMoveConversationToTrash = onMoveConversationToTrash,
+                onRemindMeForMessage = { targetItem ->
+                    handleDismissSheet()
+                    remindMeTargetMessage = targetItem
+                    showRemindMeSheet = true
+                },
                 onMessageParticipant = { participant ->
                     val trimmedAddress = participant.address.trim()
                     when {
@@ -1725,6 +1914,7 @@ private fun ConversationModalSheetOverlay(
     onBlockSenderAddress: ((String) -> Unit)? = null,
     onReportSpam1909Address: ((String) -> Unit)? = null,
     onMoveConversationToTrash: () -> Unit,
+    onRemindMeForMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
     onMessageParticipant: (GroupParticipantUiModel) -> Unit = {},
 ) {
     val effectiveSheetMode =
@@ -1767,6 +1957,7 @@ private fun ConversationModalSheetOverlay(
                     onCopyOtp = { detectedOtp?.let(onCopyOtp) },
                     onCopyMessage = { onCopyMessage(item.sms.body) },
                     onMessageDetailsClick = onOpenMessageDetails,
+                    onRemindMeClick = onRemindMeForMessage?.let { callback -> { callback(item) } },
                     onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
                     onBlockSenderClick = {
                         onDismissSheet()
@@ -2236,6 +2427,17 @@ private fun resolveTopBarTitleClick(
         else -> null to null
     }
 
+private data class ConversationTopBarTriageActions(
+    val starredCount: Int = 0,
+    val isSnoozed: Boolean = false,
+    val showEmptySpam: Boolean = false,
+    val onOpenStarredMessages: () -> Unit = {},
+    val onOpenTextSizeControls: () -> Unit = {},
+    val onOpenSnoozeSheet: () -> Unit = {},
+    val onOpenRemindMeSheet: () -> Unit = {},
+    val onRequestEmptySpam: () -> Unit = {},
+)
+
 @Composable
 private fun ConversationTopBar(
     header: TraiHeaderInfo,
@@ -2259,6 +2461,7 @@ private fun ConversationTopBar(
     onBlockSender: () -> Unit,
     onReportSpam1909: () -> Unit,
     onMoveConversationToTrash: () -> Unit,
+    triageActions: ConversationTopBarTriageActions = ConversationTopBarTriageActions(),
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -2462,6 +2665,10 @@ private fun ConversationTopBar(
                                         .heightIn(min = 48.dp)
                                         .testTag("conversation_menu_media_links_files"),
                             )
+                            ConversationTopBarTriageMenuItems(
+                                triageActions = triageActions,
+                                onDismissMenu = { overflowExpanded = false },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.inbox_menu_lock_to_vault)) },
                                 leadingIcon = {
@@ -2552,13 +2759,89 @@ private fun ConversationTopBar(
 fun PromotionalPhishingWarningBanner(
     banner: PhishingBanner,
     modifier: Modifier = Modifier,
+    onBlockSender: (() -> Unit)? = null,
+    onReportNotSpam: (() -> Unit)? = null,
+    onEmptySpam: (() -> Unit)? = null,
 ) {
+    val hasActions = onBlockSender != null || onReportNotSpam != null || onEmptySpam != null
+    val colors = MaterialTheme.colorScheme
     AccessibleStatusBanner(
         title = banner.title,
         message = banner.description,
         severity = AccessibleStatusBannerSeverity.SecurityAlert,
         leadingIcon = Icons.Outlined.WarningAmber,
         leadingIconContentDescription = "Phishing warning",
+        actionsContent =
+            if (hasActions) {
+                {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (onBlockSender != null) {
+                            TextButton(
+                                onClick = onBlockSender,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("phishing_banner_block_sender_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Block,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.error,
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.inbox_banner_block_sender),
+                                    color = colors.error,
+                                )
+                            }
+                        }
+                        if (onReportNotSpam != null) {
+                            TextButton(
+                                onClick = onReportNotSpam,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("phishing_banner_not_spam_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(text = stringResource(R.string.inbox_banner_not_spam))
+                            }
+                        }
+                        if (onEmptySpam != null) {
+                            TextButton(
+                                onClick = onEmptySpam,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("phishing_banner_empty_spam_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteSweep,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.error,
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.inbox_banner_empty_spam),
+                                    color = colors.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                null
+            },
         modifier = modifier.testTag("phishing_warning_banner"),
     )
 }
@@ -4400,6 +4683,7 @@ fun MessageActionsBottomSheetContent(
     onMoveToTrashClick: () -> Unit,
     showBlockAndReportActions: Boolean = true,
     onMessageDetailsClick: (() -> Unit)? = null,
+    onRemindMeClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -4508,6 +4792,16 @@ fun MessageActionsBottomSheetContent(
                 onClick = onMessageDetailsClick,
             )
         }
+        if (onRemindMeClick != null) {
+            MessageActionRow(
+                icon = Icons.Outlined.NotificationsActive,
+                title = stringResource(R.string.inbox_menu_remind_me),
+                subtitle = stringResource(R.string.inbox_message_actions_remind_me_subtitle),
+                tint = colors.onSurface,
+                testTag = "message_action_remind_me",
+                onClick = onRemindMeClick,
+            )
+        }
         MessageActionRow(
             icon = Icons.AutoMirrored.Outlined.DriveFileMove,
             title = stringResource(R.string.inbox_message_actions_move_and_rule),
@@ -4600,6 +4894,151 @@ private fun MessageActionRow(
 }
 
 @Composable
+private fun ConversationTopBarTriageMenuItems(
+    triageActions: ConversationTopBarTriageActions,
+    onDismissMenu: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                if (triageActions.starredCount > 0) {
+                    stringResource(R.string.inbox_menu_starred_messages_count, triageActions.starredCount)
+                } else {
+                    stringResource(R.string.inbox_menu_starred_messages)
+                },
+            )
+        },
+        leadingIcon = { Icon(imageVector = Icons.Outlined.StarOutline, contentDescription = null) },
+        onClick = {
+            onDismissMenu()
+            triageActions.onOpenStarredMessages()
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_starred_messages"),
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.inbox_menu_text_size)) },
+        leadingIcon = { Icon(imageVector = Icons.Outlined.FormatSize, contentDescription = null) },
+        onClick = {
+            onDismissMenu()
+            triageActions.onOpenTextSizeControls()
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_text_size"),
+    )
+    DropdownMenuItem(
+        text = {
+            Text(
+                if (triageActions.isSnoozed) {
+                    stringResource(R.string.inbox_menu_snooze_chat_active)
+                } else {
+                    stringResource(R.string.inbox_menu_snooze_chat)
+                },
+            )
+        },
+        leadingIcon = { Icon(imageVector = Icons.Outlined.NotificationsOff, contentDescription = null) },
+        onClick = {
+            onDismissMenu()
+            triageActions.onOpenSnoozeSheet()
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_snooze_chat"),
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.inbox_menu_remind_me)) },
+        leadingIcon = { Icon(imageVector = Icons.Outlined.NotificationsActive, contentDescription = null) },
+        onClick = {
+            onDismissMenu()
+            triageActions.onOpenRemindMeSheet()
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_remind_me"),
+    )
+    if (triageActions.showEmptySpam) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.inbox_menu_empty_spam)) },
+            leadingIcon = { Icon(imageVector = Icons.Outlined.DeleteSweep, contentDescription = null) },
+            onClick = {
+                onDismissMenu()
+                triageActions.onRequestEmptySpam()
+            },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_empty_spam"),
+        )
+    }
+}
+
+@Composable
+private fun resolveCustomFolderErrorText(
+    validationError: CustomFolderValidationError?,
+    hasAttemptedSave: Boolean,
+): String? =
+    when (validationError) {
+        null -> null
+        CustomFolderValidationError.BLANK ->
+            if (hasAttemptedSave) stringResource(R.string.inbox_custom_folder_error_blank) else null
+        CustomFolderValidationError.TOO_LONG -> stringResource(R.string.inbox_custom_folder_error_too_long)
+        CustomFolderValidationError.RESERVED_NAME -> stringResource(R.string.inbox_custom_folder_error_reserved)
+    }
+
+@Composable
+private fun CustomFolderExistingOptionsList(
+    existingFolders: List<String>,
+    selectedFolderName: String?,
+    onSelectFolder: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    Column(
+        modifier = Modifier.selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (folder in existingFolders) {
+            val isSelected = folder.equals(selectedFolderName, ignoreCase = true)
+            Surface(
+                color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, if (isSelected) colors.primary else controlBorder),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = { onSelectFolder(folder) },
+                        ).testTag("custom_folder_option_$folder"),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Folder,
+                        contentDescription = null,
+                        tint = if (isSelected) colors.onSecondaryContainer else colors.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = folder,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = colors.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CustomFolderPickerOverlay(
     existingFolders: List<String>,
     selectedFolderName: String?,
@@ -4607,7 +5046,11 @@ private fun CustomFolderPickerOverlay(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    var newFolderName by remember { mutableStateOf("") }
+    var newFolderName by remember(selectedFolderName) { mutableStateOf("") }
+    var hasAttemptedSave by remember(selectedFolderName) { mutableStateOf(false) }
+    val errorText = resolveCustomFolderErrorText(validateCustomFolderName(newFolderName), hasAttemptedSave)
+    val inputContentDescription = stringResource(R.string.inbox_custom_folder_name_input_cd)
+    val helperText = stringResource(R.string.inbox_custom_folder_name_helper)
 
     MySmsModalDialog(
         onDismissRequest = onDismiss,
@@ -4657,77 +5100,54 @@ private fun CustomFolderPickerOverlay(
                     )
 
                     if (existingFolders.isNotEmpty()) {
-                        val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-                        Column(
-                            modifier = Modifier.selectableGroup(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            for (folder in existingFolders) {
-                                val isSelected = folder.equals(selectedFolderName, ignoreCase = true)
-                                Surface(
-                                    color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border =
-                                        BorderStroke(
-                                            1.dp,
-                                            if (isSelected) colors.primary else controlBorder,
-                                        ),
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .selectable(
-                                                selected = isSelected,
-                                                role = Role.RadioButton,
-                                                onClick = { onSelectFolder(folder) },
-                                            ).testTag("custom_folder_option_$folder"),
-                                ) {
-                                    Row(
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Folder,
-                                            contentDescription = null,
-                                            tint = if (isSelected) colors.onSecondaryContainer else colors.primary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Text(
-                                            text = folder,
-                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                            color = if (isSelected) colors.onSecondaryContainer else colors.onSurface,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = colors.onSecondaryContainer,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        CustomFolderExistingOptionsList(
+                            existingFolders = existingFolders,
+                            selectedFolderName = selectedFolderName,
+                            onSelectFolder = onSelectFolder,
+                        )
                     }
 
                     OutlinedTextField(
                         value = newFolderName,
-                        onValueChange = { newFolderName = it },
+                        onValueChange = { updated ->
+                            newFolderName = updated
+                            if (hasAttemptedSave && updated.trim().isNotEmpty()) {
+                                hasAttemptedSave = false
+                            }
+                        },
                         label = { Text(stringResource(R.string.inbox_custom_folder_name_label)) },
                         placeholder = { Text(stringResource(R.string.inbox_custom_folder_name_placeholder)) },
+                        isError = errorText != null,
+                        supportingText = {
+                            if (errorText != null) {
+                                Text(
+                                    text = errorText,
+                                    color = colors.error,
+                                    modifier =
+                                        Modifier
+                                            .semantics { liveRegion = LiveRegionMode.Polite }
+                                            .testTag("custom_folder_name_error"),
+                                )
+                            } else {
+                                Text(
+                                    text = helperText,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.testTag("custom_folder_name_helper"),
+                                )
+                            }
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .testTag("custom_folder_name_input"),
+                                .semantics {
+                                    contentDescription = inputContentDescription
+                                    if (errorText != null) {
+                                        error(errorText)
+                                    }
+                                }.testTag("custom_folder_name_input"),
                     )
 
                     FlowRow(
@@ -4745,8 +5165,12 @@ private fun CustomFolderPickerOverlay(
                             Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
                         }
                         PrivateSmsPrimaryButton(
-                            onClick = { onSelectFolder(newFolderName.trim()) },
-                            enabled = newFolderName.trim().isNotEmpty(),
+                            onClick = {
+                                hasAttemptedSave = true
+                                if (validateCustomFolderName(newFolderName) == null) {
+                                    onSelectFolder(newFolderName.trim())
+                                }
+                            },
                             shape = CircleShape,
                             modifier =
                                 Modifier

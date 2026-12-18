@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.core.telephony.custody
 
 import android.app.Activity
@@ -391,6 +393,20 @@ class InboundSmsPersistenceHandler private constructor(
         messages: Array<SmsMessage>,
         subId: Int,
         receivedAtEpochMs: Long = System.currentTimeMillis(),
+    ): Uri? =
+        runBlocking(Dispatchers.IO) {
+            persistInboundSmsSuspend(
+                messages = messages,
+                subId = subId,
+                receivedAtEpochMs = receivedAtEpochMs,
+            )
+        }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    suspend fun persistInboundSmsSuspend(
+        messages: Array<SmsMessage>,
+        subId: Int,
+        receivedAtEpochMs: Long = System.currentTimeMillis(),
     ): Uri? {
         if (messages.isEmpty()) return null
 
@@ -442,14 +458,15 @@ class InboundSmsPersistenceHandler private constructor(
         telephonySyncReconcilerProvider?.let { provider ->
             runCatching {
                 provider.invoke()?.let { reconciler ->
-                    runBlocking(Dispatchers.IO) {
-                        reconciler.reconcileWithProvider(triggeredUri = insertedUri?.toString())
-                    }
+                    reconciler.reconcileWithProvider(
+                        triggeredUri = insertedUri?.toString(),
+                        includeHiddenCounts = false,
+                    )
                 }
             }
         }
         val isUnknownSenderQuarantined =
-            shouldQuarantineUnknownSender(
+            shouldQuarantineUnknownSenderSuspend(
                 context = context,
                 preferenceReader = preferenceReader,
                 contactsResolver = contactsResolver,
@@ -459,7 +476,7 @@ class InboundSmsPersistenceHandler private constructor(
         if (isUnknownSenderQuarantined) {
             val smsId = resolveQuarantineSmsId(prefix = "sms", uri = insertedUri, fallbackEpochMs = receivedAtEpochMs)
             val quarantineEvaluation =
-                evaluateInboundSmsSafety(
+                evaluateInboundSmsSafetySuspend(
                     scorer = smsScorer,
                     scamDetector = scamDetector,
                     sms =
@@ -475,7 +492,7 @@ class InboundSmsPersistenceHandler private constructor(
                     singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
                     isUserUnlocked = isUserUnlocked,
                 )
-            routeUnknownSenderMessageToQuarantine(
+            routeUnknownSenderMessageToQuarantineSuspend(
                 passbookDaoProvider = passbookDaoProvider,
                 threadTriageStateDaoProvider = threadTriageStateDaoProvider,
                 smsId = smsId,
@@ -488,13 +505,13 @@ class InboundSmsPersistenceHandler private constructor(
         }
         val allowNotification =
             !isUnknownSenderQuarantined &&
-                !isThreadOrSenderMuted(
+                !isThreadOrSenderMutedSuspend(
                     threadTriageStateDaoProvider = threadTriageStateDaoProvider,
                     threadId = resolvedThreadId,
                     senderAddress = sender,
                     isUserUnlocked = isUserUnlocked,
                 ) &&
-                shouldAllowIncomingNotification(
+                shouldAllowIncomingNotificationSuspend(
                     threadId = resolvedThreadId,
                     sender = sender,
                     insertedUri = insertedUri,
@@ -504,7 +521,7 @@ class InboundSmsPersistenceHandler private constructor(
             val resolvedContact = resolveContactSafely(context, contactsResolver, sender)
             val senderDisplayName = resolvedContact?.displayName?.trim()?.takeIf { it.isNotEmpty() }
             val evaluation =
-                evaluateInboundSmsSafety(
+                evaluateInboundSmsSafetySuspend(
                     scorer = smsScorer,
                     scamDetector = scamDetector,
                     sms =
@@ -522,10 +539,10 @@ class InboundSmsPersistenceHandler private constructor(
                 )
             val otpMetadata =
                 OtpNotificationMetadata(
-                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSeconds(),
+                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSecondsSuspend(),
                     receivedAtEpochMs = receivedAtEpochMs,
                 )
-            notificationDispatcher.notifyIncomingSms(
+            notificationDispatcher.notifyIncomingSmsSuspend(
                 messageUri = insertedUri,
                 sender = sender,
                 body = fullBody,
@@ -540,6 +557,7 @@ class InboundSmsPersistenceHandler private constructor(
                     IncomingNotificationRoutingOptions(
                         categoryOverride = evaluation.categoryOverride,
                         phishingBanner = evaluation.phishingBanner,
+                        privacyFilterPreVerified = true,
                     ),
             )
         }
@@ -547,7 +565,7 @@ class InboundSmsPersistenceHandler private constructor(
         return insertedUri
     }
 
-    private fun shouldAllowIncomingNotification(
+    private suspend fun shouldAllowIncomingNotificationSuspend(
         threadId: Long?,
         sender: String,
         insertedUri: Uri?,
@@ -556,14 +574,12 @@ class InboundSmsPersistenceHandler private constructor(
         val provider = notificationPrivacyFilterProvider ?: return false
         return runCatching {
             provider.invoke()?.let { filter ->
-                runBlocking(Dispatchers.IO) {
-                    filter.shouldPostIncomingNotification(
-                        threadId = threadId,
-                        senderAddress = sender,
-                        providerMessageUri = insertedUri?.toString(),
-                        messageBody = body,
-                    )
-                }
+                filter.shouldPostIncomingNotification(
+                    threadId = threadId,
+                    senderAddress = sender,
+                    providerMessageUri = insertedUri?.toString(),
+                    messageBody = body,
+                )
             }
         }.getOrNull() ?: false
     }
@@ -701,6 +717,22 @@ class InboundMmsPersistenceHandler private constructor(
         subId: Int,
         receivedAtEpochMs: Long = System.currentTimeMillis(),
         autoDownload: Boolean = true,
+    ): PersistedInboundMmsResult? =
+        runBlocking(Dispatchers.IO) {
+            persistAndDownloadInboundMmsSuspend(
+                wapPushPduBytes = wapPushPduBytes,
+                subId = subId,
+                receivedAtEpochMs = receivedAtEpochMs,
+                autoDownload = autoDownload,
+            )
+        }
+
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
+    suspend fun persistAndDownloadInboundMmsSuspend(
+        wapPushPduBytes: ByteArray,
+        subId: Int,
+        receivedAtEpochMs: Long = System.currentTimeMillis(),
+        autoDownload: Boolean = true,
     ): PersistedInboundMmsResult? {
         val parsed =
             MmsNotificationIndParser.parse(
@@ -815,14 +847,15 @@ class InboundMmsPersistenceHandler private constructor(
         telephonySyncReconcilerProvider?.let { provider ->
             runCatching {
                 provider.invoke()?.let { reconciler ->
-                    runBlocking(Dispatchers.IO) {
-                        reconciler.reconcileWithProvider(triggeredUri = mmsUri.toString())
-                    }
+                    reconciler.reconcileWithProvider(
+                        triggeredUri = mmsUri.toString(),
+                        includeHiddenCounts = false,
+                    )
                 }
             }
         }
         val isUnknownSenderQuarantined =
-            shouldQuarantineUnknownSender(
+            shouldQuarantineUnknownSenderSuspend(
                 context = context,
                 preferenceReader = preferenceReader,
                 contactsResolver = contactsResolver,
@@ -832,7 +865,7 @@ class InboundMmsPersistenceHandler private constructor(
         if (isUnknownSenderQuarantined) {
             val mmsMetaId = resolveQuarantineSmsId(prefix = "mms", uri = mmsUri, fallbackEpochMs = receivedAtEpochMs)
             val quarantineEvaluation =
-                evaluateInboundSmsSafety(
+                evaluateInboundSmsSafetySuspend(
                     scorer = smsScorer,
                     scamDetector = scamDetector,
                     sms =
@@ -848,7 +881,7 @@ class InboundMmsPersistenceHandler private constructor(
                     singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
                     isUserUnlocked = isUserUnlocked,
                 )
-            routeUnknownSenderMessageToQuarantine(
+            routeUnknownSenderMessageToQuarantineSuspend(
                 passbookDaoProvider = passbookDaoProvider,
                 threadTriageStateDaoProvider = threadTriageStateDaoProvider,
                 smsId = mmsMetaId,
@@ -861,7 +894,7 @@ class InboundMmsPersistenceHandler private constructor(
         }
         val allowNotification =
             !isUnknownSenderQuarantined &&
-                !isThreadOrSenderMuted(
+                !isThreadOrSenderMutedSuspend(
                     threadTriageStateDaoProvider = threadTriageStateDaoProvider,
                     threadId = threadId,
                     senderAddress = parsed.fromAddress,
@@ -871,14 +904,12 @@ class InboundMmsPersistenceHandler private constructor(
                     notificationPrivacyFilterProvider?.let { provider ->
                         runCatching {
                             provider.invoke()?.let { filter ->
-                                runBlocking(Dispatchers.IO) {
-                                    filter.shouldPostIncomingNotification(
-                                        threadId = threadId,
-                                        senderAddress = parsed.fromAddress,
-                                        providerMessageUri = mmsUri.toString(),
-                                        messageBody = parsed.subject,
-                                    )
-                                }
+                                filter.shouldPostIncomingNotification(
+                                    threadId = threadId,
+                                    senderAddress = parsed.fromAddress,
+                                    providerMessageUri = mmsUri.toString(),
+                                    messageBody = parsed.subject,
+                                )
                             }
                         }.getOrNull()
                     } ?: false
@@ -888,7 +919,7 @@ class InboundMmsPersistenceHandler private constructor(
                 parsed.fromAddress?.let { resolveContactSafely(context, contactsResolver, it) }
             val senderDisplayName = resolvedContact?.displayName?.trim()?.takeIf { it.isNotEmpty() }
             val evaluation =
-                evaluateInboundSmsSafety(
+                evaluateInboundSmsSafetySuspend(
                     scorer = smsScorer,
                     scamDetector = scamDetector,
                     sms =
@@ -906,10 +937,10 @@ class InboundMmsPersistenceHandler private constructor(
                 )
             val otpMetadata =
                 OtpNotificationMetadata(
-                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSeconds(),
+                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSecondsSuspend(),
                     receivedAtEpochMs = receivedAtEpochMs,
                 )
-            notificationDispatcher.notifyIncomingMms(
+            notificationDispatcher.notifyIncomingMmsSuspend(
                 mmsUri = mmsUri,
                 sender = parsed.fromAddress,
                 subject = parsed.subject,
@@ -924,6 +955,7 @@ class InboundMmsPersistenceHandler private constructor(
                     IncomingNotificationRoutingOptions(
                         categoryOverride = evaluation.categoryOverride,
                         phishingBanner = evaluation.phishingBanner,
+                        privacyFilterPreVerified = true,
                     ),
             )
         }
@@ -1617,7 +1649,7 @@ internal data class InboundSmsSafetyEvaluation(
 )
 
 @Suppress("LongParameterList")
-internal fun evaluateInboundSmsSafety(
+internal suspend fun evaluateInboundSmsSafetySuspend(
     scorer: JointSmsScorer,
     scamDetector: ScamSignalBoundary,
     sms: IncomingSms,
@@ -1630,11 +1662,11 @@ internal fun evaluateInboundSmsSafety(
         return InboundSmsSafetyEvaluation(category = null, isScamFlagged = false)
     }
     val unlocked = runCatching { isUserUnlocked() }.getOrDefault(false)
-    val scopedRules = if (unlocked) loadScopedRulesForSender(scopedMoveRuleDaoProvider, sms.sender) else emptyList()
-    val keywordRules = if (unlocked) loadEnabledKeywordRules(keywordSortingRuleDaoProvider) else emptyList()
+    val scopedRules = if (unlocked) loadScopedRulesForSenderSuspend(scopedMoveRuleDaoProvider, sms.sender) else emptyList()
+    val keywordRules = if (unlocked) loadEnabledKeywordRulesSuspend(keywordSortingRuleDaoProvider) else emptyList()
     val singleOverrides =
         if (unlocked) {
-            loadSingleMessageOverridesForMessage(singleMessageOverrideDaoProvider, sms.messageId)
+            loadSingleMessageOverridesForMessageSuspend(singleMessageOverrideDaoProvider, sms.messageId)
         } else {
             emptyMap()
         }
@@ -1669,24 +1701,43 @@ internal fun evaluateInboundSmsSafety(
     )
 }
 
-private fun loadSingleMessageOverridesForMessage(
+@Suppress("LongParameterList")
+internal fun evaluateInboundSmsSafety(
+    scorer: JointSmsScorer,
+    scamDetector: ScamSignalBoundary,
+    sms: IncomingSms,
+    scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)? = null,
+    keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)? = null,
+    singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)? = null,
+    isUserUnlocked: () -> Boolean = { true },
+): InboundSmsSafetyEvaluation =
+    runBlocking(Dispatchers.IO) {
+        evaluateInboundSmsSafetySuspend(
+            scorer = scorer,
+            scamDetector = scamDetector,
+            sms = sms,
+            scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
+            keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
+            singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+            isUserUnlocked = isUserUnlocked,
+        )
+    }
+
+private suspend fun loadSingleMessageOverridesForMessageSuspend(
     singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     messageId: String,
 ): Map<String, com.mysmsapp.privatesms.core.model.SingleMessageOverride> {
     if (messageId.isBlank()) return emptyMap()
     val dao = singleMessageOverrideDaoProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return emptyMap()
     return runCatching {
-        runBlocking(Dispatchers.IO) {
-            dao
-                .getAllOverrides()
-                .firstOrNull { it.messageId == messageId }
-                ?.let { mapOf(it.messageId to it.toModel()) }
-                ?: emptyMap()
-        }
+        dao
+            .getByMessageId(messageId)
+            ?.let { mapOf(it.messageId to it.toModel()) }
+            ?: emptyMap()
     }.getOrDefault(emptyMap())
 }
 
-private fun loadScopedRulesForSender(
+private suspend fun loadScopedRulesForSenderSuspend(
     scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)?,
     sender: String,
 ): List<com.mysmsapp.privatesms.core.model.ScopedMoveRule> {
@@ -1695,20 +1746,16 @@ private fun loadScopedRulesForSender(
     val normalizedSender = TraiHeaderParser.parse(sender).normalizedSender
     if (normalizedSender.isBlank()) return emptyList()
     return runCatching {
-        runBlocking(Dispatchers.IO) {
-            dao.getRulesForSender(normalizedSender).map { it.toModel() }
-        }
+        dao.getRulesForSender(normalizedSender).map { it.toModel() }
     }.getOrDefault(emptyList())
 }
 
-private fun loadEnabledKeywordRules(
+private suspend fun loadEnabledKeywordRulesSuspend(
     keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)?,
 ): List<com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec> {
     val dao = keywordSortingRuleDaoProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return emptyList()
     return runCatching {
-        runBlocking(Dispatchers.IO) {
-            dao.getEnabledSnapshot().map { it.toMatchSpec() }
-        }
+        dao.getEnabledSnapshot().map { it.toMatchSpec() }
     }.getOrDefault(emptyList())
 }
 
@@ -1722,7 +1769,7 @@ internal object DirectBootGuard {
     }
 }
 
-internal fun isThreadOrSenderMuted(
+internal suspend fun isThreadOrSenderMutedSuspend(
     threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
     threadId: Long?,
     senderAddress: String?,
@@ -1731,27 +1778,40 @@ internal fun isThreadOrSenderMuted(
     if (!runCatching { isUserUnlocked() }.getOrDefault(false)) return false
     val triageDao = threadTriageStateDaoProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return false
     return runCatching {
-        runBlocking(Dispatchers.IO) {
-            if (threadId != null && threadId > 0L && triageDao.getByThreadKey("thread:$threadId")?.isMuted == true) {
-                return@runBlocking true
-            }
-            val trimmedSender = senderAddress.orEmpty().trim()
-            if (trimmedSender.isEmpty()) return@runBlocking false
-            val lowerKey = "sender:${trimmedSender.lowercase(Locale.ROOT)}"
-            if (triageDao.getByThreadKey(lowerKey)?.isMuted == true) {
-                return@runBlocking true
-            }
-            val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-            if (normalized.isNotEmpty()) {
-                val normalizedKey = "sender:$normalized"
-                if (normalizedKey != lowerKey && triageDao.getByThreadKey(normalizedKey)?.isMuted == true) {
-                    return@runBlocking true
-                }
-            }
-            false
+        if (threadId != null && threadId > 0L && triageDao.getByThreadKey("thread:$threadId")?.isMuted == true) {
+            return@runCatching true
         }
+        val trimmedSender = senderAddress.orEmpty().trim()
+        if (trimmedSender.isEmpty()) return@runCatching false
+        val lowerKey = "sender:${trimmedSender.lowercase(Locale.ROOT)}"
+        if (triageDao.getByThreadKey(lowerKey)?.isMuted == true) {
+            return@runCatching true
+        }
+        val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+        if (normalized.isNotEmpty()) {
+            val normalizedKey = "sender:$normalized"
+            if (normalizedKey != lowerKey && triageDao.getByThreadKey(normalizedKey)?.isMuted == true) {
+                return@runCatching true
+            }
+        }
+        false
     }.getOrDefault(false)
 }
+
+internal fun isThreadOrSenderMuted(
+    threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
+    threadId: Long?,
+    senderAddress: String?,
+    isUserUnlocked: () -> Boolean = { true },
+): Boolean =
+    runBlocking(Dispatchers.IO) {
+        isThreadOrSenderMutedSuspend(
+            threadTriageStateDaoProvider = threadTriageStateDaoProvider,
+            threadId = threadId,
+            senderAddress = senderAddress,
+            isUserUnlocked = isUserUnlocked,
+        )
+    }
 
 internal fun resolveQuarantineSmsId(
     prefix: String,
@@ -1763,7 +1823,7 @@ internal fun resolveQuarantineSmsId(
 }
 
 @Suppress("LongParameterList")
-internal fun routeUnknownSenderMessageToQuarantine(
+internal suspend fun routeUnknownSenderMessageToQuarantineSuspend(
     passbookDaoProvider: (() -> PassbookDao?)?,
     threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
     smsId: String,
@@ -1785,36 +1845,59 @@ internal fun routeUnknownSenderMessageToQuarantine(
         }
 
     runCatching {
-        runBlocking(Dispatchers.IO) {
-            passbookDao?.upsertSmsMessages(
-                listOf(
-                    SmsMessageMetaEntity(
-                        smsId = smsId,
-                        senderAddress = sender,
-                        previewBody = previewBody.take(QUARANTINE_PREVIEW_MAX_CHARS),
-                        timestampEpochMillis = receivedAtEpochMs,
-                        simSlot = 0,
-                        category = category.name,
-                        createdAt = receivedAtEpochMs,
-                        updatedAt = receivedAtEpochMs,
-                    ),
+        passbookDao?.upsertSmsMessages(
+            listOf(
+                SmsMessageMetaEntity(
+                    smsId = smsId,
+                    senderAddress = sender,
+                    previewBody = previewBody.take(QUARANTINE_PREVIEW_MAX_CHARS),
+                    timestampEpochMillis = receivedAtEpochMs,
+                    simSlot = 0,
+                    category = category.name,
+                    createdAt = receivedAtEpochMs,
+                    updatedAt = receivedAtEpochMs,
+                ),
+            ),
+        )
+        if (triageDao != null && resolvedThreadKey != null) {
+            val existing = triageDao.getByThreadKey(resolvedThreadKey)
+            triageDao.upsert(
+                ThreadTriageStateEntity(
+                    threadKey = resolvedThreadKey,
+                    isPinned = existing?.isPinned ?: false,
+                    pinnedAtMillis = existing?.pinnedAtMillis ?: 0L,
+                    isStarred = existing?.isStarred ?: false,
+                    isArchived = true,
+                    isMuted = true,
+                    updatedAtMillis = receivedAtEpochMs,
                 ),
             )
-            if (triageDao != null && resolvedThreadKey != null) {
-                val existing = triageDao.getByThreadKey(resolvedThreadKey)
-                triageDao.upsert(
-                    ThreadTriageStateEntity(
-                        threadKey = resolvedThreadKey,
-                        isPinned = existing?.isPinned ?: false,
-                        pinnedAtMillis = existing?.pinnedAtMillis ?: 0L,
-                        isStarred = existing?.isStarred ?: false,
-                        isArchived = true,
-                        isMuted = true,
-                        updatedAtMillis = receivedAtEpochMs,
-                    ),
-                )
-            }
         }
+    }
+}
+
+@Suppress("LongParameterList")
+internal fun routeUnknownSenderMessageToQuarantine(
+    passbookDaoProvider: (() -> PassbookDao?)?,
+    threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
+    smsId: String,
+    sender: String,
+    previewBody: String,
+    threadId: Long?,
+    receivedAtEpochMs: Long,
+    category: SmsCategory,
+) {
+    runBlocking(Dispatchers.IO) {
+        routeUnknownSenderMessageToQuarantineSuspend(
+            passbookDaoProvider = passbookDaoProvider,
+            threadTriageStateDaoProvider = threadTriageStateDaoProvider,
+            smsId = smsId,
+            sender = sender,
+            previewBody = previewBody,
+            threadId = threadId,
+            receivedAtEpochMs = receivedAtEpochMs,
+            category = category,
+        )
     }
 }
 
@@ -1840,14 +1923,14 @@ private fun resolveContactDisplayNameSafely(
     address: String,
 ): String? = resolveContactSafely(context, contactsResolver, address)?.displayName?.takeIf { it.isNotBlank() }
 
-internal fun shouldQuarantineUnknownSender(
+internal suspend fun shouldQuarantineUnknownSenderSuspend(
     context: Context?,
     preferenceReader: TelephonyMetadataPreferenceReader,
     contactsResolver: ContactsResolver,
     senderAddress: String?,
     trustedSenderDaoProvider: (() -> TrustedSenderDao?)? = null,
 ): Boolean {
-    if (!preferenceReader.isQuarantineUnknownSendersEnabled()) return false
+    if (!preferenceReader.isQuarantineUnknownSendersEnabledSuspend()) return false
     if (context != null) {
         val userManager = context.getSystemService(UserManager::class.java)
         if (userManager != null && !userManager.isUserUnlocked) return false
@@ -1858,9 +1941,7 @@ internal fun shouldQuarantineUnknownSender(
         val isTrusted =
             runCatching {
                 val dao = trustedSenderDaoProvider.invoke() ?: return@runCatching false
-                runBlocking(Dispatchers.IO) {
-                    dao.existsByNormalizedAddress(normalizedSender)
-                }
+                dao.existsByNormalizedAddress(normalizedSender)
             }.getOrDefault(false)
         if (isTrusted) return false
     }
@@ -1870,3 +1951,20 @@ internal fun shouldQuarantineUnknownSender(
         }.getOrDefault(true)
     return !isSaved
 }
+
+internal fun shouldQuarantineUnknownSender(
+    context: Context?,
+    preferenceReader: TelephonyMetadataPreferenceReader,
+    contactsResolver: ContactsResolver,
+    senderAddress: String?,
+    trustedSenderDaoProvider: (() -> TrustedSenderDao?)? = null,
+): Boolean =
+    runBlocking(Dispatchers.IO) {
+        shouldQuarantineUnknownSenderSuspend(
+            context = context,
+            preferenceReader = preferenceReader,
+            contactsResolver = contactsResolver,
+            senderAddress = senderAddress,
+            trustedSenderDaoProvider = trustedSenderDaoProvider,
+        )
+    }

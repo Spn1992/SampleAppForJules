@@ -125,6 +125,13 @@ class TelephonyMetadataPreferenceReader private constructor(
             isMmsAutoDownloadEnabled()
         }
 
+    suspend fun shouldAutoDownloadMmsSuspend(isRoaming: Boolean): Boolean =
+        if (isRoaming) {
+            isMmsAutoDownloadEnabledSuspend() && isMmsAutoDownloadRoamingEnabledSuspend()
+        } else {
+            isMmsAutoDownloadEnabledSuspend()
+        }
+
     fun getOtpClipboardAutoClearSeconds(): Int =
         otpClipboardAutoClearSecondsOverride?.let { override ->
             runCatching { override() }

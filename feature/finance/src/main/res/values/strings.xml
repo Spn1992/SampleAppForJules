@@ -115,7 +115,12 @@
     <string name="passbook_csv_scope_full_settled">All settled transactions</string>
     <string name="passbook_csv_export_open_error">Could not open CSV export file</string>
     <string name="passbook_csv_export_success">Exported %1$d settled transaction(s) to unencrypted CSV (%2$s).</string>
+    <plurals name="passbook_csv_export_success_plural">
+        <item quantity="one">Exported %1$d settled transaction to unencrypted CSV (%2$s).</item>
+        <item quantity="other">Exported %1$d settled transactions to unencrypted CSV (%2$s).</item>
+    </plurals>
     <string name="passbook_csv_export_failed">CSV export failed</string>
+    <string name="passbook_error_load">Could not load passbook transactions. Tap Retry to try again.</string>
     <string name="passbook_subtitle_transfer_to">%1$s ··%2$s to ··%3$s</string>
     <string name="passbook_subtitle_excluded_from_spend">%1$s ··%2$s · Excluded from spend</string>
     <string name="passbook_subtitle_mandate_cap">%1$s ··%2$s · Cap up to %3$s · ₹0 spend</string>

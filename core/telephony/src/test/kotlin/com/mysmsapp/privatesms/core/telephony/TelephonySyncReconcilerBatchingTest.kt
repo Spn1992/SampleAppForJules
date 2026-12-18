@@ -89,7 +89,8 @@ class TelephonySyncReconcilerBatchingTest {
             assertEquals(310, report.preservedVaultMessages)
             assertEquals(310, report.preservedTrashMessages)
             assertEquals(0, countingDao.getMessagesByStateCalls.get())
-            assertTrue(countingDao.getHiddenMessageMetasPageCalls.get() >= 2)
+            assertEquals(0, countingDao.getHiddenMessageMetasPageCalls.get())
+            assertEquals(1, countingDao.getHiddenMessageSummaryCountsCalls.get())
         }
 
     @Test
@@ -645,6 +646,7 @@ class TelephonySyncReconcilerBatchingTest {
         val getMessagesByStateCalls = AtomicInteger(0)
         val getProviderBackedMessagesByStateCalls = AtomicInteger(0)
         val getHiddenMessageMetasPageCalls = AtomicInteger(0)
+        val getHiddenMessageSummaryCountsCalls = AtomicInteger(0)
         val getProviderBackedSyncKeysPageCalls = AtomicInteger(0)
         val getProviderBackedDisplayTitlesPageCalls = AtomicInteger(0)
         val getProviderBackedMissingSimMetadataPageCalls = AtomicInteger(0)
@@ -658,6 +660,7 @@ class TelephonySyncReconcilerBatchingTest {
             getMessagesByStateCalls.set(0)
             getProviderBackedMessagesByStateCalls.set(0)
             getHiddenMessageMetasPageCalls.set(0)
+            getHiddenMessageSummaryCountsCalls.set(0)
             getProviderBackedSyncKeysPageCalls.set(0)
             getProviderBackedDisplayTitlesPageCalls.set(0)
             getProviderBackedMissingSimMetadataPageCalls.set(0)
@@ -682,6 +685,11 @@ class TelephonySyncReconcilerBatchingTest {
         ): List<MessageMetaEntity> {
             getHiddenMessageMetasPageCalls.incrementAndGet()
             return delegate.getHiddenMessageMetasPage(afterMessageMetaId, limit)
+        }
+
+        override suspend fun getHiddenMessageSummaryCounts(): com.mysmsapp.privatesms.core.database.HiddenMessageSummaryCounts {
+            getHiddenMessageSummaryCountsCalls.incrementAndGet()
+            return delegate.getHiddenMessageSummaryCounts()
         }
 
         override suspend fun getProviderBackedSyncKeysPage(
@@ -736,15 +744,6 @@ class TelephonySyncReconcilerBatchingTest {
         override suspend fun deleteMessageMetasByIds(ids: List<Long>) {
             deleteMessageMetasByIdsCalls.incrementAndGet()
             delegate.deleteMessageMetasByIds(ids)
-        }
-
-        override suspend fun updateProviderBackedDisplayTitleAndFts(
-            messageMetaId: Long,
-            displayTitle: String,
-            updatedAtMillis: Long,
-        ): Int {
-            perRowTitleAndFtsCalls.incrementAndGet()
-            return delegate.updateProviderBackedDisplayTitleAndFts(messageMetaId, displayTitle, updatedAtMillis)
         }
     }
 }

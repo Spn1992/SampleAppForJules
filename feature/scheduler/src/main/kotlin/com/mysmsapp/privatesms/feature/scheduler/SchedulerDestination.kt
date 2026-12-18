@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.scheduler
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -99,6 +101,35 @@ object SchedulerDestination {
         }
 }
 
+sealed interface ScheduledTimingDisplay {
+    data class Sending(
+        val formattedTime: String,
+    ) : ScheduledTimingDisplay
+
+    data class ApproximateWindow(
+        val formattedTime: String,
+    ) : ScheduledTimingDisplay
+
+    data class ExactTime(
+        val formattedTime: String,
+    ) : ScheduledTimingDisplay
+
+    data class Sent(
+        val formattedTime: String,
+        val totalParts: Int,
+    ) : ScheduledTimingDisplay
+}
+
+sealed interface SchedulerStatusMessage {
+    data object Cancelled : SchedulerStatusMessage
+
+    data object ChooseFutureTime : SchedulerStatusMessage
+
+    data class UpdatedFor(
+        val formattedTime: String,
+    ) : SchedulerStatusMessage
+}
+
 data class ScheduledQueueItemUiModel(
     val scheduleUuid: String,
     val recipientTitle: String,
@@ -106,6 +137,7 @@ data class ScheduledQueueItemUiModel(
     val bodyPreview: String = "",
     val simBadgeLabel: String? = null,
     val isEditable: Boolean = true,
+    val timingDisplay: ScheduledTimingDisplay? = null,
 )
 
 data class EditableScheduledMessageMeta(
@@ -133,6 +165,8 @@ data class SchedulerUiState(
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val canRetryError: Boolean = false,
+    val statusMessageDisplay: SchedulerStatusMessage? = null,
+    @StringRes val errorMessageRes: Int? = null,
 ) {
     companion object {
         /**
@@ -505,6 +539,7 @@ fun SchedulerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -529,7 +564,8 @@ fun SchedulerScreen(
                                     lineHeight = 24.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
-                            maxLines = 1,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.semantics { heading() },
                         )
@@ -554,6 +590,10 @@ fun SchedulerScreen(
                 stringResource(R.string.scheduler_section_sent_format, state.sentItems.size)
             val emptyTitle = stringResource(R.string.scheduler_empty_title)
             val emptyBody = stringResource(R.string.scheduler_empty_body)
+            val resolvedErrorMessage =
+                state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
+            val resolvedStatusMessage =
+                resolveSchedulerStatusMessage(state.statusMessageDisplay, state.statusMessage)
             LazyColumn(
                 modifier =
                     Modifier
@@ -562,18 +602,17 @@ fun SchedulerScreen(
                 contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val errorMessage = state.errorMessage
-                if (!errorMessage.isNullOrBlank()) {
+                if (!resolvedErrorMessage.isNullOrBlank()) {
                     item(key = "scheduler_error_banner") {
                         SchedulerErrorBanner(
-                            message = errorMessage,
+                            message = resolvedErrorMessage,
                             canRetry = state.canRetryError,
                             onRetry = onRetryErrorClick,
                             onDismiss = onDismissErrorClick,
                         )
                     }
                 }
-                if (!state.statusMessage.isNullOrBlank()) {
+                if (!resolvedStatusMessage.isNullOrBlank()) {
                     item(key = "scheduler_status_banner") {
                         Surface(
                             modifier =
@@ -584,19 +623,19 @@ fun SchedulerScreen(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
-                            Row(
+                            FlowRow(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = state.statusMessage,
+                                    text = resolvedStatusMessage,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f),
                                 )
                                 TextButton(
                                     onClick = onDismissStatusMessage,
@@ -756,6 +795,38 @@ private fun resolveActionSheetTarget(
 }
 
 @Composable
+internal fun resolveSchedulerStatusMessage(
+    display: SchedulerStatusMessage?,
+    fallback: String?,
+): String? =
+    when (display) {
+        null -> fallback
+        SchedulerStatusMessage.Cancelled -> stringResource(R.string.scheduler_status_cancelled)
+        SchedulerStatusMessage.ChooseFutureTime -> stringResource(R.string.scheduler_status_choose_future_time)
+        is SchedulerStatusMessage.UpdatedFor ->
+            stringResource(R.string.scheduler_status_updated_format, display.formattedTime)
+    }
+
+@Composable
+internal fun resolveScheduledTimingSubtitle(item: ScheduledQueueItemUiModel): String =
+    when (val display = item.timingDisplay) {
+        null -> item.timingSubtitle
+        is ScheduledTimingDisplay.Sending ->
+            stringResource(R.string.scheduler_timing_sending_format, display.formattedTime)
+        is ScheduledTimingDisplay.ApproximateWindow ->
+            stringResource(R.string.scheduler_timing_approximate_format, display.formattedTime)
+        is ScheduledTimingDisplay.ExactTime ->
+            stringResource(R.string.scheduler_timing_exact_format, display.formattedTime)
+        is ScheduledTimingDisplay.Sent ->
+            pluralStringResource(
+                R.plurals.scheduler_sent_sms_parts,
+                display.totalParts,
+                display.formattedTime,
+                display.totalParts,
+            )
+    }
+
+@Composable
 private fun ScheduledQueueCard(
     item: ScheduledQueueItemUiModel,
     onClick: (() -> Unit)? = null,
@@ -763,6 +834,7 @@ private fun ScheduledQueueCard(
     onCancelClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val resolvedTimingSubtitle = resolveScheduledTimingSubtitle(item)
     val manageDescription =
         stringResource(
             R.string.scheduler_queue_card_manage_cd_format,
@@ -775,20 +847,14 @@ private fun ScheduledQueueCard(
             .testTag("scheduled_queue_card_${item.scheduleUuid}")
             .semantics {
                 if (onClick != null) {
-                    contentDescription = "$manageDescription. ${item.timingSubtitle}"
+                    contentDescription = "$manageDescription. $resolvedTimingSubtitle"
                 }
             }
     val shape = RoundedCornerShape(16.dp)
-    val isInteractiveCard = onClick != null || onEditClick != null || onCancelClick != null
     val border =
         BorderStroke(
             width = 1.dp,
-            color =
-                if (isInteractiveCard) {
-                    LocalPrivateSmsExtendedColors.current.controlBorder
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                },
+            color = LocalPrivateSmsExtendedColors.current.controlBorder,
         )
 
     if (onClick != null) {
@@ -852,7 +918,7 @@ private fun ScheduledQueueCardContent(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = item.timingSubtitle,
+                    text = resolveScheduledTimingSubtitle(item),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
