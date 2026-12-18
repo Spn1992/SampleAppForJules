@@ -401,14 +401,26 @@ class AndroidSmsNotificationDispatcher private constructor(
     )
 
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
+    private val erasureListener: () -> Unit
 
     init {
         val weakSelf = WeakReference(this)
-        DatabaseDataErasureNotifier.registerListener {
-            val dispatcher = weakSelf.get() ?: return@registerListener
-            dispatcher.cancelAllActiveNotifications()
-            NotificationsDataErasureCleaner.wipeNotificationState(dispatcher.context)
+        lateinit var listener: () -> Unit
+        listener = {
+            val dispatcher = weakSelf.get()
+            if (dispatcher == null) {
+                DatabaseDataErasureNotifier.unregisterListener(listener)
+            } else {
+                runCatching { dispatcher.cancelAllActiveNotifications() }
+                NotificationsDataErasureCleaner.wipeNotificationState(dispatcher.context)
+            }
         }
+        erasureListener = listener
+        DatabaseDataErasureNotifier.registerListener(listener)
+    }
+
+    internal fun unregisterDataErasureListener() {
+        DatabaseDataErasureNotifier.unregisterListener(erasureListener)
     }
 
     @Inject
