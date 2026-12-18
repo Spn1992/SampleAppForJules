@@ -22,10 +22,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal data class MessageDetailsUiModel(
@@ -122,7 +122,7 @@ internal object MessageDetailsFormatter {
             Instant
                 .ofEpochMilli(timestampEpochMs)
                 .atZone(zoneId)
-                .format(DateTimeFormatter.ofPattern(FULL_TIMESTAMP_PATTERN, locale))
+                .format(InboxFormattingCache.dateTimeFormatter(FULL_TIMESTAMP_PATTERN, locale))
         }.getOrNull()
     }
 
@@ -168,7 +168,7 @@ internal fun MessageDetailsBottomSheetContent(
 
         HorizontalDivider(
             thickness = 1.dp,
-            color = colors.outlineVariant.copy(alpha = 0.55f),
+            color = LocalPrivateSmsExtendedColors.current.cardBorder,
         )
 
         MessageDetailRow(

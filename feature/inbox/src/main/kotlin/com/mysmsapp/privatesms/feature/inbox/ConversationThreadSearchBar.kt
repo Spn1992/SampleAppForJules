@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Locale
 
 internal fun computeThreadSearchMatchIds(
@@ -219,7 +220,7 @@ internal fun ConversationThreadSearchTopBar(
 
             HorizontalDivider(
                 thickness = 1.dp,
-                color = colors.outlineVariant.copy(alpha = 0.7f),
+                color = LocalPrivateSmsExtendedColors.current.cardBorder,
             )
         }
     }

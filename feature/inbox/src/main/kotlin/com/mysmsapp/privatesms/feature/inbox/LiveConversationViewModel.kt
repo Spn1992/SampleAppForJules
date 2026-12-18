@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.Context
 import android.net.Uri
 import android.telephony.SubscriptionManager
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
@@ -16,6 +18,7 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ReminderDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
@@ -26,6 +29,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalcu
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -67,6 +71,7 @@ import com.mysmsapp.privatesms.feature.compose.calculateDraftMmsBudgetOrNull
 import com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +89,6 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
@@ -135,6 +139,8 @@ class LiveConversationViewModel(
     private val threadTriageStateDao: ThreadTriageStateDao? = null,
     private val blockRuleDao: BlockRuleDao? = null,
     private val reminderDao: ReminderDao? = null,
+    private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? = null,
+    private val appContext: Context? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -159,6 +165,8 @@ class LiveConversationViewModel(
         threadTriageStateDao: ThreadTriageStateDao,
         blockRuleDao: BlockRuleDao,
         reminderDao: ReminderDao,
+        scheduledMessageLedgerDao: ScheduledMessageLedgerDao,
+        @ApplicationContext appContext: Context,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -181,12 +189,15 @@ class LiveConversationViewModel(
         threadTriageStateDao = threadTriageStateDao,
         blockRuleDao = blockRuleDao,
         reminderDao = reminderDao,
+        scheduledMessageLedgerDao = scheduledMessageLedgerDao,
+        appContext = appContext,
     )
 
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null
     private var mmsTransferJob: Job? = null
     private var starredObserveJob: Job? = null
+    private var scheduledObserveJob: Job? = null
     private var draftSaveJob: Job? = null
     private var chatFontScalePersistJob: Job? = null
     private var loadOlderJob: Job? = null
@@ -438,18 +449,23 @@ class LiveConversationViewModel(
         }
     }
 
-    private fun resetStateForConversationBind(
-        normalized: String,
-        normalizedHighlight: String?,
-    ) {
+    private fun cancelActiveBindJobs() {
         observeJob?.cancel()
         smsChangesJob?.cancel()
         mmsTransferJob?.cancel()
         starredObserveJob?.cancel()
+        scheduledObserveJob?.cancel()
         draftSaveJob?.cancel()
         loadOlderJob?.cancel()
         simRefreshJob?.cancel()
         galleryLoadJob?.cancel()
+    }
+
+    private fun resetStateForConversationBind(
+        normalized: String,
+        normalizedHighlight: String?,
+    ) {
+        cancelActiveBindJobs()
         manualSelectedSubscriptionId = null
         persistedThreadSubscriptionId = null
         loadedThreadRecords = emptyList()
@@ -496,6 +512,9 @@ class LiveConversationViewModel(
                 isMarkedNotSpam = false,
                 snoozedUntilEpochMillis = null,
                 isSpamThread = false,
+                pendingScheduledMessages = emptyList(),
+                isChatMuted = false,
+                chatNotificationMode = ChatNotificationMode.DEFAULT,
             )
         }
     }
@@ -544,6 +563,8 @@ class LiveConversationViewModel(
 
         viewModelScope.launch { restorePersistedDraft(resolvedThreadId, normalized) }
         viewModelScope.launch { restorePersistedChatSnooze(resolvedThreadId, normalized, generation) }
+        viewModelScope.launch { restorePersistedChatNotificationState(resolvedThreadId, normalized, generation) }
+        observePendingScheduledMessages(resolvedThreadId, normalized, generation)
         initialBindCompleted = true
         val shouldMarkReadNow = allowMarkAsReadForBind
         if (shouldMarkReadNow) {
@@ -623,6 +644,55 @@ class LiveConversationViewModel(
                 }
         }
     }
+
+    private fun observePendingScheduledMessages(
+        resolvedThreadId: Long,
+        normalizedSender: String,
+        expectedGeneration: Long,
+    ) {
+        val dao = scheduledMessageLedgerDao ?: return
+        val normalizedTarget = SenderAddressNormalizer.DEFAULT.normalize(normalizedSender)
+        scheduledObserveJob?.cancel()
+        scheduledObserveJob =
+            viewModelScope.launch {
+                dao
+                    .observeWithPartsByStates(listOf(ScheduledMessageState.SCHEDULED.name))
+                    .collect { rows ->
+                        if (bindGeneration.get() != expectedGeneration) return@collect
+                        val matching =
+                            rows
+                                .asSequence()
+                                .map { it.message }
+                                .filter { msg ->
+                                    val matchesThread = resolvedThreadId > 0L && msg.conversationId == resolvedThreadId
+                                    val matchesSender =
+                                        normalizedTarget.isNotEmpty() &&
+                                            SenderAddressNormalizer.DEFAULT.normalize(msg.recipientAddress) == normalizedTarget
+                                    matchesThread || matchesSender
+                                }.map { msg ->
+                                    InlineScheduledMessageUiModel(
+                                        scheduleUuid = msg.scheduleUuid,
+                                        bodyText = msg.bodyText,
+                                        scheduledForEpochMillis = msg.scheduledForEpochMillis,
+                                        simLabel = msg.simLabel,
+                                        exactAlarmGranted = msg.exactAlarmGranted,
+                                    )
+                                }.toList()
+                        _uiState.update { it.copy(pendingScheduledMessages = matching) }
+                    }
+            }
+    }
+
+    private fun resolveText(
+        @StringRes resId: Int,
+        fallback: String,
+        vararg formatArgs: Any,
+    ): String =
+        appContext?.let { ctx ->
+            runCatching {
+                if (formatArgs.isEmpty()) ctx.getString(resId) else ctx.getString(resId, *formatArgs)
+            }.getOrNull()
+        } ?: fallback
 
     private suspend fun restorePersistedDraft(
         threadId: Long,
@@ -1273,16 +1343,10 @@ class LiveConversationViewModel(
         if (candidateKeys.isEmpty()) return
         val unarchivedAny =
             withContext(ioDispatcher) {
-                val now = System.currentTimeMillis()
-                var changed = false
-                for (key in candidateKeys) {
-                    val existing = dao.getByThreadKey(key) ?: continue
-                    if (existing.isArchived) {
-                        dao.upsert(existing.copy(isArchived = false, updatedAtMillis = now))
-                        changed = true
-                    }
-                }
-                changed
+                dao.clearArchivedForThreadKeys(
+                    threadKeys = candidateKeys,
+                    updatedAtMillis = System.currentTimeMillis(),
+                ) > 0
             }
         if (unarchivedAny) {
             backgroundInboxSorter?.refreshInboxIfAuthorized()
@@ -1839,6 +1903,184 @@ class LiveConversationViewModel(
         }
     }
 
+    fun onSetCustomScheduleEpochMillis(
+        epochMillis: Long,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        val error =
+            if (ScheduleSendTimeCalculator.isFutureTimestamp(epochMillis, nowEpochMillis)) {
+                null
+            } else {
+                resolveText(R.string.inbox_schedule_future_time_error, "Choose a future date and time")
+            }
+        _uiState.update { current ->
+            current.copy(
+                selectedSchedulePreset = ScheduleSendPreset.CUSTOM,
+                customScheduledEpochMillis = epochMillis,
+                scheduleValidationError = error,
+            )
+        }
+    }
+
+    private fun postScheduleStatusError(
+        resId: Int,
+        fallback: String,
+    ) {
+        _uiState.update { it.copy(mmsStatusMessage = resolveText(resId, fallback)) }
+    }
+
+    fun onEditScheduledMessage(
+        scheduleUuid: String,
+        updatedBody: String,
+        updatedEpochMillis: Long,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        val trimmedBody = updatedBody.trim()
+        if (trimmedBody.isEmpty()) return
+        if (!ScheduleSendTimeCalculator.isFutureTimestamp(updatedEpochMillis, nowEpochMillis)) {
+            postScheduleStatusError(R.string.inbox_schedule_future_time_error, "Choose a future date and time")
+            return
+        }
+        val dispatcher = scheduledSmsRadioDispatcher
+        if (dispatcher == null) {
+            postScheduleStatusError(R.string.inbox_schedule_unavailable, "Message scheduling isn't available right now.")
+            return
+        }
+        viewModelScope.launch {
+            val outcome =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        dispatcher.updateScheduledMessage(
+                            scheduleUuid = scheduleUuid,
+                            scheduledForEpochMillis = updatedEpochMillis,
+                            bodyText = trimmedBody,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    }
+                }
+            outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            if (outcome.isSuccess && outcome.getOrNull() != null) {
+                val formatted = ScheduleSendTimeCalculator.formatDateTime(updatedEpochMillis)
+                val feedback =
+                    resolveText(
+                        R.string.inbox_inline_scheduled_updated_format,
+                        "Scheduled message updated for $formatted.",
+                        formatted,
+                    )
+                _uiState.update { it.copy(actionFeedbackMessage = feedback) }
+            } else {
+                postScheduleStatusError(
+                    R.string.inbox_inline_scheduled_action_failed,
+                    "Couldn't update scheduled message. Please try again.",
+                )
+            }
+        }
+    }
+
+    fun onSendScheduledMessageNow(
+        scheduleUuid: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        val dispatcher = scheduledSmsRadioDispatcher
+        if (dispatcher == null) {
+            _uiState.update {
+                it.copy(
+                    mmsStatusMessage =
+                        resolveText(
+                            R.string.inbox_schedule_unavailable,
+                            "Message scheduling isn't available right now.",
+                        ),
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val outcome =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        dispatcher.dispatchDueMessage(
+                            scheduleUuid = scheduleUuid,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    }
+                }
+            outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            if (outcome.getOrNull() == true) {
+                _uiState.update {
+                    it.copy(
+                        actionFeedbackMessage =
+                            resolveText(
+                                R.string.inbox_inline_scheduled_sent_now,
+                                "Sending scheduled message now.",
+                            ),
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        mmsStatusMessage =
+                            resolveText(
+                                R.string.inbox_inline_scheduled_action_failed,
+                                "Couldn't update scheduled message. Please try again.",
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun onCancelScheduledMessage(
+        scheduleUuid: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        val dispatcher = scheduledSmsRadioDispatcher
+        if (dispatcher == null) {
+            _uiState.update {
+                it.copy(
+                    mmsStatusMessage =
+                        resolveText(
+                            R.string.inbox_schedule_unavailable,
+                            "Message scheduling isn't available right now.",
+                        ),
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val outcome =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        dispatcher.cancelScheduledMessage(
+                            scheduleUuid = scheduleUuid,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    }
+                }
+            outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            if (outcome.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        actionFeedbackMessage =
+                            resolveText(
+                                R.string.inbox_inline_scheduled_canceled,
+                                "Scheduled message canceled.",
+                            ),
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        mmsStatusMessage =
+                            resolveText(
+                                R.string.inbox_inline_scheduled_action_failed,
+                                "Couldn't update scheduled message. Please try again.",
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
     @Suppress("LongMethod", "ComplexCondition")
     fun onConfirmScheduleReply(nowEpochMillis: Long = System.currentTimeMillis()) {
         val recipient = boundSenderAddress?.trim().orEmpty()
@@ -1862,7 +2104,11 @@ class LiveConversationViewModel(
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
-                    mmsStatusMessage = "Scheduler is unavailable in this configuration.",
+                    mmsStatusMessage =
+                        resolveText(
+                            R.string.inbox_schedule_unavailable,
+                            "Message scheduling isn't available right now.",
+                        ),
                 )
             }
             return
@@ -1875,7 +2121,10 @@ class LiveConversationViewModel(
             )
         if (!ScheduleSendTimeCalculator.isFutureTimestamp(targetEpochMillis, nowEpochMillis)) {
             _uiState.update {
-                it.copy(scheduleValidationError = "Choose a future date and time")
+                it.copy(
+                    scheduleValidationError =
+                        resolveText(R.string.inbox_schedule_future_time_error, "Choose a future date and time"),
+                )
             }
             return
         }
@@ -1919,6 +2168,7 @@ class LiveConversationViewModel(
                         )
                     }
                 }
+            outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             if (outcome.isSuccess) {
                 val formatted = ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
                 _replyDraftState.value = ConversationReplyDraftState()
@@ -1927,14 +2177,23 @@ class LiveConversationViewModel(
                         isSendingReply = false,
                         replyDraft = "",
                         isDraftSaved = false,
-                        scheduleConfirmationMessage = "Scheduled SMS for $formatted.",
+                        scheduleConfirmationMessage =
+                            resolveText(
+                                R.string.inbox_schedule_confirmed_format,
+                                "Scheduled SMS for $formatted.",
+                                formatted,
+                            ),
                     )
                 }
             } else {
                 _uiState.update {
                     it.copy(
                         isSendingReply = false,
-                        mmsStatusMessage = "Unable to schedule SMS. Please try again.",
+                        mmsStatusMessage =
+                            resolveText(
+                                R.string.inbox_schedule_failed,
+                                "Couldn't schedule this message. Please try again.",
+                            ),
                     )
                 }
             }
@@ -2410,7 +2669,11 @@ class LiveConversationViewModel(
                     _uiState.update {
                         it.copy(
                             isSendingReply = false,
-                            mmsStatusMessage = "Could not send MMS right now. Your draft and attachments were preserved.",
+                            mmsStatusMessage =
+                                resolveText(
+                                    R.string.inbox_mms_send_failed_preserved,
+                                    "Could not send media right now. Your draft and attachments were preserved.",
+                                ),
                             canRetryReplySend = true,
                         )
                     }
@@ -2437,7 +2700,11 @@ class LiveConversationViewModel(
         val loader = mmsAttachmentUriLoader
         if (loader == null) {
             reportMmsAttachmentLoadError(
-                message = "MMS sending is not available on this screen.",
+                message =
+                    resolveText(
+                        R.string.inbox_mms_send_unavailable,
+                        "Sending media isn't available right now.",
+                    ),
                 canRetry = false,
             )
             return null
@@ -2451,7 +2718,11 @@ class LiveConversationViewModel(
                 throw ce
             } catch (_: Throwable) {
                 reportMmsAttachmentLoadError(
-                    message = "Could not read selected attachment. Please pick the file again.",
+                    message =
+                        resolveText(
+                            R.string.inbox_mms_read_attachment_failed,
+                            "Could not read the selected attachment. Please pick the file again.",
+                        ),
                     canRetry = true,
                 )
                 return null
@@ -2501,7 +2772,11 @@ class LiveConversationViewModel(
         if (coordinator == null || (attachments.isNotEmpty() && mmsAttachmentUriLoader == null)) {
             _uiState.update {
                 it.copy(
-                    mmsStatusMessage = "MMS sending is not available on this screen.",
+                    mmsStatusMessage =
+                        resolveText(
+                            R.string.inbox_mms_send_unavailable,
+                            "Sending media isn't available right now.",
+                        ),
                     canRetryReplySend = false,
                 )
             }
@@ -2529,7 +2804,11 @@ class LiveConversationViewModel(
                 _uiState.update {
                     it.copy(
                         isSendingReply = false,
-                        mmsStatusMessage = "Could not read selected attachment. Please pick the file again.",
+                        mmsStatusMessage =
+                            resolveText(
+                                R.string.inbox_mms_read_attachment_failed,
+                                "Could not read the selected attachment. Please pick the file again.",
+                            ),
                         canRetryReplySend = true,
                     )
                 }
@@ -2684,7 +2963,13 @@ class LiveConversationViewModel(
         val coordinator = mmsTransportCoordinator
         if (coordinator == null) {
             _uiState.update {
-                it.copy(mmsStatusMessage = "MMS retry is not available on this screen.")
+                it.copy(
+                    mmsStatusMessage =
+                        resolveText(
+                            R.string.inbox_mms_retry_unavailable,
+                            "Retrying this media message isn't available right now.",
+                        ),
+                )
             }
             return
         }
@@ -3030,17 +3315,20 @@ class LiveConversationViewModel(
         starred: Boolean,
     ) {
         val dao = starredMessageDao ?: return
+        if (messageIds.isEmpty()) return
         viewModelScope.launch(ioDispatcher) {
             val now = System.currentTimeMillis()
-            for (messageId in messageIds) {
-                if (starred) {
-                    dao.star(
+            if (starred) {
+                dao.starAll(
+                    messageIds.map { messageId ->
                         StarredMessageEntity(
                             messageId = messageId,
                             starredAtEpochMillis = now,
-                        ),
-                    )
-                } else {
+                        )
+                    },
+                )
+            } else {
+                for (messageId in messageIds) {
                     dao.unstar(messageId)
                 }
             }
@@ -3367,12 +3655,22 @@ class LiveConversationViewModel(
                 val content =
                     withContext(ioDispatcher) {
                         val allRecords =
-                            runCatching {
-                                telephonyThreadRepository.loadMessagesForThread(
-                                    threadId = targetThreadId,
-                                    fallbackAddress = targetSender,
-                                )
-                            }.getOrElse { loadedThreadRecords }
+                            if (!hasMoreOlderMessages && loadedThreadRecords.isNotEmpty()) {
+                                loadedThreadRecords
+                            } else {
+                                try {
+                                    telephonyThreadRepository
+                                        .loadMessagesPageForThread(
+                                            threadId = targetThreadId,
+                                            fallbackAddress = targetSender,
+                                            pageSize = THREAD_GALLERY_MAX_MESSAGES,
+                                        ).records
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    loadedThreadRecords
+                                }
+                            }
                         val snapshot = _uiState.value
                         val isSavedContact =
                             !snapshot.contactDisplayName.isNullOrBlank() ||
@@ -3452,7 +3750,12 @@ class LiveConversationViewModel(
         if (sender.isEmpty()) return
         val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
         val now = System.currentTimeMillis()
-        _uiState.update { it.copy(actionFeedbackMessage = "Sender blocked") }
+        _uiState.update {
+            it.copy(
+                actionFeedbackMessage =
+                    resolveText(R.string.inbox_feedback_sender_blocked, "Sender blocked"),
+            )
+        }
         val dao = blockRuleDao ?: return
         viewModelScope.launch(ioDispatcher) {
             dao.upsertRule(
@@ -3468,6 +3771,64 @@ class LiveConversationViewModel(
         }
     }
 
+    fun setChatMuted(
+        muted: Boolean,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                isChatMuted = muted,
+                snoozedUntilEpochMillis = if (!muted) null else current.snoozedUntilEpochMillis,
+                actionFeedbackMessage =
+                    if (muted) {
+                        resolveText(R.string.inbox_feedback_chat_muted, "Notifications muted for this chat")
+                    } else {
+                        resolveText(R.string.inbox_feedback_chat_unmuted, "Notifications unmuted for this chat")
+                    },
+            )
+        }
+        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty())
+        val snoozeKey = buildChatSnoozeMetadataKey(resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty()))
+        viewModelScope.launch(ioDispatcher) {
+            if (!muted) {
+                appMetadataDao?.deleteByKey(snoozeKey)
+            }
+            threadTriageStateDao?.let { dao ->
+                val existing = dao.getByThreadKey(triageKey)
+                dao.upsert(
+                    (existing ?: ThreadTriageStateEntity(threadKey = triageKey)).copy(
+                        isMuted = muted,
+                        updatedAtMillis = nowMillis,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun setChatNotificationMode(
+        mode: ChatNotificationMode,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                chatNotificationMode = mode,
+                actionFeedbackMessage =
+                    resolveText(R.string.inbox_feedback_notif_mode_updated, "Notification style updated"),
+            )
+        }
+        val metadataKey =
+            buildChatNotificationModeMetadataKey(
+                resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty()),
+            )
+        viewModelScope.launch(ioDispatcher) {
+            appMetadataDao?.upsertValue(
+                key = metadataKey,
+                value = mode.storageValue,
+                nowMillis = nowMillis,
+            )
+        }
+    }
+
     fun snoozeChat(
         preset: ChatSnoozePreset,
         nowMillis: Long = System.currentTimeMillis(),
@@ -3476,12 +3837,19 @@ class LiveConversationViewModel(
         val formatted = formatScheduleTargetTime(untilMillis)
         _uiState.update { current ->
             current.copy(
+                isChatMuted = true,
                 snoozedUntilEpochMillis = untilMillis,
-                actionFeedbackMessage = "Notifications snoozed until $formatted",
+                actionFeedbackMessage =
+                    resolveText(
+                        R.string.inbox_feedback_snoozed_format,
+                        "Notifications snoozed until $formatted",
+                        formatted,
+                    ),
             )
         }
-        val threadKey = resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty())
-        val metadataKey = buildChatSnoozeMetadataKey(threadKey)
+        val snoozeKey = resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty())
+        val metadataKey = buildChatSnoozeMetadataKey(snoozeKey)
+        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty())
         viewModelScope.launch(ioDispatcher) {
             appMetadataDao?.upsertValue(
                 key = metadataKey,
@@ -3489,9 +3857,9 @@ class LiveConversationViewModel(
                 nowMillis = nowMillis,
             )
             threadTriageStateDao?.let { dao ->
-                val existing = dao.getByThreadKey(threadKey)
+                val existing = dao.getByThreadKey(triageKey)
                 dao.upsert(
-                    (existing ?: ThreadTriageStateEntity(threadKey = threadKey)).copy(
+                    (existing ?: ThreadTriageStateEntity(threadKey = triageKey)).copy(
                         isMuted = true,
                         updatedAtMillis = nowMillis,
                     ),
@@ -3503,16 +3871,19 @@ class LiveConversationViewModel(
     fun clearChatSnooze(nowMillis: Long = System.currentTimeMillis()) {
         _uiState.update { current ->
             current.copy(
+                isChatMuted = false,
                 snoozedUntilEpochMillis = null,
-                actionFeedbackMessage = "Notifications resumed",
+                actionFeedbackMessage =
+                    resolveText(R.string.inbox_feedback_unsnoozed, "Notifications resumed"),
             )
         }
-        val threadKey = resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty())
-        val metadataKey = buildChatSnoozeMetadataKey(threadKey)
+        val snoozeKey = resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty())
+        val metadataKey = buildChatSnoozeMetadataKey(snoozeKey)
+        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty())
         viewModelScope.launch(ioDispatcher) {
             appMetadataDao?.deleteByKey(metadataKey)
             threadTriageStateDao?.let { dao ->
-                val existing = dao.getByThreadKey(threadKey)
+                val existing = dao.getByThreadKey(triageKey)
                 if (existing != null) {
                     dao.upsert(
                         existing.copy(
@@ -3550,7 +3921,16 @@ class LiveConversationViewModel(
             } else {
                 "Follow up with $sender"
             }
-        _uiState.update { it.copy(actionFeedbackMessage = "Reminder set for $formatted") }
+        _uiState.update {
+            it.copy(
+                actionFeedbackMessage =
+                    resolveText(
+                        R.string.inbox_feedback_reminder_set_format,
+                        "Reminder set for $formatted",
+                        formatted,
+                    ),
+            )
+        }
         val dao = reminderDao ?: return
         viewModelScope.launch(ioDispatcher) {
             dao.upsert(
@@ -3615,6 +3995,42 @@ class LiveConversationViewModel(
         }
     }
 
+    private suspend fun restorePersistedChatNotificationState(
+        threadId: Long,
+        address: String,
+        expectedGeneration: Long,
+    ) {
+        val triageKey = resolveCanonicalNotificationThreadKey(threadId, address)
+        val modeMetadataKey = buildChatNotificationModeMetadataKey(triageKey)
+        val (persistedMuted, persistedModeRaw) =
+            withContext(ioDispatcher) {
+                val muted = threadTriageStateDao?.getByThreadKey(triageKey)?.isMuted ?: false
+                val modeRaw = appMetadataDao?.getByKey(modeMetadataKey)?.metadataValue
+                muted to modeRaw
+            }
+        if (bindGeneration.get() != expectedGeneration) return
+        val mode = ChatNotificationMode.fromStorageValue(persistedModeRaw)
+        _uiState.update { current ->
+            current.copy(
+                isChatMuted = persistedMuted || current.snoozedUntilEpochMillis != null,
+                chatNotificationMode = mode,
+            )
+        }
+    }
+
+    private fun resolveCanonicalNotificationThreadKey(
+        threadId: Long,
+        address: String,
+    ): String =
+        if (threadId > 0L) {
+            "thread:$threadId"
+        } else {
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(address)
+            if (normalized.isNotEmpty()) "sender:$normalized" else "sender:unknown"
+        }
+
+    private fun buildChatNotificationModeMetadataKey(threadKey: String): String = "$CHAT_NOTIF_MODE_METADATA_PREFIX$threadKey"
+
     private fun resolveSnoozeThreadKey(
         threadId: Long,
         address: String,
@@ -3665,6 +4081,8 @@ class LiveConversationViewModel(
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
         private const val CHAT_SNOOZE_METADATA_PREFIX = "chat_snooze:"
+        private const val CHAT_NOTIF_MODE_METADATA_PREFIX = "chat_notif_mode:"
+        private const val THREAD_GALLERY_MAX_MESSAGES = 500
         private const val BLOCK_RULE_TYPE_SENDER = "SENDER"
         private const val BLOCK_RULE_TYPE_NUMBER = "NUMBER"
         private const val REMINDER_TYPE_MESSAGE_FOLLOW_UP = "MESSAGE_FOLLOW_UP"
@@ -3736,7 +4154,7 @@ class LiveConversationViewModel(
                 Instant
                     .ofEpochMilli(timestampEpochMs)
                     .atZone(zoneId)
-                    .format(DateTimeFormatter.ofPattern(BUBBLE_TIME_PATTERN, locale))
+                    .format(InboxFormattingCache.dateTimeFormatter(BUBBLE_TIME_PATTERN, locale))
             }.getOrDefault("")
         }
 
@@ -3756,8 +4174,10 @@ class LiveConversationViewModel(
             return when {
                 date == today -> "Today"
                 date == today.minusDays(1) -> "Yesterday"
-                date.year == today.year -> date.format(DateTimeFormatter.ofPattern(DAY_SAME_YEAR_PATTERN, locale))
-                else -> date.format(DateTimeFormatter.ofPattern(DAY_OTHER_YEAR_PATTERN, locale))
+                date.year == today.year ->
+                    date.format(InboxFormattingCache.dateTimeFormatter(DAY_SAME_YEAR_PATTERN, locale))
+                else ->
+                    date.format(InboxFormattingCache.dateTimeFormatter(DAY_OTHER_YEAR_PATTERN, locale))
             }
         }
     }

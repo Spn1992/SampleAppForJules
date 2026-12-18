@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -82,11 +83,11 @@ internal fun EmptySpamConfirmationDialog(
 ) {
     val colors = MaterialTheme.colorScheme
     val bodyText =
-        if (spamCount == 1) {
-            stringResource(R.string.inbox_empty_spam_dialog_body_single)
-        } else {
-            stringResource(R.string.inbox_empty_spam_dialog_body_plural, spamCount)
-        }
+        pluralStringResource(
+            R.plurals.inbox_empty_spam_dialog_body,
+            spamCount,
+            spamCount,
+        )
     MySmsModalDialog(
         onDismissRequest = onDismiss,
         testTag = "empty_spam_confirmation_dialog",
@@ -153,11 +154,11 @@ internal fun SpamCleanupBanner(
     modifier: Modifier = Modifier,
 ) {
     val summaryText =
-        if (spamCount == 1) {
-            stringResource(R.string.inbox_spam_cleanup_banner_single)
-        } else {
-            stringResource(R.string.inbox_spam_cleanup_banner_plural, spamCount)
-        }
+        pluralStringResource(
+            R.plurals.inbox_spam_cleanup_banner,
+            spamCount,
+            spamCount,
+        )
     AccessibleStatusBanner(
         message = summaryText,
         severity = AccessibleStatusBannerSeverity.Warning,

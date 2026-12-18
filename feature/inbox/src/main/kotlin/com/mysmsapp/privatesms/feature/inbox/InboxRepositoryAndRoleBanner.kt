@@ -215,7 +215,7 @@ fun DefaultSmsRoleBanner(
                                 ),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                             color = extended.onSecondaryFixed,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -230,8 +230,8 @@ fun DefaultSmsRoleBanner(
                         Text(
                             text = stringResource(R.string.role_banner_switch_guard_action),
                             color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     IconButton(
