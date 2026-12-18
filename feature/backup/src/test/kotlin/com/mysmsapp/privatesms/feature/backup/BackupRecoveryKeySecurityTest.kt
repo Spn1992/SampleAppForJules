@@ -663,7 +663,7 @@ class BackupRecoveryKeySecurityTest {
 
         // If another surface already acquired FLAG_SECURE, dismissing the sheet preserves it.
         composeRule.runOnUiThread {
-            FlagSecureWindowController.acquireFlagSecure(composeRule.activity.window)
+            FlagSecureWindowController.acquireFlagSecureToken(composeRule.activity.window)
         }
         assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
         env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "secure-restore-nested.psmsbak")

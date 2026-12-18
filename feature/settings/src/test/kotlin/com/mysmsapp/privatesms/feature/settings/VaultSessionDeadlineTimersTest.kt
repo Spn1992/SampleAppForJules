@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
+import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -32,7 +34,7 @@ class VaultSessionDeadlineTimersTest {
             val checkCount = AtomicInteger(0)
             val job =
                 launch {
-                    awaitVaultAutoLockDeadline(
+                    awaitAutoLockDeadline(
                         nextDelayMillis = {
                             if (session.isUnlocked.value) session.nextAutoLockDelayMillis() else null
                         },
@@ -89,7 +91,7 @@ class VaultSessionDeadlineTimersTest {
             val checkCount = AtomicInteger(0)
             val job =
                 launch {
-                    awaitVaultAutoLockDeadline(
+                    awaitAutoLockDeadline(
                         nextDelayMillis = {
                             if (session.isUnlocked.value) session.nextAutoLockDelayMillis() else null
                         },
@@ -121,13 +123,13 @@ class VaultSessionDeadlineTimersTest {
     fun `awaitVaultAutoLockDeadline exits immediately when locked or zero-delay guard trips`() =
         runTest {
             val checkCount = AtomicInteger(0)
-            awaitVaultAutoLockDeadline(
+            awaitAutoLockDeadline(
                 nextDelayMillis = { null },
                 checkAutoLockOnTimeout = { checkCount.incrementAndGet() },
             )
             assertEquals(0, checkCount.get())
 
-            awaitVaultAutoLockDeadline(
+            awaitAutoLockDeadline(
                 nextDelayMillis = { 0L },
                 checkAutoLockOnTimeout = { checkCount.incrementAndGet() },
             )
@@ -138,7 +140,7 @@ class VaultSessionDeadlineTimersTest {
     fun `awaitSettingsThrottleCountdown wakes only at whole-second boundaries and exits immediately when unthrottled`() =
         runTest {
             val unthrottledEmissions = mutableListOf<Long>()
-            awaitSettingsThrottleCountdown(
+            awaitThrottleCountdown(
                 remainingThrottleMillis = { 0L },
                 onSecondsChanged = { unthrottledEmissions += it },
             )
@@ -148,7 +150,7 @@ class VaultSessionDeadlineTimersTest {
             val throttleEndMs = 2_400L
             val job =
                 launch {
-                    awaitSettingsThrottleCountdown(
+                    awaitThrottleCountdown(
                         remainingThrottleMillis = { (throttleEndMs - testScheduler.currentTime).coerceAtLeast(0L) },
                         onSecondsChanged = { emissions += it },
                     )

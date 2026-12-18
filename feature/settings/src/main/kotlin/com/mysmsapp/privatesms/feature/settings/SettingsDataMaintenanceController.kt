@@ -6,6 +6,9 @@ import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseMigrations
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
+import com.mysmsapp.privatesms.core.security.KeystoreDirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import dagger.Binds
 import dagger.Module
@@ -189,30 +192,40 @@ class SettingsDataMaintenanceController
             withContext(Dispatchers.IO) {
                 contactsResolver.clearCache()
                 database.clearAllTables()
-                deleteLegacyPassbookCategoryOverridesPrefs()
+                deleteSharedPreferencesFile(LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS)
+                deleteSharedPreferencesFile(BACKUP_CONFIG_PREFS)
+                deleteSharedPreferencesFile(DRIVE_OAUTH_REDIRECT_PREFS)
+                runCatching { KeystoreBackupCredentialStore(context).clearAll() }
+                runCatching {
+                    DirectBootTriggerIndexStore(
+                        context = context,
+                        wrappingKeyProvider = KeystoreDirectBootWrappingKeyProvider(context),
+                    ).clear()
+                }
                 clearDirectoryContents(File(context.filesDir, VAULT_ATTACHMENTS_DIR))
                 clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
                 clearDirectoryContents(context.cacheDir)
+                clearDirectoryContents(context.codeCacheDir)
                 DatabaseDataErasureNotifier.notifyAllAppDataErased()
                 "Erased all app-managed data, vault attachments, and caches. Android system SMS/MMS messages remain intact."
             }
 
-        private fun deleteLegacyPassbookCategoryOverridesPrefs() {
+        private fun deleteSharedPreferencesFile(prefsName: String) {
             runCatching {
                 context
-                    .getSharedPreferences(LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS, Context.MODE_PRIVATE)
+                    .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
                     .edit()
                     .clear()
                     .commit()
             }
             runCatching {
-                context.deleteSharedPreferences(LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS)
+                context.deleteSharedPreferences(prefsName)
             }
             runCatching {
                 val prefsFile =
                     File(
                         File(context.applicationInfo.dataDir, "shared_prefs"),
-                        "$LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS.xml",
+                        "$prefsName.xml",
                     )
                 if (prefsFile.exists()) {
                     prefsFile.delete()
@@ -224,6 +237,8 @@ class SettingsDataMaintenanceController
             const val VAULT_ATTACHMENTS_DIR = "vault_attachments"
             const val ATTACHMENT_TEMP_DIR = "attachment_temp"
             const val LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS = "passbook_category_overrides"
+            const val BACKUP_CONFIG_PREFS = "privatesms_backup_prefs"
+            const val DRIVE_OAUTH_REDIRECT_PREFS = "privatesms_drive_oauth_redirect"
 
             internal fun computeDirectoryBytes(dir: File?): Long {
                 if (dir == null || !dir.exists()) return 0L

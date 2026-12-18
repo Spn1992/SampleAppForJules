@@ -155,7 +155,11 @@ class BackupSettingsViewModel
                     _uiState.update {
                         it.copy(
                             credentialRecoveryNotice = CREDENTIAL_RECOVERY_NOTICE_TEXT,
-                            statusMessage = e.message ?: "Local backup credentials could not be loaded",
+                            statusMessage =
+                                sanitizeBackupErrorMessage(
+                                    e.message,
+                                    "Local backup credentials could not be loaded",
+                                ),
                         )
                     }
                 }
@@ -739,7 +743,7 @@ class BackupSettingsViewModel
                         it.copy(
                             isImportingXml = false,
                             xmlImportProgressLabel = null,
-                            statusMessage = e.message ?: "XML import failed",
+                            statusMessage = sanitizeBackupErrorMessage(e.message, "XML import could not be completed. Please try again."),
                             failedOperation = BackupRetryOperation.XmlImport,
                         )
                     }
@@ -872,7 +876,11 @@ class BackupSettingsViewModel
                             it.copy(
                                 isExportingPlaintext = false,
                                 plaintextExportProgressLabel = null,
-                                statusMessage = e.message ?: "Plaintext export failed",
+                                statusMessage =
+                                    sanitizeBackupErrorMessage(
+                                        e.message,
+                                        "Plaintext export could not be completed. Please try again.",
+                                    ),
                                 failedOperation = BackupRetryOperation.PlaintextExport,
                             )
                         }
@@ -1153,7 +1161,11 @@ class BackupSettingsViewModel
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        val message = e.message ?: "Saved device backup key could not be loaded"
+                        val message =
+                            sanitizeBackupErrorMessage(
+                                e.message,
+                                "Saved device backup key could not be loaded",
+                            )
                         _uiState.update {
                             it.copy(
                                 isRestoring = false,
@@ -1448,7 +1460,7 @@ private suspend fun persistBackupPassphrase(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        e.message ?: "Failed to save backup passphrase"
+        sanitizeBackupErrorMessage(e.message, "Could not save backup passphrase. Please try again.")
     } finally {
         SecretMemory.zeroize(passphrase)
     }

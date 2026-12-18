@@ -92,6 +92,7 @@ data class SettingsUiState(
     val perSimSignatures: Map<Int, String> = emptyMap(),
     val autoDownloadMmsEnabled: Boolean = MmsAutoDownloadPreferencesStore.DEFAULT_AUTO_DOWNLOAD_MMS,
     val autoDownloadMmsWhenRoamingEnabled: Boolean = MmsAutoDownloadPreferencesStore.DEFAULT_AUTO_DOWNLOAD_MMS_ROAMING,
+    val groupMmsDefaultEnabled: Boolean = MmsAutoDownloadPreferencesStore.DEFAULT_GROUP_MMS_ENABLED,
     val savedKeywordRules: List<SavedKeywordRuleSummary> = emptyList(),
     val isEraseAllAuthPending: Boolean = false,
     val hasConfiguredPinForErasure: Boolean = false,
@@ -552,6 +553,7 @@ class SettingsViewModel private constructor(
                         it.copy(
                             autoDownloadMmsEnabled = prefs.autoDownloadMms,
                             autoDownloadMmsWhenRoamingEnabled = prefs.autoDownloadMmsWhenRoaming,
+                            groupMmsDefaultEnabled = prefs.groupMmsDefaultEnabled,
                         )
                     }
                 }
@@ -1511,6 +1513,23 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             mmsAutoDownloadPreferencesStore?.setAutoDownloadMmsWhenRoaming(enabled)
+        }
+    }
+
+    fun onToggleGroupMmsDefault(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                groupMmsDefaultEnabled = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "Default multi-recipient send mode set to Group MMS."
+                    } else {
+                        "Default multi-recipient send mode set to Mass SMS."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            mmsAutoDownloadPreferencesStore?.setGroupMmsDefaultEnabled(enabled)
         }
     }
 

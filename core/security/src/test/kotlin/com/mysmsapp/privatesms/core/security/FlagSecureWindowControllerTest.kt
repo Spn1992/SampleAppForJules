@@ -54,29 +54,13 @@ class FlagSecureWindowControllerTest {
     }
 
     @Test
-    fun legacyAcquireAndTokenInterop_preservesFlagSecureUntilBothReleased() {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        val window = activity.window
-
-        val wasPreviouslySet = FlagSecureWindowController.acquireFlagSecure(window)
-        assertFalse(wasPreviouslySet)
-        assertTrue(FlagSecureWindowController.isFlagSecureActive(window))
-
-        val token = FlagSecureWindowController.acquireFlagSecureToken(window)
-        FlagSecureWindowController.releaseFlagSecure(window, token)
-        assertTrue(FlagSecureWindowController.isFlagSecureActive(window))
-
-        FlagSecureWindowController.releaseFlagSecure(window, wasPreviouslySet)
-        assertFalse(FlagSecureWindowController.isFlagSecureActive(window))
-    }
-
-    @Test
-    fun unmatchedRelease_doesNotClearExternallySetFlagSecure() {
+    fun unmatchedTokenRelease_doesNotClearExternallySetFlagSecure() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val window = activity.window
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
-        FlagSecureWindowController.releaseFlagSecure(window, wasPreviouslySet = false)
+        val foreignToken = FlagSecureToken()
+        FlagSecureWindowController.releaseFlagSecure(window, foreignToken)
         assertTrue(FlagSecureWindowController.isFlagSecureActive(window))
     }
 }

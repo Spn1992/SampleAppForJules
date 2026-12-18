@@ -445,6 +445,12 @@ internal fun SettingsNotificationsCard(
                             NotificationChannelStatusReader.CHANNEL_OTP -> Icons.Filled.Lock
                             else -> Icons.Filled.LocalOffer
                         }
+                    val channelRowCd =
+                        stringResource(
+                            R.string.settings_notifications_channel_row_cd,
+                            openCd,
+                            channel.statusLabel,
+                        )
                     Row(
                         modifier =
                             Modifier
@@ -454,7 +460,7 @@ internal fun SettingsNotificationsCard(
                                 .clickable(role = Role.Button, onClick = { onOpenChannelSettings(channel.channelId) })
                                 .padding(horizontal = 4.dp, vertical = 6.dp)
                                 .testTag(SettingsTestTags.notificationChannelRow(channel.channelId))
-                                .semantics { contentDescription = "$openCd. Status: ${channel.statusLabel}" },
+                                .semantics { contentDescription = channelRowCd },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -474,7 +480,7 @@ internal fun SettingsNotificationsCard(
                                     text = channel.title,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -726,7 +732,7 @@ internal fun SettingsSmartSortingCard(
                                     text = "${rule.sender} -> ${rule.destinationLabel}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -835,7 +841,7 @@ internal fun SettingsSmartSortingCard(
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                    maxLines = 1,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -946,7 +952,7 @@ internal fun SettingsSmartSortingCard(
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -62,6 +62,7 @@ object SettingsWaveAm1TestTags {
     const val MMS_AUTO_DOWNLOAD_CARD = "settings_mms_auto_download_card"
     const val MMS_AUTO_DOWNLOAD_SWITCH = "settings_mms_auto_download_switch"
     const val MMS_AUTO_DOWNLOAD_ROAMING_SWITCH = "settings_mms_auto_download_roaming_switch"
+    const val GROUP_MMS_DEFAULT_SWITCH = "settings_group_mms_default_switch"
     const val ADD_KEYWORD_RULE_BUTTON = "settings_add_keyword_rule_button"
     const val KEYWORD_RULE_EDITOR_SHEET = "settings_keyword_rule_editor_sheet"
     const val KEYWORD_RULE_INPUT = "settings_keyword_rule_input"
@@ -106,9 +107,12 @@ internal fun SettingsMmsAutoDownloadCard(
     onToggleAutoDownloadMms: (Boolean) -> Unit,
     onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    groupMmsDefaultEnabled: Boolean = MmsAutoDownloadPreferencesStore.DEFAULT_GROUP_MMS_ENABLED,
+    onToggleGroupMmsDefault: (Boolean) -> Unit = {},
 ) {
     val autoDownloadSwitchCd = stringResource(R.string.settings_mms_auto_download_switch_cd)
     val roamingSwitchCd = stringResource(R.string.settings_mms_auto_download_roaming_switch_cd)
+    val groupMmsSwitchCd = stringResource(R.string.settings_group_mms_default_switch_cd)
     Surface(
         modifier =
             modifier
@@ -160,6 +164,24 @@ internal fun SettingsMmsAutoDownloadCard(
                     Modifier
                         .testTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_ROAMING_SWITCH)
                         .semantics { contentDescription = roamingSwitchCd },
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_group_mms_default_title),
+                subtitle =
+                    if (groupMmsDefaultEnabled) {
+                        stringResource(R.string.settings_group_mms_default_enabled_subtitle)
+                    } else {
+                        stringResource(R.string.settings_group_mms_default_disabled_subtitle)
+                    },
+                checked = groupMmsDefaultEnabled,
+                onCheckedChange = onToggleGroupMmsDefault,
+                modifier =
+                    Modifier
+                        .testTag(SettingsWaveAm1TestTags.GROUP_MMS_DEFAULT_SWITCH)
+                        .semantics { contentDescription = groupMmsSwitchCd },
             )
         }
     }

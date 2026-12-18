@@ -4,12 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.BackupCredentialsSnapshot
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
@@ -61,6 +63,12 @@ class SharedPrefsBackupConfigRepository(
             prefs.edit().clear().commit()
             credentialStore.clearAll()
             DriveOAuthRedirectBridge.clearPendingRedirect(context)
+            runCatching {
+                BackupScheduler.applySchedule(
+                    workManager = WorkManager.getInstance(context),
+                    config = BackupScheduleConfig(frequency = ScheduleFrequency.MANUAL),
+                )
+            }
         }
     }
 
