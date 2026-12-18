@@ -51,7 +51,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -138,7 +137,7 @@ internal fun ComposeControlsAndCounterRow(
                             .testTag(ComposeTestTags.ATTACH_BUTTON),
                     shape = CircleShape,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AttachFile,
@@ -245,18 +244,16 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
             isOverMmsBudget = effectiveMmsBudget?.isOverBudget == true,
             warningLevel = warningLevel,
         )
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = statusCounterText,
             modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = counterFontWeight),
             color = counterColor,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
         )
         if (segmentMetrics != null && segmentMetrics.charCount > 0) {
             Text(
@@ -268,9 +265,6 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
                 modifier = Modifier.testTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER),
                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = counterFontWeight),
                 color = counterColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -327,19 +321,19 @@ internal fun ComposeSignatureSection(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         ) {
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.compose_signature_hidden_label),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
                 )
                 TextButton(
                     onClick = { onToggleSignatureEnabled(true) },
@@ -547,7 +541,7 @@ internal fun ComposeSendActionButton(
                 ).testTag(ComposeTestTags.SEND_BUTTON),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -588,22 +582,32 @@ internal fun ObserveComposeCompletionEffects(
     onMessageSentWithConfirmation: ((String) -> Unit)?,
     onMessageScheduled: (String) -> Unit,
 ) {
+    val resolvedSentConfirmation =
+        uiState.sentConfirmationText?.asString()
+            ?: uiState.sentConfirmationMessage
+            ?: uiState.statusText?.asString()
+            ?: uiState.statusMessage
+            ?: defaultSentConfirmation
+    val resolvedScheduledConfirmation =
+        uiState.scheduledConfirmationText?.asString()
+            ?: uiState.scheduledConfirmationMessage
+            ?: uiState.statusText?.asString()
+            ?: uiState.statusMessage
+            ?: defaultScheduledConfirmation
+
     LaunchedEffect(uiState.sentSuccessfully) {
         if (uiState.sentSuccessfully) {
-            val confirmation = uiState.sentConfirmationMessage ?: uiState.statusMessage ?: defaultSentConfirmation
             if (onMessageSentWithConfirmation != null) {
-                onMessageSentWithConfirmation(confirmation)
+                onMessageSentWithConfirmation(resolvedSentConfirmation)
             } else {
-                onMessageSent(confirmation)
+                onMessageSent(resolvedSentConfirmation)
             }
         }
     }
 
     LaunchedEffect(uiState.scheduledSuccessfully) {
         if (uiState.scheduledSuccessfully) {
-            onMessageScheduled(
-                uiState.scheduledConfirmationMessage ?: uiState.statusMessage ?: defaultScheduledConfirmation,
-            )
+            onMessageScheduled(resolvedScheduledConfirmation)
         }
     }
 }

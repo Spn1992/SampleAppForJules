@@ -16,8 +16,6 @@
     <string name="compose_send_mms_cta">Send MMS</string>
     <string name="compose_send_sms_cta">Send SMS</string>
     <string name="compose_confirm_tap_note">Confirm tap required to send or schedule</string>
-    <string name="compose_schedule_part_single">1 SMS part</string>
-    <string name="compose_schedule_part_plural_format">%1$d SMS parts</string>
     <string name="compose_schedule_sim_part_format">%1$s · %2$s</string>
     <string name="compose_schedule_tonight_label">Tonight, 8:00 PM</string>
     <string name="compose_schedule_tomorrow_label">Tomorrow, 8:30 AM</string>
@@ -33,7 +31,6 @@
     <string name="compose_group_mms_label">Group MMS</string>
     <string name="compose_signature_preview_format">Signature: %1$s</string>
     <string name="compose_signature_hide_cta">Hide</string>
-    <string name="compose_templates_cta">Templates</string>
     <string name="compose_templates_toggle_cd">Toggle quick-reply templates</string>
     <string name="compose_voice_typing_cd">Voice typing</string>
     <string name="compose_voice_typing_prompt">Speak your message</string>

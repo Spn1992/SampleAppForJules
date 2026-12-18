@@ -419,10 +419,10 @@ class ComposeA11yPerfAndSendFixesTest {
         val vm = buildViewModel()
         val now = 1_800_000_000_000L
         vm.onSetCustomScheduleEpochMillis(epochMillis = now - 60_000L, nowEpochMillis = now)
-        assertNotNull(vm.uiState.value.scheduleValidationError)
+        assertNotNull(vm.uiState.value.scheduleValidationErrorText)
 
         vm.onSetCustomScheduleEpochMillis(epochMillis = now + 3_600_000L, nowEpochMillis = now)
-        assertNull(vm.uiState.value.scheduleValidationError)
+        assertNull(vm.uiState.value.scheduleValidationErrorText)
         assertEquals(SchedulePresetOption.CUSTOM, vm.uiState.value.selectedPreset)
         assertEquals(now + 3_600_000L, vm.uiState.value.customScheduledEpochMillis)
     }

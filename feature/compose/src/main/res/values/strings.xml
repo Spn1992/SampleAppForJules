@@ -5,9 +5,6 @@
     <string name="compose_contacts_rationale_not_now">Not now</string>
     <string name="compose_choose_phone_number_title">Choose phone number</string>
     <string name="compose_cancel_action">Cancel</string>
-    <string name="compose_back_cd">Back</string>
-    <string name="compose_edit_scheduled_sms_title">Edit scheduled SMS</string>
-    <string name="compose_new_message_title">New message</string>
     <string name="compose_scheduled_recipient_readonly_note">Recipients cannot be changed while editing an existing scheduled SMS.</string>
     <string name="compose_schedule_unavailable_with_attachments">Schedule Send is unavailable while MMS attachments are attached.</string>
     <string name="compose_signature_hidden_label">Signature hidden</string>
@@ -22,7 +19,7 @@
     <string name="compose_attach_vcard_error">Could not attach the selected contact card.</string>
     <string name="compose_attach_menu_files_fallback">Audio &amp; contact card</string>
     <string name="compose_simple_chars_label">Simple chars</string>
-    <string name="compose_simple_chars_cd">Simple chars, convert special characters to GSM-7</string>
+    <string name="compose_simple_chars_cd">Simple chars, convert special characters to standard text</string>
     <string name="compose_recipients_input_cd">To, name or phone number</string>
     <string name="compose_recipients_invalid_fallback_error">Invalid recipient</string>
     <string name="compose_group_mms_mode_label">Group MMS</string>
@@ -31,11 +28,55 @@
     <string name="compose_send_long_press_schedule_label">Schedule send</string>
     <string name="compose_schedule_pick_date_cta">Pick date</string>
     <string name="compose_schedule_pick_time_cta">Pick time</string>
-    <string name="compose_schedule_date_picker_title">Select date</string>
     <string name="compose_schedule_time_picker_title">Select time</string>
     <string name="compose_schedule_picker_ok">OK</string>
-    <string name="compose_default_sent_confirmation">Message queued in outbox for sending.</string>
+    <string name="compose_default_sent_confirmation">Message is on its way.</string>
+    <string name="compose_mms_sent_confirmation">Multimedia message is on its way.</string>
     <string name="compose_default_scheduled_confirmation">Message scheduled.</string>
     <string name="compose_segment_remaining_format">· %1$d left</string>
     <string name="compose_schedule_sim_part_remaining_format">%1$s · %2$s · %3$d left (%4$s)</string>
+    <string name="compose_encoding_standard">Standard</string>
+    <string name="compose_encoding_special_chars">Special characters</string>
+    <string name="compose_recipient_empty_error">Enter at least one valid phone number before sending.</string>
+    <string name="compose_recipient_invalid_error">Invalid recipient (%1$s). Enter a phone number or select a contact suggestion.</string>
+    <string name="compose_attachment_invalid_source_error">Couldn\'t attach this file. Please choose another file.</string>
+    <string name="compose_attachment_blocked_source_error">Couldn\'t attach %1$s because this file source isn\'t supported.</string>
+    <string name="compose_attachment_unsupported_type_error">%1$s isn\'t a supported file type. You can attach photos, videos, audio, contact cards, or PDFs.</string>
+    <string name="compose_attachment_image_too_large_error">%1$s (%2$s) is larger than the %3$s image limit.</string>
+    <string name="compose_attachment_mms_limit_error">%1$s (%2$s) is larger than the %3$s MMS size limit.</string>
+    <string name="compose_attachment_unreadable_generic_error">Couldn\'t open the selected attachment. Please pick the file again.</string>
+    <string name="compose_attachment_default_name">attachment</string>
+    <string name="compose_contact_no_phone_number">Selected contact has no phone number.</string>
+    <string name="compose_role_required_schedule_error">Set MySMSApp as your default SMS app to schedule messages.</string>
+    <string name="compose_role_required_send_error">Set MySMSApp as your default SMS app to send messages.</string>
+    <string name="compose_scheduler_unavailable_error">Scheduling messages isn\'t available right now.</string>
+    <string name="compose_schedule_future_time_error">Choose a future date and time</string>
+    <string name="compose_schedule_updated_confirmation">Updated scheduled SMS for %1$s.</string>
+    <string name="compose_schedule_created_confirmation">Scheduled SMS for %1$s.</string>
+    <string name="compose_schedule_failed_error">Unable to schedule SMS. Please try again.</string>
+    <string name="compose_sms_send_failed_error">Message failed to send. Saved in failed messages for retry.</string>
+    <string name="compose_mms_error_too_large">This message is too large to send as MMS. Try removing an attachment or choosing a smaller file.</string>
+    <string name="compose_mms_error_too_many_recipients">Too many recipients for a single MMS message. Try removing a few recipients.</string>
+    <string name="compose_mms_error_group_unsupported">Group MMS isn\'t supported on this SIM. Try sending individual SMS messages instead.</string>
+    <string name="compose_mms_error_mobile_data_needed">Turn on mobile data for the selected SIM to send multimedia messages, then try again.</string>
+    <string name="compose_mms_error_settings_incomplete">Multimedia messaging settings for this SIM are incomplete. Check your mobile network settings and try again.</string>
+    <string name="compose_mms_error_connection_failed">Couldn\'t reach your mobile network to send this multimedia message. Check your signal and mobile data, then try again.</string>
+    <string name="compose_mms_error_sim_unavailable">The selected SIM isn\'t active. Choose an active SIM and try again.</string>
+    <string name="compose_mms_error_service_unavailable">Multimedia messaging isn\'t available on this mobile plan or SIM.</string>
+    <string name="compose_mms_error_temporary_retry">Couldn\'t send this multimedia message right now. Please try again.</string>
+    <string name="compose_mms_error_invalid_content">This multimedia message couldn\'t be prepared. Try re-attaching your files and sending again.</string>
+    <string name="compose_mms_error_not_available">This multimedia message is no longer available to send. Please try again.</string>
+    <string name="compose_mms_error_generic">Couldn\'t send this multimedia message. Please try again.</string>
+    <plurals name="compose_schedule_sms_parts">
+        <item quantity="one">%1$d SMS part</item>
+        <item quantity="other">%1$d SMS parts</item>
+    </plurals>
+    <plurals name="compose_attachment_skipped_invalid_error">
+        <item quantity="one">Skipped %1$d unsupported attachment.</item>
+        <item quantity="other">Skipped %1$d unsupported attachments.</item>
+    </plurals>
+    <plurals name="compose_attachment_unreadable_named_error">
+        <item quantity="one">Couldn\'t open %2$s. Remove or re-select it before sending.</item>
+        <item quantity="other">Couldn\'t open %1$d attachments (%2$s). Remove or re-select them before sending.</item>
+    </plurals>
 </resources>

@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -431,57 +432,42 @@ private fun ComposeScheduleCustomControls(
     val plusHourCd = stringResource(DesignSystemR.string.schedule_send_add_hour_cd)
     val adjustPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
 
+    val fontScale = LocalDensity.current.fontScale
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PrivateSmsOutlinedButton(
-                onClick = onOpenDatePicker,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag(ComposeTestTags.CUSTOM_PICK_DATE_BUTTON),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = adjustPadding,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.CalendarToday,
-                    contentDescription = null,
-                    modifier =
-                        Modifier
-                            .padding(end = 6.dp)
-                            .size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.compose_schedule_pick_date_cta),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-
-            PrivateSmsOutlinedButton(
-                onClick = onOpenTimePicker,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag(ComposeTestTags.CUSTOM_PICK_TIME_BUTTON),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = adjustPadding,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Schedule,
-                    contentDescription = null,
-                    modifier =
-                        Modifier
-                            .padding(end = 6.dp)
-                            .size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.compose_schedule_pick_time_cta),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackPickers = fontScale >= 1.5f || maxWidth < 340.dp
+            if (stackPickers) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ComposeSchedulePickDateButton(
+                        onClick = onOpenDatePicker,
+                        contentPadding = adjustPadding,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    ComposeSchedulePickTimeButton(
+                        onClick = onOpenTimePicker,
+                        contentPadding = adjustPadding,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ComposeSchedulePickDateButton(
+                        onClick = onOpenDatePicker,
+                        contentPadding = adjustPadding,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ComposeSchedulePickTimeButton(
+                        onClick = onOpenTimePicker,
+                        contentPadding = adjustPadding,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
@@ -549,6 +535,66 @@ private fun ComposeScheduleCustomControls(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ComposeSchedulePickDateButton(
+    onClick: () -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    PrivateSmsOutlinedButton(
+        onClick = onClick,
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .testTag(ComposeTestTags.CUSTOM_PICK_DATE_BUTTON),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = contentPadding,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.CalendarToday,
+            contentDescription = null,
+            modifier =
+                Modifier
+                    .padding(end = 6.dp)
+                    .size(18.dp),
+        )
+        Text(
+            text = stringResource(R.string.compose_schedule_pick_date_cta),
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+@Composable
+private fun ComposeSchedulePickTimeButton(
+    onClick: () -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    PrivateSmsOutlinedButton(
+        onClick = onClick,
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .testTag(ComposeTestTags.CUSTOM_PICK_TIME_BUTTON),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = contentPadding,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Schedule,
+            contentDescription = null,
+            modifier =
+                Modifier
+                    .padding(end = 6.dp)
+                    .size(18.dp),
+        )
+        Text(
+            text = stringResource(R.string.compose_schedule_pick_time_cta),
+            style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
 
@@ -660,12 +706,13 @@ private fun ComposeSchedulePresetRow(
         shape = RoundedCornerShape(12.dp),
         color = backgroundColor,
     ) {
+        val stackTrailingTime = LocalDensity.current.fontScale >= 1.3f
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -679,20 +726,29 @@ private fun ComposeSchedulePresetRow(
                     tint = iconTint,
                     modifier = Modifier.size(20.dp),
                 )
-                Text(
-                    text = label,
-                    style =
-                        MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                        ),
-                    color = colors.onSurface,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = label,
+                        style =
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                            ),
+                        color = colors.onSurface,
+                    )
+                    if (stackTrailingTime && trailingTime.isNotBlank()) {
+                        Text(
+                            text = trailingTime,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) colors.primary else colors.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (trailingTime.isNotBlank()) {
+                if (!stackTrailingTime && trailingTime.isNotBlank()) {
                     Text(
                         text = trailingTime,
                         style = MaterialTheme.typography.labelLarge,
