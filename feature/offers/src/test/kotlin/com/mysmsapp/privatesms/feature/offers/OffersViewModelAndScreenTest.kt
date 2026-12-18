@@ -47,6 +47,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
@@ -261,7 +262,7 @@ class OffersViewModelAndScreenTest {
                 }
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             !viewModel.uiState.value.isLoading
         }
         composeRule.waitForIdle()
@@ -298,6 +299,7 @@ class OffersViewModelAndScreenTest {
 
         // Filter to Expiring Soon (within 72 hours): Swiggy (tonight) + Myntra (2 days) stay, Zomato (4 days) excluded
         composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRING_SOON).performClick()
+        waitUntilState { viewModel.uiState.value.selectedFilter == OfferFilterTab.EXPIRING_SOON }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
         composeRule.onNodeWithText("Myntra").assertIsDisplayed()
@@ -305,19 +307,25 @@ class OffersViewModelAndScreenTest {
 
         // Switch back to All Active and search by coupon code
         composeRule.onNodeWithTag(OffersTestTags.FILTER_ALL_ACTIVE).performClick()
+        waitUntilState { viewModel.uiState.value.selectedFilter == OfferFilterTab.ALL_ACTIVE }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(OffersTestTags.SEARCH_INPUT).performTextInput("ZOMATO125")
+        waitUntilState { viewModel.uiState.value.query == "ZOMATO125" }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Zomato").assertIsDisplayed()
         composeRule.onNodeWithText("Myntra").assertDoesNotExist()
 
         // Clear search and tap Myntra card header to open detail sheet
         viewModel.onQueryChange("")
+        waitUntilState {
+            viewModel.uiState.value.query
+                .isEmpty()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(OffersTestTags.couponCard("offer-myntra")).performTouchInput {
             click(Offset(width * 0.5f, height * 0.15f))
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.selectedOffer
                 ?.offerId == "offer-myntra"
         }
@@ -330,7 +338,7 @@ class OffersViewModelAndScreenTest {
 
         // Mark Myntra as Used and verify persistence in SQLCipher across fresh ViewModel instance
         composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-myntra")).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.usedCount == 1
         }
         val persistedStatus = runBlocking { database.extractedOfferDao().getById("offer-myntra")?.status }
@@ -340,14 +348,16 @@ class OffersViewModelAndScreenTest {
         composeRule.onNodeWithTag(OffersTestTags.couponCard("offer-zomato")).performTouchInput {
             click(Offset(width * 0.5f, height * 0.15f))
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.selectedOffer
                 ?.offerId == "offer-zomato"
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("offer_sheet_dismiss").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.DISMISSED }
+        waitUntilState {
+            runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.DISMISSED } &&
+                viewModel.uiState.value.visibleOffers
+                    .none { it.offerId == "offer-zomato" }
         }
         assertTrue(
             viewModel.uiState.value.visibleOffers
@@ -380,7 +390,7 @@ class OffersViewModelAndScreenTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isLoading }
+        waitUntilState { !viewModel.uiState.value.isLoading }
         composeRule.waitForIdle()
 
         val backNode = composeRule.onNodeWithTag(OffersTestTags.BACK_BUTTON)
@@ -416,7 +426,7 @@ class OffersViewModelAndScreenTest {
         composeRule.onNodeWithText("Offer dismissed").assertIsDisplayed()
         composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             runBlocking { database.extractedOfferDao().getById("offer-zomato")?.status == ExtractedOfferStatus.ACTIVE } &&
                 viewModel.uiState.value.visibleOffers
                     .any { it.offerId == "offer-zomato" }
@@ -434,13 +444,14 @@ class OffersViewModelAndScreenTest {
         setOffersContent(viewModel)
 
         composeRule.onNodeWithTag(OffersTestTags.FILTER_USED).performClick()
+        waitUntilState { viewModel.uiState.value.selectedFilter == OfferFilterTab.USED }
         composeRule.waitForIdle()
         openOfferSheetAndDismiss(viewModel, "offer-myntra")
 
         composeRule.onNodeWithText("Offer dismissed").assertIsDisplayed()
         composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
 
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             runBlocking { database.extractedOfferDao().getById("offer-myntra")?.status == ExtractedOfferStatus.USED } &&
                 viewModel.uiState.value.visibleOffers
                     .any { it.offerId == "offer-myntra" }
@@ -473,7 +484,7 @@ class OffersViewModelAndScreenTest {
         setOffersContent(viewModel)
 
         composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-myntra")).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.errorMessage == "Could not update offer status."
         }
         composeRule.waitForIdle()
@@ -487,7 +498,7 @@ class OffersViewModelAndScreenTest {
         // Retry succeeds and clears error banner
         failingDao.shouldFailUpdate = false
         retryButton.performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.errorMessage == null &&
                 runBlocking { database.extractedOfferDao().getById("offer-myntra")?.status == ExtractedOfferStatus.USED }
         }
@@ -497,12 +508,12 @@ class OffersViewModelAndScreenTest {
         // Subsequent failure can be cleared via Dismiss
         failingDao.shouldFailUpdate = true
         composeRule.onNodeWithTag(OffersTestTags.markUsedButton("offer-zomato")).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.errorMessage != null
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(OffersTestTags.ERROR_DISMISS_BUTTON).performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.errorMessage == null
         }
         composeRule.waitForIdle()
@@ -539,7 +550,7 @@ class OffersViewModelAndScreenTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.isLoading }
+        waitUntilState { !viewModel.uiState.value.isLoading }
         composeRule.waitForIdle()
     }
 
@@ -550,16 +561,26 @@ class OffersViewModelAndScreenTest {
         composeRule.onNodeWithTag(OffersTestTags.couponCard(offerId)).performTouchInput {
             click(Offset(width * 0.5f, height * 0.15f))
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             viewModel.uiState.value.selectedOffer
                 ?.offerId == offerId
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("offer_sheet_dismiss").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        waitUntilState {
             runBlocking { database.extractedOfferDao().getById(offerId)?.status == ExtractedOfferStatus.DISMISSED }
         }
         composeRule.waitForIdle()
+    }
+
+    private fun waitUntilState(
+        timeoutMillis: Long = 5_000L,
+        condition: () -> Boolean,
+    ) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            ShadowLooper.idleMainLooper()
+            condition()
+        }
     }
 
     private class FailingUpdateOfferDao(
