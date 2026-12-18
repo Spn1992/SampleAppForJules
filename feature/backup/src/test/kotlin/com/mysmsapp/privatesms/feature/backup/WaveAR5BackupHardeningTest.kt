@@ -354,14 +354,12 @@ class WaveAR5BackupHardeningTest {
                 AppMetadataEntity("vault_pin_hash", "DO_NOT_EXPORT", 1_000L, 1_000L),
             ),
         )
-        database.passbookDao().upsertUserOverrides(
-            listOf(
-                UserTransactionOverrideEntity(
-                    transactionId = "tx-100",
-                    overriddenState = FinancialTransactionState.POSTED_EXPENSE,
-                    overriddenMerchantName = "Coffee Roasters",
-                    updatedAtEpochMillis = 2_000L,
-                ),
+        database.passbookDao().upsertUserOverride(
+            UserTransactionOverrideEntity(
+                transactionId = "tx-100",
+                overriddenState = FinancialTransactionState.POSTED_EXPENSE,
+                overriddenMerchantName = "Coffee Roasters",
+                updatedAtEpochMillis = 2_000L,
             ),
         )
         database.passbookCategoryOverrideDao().upsertAll(
