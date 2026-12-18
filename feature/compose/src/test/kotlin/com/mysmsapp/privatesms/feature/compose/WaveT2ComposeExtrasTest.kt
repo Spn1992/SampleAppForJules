@@ -112,12 +112,14 @@ class WaveT2ComposeExtrasTest {
             ),
         )
 
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val state = viewModel.uiState.value
         assertEquals(1, state.pendingAttachments.size)
         assertEquals("content://shared/photo.jpg", state.pendingAttachments.first().uri)
-        assertNotNull(state.attachmentValidationError)
-        assertTrue(state.attachmentValidationError!!.contains("Unsupported attachment type"))
-        assertTrue(state.attachmentValidationError!!.contains("carrier MMS size limit"))
+        val attachmentError = state.attachmentValidationErrorText?.resolve(context)
+        assertNotNull(attachmentError)
+        assertTrue(attachmentError!!.contains("isn't a supported file type"))
+        assertTrue(attachmentError.contains("MMS size limit"))
 
         composeRule.setContent {
             val uiState by viewModel.uiState.collectAsState()
@@ -245,7 +247,9 @@ class WaveT2ComposeExtrasTest {
         composeRule
             .onNodeWithTag(ComposeTestTags.VOICE_TYPING_HINT_BANNER)
             .assertIsDisplayed()
-            .assertTextContains("No speech recognizer", substring = true)
+        composeRule
+            .onNodeWithText("No speech recognizer", substring = true)
+            .assertIsDisplayed()
     }
 
     @Test

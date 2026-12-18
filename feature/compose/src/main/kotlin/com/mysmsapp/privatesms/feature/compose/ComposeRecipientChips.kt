@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -48,7 +49,6 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -251,16 +251,12 @@ internal fun ComposeRecipientChipsField(
                                 text = stringResource(R.string.compose_recipients_placeholder),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         } else if (queryText.isEmpty() && !isEditingScheduledSms) {
                             Text(
                                 text = stringResource(R.string.compose_add_another_recipient_placeholder),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         BasicTextField(
@@ -335,8 +331,6 @@ private fun ComposeRecipientInputChip(
             Text(
                 text = chip.label,
                 style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         },
         avatar = {
@@ -393,10 +387,11 @@ private fun RecipientChipAvatar(
             }
     }
 
+    val avatarSize = if (LocalDensity.current.fontScale > 1.3f) 32.dp else 24.dp
     Box(
         modifier =
             Modifier
-                .size(24.dp)
+                .size(avatarSize)
                 .clip(CircleShape)
                 .background(colors.secondaryContainer),
         contentAlignment = Alignment.Center,

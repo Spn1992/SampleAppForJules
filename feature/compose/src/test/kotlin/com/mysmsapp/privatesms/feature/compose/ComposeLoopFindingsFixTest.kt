@@ -1,0 +1,434 @@
+package com.mysmsapp.privatesms.feature.compose
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class ComposeLoopFindingsFixTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun composeScreen_at200PercentFontScaleAnd320dpWidth_rendersBannersCountersSignatureAndStackedActions() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        ComposeScreen(
+                            uiState = buildLargeTextUiState(),
+                            onRecipientsChanged = {},
+                            onBodyChanged = {},
+                            onSendClick = {},
+                            onBackClick = {},
+                            onToggleSignatureEnabled = {},
+                            onRetryStatusActionClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.recipientChip(0)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.ATTACHMENT_ERROR_BANNER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.VOICE_TYPING_HINT_BANNER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SIGNATURE_HIDDEN_ROW).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.STATUS_BANNER).performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.SCHEDULE_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    private fun buildLargeTextUiState(): ComposeUiState =
+        ComposeUiState(
+            recipients = "+15551234567",
+            selectedRecipients =
+                listOf(
+                    SelectedRecipientChip(
+                        phoneNumber = "+15551234567",
+                        displayName = "Alexandria Montgomery-Smythe",
+                    ),
+                ),
+            body = "A".repeat(145),
+            attachmentValidationErrorText =
+                ComposeUiText.Resource(R.string.compose_attachment_invalid_source_error),
+            voiceTypingHintMessage = "Voice typing isn't available on this device.",
+            statusText = ComposeUiText.Resource(R.string.compose_sms_send_failed_error),
+            isStatusError = true,
+            lastFailedAction = ComposeRetryAction.SEND,
+            globalSignature = "Sent from MySMSApp",
+            isSignatureEnabled = false,
+            multiRecipientSendMode = MultiRecipientSendMode.MASS_SMS,
+            hasReadContactsPermission = true,
+            recipientQuery = "Chris",
+            contactSuggestions =
+                listOf(
+                    ContactSummary(
+                        displayName = "Christopher Bartholomew",
+                        phoneNumber = "+15559876543",
+                    ),
+                ),
+        )
+
+    @Test
+    fun scheduleSendSheet_at200PercentFontScaleAnd320dpWidth_rendersPresetsAndStackedPickers() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        ComposeScheduleSendModalSheet(
+                            selectedPreset = SchedulePresetOption.CUSTOM,
+                            customScheduledEpochMillis = 1_800_003_600_000L,
+                            simAndPartSummary = "SIM 1 · 1 SMS part · 141 left (Standard)",
+                            canScheduleExactAlarms = true,
+                            confirmButtonText = "Schedule",
+                            validationError = "Choose a future date and time",
+                            onSelectPreset = {},
+                            onAdjustCustomSchedule = { _, _ -> },
+                            onSetCustomScheduleEpochMillis = {},
+                            onConfirmClick = {},
+                            onCancelClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_SHEET).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CUSTOM_PICK_DATE_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CUSTOM_PICK_TIME_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun mmsErrorMapper_mapsEveryMmsErrorCodeToPlainJargonFreeLocalizedCopy() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val forbiddenJargon = listOf("HTTP", "APN", "PDU", "MMSC", "outbox", "GSM-7", "UCS-2", "stage", "content://")
+
+        MmsErrorCode.entries.forEach { code ->
+            val resolved = ComposeMmsErrorMapper.toUiText(code).resolve(context)
+            assertTrue("Expected non-blank message for $code", resolved.isNotBlank())
+            forbiddenJargon.forEach { jargon ->
+                assertFalse(
+                    "Message for $code must not expose technical jargon '$jargon': $resolved",
+                    resolved.contains(jargon, ignoreCase = true),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun attachmentAndRecipientValidators_emitLocalizedJargonFreeComposeUiText() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        val unsupported =
+            ComposeAttachmentValidator.validate(
+                DraftMmsAttachment(
+                    uri = "content://shared/archive.zip",
+                    contentType = "application/zip",
+                    displayName = "archive.zip",
+                    sizeBytes = 1024L,
+                ),
+            )
+        assertTrue(unsupported is AttachmentValidationResult.Invalid)
+        val unsupportedMsg = (unsupported as AttachmentValidationResult.Invalid).errorText.resolve(context)
+        assertTrue(unsupportedMsg.contains("archive.zip"))
+        assertFalse("Must not expose raw MIME type", unsupportedMsg.contains("application/zip"))
+
+        val invalidScheme =
+            ComposeAttachmentValidator.validate(
+                DraftMmsAttachment(
+                    uri = "file:///etc/passwd",
+                    contentType = "image/jpeg",
+                    displayName = "photo.jpg",
+                    sizeBytes = 1024L,
+                ),
+            )
+        assertTrue(invalidScheme is AttachmentValidationResult.Invalid)
+        val invalidSchemeMsg = (invalidScheme as AttachmentValidationResult.Invalid).errorText.resolve(context)
+        assertFalse(invalidSchemeMsg.contains("file://"))
+        assertFalse(invalidSchemeMsg.contains("stage", ignoreCase = true))
+
+        val emptyRecipient = ComposeRecipientValidator.validate(emptyList())
+        assertTrue(emptyRecipient is RecipientValidationResult.Invalid)
+        val emptyMsg = (emptyRecipient as RecipientValidationResult.Invalid).errorText.resolve(context)
+        assertTrue(emptyMsg.isNotBlank())
+
+        val badRecipient = ComposeRecipientValidator.validate(listOf("not-a-number"))
+        assertTrue(badRecipient is RecipientValidationResult.Invalid)
+        val badMsg = (badRecipient as RecipientValidationResult.Invalid).errorText.resolve(context)
+        assertTrue(badMsg.contains("not-a-number"))
+    }
+
+    @Test
+    fun pluralsResources_formatSingularAndPluralCorrectly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        assertTrue(
+            ComposeUiText
+                .PluralResource(R.plurals.compose_schedule_sms_parts, 1, listOf(1))
+                .resolve(context)
+                .contains("1 SMS part"),
+        )
+        assertTrue(
+            ComposeUiText
+                .PluralResource(R.plurals.compose_schedule_sms_parts, 3, listOf(3))
+                .resolve(context)
+                .contains("3 SMS parts"),
+        )
+        assertTrue(
+            ComposeUiText
+                .PluralResource(R.plurals.compose_attachment_skipped_invalid_error, 1, listOf(1))
+                .resolve(context)
+                .contains("1 unsupported attachment."),
+        )
+        assertTrue(
+            ComposeUiText
+                .PluralResource(R.plurals.compose_attachment_skipped_invalid_error, 2, listOf(2))
+                .resolve(context)
+                .contains("2 unsupported attachments."),
+        )
+    }
+
+    @Test
+    fun composeViewModel_mapsRejectedMmsReasonViaMmsErrorMapperInsteadOfRawTechnicalReason() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val uri = "content://media/external/images/media/1"
+        val viewModel = buildRejectingMmsViewModel(context)
+
+        viewModel.onRecipientsChanged("+15551234567")
+        viewModel.onBodyChanged("Photo")
+        viewModel.stageSharedAttachmentUriStrings(listOf(uri))
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            viewModel.uiState.value.pendingAttachments.size == 1
+        }
+        viewModel.onSendClicked()
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            viewModel.uiState.value.isStatusError && !viewModel.uiState.value.isSending
+        }
+
+        val status =
+            viewModel.uiState.value.statusText
+                ?.resolve(context)
+        assertNotNull(status)
+        assertFalse("Must not leak raw MMSC/HTTP/PDU text", status!!.contains("MMSC"))
+        assertFalse("Must not leak raw HTTP text", status.contains("HTTP"))
+        assertFalse("Must not leak raw PDU text", status.contains("PDU"))
+        assertTrue(status.contains("mobile network", ignoreCase = true))
+    }
+
+    private fun buildRejectingMmsViewModel(context: Context): ComposeViewModel {
+        val rejectingCoordinator =
+            object : MmsTransportCoordinator {
+                override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
+
+                override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult =
+                    MmsSubmissionResult.Rejected(
+                        error =
+                            MmsUiErrorState(
+                                code = MmsErrorCode.MMSC_HTTP_ERROR,
+                                title = "MMSC HTTP Error",
+                                userMessage = "MMSC HTTP 502 PDU transport error",
+                                canRetry = true,
+                                recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
+                            ),
+                    )
+
+                override fun handleInboundWapPush(
+                    rawPduBytes: ByteArray,
+                    subscriptionId: Int,
+                    autoDownload: Boolean,
+                ): InboundWapPushOutcome = error("Not used")
+
+                override fun retryDownloadNotification(
+                    notificationMmsId: Long,
+                    contentLocation: String,
+                    transactionId: String,
+                    subscriptionId: Int,
+                ): MmsSubmissionResult = error("Not used")
+
+                override fun retryFailedOutboundMms(
+                    mmsId: Long,
+                    subscriptionIdOverride: Int?,
+                ): MmsSubmissionResult = error("Not used")
+
+                override fun onPendingIntentResult(
+                    transferId: String,
+                    resultCode: Int,
+                    responseData: ByteArray?,
+                    httpStatusCode: Int,
+                ) = Unit
+            }
+
+        val noOpGateway =
+            object : SmsTransportGateway {
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntent: PendingIntent?,
+                ) = Unit
+
+                override fun downloadMultimediaMessage(
+                    subId: Int,
+                    contentLocation: String,
+                    destinationContentUri: Uri,
+                    downloadedIntent: PendingIntent?,
+                ) = Unit
+            }
+        val noOpNotifications =
+            object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+
+                override fun notifyIncomingSms(
+                    messageUri: Uri?,
+                    sender: String,
+                    body: String,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyIncomingMms(
+                    mmsUri: Uri?,
+                    sender: String?,
+                    subject: String?,
+                    retryableDownloadPending: Boolean,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyFailedMessage(
+                    messageUri: Uri?,
+                    recipient: String,
+                ) = Unit
+            }
+        val noOpSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+
+                override fun refreshInboxIfAuthorized() = Unit
+            }
+
+        val attachmentLoader =
+            object : MmsAttachmentUriLoader {
+                override fun inspectUri(uri: Uri): DraftMmsAttachment =
+                    DraftMmsAttachment(
+                        uri = uri.toString(),
+                        contentType = "image/jpeg",
+                        displayName = "photo.jpg",
+                        sizeBytes = 1024L,
+                    )
+
+                override fun readAttachmentInput(uri: Uri): MmsAttachmentInput =
+                    MmsAttachmentInput(
+                        contentType = "image/jpeg",
+                        bytes = byteArrayOf(1, 2, 3),
+                        filename = "photo.jpg",
+                    )
+            }
+
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            }
+
+        return ComposeViewModel(
+            savedStateHandle = SavedStateHandle(),
+            smsRoleController = roleController,
+            outboundSmsCustodyHandler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = noOpGateway,
+                    notificationDispatcher = noOpNotifications,
+                    backgroundInboxSorter = noOpSorter,
+                ),
+            mmsTransportCoordinator = rejectingCoordinator,
+            mmsAttachmentUriLoader = attachmentLoader,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+    }
+}
