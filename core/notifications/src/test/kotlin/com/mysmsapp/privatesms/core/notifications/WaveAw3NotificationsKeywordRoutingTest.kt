@@ -290,6 +290,41 @@ class WaveAw3NotificationsKeywordRoutingTest {
         }
 
     @Test
+    fun `keyword rules do not demote protected bank debit or security alert messages`() =
+        runBlocking {
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-demote-promo", "hdfc", SmsCategory.PROMOTIONS))
+            db.keywordSortingRuleDao().upsert(keywordRule("kw-demote-spam", "unauthorized", SmsCategory.SPAM))
+
+            // Protected bank debit anchor matching a PROMOTIONS keyword rule still routes to Transactions
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8110"),
+                sender = "AX-HDFCBK-S",
+                body = "Rs. 1,250.00 debited from HDFC A/c XX4821 at SWIGGY on 05-Dec-2026.",
+                threadId = 820L,
+                senderDisplayName = "HDFC Bank",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_TRANSACTIONS,
+                notificationForThread(820L, "AX-HDFCBK-S").channelId,
+            )
+
+            // Protected security alert anchor matching a SPAM keyword rule still routes to Transactions
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/8111"),
+                sender = "VM-ICICIB-T",
+                body = "Security alert: Unauthorized login attempt detected on your NetBanking account.",
+                threadId = 821L,
+                senderDisplayName = "ICICI Bank",
+                category = SmsCategory.PERSONAL,
+            )
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_TRANSACTIONS,
+                notificationForThread(821L, "VM-ICICIB-T").channelId,
+            )
+        }
+
+    @Test
     fun `preview privacy store preserves createdAt timestamp via AppMetadataDao upsertValue`() =
         runBlocking {
             val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())

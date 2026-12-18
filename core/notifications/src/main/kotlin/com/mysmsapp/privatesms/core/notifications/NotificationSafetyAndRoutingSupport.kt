@@ -8,12 +8,14 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
+import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.KeywordSortingRuleMatcher
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
@@ -164,6 +166,8 @@ internal object NotificationSafetyAndRoutingResolver {
         )
 
     private val PERSONAL_PHONE_PATTERN = Regex("""^\+?\d{10,15}$""")
+
+    private val baselineScorer: JointSmsScorer by lazy { JointSmsScorer() }
 
     @Suppress("LongParameterList")
     fun resolve(
@@ -345,7 +349,27 @@ internal object NotificationSafetyAndRoutingResolver {
                 dao.getEnabledSnapshot().map { it.toMatchSpec() }
             }.getOrNull().orEmpty()
         if (specs.isEmpty()) return null
-        return KeywordSortingRuleMatcher.compile(specs).findFirstMatch(body)?.targetCategory
+        val matchedCategory =
+            KeywordSortingRuleMatcher.compile(specs).findFirstMatch(body)?.targetCategory
+                ?: return null
+        if (matchedCategory != SmsCategory.TRANSACTIONS) {
+            val baselineDecision =
+                runCatching {
+                    baselineScorer.classify(
+                        sms =
+                            IncomingSms(
+                                messageId = "notif-keyword-safety",
+                                sender = sender,
+                                body = body,
+                            ),
+                        includeTemplateHash = false,
+                    )
+                }.getOrNull()
+            if (baselineDecision?.verifiedAnchor?.isProtectedFromScopedDemotion == true) {
+                return SmsCategory.TRANSACTIONS
+            }
+        }
+        return matchedCategory
     }
 
     private suspend fun isAuditPhishingOrSpam(
