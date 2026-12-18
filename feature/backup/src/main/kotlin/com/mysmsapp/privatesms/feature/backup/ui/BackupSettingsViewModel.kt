@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextMessageExporter
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
@@ -35,6 +36,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -111,29 +114,37 @@ class BackupSettingsViewModel
         private val effectiveIoDispatcher: CoroutineDispatcher
             get() = options.ioDispatcher ?: dispatcherProvider.io
 
-        private val _uiState = MutableStateFlow(buildInitialState())
+        private val _uiState =
+            MutableStateFlow(
+                BackupSettingsUiState(
+                    isDriveSupportedInFlavor = isDriveSupportedOverride ?: BuildConfig.ENABLE_DRIVE_SYNC,
+                ),
+            )
         val uiState: StateFlow<BackupSettingsUiState> = _uiState.asStateFlow()
 
         @Volatile
         private var isExchangingOAuthCode: Boolean = false
 
         private val authGate = BackupSensitiveActionAuthGate()
+        private val scheduleMutationMutex = Mutex()
         private var activePlaintextExportJob: Job? = null
 
         init {
-            loadCredentialsAsync()
+            hydrateInitialStateAsync()
         }
 
-        private fun buildInitialState(): BackupSettingsUiState =
-            buildInitialBackupSettingsUiState(
-                configRepository = configRepository,
-                nowEpochMs = clockEpochMs(),
-                driveSupported = isDriveSupportedOverride ?: BuildConfig.ENABLE_DRIVE_SYNC,
-            )
-
-        private fun loadCredentialsAsync() {
+        private fun hydrateInitialStateAsync() {
             viewModelScope.launch {
                 try {
+                    val hydrated =
+                        withContext(effectiveIoDispatcher) {
+                            buildInitialBackupSettingsUiState(
+                                configRepository = configRepository,
+                                nowEpochMs = clockEpochMs(),
+                                driveSupported = isDriveSupportedOverride ?: BuildConfig.ENABLE_DRIVE_SYNC,
+                            )
+                        }
+                    _uiState.update { current -> mergeHydratedBackupSettingsUiState(current, hydrated) }
                     if (loadInitialCredentialRecoveryNotice(configRepository, effectiveIoDispatcher)) {
                         _uiState.update { it.copy(credentialRecoveryNotice = CREDENTIAL_RECOVERY_NOTICE_TEXT) }
                     }
@@ -170,14 +181,31 @@ class BackupSettingsViewModel
         }
 
         fun refreshState() {
+            viewModelScope.launch { refreshStateSuspend() }
+        }
+
+        private suspend fun refreshStateSuspend() {
             val now = clockEpochMs()
-            _uiState.update { current -> refreshBackupSettingsUiState(current, configRepository, now) }
+            val driveSupported = _uiState.value.isDriveSupportedInFlavor
+            val hydrated =
+                withContext(effectiveIoDispatcher) {
+                    buildInitialBackupSettingsUiState(
+                        configRepository = configRepository,
+                        nowEpochMs = now,
+                        driveSupported = driveSupported,
+                    )
+                }
+            _uiState.update { current -> mergeHydratedBackupSettingsUiState(current, hydrated) }
         }
 
         fun onSafFolderPersisted(config: SafFolderConfig) {
-            configRepository.updateSafFolderConfig(config)
-            onScheduleUpdated(configRepository.getScheduleConfig())
-            refreshState()
+            viewModelScope.launch {
+                withContext(effectiveIoDispatcher) {
+                    configRepository.updateSafFolderConfig(config)
+                    onScheduleUpdated(configRepository.getScheduleConfig())
+                }
+                refreshStateSuspend()
+            }
         }
 
         fun onTriggerBackupNow() {
@@ -185,7 +213,7 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(isBackingUp = true, statusMessage = null, failedOperation = null) }
             viewModelScope.launch {
                 val outcome = runBackupNowAndFormatOutcome(orchestrator, clockEpochMs())
-                refreshState()
+                refreshStateSuspend()
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
@@ -199,15 +227,19 @@ class BackupSettingsViewModel
         fun onToggleDriveSync(enabled: Boolean) {
             if (!_uiState.value.isDriveSupportedInFlavor) return
             if (!enabled) {
-                configRepository.updateDriveSyncStatus(configRepository.getDriveSyncStatus().copy(enabled = false))
-                viewModelScope.launch { clearPendingDriveOAuthState(configRepository, effectiveIoDispatcher) }
                 _uiState.update { it.copy(isAuthorizingDrive = false, pendingDriveOAuthUrl = null) }
-                refreshState()
+                viewModelScope.launch {
+                    withContext(effectiveIoDispatcher) {
+                        configRepository.updateDriveSyncStatus(configRepository.getDriveSyncStatus().copy(enabled = false))
+                    }
+                    clearPendingDriveOAuthState(configRepository, effectiveIoDispatcher)
+                    refreshStateSuspend()
+                }
                 return
             }
 
             viewModelScope.launch {
-                val currentStatus = configRepository.getDriveSyncStatus()
+                val currentStatus = withContext(effectiveIoDispatcher) { configRepository.getDriveSyncStatus() }
                 if (canReuseExistingDriveAuthorization(
                         configRepository,
                         currentStatus,
@@ -216,8 +248,10 @@ class BackupSettingsViewModel
                         effectiveIoDispatcher,
                     )
                 ) {
-                    configRepository.updateDriveSyncStatus(currentStatus.copy(enabled = true))
-                    refreshState()
+                    withContext(effectiveIoDispatcher) {
+                        configRepository.updateDriveSyncStatus(currentStatus.copy(enabled = true))
+                    }
+                    refreshStateSuspend()
                     _uiState.update {
                         it.copy(
                             isAuthorizingDrive = false,
@@ -257,14 +291,15 @@ class BackupSettingsViewModel
         }
 
         private fun applyDriveScopeMode(mode: DriveSyncScopeMode) {
-            if (!applyDriveScopeModeConfig(configRepository, mode)) {
-                refreshState()
-                return
-            }
             viewModelScope.launch {
+                val changed = withContext(effectiveIoDispatcher) { applyDriveScopeModeConfig(configRepository, mode) }
+                if (!changed) {
+                    refreshStateSuspend()
+                    return@launch
+                }
                 resetDriveTokensForScopeChange(configRepository, effectiveIoDispatcher)
                 _uiState.update { it.copy(isAuthorizingDrive = false, pendingDriveOAuthUrl = null) }
-                refreshState()
+                refreshStateSuspend()
                 startDriveOAuthFlow()
             }
         }
@@ -276,22 +311,6 @@ class BackupSettingsViewModel
 
         private fun startDriveOAuthFlow() {
             if (_uiState.value.isAuthorizingDrive) return
-            val scopeMode = configRepository.getDriveSyncStatus().scopeMode
-            val request =
-                try {
-                    driveOAuthClient.createAuthorizationRequest(scopeMode)
-                } catch (e: Exception) {
-                    _uiState.update {
-                        it.copy(
-                            isAuthorizingDrive = false,
-                            pendingDriveOAuthUrl = null,
-                            statusMessage = e.message ?: "Google Drive sign-in could not be started",
-                            failedOperation = BackupRetryOperation.DriveSync,
-                        )
-                    }
-                    return
-                }
-            val pendingRequest = request.toPending(createdAtEpochMs = clockEpochMs())
             _uiState.update {
                 it.copy(
                     isAuthorizingDrive = true,
@@ -301,6 +320,22 @@ class BackupSettingsViewModel
                 )
             }
             viewModelScope.launch {
+                val scopeMode = withContext(effectiveIoDispatcher) { configRepository.getDriveSyncStatus().scopeMode }
+                val request =
+                    try {
+                        driveOAuthClient.createAuthorizationRequest(scopeMode)
+                    } catch (e: Exception) {
+                        _uiState.update {
+                            it.copy(
+                                isAuthorizingDrive = false,
+                                pendingDriveOAuthUrl = null,
+                                statusMessage = e.message ?: "Google Drive sign-in could not be started",
+                                failedOperation = BackupRetryOperation.DriveSync,
+                            )
+                        }
+                        return@launch
+                    }
+                val pendingRequest = request.toPending(createdAtEpochMs = clockEpochMs())
                 persistPendingDriveOAuthRequest(configRepository, pendingRequest, effectiveIoDispatcher)
                 _uiState.update {
                     it.copy(
@@ -388,42 +423,81 @@ class BackupSettingsViewModel
         fun onUpdateSchedule(
             frequency: ScheduleFrequency,
             wifiOnlyForDriveMirror: Boolean,
-            chargingOnly: Boolean = configRepository.getScheduleConfig().chargingOnly,
+            chargingOnly: Boolean? = null,
         ) {
-            val updated =
-                configRepository.getScheduleConfig().copy(
-                    frequency = frequency,
-                    wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
-                    chargingOnly = chargingOnly,
+            _uiState.update {
+                it.copy(
+                    showScheduleDialog = false,
+                    scheduleConfig =
+                        it.scheduleConfig.copy(
+                            frequency = frequency,
+                            wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
+                            chargingOnly = chargingOnly ?: it.scheduleConfig.chargingOnly,
+                        ),
                 )
-            configRepository.updateScheduleConfig(updated)
-            onScheduleUpdated(updated)
-            _uiState.update { it.copy(showScheduleDialog = false) }
-            refreshState()
+            }
+            viewModelScope.launch {
+                scheduleMutationMutex.withLock {
+                    withContext(effectiveIoDispatcher) {
+                        val current = configRepository.getScheduleConfig()
+                        val updated =
+                            current.copy(
+                                frequency = frequency,
+                                wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
+                                chargingOnly = chargingOnly ?: current.chargingOnly,
+                            )
+                        configRepository.updateScheduleConfig(updated)
+                        onScheduleUpdated(updated)
+                    }
+                }
+                refreshStateSuspend()
+            }
         }
 
         fun onToggleWifiOnlyForDriveMirror(wifiOnly: Boolean) {
-            val updated = configRepository.getScheduleConfig().copy(wifiOnlyForDriveMirror = wifiOnly)
-            configRepository.updateScheduleConfig(updated)
-            onScheduleUpdated(updated)
-            refreshState()
+            _uiState.update {
+                it.copy(scheduleConfig = it.scheduleConfig.copy(wifiOnlyForDriveMirror = wifiOnly))
+            }
+            viewModelScope.launch {
+                scheduleMutationMutex.withLock {
+                    withContext(effectiveIoDispatcher) {
+                        val updated = configRepository.getScheduleConfig().copy(wifiOnlyForDriveMirror = wifiOnly)
+                        configRepository.updateScheduleConfig(updated)
+                        onScheduleUpdated(updated)
+                    }
+                }
+                refreshStateSuspend()
+            }
         }
 
         fun onToggleChargingOnly(chargingOnly: Boolean) {
-            val updated = configRepository.getScheduleConfig().copy(chargingOnly = chargingOnly)
-            configRepository.updateScheduleConfig(updated)
-            onScheduleUpdated(updated)
-            refreshState()
+            _uiState.update {
+                it.copy(scheduleConfig = it.scheduleConfig.copy(chargingOnly = chargingOnly))
+            }
+            viewModelScope.launch {
+                scheduleMutationMutex.withLock {
+                    withContext(effectiveIoDispatcher) {
+                        val updated = configRepository.getScheduleConfig().copy(chargingOnly = chargingOnly)
+                        configRepository.updateScheduleConfig(updated)
+                        onScheduleUpdated(updated)
+                    }
+                }
+                refreshStateSuspend()
+            }
         }
 
         fun onUpdateContentSelection(selection: BackupContentSelection) {
-            configRepository.updateContentSelection(selection)
             _uiState.update {
                 it.copy(
                     contentSelection = selection,
                     statusMessage = "Backup content updated: ${selection.summaryLabel()}",
                     failedOperation = null,
                 )
+            }
+            viewModelScope.launch {
+                withContext(effectiveIoDispatcher) {
+                    configRepository.updateContentSelection(selection)
+                }
             }
         }
 
@@ -814,10 +888,14 @@ class BackupSettingsViewModel
         }
 
         fun onUpdateRetention(keepLastN: Int) {
-            val updated = configRepository.getScheduleConfig().copy(keepLastN = keepLastN)
-            configRepository.updateScheduleConfig(updated)
             _uiState.update { it.copy(showRetentionDialog = false) }
-            refreshState()
+            viewModelScope.launch {
+                withContext(effectiveIoDispatcher) {
+                    val updated = configRepository.getScheduleConfig().copy(keepLastN = keepLastN)
+                    configRepository.updateScheduleConfig(updated)
+                }
+                refreshStateSuspend()
+            }
         }
 
         fun onOpenScheduleDialog(show: Boolean) {
@@ -877,6 +955,41 @@ class BackupSettingsViewModel
         }
 
         fun onRestoreFromSafFolderSelected(treeUri: String) {
+            loadSafFolderArchivesForRestore(treeUri = treeUri, alwaysShowPicker = false)
+        }
+
+        fun onOpenSafRestorePicker(treeUri: String) {
+            loadSafFolderArchivesForRestore(treeUri = treeUri, alwaysShowPicker = true)
+        }
+
+        fun onDismissSafRestorePicker() {
+            _uiState.update {
+                it.copy(
+                    showSafRestorePickerSheet = false,
+                    isLoadingSafArchives = false,
+                )
+            }
+        }
+
+        fun onRetrySafRestorePicker() {
+            val treeUri = _uiState.value.safRestorePickerTreeUri ?: _uiState.value.safFolder?.treeUri ?: return
+            loadSafFolderArchivesForRestore(treeUri = treeUri, alwaysShowPicker = true)
+        }
+
+        fun onSafArchiveSelected(entry: SafArchiveEntry) {
+            val treeUri = _uiState.value.safRestorePickerTreeUri ?: _uiState.value.safFolder?.treeUri
+            clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
+            if (treeUri != null) {
+                _uiState.update { it.withSelectedSafArchive(entry = entry, treeUri = treeUri) }
+            } else {
+                onRestoreArchiveUriSelected(entry.uriString, entry.name, entry.sizeBytes, blobTreeUri = null)
+            }
+        }
+
+        private fun loadSafFolderArchivesForRestore(
+            treeUri: String,
+            alwaysShowPicker: Boolean,
+        ) {
             val storage =
                 safStorage ?: return _uiState.update {
                     it.copy(
@@ -884,26 +997,70 @@ class BackupSettingsViewModel
                         failedOperation = BackupRetryOperation.Restore,
                     )
                 }
+            if (alwaysShowPicker) {
+                _uiState.update {
+                    it.copy(
+                        showSafRestorePickerSheet = true,
+                        isLoadingSafArchives = true,
+                        safRestorePickerTreeUri = treeUri,
+                        safArchivePickerError = null,
+                        statusMessage = null,
+                        failedOperation = null,
+                    )
+                }
+            }
             viewModelScope.launch {
-                loadLatestSafFolderArchive(storage, treeUri, effectiveIoDispatcher)
-                    .onSuccess { latest ->
-                        if (latest == null) {
-                            _uiState.update {
-                                it.copy(
-                                    statusMessage = "No encrypted backups found in the selected folder",
-                                    failedOperation = BackupRetryOperation.Restore,
-                                )
-                            }
-                        } else {
-                            onRestoreArchiveUriSelected(latest.uriString, latest.name, latest.sizeBytes, blobTreeUri = treeUri)
-                        }
-                    }.onFailure { error ->
+                loadSafFolderArchives(storage, treeUri, effectiveIoDispatcher)
+                    .onSuccess { entries -> applySafFolderArchivesLoaded(treeUri, entries, alwaysShowPicker) }
+                    .onFailure { error ->
+                        val message = error.message ?: "Unable to read selected backup folder"
                         _uiState.update {
                             it.copy(
-                                statusMessage = error.message ?: "Unable to read selected backup folder",
+                                showSafRestorePickerSheet = alwaysShowPicker,
+                                isLoadingSafArchives = false,
+                                safRestorePickerTreeUri = treeUri,
+                                safArchivePickerError = message,
+                                statusMessage = message,
                                 failedOperation = BackupRetryOperation.Restore,
                             )
                         }
+                    }
+            }
+        }
+
+        private fun applySafFolderArchivesLoaded(
+            treeUri: String,
+            entries: List<SafArchiveEntry>,
+            alwaysShowPicker: Boolean,
+        ) {
+            when {
+                entries.isEmpty() ->
+                    _uiState.update {
+                        it.copy(
+                            showSafRestorePickerSheet = alwaysShowPicker,
+                            isLoadingSafArchives = false,
+                            safRestorePickerTreeUri = treeUri,
+                            safLocalArchives = emptyList(),
+                            safArchivePickerError = null,
+                            statusMessage = "No encrypted backups found in the selected folder",
+                            failedOperation = BackupRetryOperation.Restore,
+                        )
+                    }
+                entries.size == 1 && !alwaysShowPicker -> {
+                    val latest = entries.first()
+                    onRestoreArchiveUriSelected(latest.uriString, latest.name, latest.sizeBytes, blobTreeUri = treeUri)
+                }
+                else ->
+                    _uiState.update {
+                        it.copy(
+                            showSafRestorePickerSheet = true,
+                            isLoadingSafArchives = false,
+                            safRestorePickerTreeUri = treeUri,
+                            safLocalArchives = entries,
+                            safArchivePickerError = null,
+                            statusMessage = null,
+                            failedOperation = null,
+                        )
                     }
             }
         }

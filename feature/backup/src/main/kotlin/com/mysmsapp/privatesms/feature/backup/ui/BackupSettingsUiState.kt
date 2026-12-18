@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
+import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 
 enum class RestoreUnlockMode {
@@ -98,6 +99,11 @@ data class BackupSettingsUiState(
     val isLoadingDriveArchives: Boolean = false,
     val driveRemoteArchives: List<DriveRemoteArchive> = emptyList(),
     val driveArchivePickerError: String? = null,
+    val showSafRestorePickerSheet: Boolean = false,
+    val isLoadingSafArchives: Boolean = false,
+    val safRestorePickerTreeUri: String? = null,
+    val safLocalArchives: List<SafArchiveEntry> = emptyList(),
+    val safArchivePickerError: String? = null,
     val showScheduleDialog: Boolean = false,
     val showRetentionDialog: Boolean = false,
     val showRecoveryKeyDialog: Boolean = false,

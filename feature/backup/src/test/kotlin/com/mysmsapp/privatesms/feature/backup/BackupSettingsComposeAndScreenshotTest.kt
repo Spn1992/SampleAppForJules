@@ -145,6 +145,7 @@ class BackupSettingsComposeAndScreenshotTest {
                     com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
                         clockEpochMs = { day5Now },
                         isDriveSupportedOverride = true,
+                        ioDispatcher = Dispatchers.Unconfined,
                     ),
             )
 

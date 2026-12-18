@@ -133,6 +133,18 @@ sealed interface NdjsonArchiveRecord {
     data class ThreadTriageState(
         val record: ThreadTriageStateBackupRecord,
     ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_transaction_override")
+    data class PassbookTransactionOverride(
+        val record: PassbookTransactionOverrideBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_category_override")
+    data class PassbookCategoryOverride(
+        val record: PassbookCategoryOverrideBackupRecord,
+    ) : NdjsonArchiveRecord
 }
 
 data class ExtractedManifestBlobs(

@@ -124,6 +124,7 @@ class BackupRecoveryKeySecurityTest {
                 options =
                     com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
                         isDriveSupportedOverride = true,
+                        ioDispatcher = Dispatchers.Unconfined,
                     ),
             )
 
@@ -271,6 +272,7 @@ class BackupRecoveryKeySecurityTest {
                 options =
                     com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
                         isDriveSupportedOverride = true,
+                        ioDispatcher = Dispatchers.Unconfined,
                     ),
             )
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
@@ -352,6 +354,7 @@ class BackupRecoveryKeySecurityTest {
             options =
                 com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
                     isDriveSupportedOverride = true,
+                    ioDispatcher = Dispatchers.Unconfined,
                 ),
         )
     }
