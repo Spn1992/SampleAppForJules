@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -16,6 +17,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -36,8 +39,10 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordina
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,6 +57,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -333,6 +340,71 @@ class WaveAr4InboxFixesTest {
                 .contains("corrupt.jpg"),
         )
         assertTrue(vm.uiState.value.canRetryReplySend)
+    }
+
+    @Test
+    fun conversationScreen_hidesSimpleCharactersChipWhenToggleCallbackIsNull() {
+        val header = TraiHeaderParser.parse("+919876543210")
+        val incoming = sampleEvaluatedMessage("m1", "+919876543210", "Hello there")
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = header,
+                            messages = listOf(incoming),
+                            selectedMessageId = null,
+                            activeSheetMode = ActiveSheetMode.NONE,
+                            replyDraft = "Smart \u201Cquotes\u201D reply",
+                            simpleCharactersEnabled = false,
+                        ),
+                    onToggleSimpleCharacters = null,
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("conversation_simple_characters_chip")
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun liveConversationViewModel_cancelsPreviousChatFontScalePersistJobOnRapidUpdates() {
+        val recordedFontScaleUpserts = CopyOnWriteArrayList<String>()
+        val recordingDao =
+            object : AppMetadataDao {
+                override fun observeByKey(key: String): Flow<AppMetadataEntity?> = flowOf(null)
+
+                override suspend fun getByKey(key: String): AppMetadataEntity? = null
+
+                override suspend fun upsert(entity: AppMetadataEntity) {
+                    if (entity.metadataKey == KEY_CHAT_FONT_SCALE) {
+                        recordedFontScaleUpserts += entity.metadataValue
+                    }
+                }
+
+                override suspend fun deleteByKey(key: String) = Unit
+            }
+        val vm =
+            LiveConversationViewModel(
+                scopedInboxRepository = scopedInboxRepository,
+                offlinePassbookRepository = offlinePassbookRepository,
+                telephonyThreadRepository = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = 10L),
+                outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
+                appMetadataDao = recordingDao,
+                ioDispatcher = Dispatchers.Unconfined,
+                draftSaveDebounceMs = 50L,
+            )
+
+        vm.onChatFontScaleChanged(1.1f)
+        vm.onChatFontScaleChanged(1.3f)
+        vm.onChatFontScaleChanged(1.6f)
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+        assertEquals(1.6f, vm.uiState.value.chatFontScale, 0.001f)
+        assertEquals(listOf("1.6"), recordedFontScaleUpserts.toList())
     }
 
     private fun createViewModel(

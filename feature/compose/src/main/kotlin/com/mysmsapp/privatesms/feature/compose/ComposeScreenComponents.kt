@@ -51,6 +51,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
@@ -75,12 +76,19 @@ internal fun ComposeControlsAndCounterRow(
         remember(uiState.availableSims) {
             uiState.availableSims.map { SimSelectorOption(it.subscriptionId, it.chipLabel) }
         }
+    val combinedBodyWithSignature =
+        remember(uiState.body, uiState.activeSignature) {
+            SmsSignatureResolver.applySignatureToBody(
+                body = uiState.body,
+                activeSignature = uiState.activeSignature,
+            )
+        }
     val showSimpleCharsChip =
         onToggleSimpleCharacters != null &&
             !uiState.isMmsMode &&
             (
                 uiState.simpleCharactersEnabled ||
-                    SimpleCharacterConverter.hasConvertibleNonGsm7Chars(uiState.body)
+                    SimpleCharacterConverter.hasConvertibleNonGsm7Chars(combinedBodyWithSignature)
             )
 
     FlowRow(

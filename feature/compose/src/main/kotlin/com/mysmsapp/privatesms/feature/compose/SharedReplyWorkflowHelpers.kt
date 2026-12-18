@@ -278,8 +278,9 @@ object SimpleCharacterConverter {
 
     fun convert(input: String): String {
         if (input.isEmpty()) return input
-        val builder = StringBuilder(input.length)
-        for (ch in input) {
+        val normalized = Normalizer.normalize(input, Normalizer.Form.NFC)
+        val builder = StringBuilder(normalized.length)
+        for (ch in normalized) {
             if (isGsm7Char(ch)) {
                 builder.append(ch)
                 continue

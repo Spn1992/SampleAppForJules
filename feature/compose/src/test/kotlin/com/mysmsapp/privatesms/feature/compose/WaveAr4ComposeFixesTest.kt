@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.activity.ComponentActivity
@@ -13,13 +15,29 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -227,4 +245,161 @@ class WaveAr4ComposeFixesTest {
             .assertIsDisplayed()
             .assertTextContains("GSM-7", substring = true)
     }
+
+    @Test
+    fun simpleCharacterConverter_normalizesNfdCombiningMarksBeforeConversion() {
+        assertEquals("é", SimpleCharacterConverter.convert("e\u0301"))
+        assertTrue(SimpleCharacterConverter.hasConvertibleNonGsm7Chars("e\u0301"))
+
+        assertEquals("i", SimpleCharacterConverter.convert("i\u0308"))
+        assertTrue(SimpleCharacterConverter.hasConvertibleNonGsm7Chars("i\u0308"))
+
+        assertEquals("Café naive", SimpleCharacterConverter.convert("Cafe\u0301 nai\u0308ve"))
+    }
+
+    @Test
+    fun composeScreen_showsSimpleCharactersChipWhenActiveSignatureHasConvertibleChars() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState =
+                        ComposeUiState(
+                            body = "Plain GSM-7 body",
+                            isSignatureEnabled = true,
+                            globalSignature = "Best \u2014 Team",
+                            simpleCharactersEnabled = false,
+                        ),
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSendClick = {},
+                    onBackClick = {},
+                    onToggleSimpleCharacters = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("compose_simple_chars_toggle")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun composeViewModel_loadSimpleCharactersPreference_doesNotClobberUserToggle() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val loadGate = CompletableDeferred<AppMetadataEntity?>()
+            val dao =
+                object : AppMetadataDao {
+                    override fun observeByKey(key: String): Flow<AppMetadataEntity?> = flowOf(null)
+
+                    override suspend fun getByKey(key: String): AppMetadataEntity? =
+                        if (key == KEY_SIMPLE_CHARACTERS_ENABLED) {
+                            loadGate.await()
+                        } else {
+                            null
+                        }
+
+                    override suspend fun upsert(entity: AppMetadataEntity) = Unit
+
+                    override suspend fun deleteByKey(key: String) = Unit
+                }
+            val noOpGateway =
+                object : SmsTransportGateway {
+                    override fun sendTextSms(
+                        subId: Int,
+                        destinationAddress: String,
+                        body: String,
+                        sentIntent: PendingIntent?,
+                    ) = Unit
+
+                    override fun downloadMultimediaMessage(
+                        subId: Int,
+                        contentLocation: String,
+                        destinationContentUri: Uri,
+                        downloadedIntent: PendingIntent?,
+                    ) = Unit
+                }
+            val noOpNotifications =
+                object : SmsNotificationDispatcher {
+                    override fun ensureChannelsRegistered() = Unit
+
+                    override fun notifyIncomingSms(
+                        messageUri: Uri?,
+                        sender: String,
+                        body: String,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyIncomingMms(
+                        mmsUri: Uri?,
+                        sender: String?,
+                        subject: String?,
+                        retryableDownloadPending: Boolean,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyFailedMessage(
+                        messageUri: Uri?,
+                        recipient: String,
+                    ) = Unit
+                }
+            val noOpSorter =
+                object : BackgroundInboxSorter {
+                    override val sortingState: StateFlow<InboxSortingState> =
+                        MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                    override fun syncAuthorizationState() = Unit
+
+                    override fun startInitialSortIfAuthorized() = Unit
+
+                    override fun refreshInboxIfAuthorized() = Unit
+                }
+            val roleController =
+                object : SmsRoleController {
+                    override val packageName: String = context.packageName
+                    override val sdkInt: Int = 34
+
+                    override fun isSmsRoleAvailable(): Boolean = true
+
+                    override fun isSmsRoleHeld(): Boolean = true
+
+                    override fun isNotificationsPermissionGranted(): Boolean = true
+
+                    override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                    override fun createAppInfoSettingsIntent(): Intent = Intent()
+                }
+            val custody =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = noOpGateway,
+                    notificationDispatcher = noOpNotifications,
+                    backgroundInboxSorter = noOpSorter,
+                )
+            val viewModel =
+                ComposeViewModel(
+                    savedStateHandle = SavedStateHandle(),
+                    smsRoleController = roleController,
+                    outboundSmsCustodyHandler = custody,
+                    appMetadataDao = dao,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+
+            viewModel.setSimpleCharactersEnabled(true)
+            assertTrue(viewModel.uiState.value.simpleCharactersEnabled)
+
+            loadGate.complete(
+                AppMetadataEntity(
+                    metadataKey = KEY_SIMPLE_CHARACTERS_ENABLED,
+                    metadataValue = "false",
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+            composeRule.waitForIdle()
+
+            assertTrue(viewModel.uiState.value.simpleCharactersEnabled)
+        }
 }

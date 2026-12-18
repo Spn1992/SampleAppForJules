@@ -1256,21 +1256,16 @@ fun ConversationMoveRuleScreen(
                 }
             }
 
-            var localChatFontScale by
-                remember(state.chatFontScale) {
-                    mutableFloatStateOf(state.chatFontScale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX))
+            var localChatFontScale by remember {
+                mutableFloatStateOf(state.chatFontScale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX))
+            }
+            var isPinchingChatFontScale by remember { mutableStateOf(false) }
+            LaunchedEffect(state.chatFontScale) {
+                if (!isPinchingChatFontScale) {
+                    localChatFontScale = state.chatFontScale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX)
                 }
+            }
             val currentOnChatFontScaleChanged by rememberUpdatedState(onChatFontScaleChanged)
-            var localSimpleCharactersEnabled by
-                remember(state.simpleCharactersEnabled) {
-                    mutableStateOf(state.simpleCharactersEnabled)
-                }
-            val effectiveSimpleCharactersEnabled =
-                if (onToggleSimpleCharacters != null) {
-                    state.simpleCharactersEnabled
-                } else {
-                    localSimpleCharactersEnabled
-                }
 
             LazyColumn(
                 state = listState,
@@ -1281,28 +1276,37 @@ fun ConversationMoveRuleScreen(
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
-                                do {
-                                    val event = awaitPointerEvent()
-                                    if (event.changes.count { it.pressed } >= 2) {
-                                        val zoomChange = event.calculateZoom()
-                                        if (zoomChange != 1f) {
-                                            val nextScale =
-                                                (localChatFontScale * zoomChange).coerceIn(
-                                                    CHAT_FONT_SCALE_MIN,
-                                                    CHAT_FONT_SCALE_MAX,
-                                                )
-                                            if (nextScale != localChatFontScale) {
-                                                localChatFontScale = nextScale
-                                                currentOnChatFontScaleChanged?.invoke(nextScale)
-                                            }
-                                            event.changes.forEach { change ->
-                                                if (change.pressed) {
-                                                    change.consume()
+                                var gestureDidZoom = false
+                                try {
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.count { it.pressed } >= 2) {
+                                            isPinchingChatFontScale = true
+                                            val zoomChange = event.calculateZoom()
+                                            if (zoomChange != 1f) {
+                                                val nextScale =
+                                                    (localChatFontScale * zoomChange).coerceIn(
+                                                        CHAT_FONT_SCALE_MIN,
+                                                        CHAT_FONT_SCALE_MAX,
+                                                    )
+                                                if (nextScale != localChatFontScale) {
+                                                    localChatFontScale = nextScale
+                                                    gestureDidZoom = true
+                                                }
+                                                event.changes.forEach { change ->
+                                                    if (change.pressed) {
+                                                        change.consume()
+                                                    }
                                                 }
                                             }
                                         }
+                                    } while (event.changes.any { it.pressed })
+                                } finally {
+                                    isPinchingChatFontScale = false
+                                    if (gestureDidZoom) {
+                                        currentOnChatFontScaleChanged?.invoke(localChatFontScale)
                                     }
-                                } while (event.changes.any { it.pressed })
+                                }
                             }
                         },
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -1593,11 +1597,8 @@ fun ConversationMoveRuleScreen(
                 onVoiceTypingResult = onVoiceTypingResult,
                 onVoiceTypingUnavailable = reportActionFeedback,
                 onDisableSignatureClick = onToggleSignatureEnabled?.let { toggle -> { toggle(false) } },
-                simpleCharactersEnabled = effectiveSimpleCharactersEnabled,
-                onToggleSimpleCharacters = { enabled ->
-                    localSimpleCharactersEnabled = enabled
-                    onToggleSimpleCharacters?.invoke(enabled)
-                },
+                simpleCharactersEnabled = state.simpleCharactersEnabled,
+                onToggleSimpleCharacters = onToggleSimpleCharacters,
             )
         }
 

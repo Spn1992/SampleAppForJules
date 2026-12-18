@@ -541,6 +541,7 @@ class ComposeViewModel(
     private var draftPersistJob: Job? = null
     private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
     private var hasUserToggledSignature: Boolean = false
+    private var hasUserToggledSimpleCharacters: Boolean = false
 
     init {
         loadSignatureSettings()
@@ -567,11 +568,16 @@ class ComposeViewModel(
                         ?.equals("true", ignoreCase = true)
                         ?: false
                 }
-            _uiState.update { it.copy(simpleCharactersEnabled = enabled) }
+            if (!hasUserToggledSimpleCharacters) {
+                _uiState.update { current ->
+                    if (hasUserToggledSimpleCharacters) current else current.copy(simpleCharactersEnabled = enabled)
+                }
+            }
         }
     }
 
     fun setSimpleCharactersEnabled(enabled: Boolean) {
+        hasUserToggledSimpleCharacters = true
         _uiState.update { it.copy(simpleCharactersEnabled = enabled) }
         val dao = appMetadataDao ?: return
         viewModelScope.launch {

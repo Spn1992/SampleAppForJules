@@ -192,6 +192,7 @@ class LiveConversationViewModel(
     private var mmsTransferJob: Job? = null
     private var starredObserveJob: Job? = null
     private var draftSaveJob: Job? = null
+    private var chatFontScalePersistJob: Job? = null
     private var loadOlderJob: Job? = null
     private var simRefreshJob: Job? = null
     private var galleryLoadJob: Job? = null
@@ -309,19 +310,24 @@ class LiveConversationViewModel(
         hasUserAdjustedChatFontScale = true
         _uiState.update { it.copy(chatFontScale = clamped) }
         val dao = appMetadataDao ?: return
-        viewModelScope.launch {
-            withContext(ioDispatcher) {
-                val now = System.currentTimeMillis()
-                dao.upsert(
-                    AppMetadataEntity(
-                        metadataKey = KEY_CHAT_FONT_SCALE,
-                        metadataValue = clamped.toString(),
-                        createdAtEpochMillis = now,
-                        updatedAtEpochMillis = now,
-                    ),
-                )
+        chatFontScalePersistJob?.cancel()
+        chatFontScalePersistJob =
+            viewModelScope.launch {
+                if (draftSaveDebounceMs > 0L) {
+                    delay(minOf(draftSaveDebounceMs, CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS))
+                }
+                withContext(ioDispatcher) {
+                    val now = System.currentTimeMillis()
+                    dao.upsert(
+                        AppMetadataEntity(
+                            metadataKey = KEY_CHAT_FONT_SCALE,
+                            metadataValue = clamped.toString(),
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                    )
+                }
             }
-        }
     }
 
     private suspend fun loadPersistedPerSimSignatures(sims: List<ActiveSimSlot>): Map<Int, String> {
@@ -3382,6 +3388,7 @@ class LiveConversationViewModel(
 
     companion object {
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
+        private const val CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS = 150L
         internal const val GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE =
             "Scheduled send isn't supported for Group MMS threads."
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
