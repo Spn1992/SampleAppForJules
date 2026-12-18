@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
+import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -114,10 +115,18 @@ class BlockingRepository internal constructor(
     private val vaultTrashStateMachine: VaultTrashStateMachine? = null,
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val scanConfig: QuarantinedScanConfig = QuarantinedScanConfig(),
+    private val trustedSenderDao: TrustedSenderDao? = null,
 ) {
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
     private val restoredOverrideVersion = MutableStateFlow(0L)
-    private val trustedSenderStore = appMetadataDao?.let(::TrustedSenderAllowlistStore) ?: TrustedSenderAllowlistStore()
+    private val trustedSenderStore =
+        when {
+            appMetadataDao != null && trustedSenderDao != null ->
+                TrustedSenderAllowlistStore(appMetadataDao = appMetadataDao, trustedSenderDao = trustedSenderDao)
+
+            appMetadataDao != null -> TrustedSenderAllowlistStore(appMetadataDao)
+            else -> TrustedSenderAllowlistStore()
+        }
 
     @Inject
     constructor(
@@ -129,6 +138,7 @@ class BlockingRepository internal constructor(
         vaultTrashDao: VaultTrashDao,
         vaultTrashStateMachine: VaultTrashStateMachine,
         contactsResolver: ContactsResolver,
+        trustedSenderDao: TrustedSenderDao,
     ) : this(
         blockRuleDao = blockRuleDao,
         passbookDao = passbookDao,
@@ -139,6 +149,7 @@ class BlockingRepository internal constructor(
         vaultTrashStateMachine = vaultTrashStateMachine,
         contactsResolver = contactsResolver,
         scanConfig = QuarantinedScanConfig(),
+        trustedSenderDao = trustedSenderDao,
     )
 
     constructor(
@@ -390,7 +401,12 @@ class BlockingRepository internal constructor(
     ): BlockRuleItem {
         val cleaned = rawPattern.trim()
         require(cleaned.isNotEmpty()) { "Pattern cannot be blank" }
-        val normalized = normalizePattern(type, cleaned)
+        if (type == BlockRuleType.KEYWORD) {
+            require(cleaned.length >= MIN_KEYWORD_RULE_LENGTH) {
+                "Keyword must be at least $MIN_KEYWORD_RULE_LENGTH characters"
+            }
+        }
+        val normalized = BlockRuleMatcher.normalizePattern(type, cleaned)
         val existing =
             blockRuleDao
                 .getRulesByType(type.name)
@@ -419,6 +435,7 @@ class BlockingRepository internal constructor(
 
     companion object {
         const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
+        const val MIN_KEYWORD_RULE_LENGTH = 2
     }
 }
 
@@ -441,16 +458,6 @@ private fun parseCanonicalProviderMessageId(smsId: String): CanonicalProviderMes
     val providerId = trimmed.substring(colonIndex + 1).toLongOrNull() ?: return null
     return CanonicalProviderMessageKey(protocol = protocol, providerId = providerId)
 }
-
-private fun normalizePattern(
-    type: BlockRuleType,
-    value: String,
-): String =
-    when (type) {
-        BlockRuleType.SENDER, BlockRuleType.PREFIX -> value.replace(Regex("[\\s-]+"), "").uppercase(Locale.US)
-        BlockRuleType.HEADER -> value.trim().uppercase(Locale.US)
-        BlockRuleType.KEYWORD -> value.trim().lowercase(Locale.US)
-    }
 
 private fun BlockRuleEntity.toDomainOrNull(): BlockRuleItem? {
     val parsedType = runCatching { BlockRuleType.valueOf(ruleType) }.getOrNull() ?: return null
