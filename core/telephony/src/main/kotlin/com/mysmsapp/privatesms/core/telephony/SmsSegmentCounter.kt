@@ -19,12 +19,16 @@ data class SmsSegmentMetrics(
     val remainingInCurrentSegment: Int,
     val encoding: SmsEncoding,
 ) {
-    fun formatSummary(): String {
+    fun formatSummary(includeRemaining: Boolean = false): String {
         if (charCount == 0) {
             return "0 chars · 0 SMS"
         }
         val encodingLabel = if (encoding == SmsEncoding.UCS_2) "UCS-2" else "GSM-7"
-        return "$charCount chars · $remainingInCurrentSegment left · $segmentCount SMS ($encodingLabel)"
+        return if (includeRemaining) {
+            "$charCount chars · $remainingInCurrentSegment left · $segmentCount SMS ($encodingLabel)"
+        } else {
+            "$charCount chars · $segmentCount SMS ($encodingLabel)"
+        }
     }
 }
 

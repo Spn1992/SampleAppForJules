@@ -80,12 +80,15 @@ class WaveAw2QuarantineAndSmsFeaturesTest {
     fun smsSegmentMetrics_formatSummaryIncludesRemainingCharacters() {
         val empty = SmsSegmentCounter.calculate("")
         assertEquals("0 chars · 0 SMS", empty.formatSummary())
+        assertEquals("0 chars · 0 SMS", empty.formatSummary(includeRemaining = true))
 
         val gsm7 = SmsSegmentCounter.calculate("Hello world")
-        assertEquals("11 chars · 149 left · 1 SMS (GSM-7)", gsm7.formatSummary())
+        assertEquals("11 chars · 1 SMS (GSM-7)", gsm7.formatSummary())
+        assertEquals("11 chars · 149 left · 1 SMS (GSM-7)", gsm7.formatSummary(includeRemaining = true))
 
         val ucs2 = SmsSegmentCounter.calculate("नमस्ते")
-        assertEquals("6 chars · 64 left · 1 SMS (UCS-2)", ucs2.formatSummary())
+        assertEquals("6 chars · 1 SMS (UCS-2)", ucs2.formatSummary())
+        assertEquals("6 chars · 64 left · 1 SMS (UCS-2)", ucs2.formatSummary(includeRemaining = true))
     }
 
     @Test
