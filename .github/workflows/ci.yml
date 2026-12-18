@@ -84,35 +84,51 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Verify checksums, architecture boundaries, dependency graphs, bytecode, manifests, 16 KB APK alignment, and assemble signed flavors
-        run: ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
+        run: |
+          PR_ARGS=()
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            PR_ARGS+=(--pr)
+          fi
+          ./scripts/ci/verify_gradle_gates.sh --stage build ${PR_ARGS[@]+"${PR_ARGS[@]}"} --max-workers=2
 
-      - name: Verify release APK signatures, metadata stripping, offline permissions, and R8 seeds
+      - name: Verify standard release APK signature, 16 KB alignment, metadata stripping, and R8 seeds
         run: |
           STANDARD_APK="app/build/outputs/apk/standard/release/app-standard-release.apk"
-          OFFLINE_APK="app/build/outputs/apk/offline/release/app-offline-release.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$STANDARD_APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$OFFLINE_APK"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$STANDARD_APK"
+          if unzip -l "$STANDARD_APK" | grep -E "sdkDependencyData\.pb|META-INF/version-control-info\.textproto"; then
+            echo "Forbidden Play dependency or VCS metadata found in $STANDARD_APK" >&2
+            exit 1
+          fi
+          SEEDS="app/build/outputs/mapping/standardRelease/seeds.txt"
+          test -s "$SEEDS"
+          if grep -E "^com\.google\.crypto\.tink\.(jwt|signature|hybrid|daead|prf)\." "$SEEDS"; then
+            echo "Wildcard Tink retention detected in $SEEDS" >&2
+            exit 1
+          fi
+
+      - name: Verify offline release APK signature, 16 KB alignment, metadata stripping, offline permissions, and R8 seeds
+        if: github.event_name != 'pull_request'
+        run: |
+          OFFLINE_APK="app/build/outputs/apk/offline/release/app-offline-release.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$OFFLINE_APK"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$OFFLINE_APK"
-          for apk in "$STANDARD_APK" "$OFFLINE_APK"; do
-            if unzip -l "$apk" | grep -E "sdkDependencyData\.pb|META-INF/version-control-info\.textproto"; then
-              echo "Forbidden Play dependency or VCS metadata found in $apk" >&2
-              exit 1
-            fi
-          done
+          if unzip -l "$OFFLINE_APK" | grep -E "sdkDependencyData\.pb|META-INF/version-control-info\.textproto"; then
+            echo "Forbidden Play dependency or VCS metadata found in $OFFLINE_APK" >&2
+            exit 1
+          fi
           OFFLINE_PERMS="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$OFFLINE_APK")"
           echo "$OFFLINE_PERMS"
           if echo "$OFFLINE_PERMS" | grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
             echo "Offline release APK must contain zero network permissions!" >&2
             exit 1
           fi
-          for seeds in app/build/outputs/mapping/standardRelease/seeds.txt app/build/outputs/mapping/offlineRelease/seeds.txt; do
-            test -s "$seeds"
-            if grep -E "^com\.google\.crypto\.tink\.(jwt|signature|hybrid|daead|prf)\." "$seeds"; then
-              echo "Wildcard Tink retention detected in $seeds" >&2
-              exit 1
-            fi
-          done
+          SEEDS="app/build/outputs/mapping/offlineRelease/seeds.txt"
+          test -s "$SEEDS"
+          if grep -E "^com\.google\.crypto\.tink\.(jwt|signature|hybrid|daead|prf)\." "$SEEDS"; then
+            echo "Wildcard Tink retention detected in $SEEDS" >&2
+            exit 1
+          fi
 
       - name: Generate CI APK SHA256SUMS.txt
         run: |
@@ -122,14 +138,18 @@ jobs:
           cp app/build/outputs/apk/standard/debug/app-standard-debug.apk "$CHECKSUM_DIR/app-standard-debug.apk"
           cp app/build/outputs/apk/offline/debug/app-offline-debug.apk "$CHECKSUM_DIR/app-offline-debug.apk"
           cp app/build/outputs/apk/standard/release/app-standard-release.apk "$CHECKSUM_DIR/app-standard-release.apk"
-          cp app/build/outputs/apk/offline/release/app-offline-release.apk "$CHECKSUM_DIR/app-offline-release.apk"
+          APKS=(
+            app-standard-debug.apk
+            app-offline-debug.apk
+            app-standard-release.apk
+          )
+          if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
+            cp app/build/outputs/apk/offline/release/app-offline-release.apk "$CHECKSUM_DIR/app-offline-release.apk"
+            APKS+=(app-offline-release.apk)
+          fi
           (
             cd "$CHECKSUM_DIR"
-            sha256sum \
-              app-standard-debug.apk \
-              app-offline-debug.apk \
-              app-standard-release.apk \
-              app-offline-release.apk > SHA256SUMS.txt
+            sha256sum "${APKS[@]}" > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
           )
 
@@ -150,6 +170,7 @@ jobs:
           retention-days: 14
 
       - name: Upload offline debug androidTest APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk-offline-debug-androidTest
@@ -166,6 +187,7 @@ jobs:
           retention-days: 14
 
       - name: Upload offline release APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk-offline-ci-ephemeral
@@ -191,19 +213,13 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Run build-logic, debug and release unit, Robolectric, Compose UI, and Roborazzi screenshot tests
-        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
-
-      - name: Upload Roborazzi visual diff artifacts on failure
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: roborazzi-diffs
-          path: |
-            **/build/outputs/roborazzi/**
-            **/build/reports/roborazzi/**
-          if-no-files-found: ignore
-          retention-days: 14
+      - name: Run build-logic, unit, Robolectric, and Compose UI tests
+        run: |
+          PR_ARGS=()
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            PR_ARGS+=(--pr)
+          fi
+          ./scripts/ci/verify_gradle_gates.sh --stage test --skip-roborazzi ${PR_ARGS[@]+"${PR_ARGS[@]}"} --max-workers=2
 
       - name: Upload unit test reports
         if: ${{ !cancelled() }}
@@ -215,6 +231,30 @@ jobs:
             **/build/reports/tests/**
             build-logic/convention/build/test-results/**
             build-logic/convention/build/reports/tests/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  roborazzi-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Verify Roborazzi golden screenshots
+        run: ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
+
+      - name: Upload Roborazzi visual diff artifacts on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roborazzi-diffs
+          path: |
+            **/build/outputs/roborazzi/**
+            **/build/reports/roborazzi/**
           if-no-files-found: ignore
           retention-days: 14
 
@@ -233,14 +273,23 @@ jobs:
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only osv-scanner
 
-      - name: Run release Android Lint, Detekt, Spotless, license reports, and runtime CVE scan (osv-scanner)
+      - name: Run release Android Lint, Detekt, Spotless, license reports, and standardRelease CVE scan (osv-scanner)
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
+          PR_ARGS=()
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            PR_ARGS+=(--pr)
+          fi
+          ./scripts/ci/verify_gradle_gates.sh --stage static ${PR_ARGS[@]+"${PR_ARGS[@]}"} --max-workers=2
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
+          "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
+            --sbom app/build/reports/sbom/standardRelease.cdx.json
+
+      - name: Verify offlineRelease license report and runtime CVE scan (osv-scanner)
+        if: github.event_name != 'pull_request'
+        run: |
           test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
           "$RUNNER_TEMP/security-bin/osv-scanner" scan source \
-            --sbom app/build/reports/sbom/standardRelease.cdx.json \
             --sbom app/build/reports/sbom/offlineRelease.cdx.json
 
       - name: Upload static analysis reports
@@ -271,6 +320,7 @@ jobs:
       - quick-checks
       - build-and-sign-apks
       - unit-tests
+      - roborazzi-tests
       - static-analysis-and-sbom
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -280,15 +330,18 @@ jobs:
           QUICK_CHECKS_RESULT: ${{ needs.quick-checks.result }}
           BUILD_AND_SIGN_APKS_RESULT: ${{ needs.build-and-sign-apks.result }}
           UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
+          ROBORAZZI_TESTS_RESULT: ${{ needs.roborazzi-tests.result }}
           STATIC_ANALYSIS_AND_SBOM_RESULT: ${{ needs.static-analysis-and-sbom.result }}
         run: |
           echo "quick-checks: $QUICK_CHECKS_RESULT"
           echo "build-and-sign-apks: $BUILD_AND_SIGN_APKS_RESULT"
           echo "unit-tests: $UNIT_TESTS_RESULT"
+          echo "roborazzi-tests: $ROBORAZZI_TESTS_RESULT"
           echo "static-analysis-and-sbom: $STATIC_ANALYSIS_AND_SBOM_RESULT"
           if [ "$QUICK_CHECKS_RESULT" != "success" ] || \
              [ "$BUILD_AND_SIGN_APKS_RESULT" != "success" ] || \
              [ "$UNIT_TESTS_RESULT" != "success" ] || \
+             [ "$ROBORAZZI_TESTS_RESULT" != "success" ] || \
              [ "$STATIC_ANALYSIS_AND_SBOM_RESULT" != "success" ]; then
             echo "One or more parallel CI jobs did not succeed." >&2
             exit 1

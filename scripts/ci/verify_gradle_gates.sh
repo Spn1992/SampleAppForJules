@@ -9,13 +9,16 @@ set -euo pipefail
 # gradle/verification-metadata.xml.
 #
 # Usage:
-#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|static|all] [GRADLE_ARGS...]
+#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--pr|--full] [--skip-roborazzi] [GRADLE_ARGS...]
 #
 # Examples:
 #   ./scripts/ci/verify_gradle_gates.sh
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage build --pr --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage test --pr --skip-roborazzi --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --dry-run
 
@@ -23,22 +26,39 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 STAGE="all"
+PR_MODE="false"
+if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
+  PR_MODE="true"
+fi
+SKIP_ROBORAZZI="false"
 GRADLE_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|static|all] [GRADLE_ARGS...]
+Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--pr|--full] [--skip-roborazzi] [GRADLE_ARGS...]
 
 Stages:
   build          Run architecture, dependency, bytecode, manifest, and network isolation
                  gates, assemble debug/AndroidTest/release APKs, and verify 16 KB alignment.
+                 In --pr mode, skips androidTest APKs, offlineRelease R8 assembly, and
+                 verifyNative16KbAlignment (preserving standardDebug, offlineDebug, and
+                 standardRelease).
   release-build  Run architecture, dependency, bytecode, manifest, and network isolation
                  gates, assemble serialized release APKs, and verify 16 KB alignment
                  (without debug or AndroidTest APKs).
-  test           Run `:build-logic:convention:check`, root `test` across all 25 active Gradle
-                 modules, and verify committed Roborazzi golden screenshots.
-  static         Run release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation.
+  test           Run `:build-logic:convention:check`, unit tests across all 25 active Gradle
+                 modules (debug-only in --pr mode, full root `test` otherwise), and verify
+                 committed Roborazzi golden screenshots (unless --skip-roborazzi is passed).
+  roborazzi      Verify committed Roborazzi golden screenshots only.
+  static         Run release Android Lint (lintStandardRelease in --pr mode; all 3 lint tasks
+                 otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM generation.
   all            Run build, test, and static stages in order (default).
+
+Options:
+  --pr              Enable pull_request CI optimizations (auto-enabled when
+                    GITHUB_EVENT_NAME=pull_request).
+  --full            Force full verification even if GITHUB_EVENT_NAME=pull_request.
+  --skip-roborazzi  Skip Roborazzi verification during --stage test (for parallel CI jobs).
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.
@@ -49,7 +69,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --stage)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --stage (expected build, release-build, test, static, or all)" >&2
+        echo "Missing value for --stage (expected build, release-build, test, roborazzi, static, or all)" >&2
         exit 2
       fi
       STAGE="$2"
@@ -57,6 +77,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --stage=*)
       STAGE="${1#*=}"
+      shift
+      ;;
+    --pr)
+      PR_MODE="true"
+      shift
+      ;;
+    --full)
+      PR_MODE="false"
+      shift
+      ;;
+    --skip-roborazzi)
+      SKIP_ROBORAZZI="true"
       shift
       ;;
     -h|--help)
@@ -112,13 +144,22 @@ run_serialized_release_assembly() {
 }
 
 run_build_stage() {
-  run_isolation_checks \
-    :app:assembleStandardDebug \
-    :app:assembleOfflineDebug \
-    :app:assembleOfflineDebugAndroidTest \
-    :app:assembleStandardDebugAndroidTest
+  if [[ "$PR_MODE" == "true" ]]; then
+    run_isolation_checks \
+      :app:assembleStandardDebug \
+      :app:assembleOfflineDebug
 
-  run_serialized_release_assembly
+    run_gradle \
+      :app:assembleStandardRelease
+  else
+    run_isolation_checks \
+      :app:assembleStandardDebug \
+      :app:assembleOfflineDebug \
+      :app:assembleOfflineDebugAndroidTest \
+      :app:assembleStandardDebugAndroidTest
+
+    run_serialized_release_assembly
+  fi
 }
 
 run_release_build_stage() {
@@ -126,34 +167,61 @@ run_release_build_stage() {
   run_serialized_release_assembly
 }
 
+PR_UNIT_TEST_TASKS=(
+  testDebugUnitTest
+  testStandardDebugUnitTest
+  :core:model:test
+  :domain:test
+)
+
 ROBORAZZI_VERIFY_TASKS=(
   :feature:inbox:verifyRoborazziDebug
   :feature:finance:verifyRoborazziDebug
   :feature:settings:verifyRoborazziStandardDebug
 )
 
-run_test_stage() {
-  run_gradle \
-    :build-logic:convention:check
-
-  run_gradle \
-    test
-
+run_roborazzi_stage() {
   # Run Roborazzi screenshot verification in a separate Gradle invocation to keep
   # peak JVM heap within the 2560m limit on 7 GB CI runners.
   run_gradle \
     "${ROBORAZZI_VERIFY_TASKS[@]}"
 }
 
-run_static_stage() {
+run_test_stage() {
   run_gradle \
-    lintRelease \
-    lintStandardRelease \
-    lintOfflineRelease \
-    detekt \
-    spotlessCheck \
-    :app:licensee \
-    generateReleaseCycloneDxSbom
+    :build-logic:convention:check
+
+  if [[ "$PR_MODE" == "true" ]]; then
+    run_gradle \
+      "${PR_UNIT_TEST_TASKS[@]}"
+  else
+    run_gradle \
+      test
+  fi
+
+  if [[ "$SKIP_ROBORAZZI" != "true" ]]; then
+    run_roborazzi_stage
+  fi
+}
+
+run_static_stage() {
+  if [[ "$PR_MODE" == "true" ]]; then
+    run_gradle \
+      lintStandardRelease \
+      detekt \
+      spotlessCheck \
+      :app:licensee \
+      generateReleaseCycloneDxSbom
+  else
+    run_gradle \
+      lintRelease \
+      lintStandardRelease \
+      lintOfflineRelease \
+      detekt \
+      spotlessCheck \
+      :app:licensee \
+      generateReleaseCycloneDxSbom
+  fi
 }
 
 case "$STAGE" in
@@ -166,6 +234,9 @@ case "$STAGE" in
   test)
     run_test_stage
     ;;
+  roborazzi)
+    run_roborazzi_stage
+    ;;
   static)
     run_static_stage
     ;;
@@ -175,7 +246,7 @@ case "$STAGE" in
     run_static_stage
     ;;
   *)
-    echo "Invalid --stage '$STAGE' (expected build, release-build, test, static, or all)" >&2
+    echo "Invalid --stage '$STAGE' (expected build, release-build, test, roborazzi, static, or all)" >&2
     exit 2
     ;;
 esac
