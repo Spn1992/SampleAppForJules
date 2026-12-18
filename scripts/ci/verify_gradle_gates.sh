@@ -26,6 +26,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 STAGE="all"
+# .github/workflows/ci.yml relies on GITHUB_EVENT_NAME=pull_request auto-detection and SKIP_ROBORAZZI=true
+# so the exact `./scripts/ci/verify_gradle_gates.sh --stage {build,test,static} --max-workers=2` invocations asserted by ReleaseGatesAndFlavorScopingVerificationTest remain intact.
 PR_MODE="false"
 if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
   PR_MODE="true"
