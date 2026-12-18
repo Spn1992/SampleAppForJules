@@ -14,11 +14,30 @@ import java.nio.charset.StandardCharsets
 
 class PassbookCsvExporterTest {
     @Test
-    fun `escapeCsvCell handles commas, quotes, and newlines per RFC 4180`() {
-        assertEquals("Swiggy", PassbookCsvExporter.escapeCsvCell("Swiggy"))
-        assertEquals("\"Cafe, Bistro\"", PassbookCsvExporter.escapeCsvCell("Cafe, Bistro"))
-        assertEquals("\"Joe's \"\"Best\"\" Coffee\"", PassbookCsvExporter.escapeCsvCell("Joe's \"Best\" Coffee"))
-        assertEquals("\"Line1\nLine2\"", PassbookCsvExporter.escapeCsvCell("Line1\nLine2"))
+    fun `formatTransactionRow delegates RFC 4180 escaping and BOM formula neutralization to CsvSanitizer`() {
+        val txn =
+            FinancialTransaction(
+                id = "txn-escape",
+                sourceSmsId = "sms-escape",
+                accountId = "acct-hdfc-4321",
+                institution = "\uFEFF=HDFC, \"Bank\"",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "4321",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                rrn = "  +412345678901",
+                merchantRaw = "Cafe, \"Best\"\nBistro",
+                merchantNormalized = "cafe bistro",
+                merchantDisplayName = "Cafe, \"Best\"\nBistro",
+                amountPaise = 25000L,
+                occurredAtEpochMillis = 1_710_000_000_000L,
+                paymentRail = PaymentRail.UPI,
+                direction = TransactionDirection.DEBIT,
+            )
+
+        val row = PassbookCsvExporter.formatTransactionRow(txn)
+        assertTrue("Expected RFC 4180 escaped merchant", row.contains("\"Cafe, \"\"Best\"\"\nBistro\""))
+        assertTrue("Expected BOM formula trigger neutralized and quoted", row.contains("\"'\uFEFF=HDFC, \"\"Bank\"\"\""))
+        assertTrue("Expected whitespace-prefixed formula trigger neutralized", row.contains("'  +412345678901"))
     }
 
     @Test

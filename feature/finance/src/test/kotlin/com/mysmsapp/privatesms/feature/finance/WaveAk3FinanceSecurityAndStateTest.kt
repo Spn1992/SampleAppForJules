@@ -51,20 +51,7 @@ class WaveAk3FinanceSecurityAndStateTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun csvExporter_neutralizesFormulaInjectionPrefixes_includingLeadingWhitespaceAndQuoting() {
-        assertEquals("'=SUM(A1:A2)", PassbookCsvExporter.escapeCsvCell("=SUM(A1:A2)"))
-        assertEquals("'+cmd|' /C calc'!A0", PassbookCsvExporter.escapeCsvCell("+cmd|' /C calc'!A0"))
-        assertEquals("'-2+3", PassbookCsvExporter.escapeCsvCell("-2+3"))
-        assertEquals("'@SUM(1+1)", PassbookCsvExporter.escapeCsvCell("@SUM(1+1)"))
-        assertEquals("'\t=1+1", PassbookCsvExporter.escapeCsvCell("\t=1+1"))
-        assertEquals("\"'\r=1+1\"", PassbookCsvExporter.escapeCsvCell("\r=1+1"))
-        assertEquals(
-            "\"'  =HYPERLINK(\"\"http://evil\"\",\"\"click\"\")\"",
-            PassbookCsvExporter.escapeCsvCell("  =HYPERLINK(\"http://evil\",\"click\")"),
-        )
-        assertEquals("Swiggy", PassbookCsvExporter.escapeCsvCell("Swiggy"))
-        assertEquals("\"Swiggy, Instamart\"", PassbookCsvExporter.escapeCsvCell("Swiggy, Instamart"))
-
+    fun csvExporter_neutralizesFormulaInjectionPrefixes_includingLeadingWhitespaceBomAndQuoting() {
         val maliciousTxn =
             FinancialTransaction(
                 id = "txn-mal",
@@ -81,13 +68,13 @@ class WaveAk3FinanceSecurityAndStateTest {
                 accountKind = AccountKind.BANK_ACCOUNT,
                 last4 = "1234",
                 paymentRail = PaymentRail.UPI,
-                rrn = "@12345",
+                rrn = "\uFEFF@12345",
             )
         val csv = PassbookCsvExporter.formatTransactionsToCsv(listOf(maliciousTxn))
         val dataRow = csv.lineSequence().elementAt(1)
         assertTrue(dataRow.contains("'=cmd|' /C calc'!A0"))
         assertTrue(dataRow.contains("' +HDFC Bank"))
-        assertTrue(dataRow.contains("'@12345"))
+        assertTrue(dataRow.contains("'\uFEFF@12345"))
     }
 
     @Test
