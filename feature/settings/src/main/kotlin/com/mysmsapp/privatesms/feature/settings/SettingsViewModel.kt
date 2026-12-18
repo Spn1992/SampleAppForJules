@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
+import kotlin.math.ceil
 
 data class SettingsUiState(
     val appName: String = AppBrandConfig.DEFAULT_APP_NAME,
@@ -94,6 +95,7 @@ data class SettingsUiState(
     val savedKeywordRules: List<SavedKeywordRuleSummary> = emptyList(),
     val isEraseAllAuthPending: Boolean = false,
     val hasConfiguredPinForErasure: Boolean = false,
+    val eraseAllPinThrottledUntilMillis: Long = 0L,
     val hideNotificationPreviews: Boolean = false,
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
@@ -362,6 +364,7 @@ class SettingsViewModel private constructor(
                 hasConfiguredPinForErasure =
                     vaultAuthSessionManager?.isPinConfigured?.value == true ||
                         financeAuthSessionManager?.isPinConfigured?.value == true,
+                eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
             ),
         )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -456,6 +459,16 @@ class SettingsViewModel private constructor(
                         it.copy(
                             hasConfiguredPinForErasure =
                                 configured || financeAuthSessionManager?.isPinConfigured?.value == true,
+                            eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                vaultAuthSessionManager.throttledUntilMillis.collect {
+                    _uiState.update {
+                        it.copy(
+                            eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
                         )
                     }
                 }
@@ -468,6 +481,16 @@ class SettingsViewModel private constructor(
                         it.copy(
                             hasConfiguredPinForErasure =
                                 configured || vaultAuthSessionManager?.isPinConfigured?.value == true,
+                            eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                financeAuthSessionManager.throttledUntilMillis.collect {
+                    _uiState.update {
+                        it.copy(
+                            eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
                         )
                     }
                 }
@@ -993,31 +1016,69 @@ class SettingsViewModel private constructor(
         val financeManager = financeAuthSessionManager
         val vaultPinConfigured = vaultManager?.isPinConfigured?.value == true
         val financePinConfigured = financeManager?.isPinConfigured?.value == true
-        if (!vaultPinConfigured && !financePinConfigured) {
-            pin.fill('\u0000')
-            return false
-        }
-        val financeCopy = if (vaultPinConfigured && financePinConfigured) pin.copyOf() else null
         try {
-            if (vaultPinConfigured && vaultManager.verifyPinForAction(pin)) {
-                return true
+            if (vaultPinConfigured) {
+                return vaultManager.verifyPinForAction(pin)
             }
             if (financePinConfigured) {
-                val candidate = financeCopy ?: pin
-                val wasFinanceUnlocked = financeManager.isFinanceUnlocked.value
-                val matched = financeManager.unlockWithPin(candidate)
-                if (matched && !wasFinanceUnlocked) {
-                    financeManager.lockSession()
-                }
-                if (matched) {
-                    return true
-                }
+                return verifyFinancePinForDataErasure(financeManager, pin)
             }
             return false
         } finally {
             pin.fill('\u0000')
-            financeCopy?.fill('\u0000')
         }
+    }
+
+    fun remainingEraseAllPinThrottleMillis(): Long {
+        val vaultManager = vaultAuthSessionManager
+        if (vaultManager?.isPinConfigured?.value == true) {
+            return vaultManager.remainingThrottleMillis()
+        }
+        val financeManager = financeAuthSessionManager
+        if (financeManager?.isPinConfigured?.value == true) {
+            return financeManager.remainingThrottleMillis()
+        }
+        return 0L
+    }
+
+    fun remainingEraseAllPinThrottleSeconds(): Long {
+        val remainingMs = remainingEraseAllPinThrottleMillis()
+        return if (remainingMs > 0L) {
+            ceil(remainingMs / 1000.0).toLong()
+        } else {
+            0L
+        }
+    }
+
+    private fun currentEraseAllPinThrottledUntilMillis(): Long {
+        val vaultManager = vaultAuthSessionManager
+        if (vaultManager?.isPinConfigured?.value == true) {
+            return vaultManager.throttledUntilMillis.value
+        }
+        val financeManager = financeAuthSessionManager
+        if (financeManager?.isPinConfigured?.value == true) {
+            return financeManager.throttledUntilMillis.value
+        }
+        return 0L
+    }
+
+    private fun verifyFinancePinForDataErasure(
+        financeManager: FinanceAuthSessionManager,
+        pin: CharArray,
+    ): Boolean {
+        val wasFinanceUnlocked = financeManager.isFinanceUnlocked.value
+        val wasFinanceLockEnabled = financeManager.isFinanceLockEnabled.value
+        val matched = financeManager.unlockWithPin(pin)
+        if (matched && !wasFinanceUnlocked) {
+            financeManager.lockSession()
+        } else if (!matched && wasFinanceUnlocked && !financeManager.isFinanceUnlocked.value) {
+            // Preserve an already-unlocked Finance session without clearing failedAttempts/throttle.
+            financeManager.setFinanceLockEnabled(
+                enabled = wasFinanceLockEnabled,
+                unlockCurrentSession = true,
+            )
+        }
+        return matched
     }
 
     private fun executeEraseAllAppManagedData() {

@@ -51,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,11 +86,13 @@ import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -254,6 +257,20 @@ fun SettingsRoute(
     var pendingDiagnosticsExport by remember { mutableStateOf<String?>(null) }
     var showErasePinSheet by remember { mutableStateOf(false) }
     var erasePinError by remember { mutableStateOf<String?>(null) }
+    var erasePinThrottleSeconds by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(showErasePinSheet, uiState.eraseAllPinThrottledUntilMillis, viewModel) {
+        if (!showErasePinSheet) {
+            erasePinThrottleSeconds = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val remainingMs = viewModel.remainingEraseAllPinThrottleMillis()
+            erasePinThrottleSeconds = viewModel.remainingEraseAllPinThrottleSeconds()
+            if (remainingMs <= 0L) break
+            delay(VaultAuthOrchestrator.THROTTLE_POLL_INTERVAL_MILLIS)
+        }
+    }
 
     val authOrchestrator =
         if (authSessionManager != null) {
@@ -271,6 +288,11 @@ fun SettingsRoute(
             false
         }
     val isPinConfigured = isVaultPinConfigured || uiState.hasConfiguredPinForErasure
+    val effectiveErasePinThrottleSeconds =
+        maxOf(
+            authOrchestrator?.remainingThrottleSeconds ?: 0L,
+            erasePinThrottleSeconds,
+        )
     val isBiometricAvailableForErase =
         authOrchestrator?.isBiometricAvailable(allowDeviceCredentialFallback = true) == true
     val eraseBiometricTitle = stringResource(R.string.settings_erase_all_biometric_title)
@@ -286,11 +308,10 @@ fun SettingsRoute(
 
     fun triggerEraseAllAuthentication() {
         val orchestrator = authOrchestrator
-        if (orchestrator == null || authSessionManager == null) {
-            viewModel.onEraseAllAuthenticationFailed(eraseAuthFailedMessage)
-            return
-        }
-        val canUseBiometric = orchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
+        val canUseBiometric =
+            orchestrator != null &&
+                authSessionManager != null &&
+                orchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
         if (canUseBiometric) {
             orchestrator.authenticateWithBiometrics(
                 request =
@@ -540,10 +561,12 @@ fun SettingsRoute(
             onSelectRightSwipeOption = viewModel::onSelectRightSwipeOption,
         )
 
-        if (showErasePinSheet && authSessionManager != null && authOrchestrator != null) {
+        val canShowErasePinOverlay = isPinConfigured || (authSessionManager != null && authOrchestrator != null)
+        if (showErasePinSheet && canShowErasePinOverlay) {
             SettingsEraseAllPinOverlay(
                 authSessionManager = authSessionManager,
                 authOrchestrator = authOrchestrator,
+                remainingThrottleSeconds = effectiveErasePinThrottleSeconds,
                 isBiometricAvailable = isBiometricAvailableForErase,
                 errorMessage = erasePinError,
                 failedMessage = eraseAuthFailedMessage,
@@ -561,8 +584,17 @@ fun SettingsRoute(
                     erasePinError = null
                     viewModel.onEraseAllAuthenticationSucceeded()
                 },
-                onPinError = { message -> erasePinError = message },
-                verifyPin = viewModel::verifyPinForDataErasure,
+                onPinError = { message ->
+                    erasePinError = message
+                    erasePinThrottleSeconds = viewModel.remainingEraseAllPinThrottleSeconds()
+                },
+                verifyPin = { candidate ->
+                    if (uiState.hasConfiguredPinForErasure) {
+                        viewModel.verifyPinForDataErasure(candidate)
+                    } else {
+                        authSessionManager?.verifyPinForAction(candidate) ?: false
+                    }
+                },
             )
         }
     }
