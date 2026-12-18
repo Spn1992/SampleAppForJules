@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.os.Build
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
@@ -214,62 +213,6 @@ class RoomPassbookCategoryOverrideStore(
             if (backupFile.exists()) {
                 runCatching { backupFile.delete() }
             }
-        }
-    }
-}
-
-@Deprecated(
-    message = "Replaced by RoomPassbookCategoryOverrideStore for encrypted SQLCipher storage.",
-)
-class SharedPreferencesPassbookCategoryOverrideStore(
-    private val prefs: SharedPreferences,
-) : PassbookCategoryOverrideStore {
-    constructor(
-        context: Context,
-        prefsName: String = DEFAULT_PREFS_NAME,
-    ) : this(
-        prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE),
-    )
-
-    private val _overrides = MutableStateFlow(loadPersistedOverrides(prefs))
-    override val overrides: StateFlow<Map<String, PassbookExpenseCategory>> = _overrides.asStateFlow()
-
-    override fun setCategoryOverride(
-        transactionId: String,
-        category: PassbookExpenseCategory?,
-    ) {
-        if (transactionId.isBlank()) return
-        _overrides.update { current ->
-            if (category == null) {
-                current - transactionId
-            } else {
-                current + (transactionId to category)
-            }
-        }
-        prefs.edit().apply {
-            if (category == null) {
-                remove(transactionId)
-            } else {
-                putString(transactionId, category.name)
-            }
-            apply()
-        }
-    }
-
-    companion object {
-        const val DEFAULT_PREFS_NAME = "passbook_category_overrides"
-
-        private fun loadPersistedOverrides(prefs: SharedPreferences): Map<String, PassbookExpenseCategory> {
-            val result = LinkedHashMap<String, PassbookExpenseCategory>()
-            prefs.all.forEach { (txnId, rawValue) ->
-                if (txnId.isNotBlank()) {
-                    val parsed = PassbookExpenseCategory.fromPersistedNameOrNull(rawValue as? String)
-                    if (parsed != null) {
-                        result[txnId] = parsed
-                    }
-                }
-            }
-            return result
         }
     }
 }

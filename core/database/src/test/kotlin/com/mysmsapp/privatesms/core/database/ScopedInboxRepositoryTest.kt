@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -110,11 +111,11 @@ class ScopedInboxRepositoryTest {
             assertEquals(SmsCategory.TRANSACTIONS, byId.getValue("msg-debit").decision.category)
 
             // Constraint 3: Every message stays reachable in All Messages
-            assertEquals(7, repository.filterAllMessagesView(evaluated).size)
+            assertEquals(7, filterAllMessagesView(evaluated).size)
             assertEquals(7, db.classificationAuditDao().getAllReachableInAllMessages().size)
 
             // Passbook contains ONLY the single verified card debit
-            val passbookTransactions = repository.getAllPassbookTransactions()
+            val passbookTransactions = db.getAllPassbookTransactions()
             assertEquals(1, passbookTransactions.size)
             assertEquals("msg-debit", passbookTransactions.single().sourceSmsId)
             assertEquals(1_845_000L, passbookTransactions.single().amountPaise)
@@ -155,7 +156,7 @@ class ScopedInboxRepositoryTest {
 
             // First persist both transactions
             repository.evaluateAndPersistBatch(listOf(debitMsg, staleTxnMsg))
-            assertEquals(2, repository.getAllPassbookTransactions().size)
+            assertEquals(2, db.getAllPassbookTransactions().size)
 
             // Now build a large batch (> 200 non-transaction messages so chunking executes multiple chunks)
             // where stale-1 has a non-transactional body and debit-1 remains valid
@@ -178,7 +179,7 @@ class ScopedInboxRepositoryTest {
             val evaluated = repository.evaluateAndPersistBatch(largeBatch)
             assertEquals(452, evaluated.size)
 
-            val remainingTxns = repository.getAllPassbookTransactions()
+            val remainingTxns = db.getAllPassbookTransactions()
             assertEquals(1, remainingTxns.size)
             assertEquals("sms:debit-1", remainingTxns.single().sourceSmsId)
             assertEquals(250_000L, remainingTxns.single().amountPaise)
@@ -209,7 +210,7 @@ class ScopedInboxRepositoryTest {
             // Both messages in one batch: PassbookLedgerEngine merges them with sourceSmsId=dup-debit-1, pairedSourceSmsId=dup-debit-2
             repository.evaluateAndPersistBatch(listOf(primaryDebitSms, duplicateDebitSms))
 
-            val persistedAfterMerge = repository.getAllPassbookTransactions()
+            val persistedAfterMerge = db.getAllPassbookTransactions()
             assertEquals(1, persistedAfterMerge.size)
             assertEquals("sms:dup-debit-1", persistedAfterMerge.single().sourceSmsId)
             assertEquals("sms:dup-debit-2", persistedAfterMerge.single().pairedSourceSmsId)
@@ -221,7 +222,7 @@ class ScopedInboxRepositoryTest {
                 ),
             )
 
-            val persistedAfterDelta = repository.getAllPassbookTransactions()
+            val persistedAfterDelta = db.getAllPassbookTransactions()
             assertEquals(1, persistedAfterDelta.size)
             assertEquals("sms:dup-debit-1", persistedAfterDelta.single().sourceSmsId)
             assertEquals("sms:dup-debit-2", persistedAfterDelta.single().pairedSourceSmsId)
@@ -308,7 +309,7 @@ class ScopedInboxRepositoryTest {
 
             assertNotNull(byId.getValue("sms:phish-offer-1").decision.phishingBanner)
             assertFalse(byId.getValue("sms:phish-offer-1").decision.passbookEligible)
-            assertEquals(2, repository.filterAllMessagesView(evaluated).size)
+            assertEquals(2, filterAllMessagesView(evaluated).size)
 
             val finAudit = db.classificationAuditDao().getByMessageId("sms:phish-fin-1")!!
             assertTrue(finAudit.phishingFlagged)
@@ -320,7 +321,7 @@ class ScopedInboxRepositoryTest {
             assertFalse(offerAudit.passbookEligible)
             assertTrue(offerAudit.visibleInAllMessages)
 
-            assertTrue(repository.getAllPassbookTransactions().isEmpty())
+            assertTrue(db.getAllPassbookTransactions().isEmpty())
             assertTrue(db.passbookDao().getFinancialEligibleMessagesSnapshot().isEmpty())
             assertTrue(db.extractedOfferDao().getAllOffersSnapshot().isEmpty())
 
@@ -441,7 +442,7 @@ class ScopedInboxRepositoryTest {
             assertFalse(MessageLabel.OTP in chatDecision.labels)
             assertFalse(chatDecision.passbookEligible)
             assertTrue(chatDecision.visibleInAllMessages)
-            assertEquals(3, repository.filterAllMessagesView(evaluated).size)
+            assertEquals(3, filterAllMessagesView(evaluated).size)
         }
 
     @Test
@@ -542,3 +543,9 @@ class ScopedInboxRepositoryTest {
             assertTrue(MessageLabel.OTP in similarDecision.labels)
         }
 }
+
+private suspend fun PrivateSmsDatabase.getAllPassbookTransactions(): List<FinancialTransaction> =
+    passbookDao().getTransactionsSnapshot().map { it.toDomain() }
+
+private fun filterAllMessagesView(evaluated: List<EvaluatedSmsMessage>): List<EvaluatedSmsMessage> =
+    evaluated.filter { it.decision.visibleInAllMessages }

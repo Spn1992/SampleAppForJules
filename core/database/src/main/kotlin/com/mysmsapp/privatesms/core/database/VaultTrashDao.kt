@@ -194,18 +194,6 @@ interface VaultTrashDao {
 
     @Query(
         """
-        SELECT COUNT(*) FROM message_meta
-        WHERE thread_id = :threadId
-          AND storage_state = :state
-        """,
-    )
-    suspend fun countMessagesInThreadWithState(
-        threadId: Long,
-        state: MessageStorageState,
-    ): Int
-
-    @Query(
-        """
         SELECT * FROM message_meta
         WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
         ORDER BY timestamp_millis DESC
@@ -410,14 +398,6 @@ interface VaultTrashDao {
 
     @Query("SELECT * FROM vaulted_thread_rule WHERE thread_id = :threadId LIMIT 1")
     suspend fun getVaultedThread(threadId: Long): VaultedThreadEntity?
-
-    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId LIMIT 1)")
-    suspend fun isThreadVaulted(threadId: Long): Boolean
-
-    @Query("SELECT thread_id FROM vaulted_thread_rule WHERE thread_id IN (:threadIds)")
-    suspend fun getVaultedThreadIdsChunk(threadIds: List<Long>): List<Long>
-
-    suspend fun getVaultedThreadIds(threadIds: List<Long>): List<Long> = chunkedIdQuery(threadIds) { getVaultedThreadIdsChunk(it) }
 
     @Query("SELECT * FROM vaulted_thread_rule")
     suspend fun getAllVaultedThreads(): List<VaultedThreadEntity>

@@ -63,7 +63,7 @@ internal fun AccountAndCardGrid(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -72,6 +72,7 @@ internal fun AccountAndCardGrid(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier =
                     Modifier
+                        .weight(1f)
                         .semantics { heading() }
                         .testTag("accounts_and_cards_header"),
             )
