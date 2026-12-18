@@ -26,12 +26,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -85,7 +87,16 @@ enum class ThreadGalleryTab {
     MEDIA,
     LINKS,
     FILES,
+    STARRED,
 }
+
+data class ThreadGalleryStarredItem(
+    val messageId: String,
+    val body: String,
+    val senderLabel: String,
+    val timestampEpochMs: Long,
+    val isOutbound: Boolean = false,
+)
 
 data class ThreadGalleryMediaItem(
     val messageId: String,
@@ -116,6 +127,7 @@ data class ThreadGalleryContent(
     val media: List<ThreadGalleryMediaItem> = emptyList(),
     val links: List<ThreadGalleryLinkItem> = emptyList(),
     val files: List<ThreadGalleryFileItem> = emptyList(),
+    val starred: List<ThreadGalleryStarredItem> = emptyList(),
 )
 
 internal object ThreadGalleryExtractor {
@@ -132,6 +144,7 @@ internal object ThreadGalleryExtractor {
         records: List<ThreadSmsRecord>,
         isSavedContact: Boolean,
         hasPhishingBanner: Boolean,
+        starredMessageIds: Set<String> = emptySet(),
     ): ThreadGalleryContent {
         val sortedNewestFirst =
             records.sortedWith(
@@ -141,6 +154,7 @@ internal object ThreadGalleryExtractor {
         val media = ArrayList<ThreadGalleryMediaItem>()
         val links = ArrayList<ThreadGalleryLinkItem>()
         val files = ArrayList<ThreadGalleryFileItem>()
+        val starred = ArrayList<ThreadGalleryStarredItem>()
         val safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner)
 
         for (record in sortedNewestFirst) {
@@ -160,8 +174,18 @@ internal object ThreadGalleryExtractor {
                 outMedia = media,
                 outFiles = files,
             )
+            if (record.stableMessageId in starredMessageIds) {
+                starred +=
+                    ThreadGalleryStarredItem(
+                        messageId = record.stableMessageId,
+                        body = record.body,
+                        senderLabel = if (record.isOutbound) "You" else record.address,
+                        timestampEpochMs = record.timestampEpochMs,
+                        isOutbound = record.isOutbound,
+                    )
+            }
         }
-        return ThreadGalleryContent(media = media, links = links, files = files)
+        return ThreadGalleryContent(media = media, links = links, files = files, starred = starred)
     }
 
     fun extractFromUiState(state: ConversationMoveUiState): ThreadGalleryContent {
@@ -174,6 +198,7 @@ internal object ThreadGalleryExtractor {
         val media = ArrayList<ThreadGalleryMediaItem>()
         val links = ArrayList<ThreadGalleryLinkItem>()
         val files = ArrayList<ThreadGalleryFileItem>()
+        val starred = ArrayList<ThreadGalleryStarredItem>()
 
         for (item in sortedNewestFirst) {
             val messageId = item.sms.messageId
@@ -194,8 +219,24 @@ internal object ThreadGalleryExtractor {
                 outMedia = media,
                 outFiles = files,
             )
+            if (messageId in state.starredMessageIds) {
+                val isOutbound = messageId in state.outboundMetaByMessageId
+                starred +=
+                    ThreadGalleryStarredItem(
+                        messageId = messageId,
+                        body = item.sms.body,
+                        senderLabel =
+                            if (isOutbound) {
+                                "You"
+                            } else {
+                                state.contactDisplayName?.takeIf { it.isNotBlank() } ?: item.sms.sender
+                            },
+                        timestampEpochMs = item.sms.timestampEpochMs,
+                        isOutbound = isOutbound,
+                    )
+            }
         }
-        return ThreadGalleryContent(media = media, links = links, files = files)
+        return ThreadGalleryContent(media = media, links = links, files = files, starred = starred)
     }
 
     private fun extractLinksForMessage(
@@ -302,9 +343,11 @@ internal fun ConversationThreadGalleryDialog(
     onOpenMediaFile: (ThreadMmsPart) -> Unit,
     onOpenLink: (ThreadGalleryLinkItem) -> Unit,
     onShowInChat: (String) -> Unit,
+    initialTab: ThreadGalleryTab = ThreadGalleryTab.MEDIA,
+    onUnstarMessage: ((String) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    var selectedTab by remember { mutableStateOf(ThreadGalleryTab.MEDIA) }
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     val imageParts =
         remember(content.media) {
             content.media.filterNot { it.isVideo }.map { it.part }
@@ -435,6 +478,26 @@ internal fun ConversationThreadGalleryDialog(
                             .heightIn(min = 48.dp)
                             .testTag("thread_gallery_tab_files"),
                 )
+                Tab(
+                    selected = selectedTab == ThreadGalleryTab.STARRED,
+                    onClick = { selectedTab = ThreadGalleryTab.STARRED },
+                    text = {
+                        Text(
+                            text =
+                                if (content.starred.isNotEmpty()) {
+                                    stringResource(R.string.inbox_gallery_tab_starred_count, content.starred.size)
+                                } else {
+                                    stringResource(R.string.inbox_gallery_tab_starred)
+                                },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("thread_gallery_tab_starred"),
+                )
             }
 
             if (isLoading) {
@@ -478,6 +541,13 @@ internal fun ConversationThreadGalleryDialog(
                             items = content.files,
                             onFileClick = { onOpenMediaFile(it.part) },
                             onShowInChat = onShowInChat,
+                        )
+
+                    ThreadGalleryTab.STARRED ->
+                        ThreadGalleryStarredTab(
+                            items = content.starred,
+                            onShowInChat = onShowInChat,
+                            onUnstarMessage = onUnstarMessage,
                         )
                 }
             }
@@ -826,6 +896,130 @@ private fun ThreadGalleryFilesTab(
                                 .testTag("thread_gallery_file_show_in_chat_$index"),
                     ) {
                         Text(stringResource(R.string.inbox_gallery_show_in_chat))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadGalleryStarredTab(
+    items: List<ThreadGalleryStarredItem>,
+    onShowInChat: (String) -> Unit,
+    onUnstarMessage: ((String) -> Unit)?,
+) {
+    if (items.isEmpty()) {
+        ThreadGalleryEmptyState(
+            icon = Icons.Outlined.StarOutline,
+            message = stringResource(R.string.inbox_gallery_empty_starred),
+            testTag = "thread_gallery_empty_starred",
+        )
+        return
+    }
+    val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .testTag("thread_gallery_starred_list"),
+    ) {
+        itemsIndexed(
+            items = items,
+            key = { index, item -> "${item.messageId}:$index" },
+        ) { index, item ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceContainerLow,
+                border = BorderStroke(1.dp, extended.controlBorder),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("thread_gallery_starred_item_$index"),
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = stringResource(R.string.inbox_gallery_show_in_chat),
+                                onClick = { onShowInChat(item.messageId) },
+                            ).padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = extended.starAccent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = item.senderLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        if (dateText.isNotEmpty()) {
+                            Text(
+                                text = dateText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Text(
+                        text = item.body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurface,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onUnstarMessage != null) {
+                            IconButton(
+                                onClick = { onUnstarMessage(item.messageId) },
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .testTag("thread_gallery_starred_unstar_$index"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.StarOutline,
+                                    contentDescription = stringResource(R.string.inbox_gallery_unstar_cd),
+                                    tint = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { onShowInChat(item.messageId) },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("thread_gallery_starred_show_in_chat_$index"),
+                        ) {
+                            Text(stringResource(R.string.inbox_gallery_show_in_chat))
+                        }
                     }
                 }
             }
