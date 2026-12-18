@@ -45,6 +45,7 @@ data class BlockRuleItem(
     val type: BlockRuleType,
     val pattern: String,
     val createdAtEpochMillis: Long,
+    val kind: BlockingRuleKind = BlockingRuleKind.fromBlockRuleType(type),
 )
 
 sealed interface QuarantineReason {
@@ -56,6 +57,7 @@ sealed interface QuarantineReason {
         val ruleId: String,
         val ruleType: BlockRuleType,
         val pattern: String,
+        val ruleKind: BlockingRuleKind = BlockingRuleKind.fromBlockRuleType(ruleType),
     ) : QuarantineReason
 }
 
@@ -202,6 +204,10 @@ class BlockingRepository internal constructor(
 
     fun hasContactsPermission(): Boolean = contactsResolver.hasReadContactsPermission()
 
+    fun notifyContactsPermissionChanged() {
+        restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
+    }
+
     fun observeTrustedSenders(): Flow<List<String>> = trustedSenderStore.observeTrustedSenders()
 
     suspend fun getTrustedSenders(): List<String> = trustedSenderStore.getTrustedSenders()
@@ -252,6 +258,8 @@ class BlockingRepository internal constructor(
                     maxMessagesToScan = scanConfig.maxMessagesToScan,
                     maxQuarantinedResults = scanConfig.maxQuarantinedResults,
                 )
+            var cachedTrustedSendersSource: List<String>? = null
+            var compiledTrustedSenders = CompiledTrustedSenders.EMPTY
             emitAll(
                 combine(
                     messageDao
@@ -262,6 +270,10 @@ class BlockingRepository internal constructor(
                     observeTrustedSenders().conflate(),
                     restoredOverrideVersion,
                 ) { messages, rules, quarantineUnknownSenders, trustedSenders, _ ->
+                    if (trustedSenders != cachedTrustedSendersSource) {
+                        cachedTrustedSendersSource = trustedSenders.toList()
+                        compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
+                    }
                     val restoredIds = loadRestoredOverrideMessageIds()
                     val isUnknownSender =
                         buildUnknownSenderPredicate(
@@ -276,7 +288,7 @@ class BlockingRepository internal constructor(
                             isUnknownSender = isUnknownSender,
                         ).filterNot { item ->
                             item.smsId in restoredIds ||
-                                TrustedSenderMatcher.isTrusted(item.senderAddress, trustedSenders)
+                                compiledTrustedSenders.isTrusted(item.senderAddress)
                         }
                 },
             )
@@ -335,7 +347,7 @@ class BlockingRepository internal constructor(
             )
         }
         val reason = item.reason
-        if (reason is QuarantineReason.BlockedRule && reason.ruleType == BlockRuleType.SENDER) {
+        if (reason is QuarantineReason.BlockedRule && reason.ruleKind == BlockingRuleKind.SENDER) {
             blockRuleDao.deleteRuleById(reason.ruleId)
         }
         restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
@@ -394,24 +406,28 @@ class BlockingRepository internal constructor(
         type: BlockRuleType,
         rawPattern: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
+    ): BlockRuleItem =
+        addRule(
+            kind = BlockingRuleKind.fromBlockRuleType(type),
+            rawPattern = rawPattern,
+            nowEpochMillis = nowEpochMillis,
+        )
+
+    suspend fun addRule(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
     ): BlockRuleItem {
-        val cleaned = rawPattern.trim()
-        require(cleaned.isNotEmpty()) { "Pattern cannot be blank" }
-        if (type == BlockRuleType.KEYWORD) {
-            require(cleaned.length >= MIN_KEYWORD_RULE_LENGTH) {
-                "Keyword must be at least $MIN_KEYWORD_RULE_LENGTH characters"
-            }
-        }
-        val normalized = BlockRuleMatcher.normalizePattern(type, cleaned)
+        val (displayPattern, normalized) = normalizeRuleForStorage(kind, rawPattern)
         val existing =
             blockRuleDao
-                .getRulesByType(type.name)
+                .getRulesByType(kind.storageType)
                 .firstOrNull { it.normalizedPattern == normalized }
         val entity =
             BlockRuleEntity(
                 ruleId = existing?.ruleId ?: UUID.randomUUID().toString(),
-                ruleType = type.name,
-                pattern = cleaned,
+                ruleType = kind.storageType,
+                pattern = displayPattern,
                 normalizedPattern = normalized,
                 createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
@@ -419,10 +435,34 @@ class BlockingRepository internal constructor(
         blockRuleDao.upsertRule(entity)
         return BlockRuleItem(
             ruleId = entity.ruleId,
-            type = type,
+            type = kind.legacyType,
             pattern = entity.pattern,
             createdAtEpochMillis = entity.createdAtEpochMillis,
+            kind = kind,
         )
+    }
+
+    private fun normalizeRuleForStorage(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+    ): Pair<String, String> {
+        if (kind.isExtended) {
+            return when (val result = ExtendedBlockRuleMatcher.validateAndNormalize(kind, rawPattern)) {
+                is ExtendedRuleValidationResult.Valid ->
+                    result.rule.displayPattern to result.rule.normalizedPattern
+
+                is ExtendedRuleValidationResult.Invalid ->
+                    throw IllegalArgumentException(result.message)
+            }
+        }
+        val cleaned = rawPattern.trim()
+        require(cleaned.isNotEmpty()) { "Pattern cannot be blank" }
+        if (kind == BlockingRuleKind.KEYWORD) {
+            require(cleaned.length >= MIN_KEYWORD_RULE_LENGTH) {
+                "Keyword must be at least $MIN_KEYWORD_RULE_LENGTH characters"
+            }
+        }
+        return cleaned to BlockRuleMatcher.normalizePattern(kind.legacyType, cleaned)
     }
 
     suspend fun removeRule(ruleId: String) {
@@ -456,12 +496,13 @@ private fun parseCanonicalProviderMessageId(smsId: String): CanonicalProviderMes
 }
 
 private fun BlockRuleEntity.toDomainOrNull(): BlockRuleItem? {
-    val parsedType = runCatching { BlockRuleType.valueOf(ruleType) }.getOrNull() ?: return null
+    val parsedKind = BlockingRuleKind.fromStorageType(ruleType) ?: return null
     return BlockRuleItem(
         ruleId = ruleId,
-        type = parsedType,
+        type = parsedKind.legacyType,
         pattern = pattern,
         createdAtEpochMillis = createdAtEpochMillis,
+        kind = parsedKind,
     )
 }
 

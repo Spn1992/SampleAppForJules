@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -14,6 +15,8 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -173,7 +176,28 @@ class WaveT2UnknownSenderQuarantineTest {
     @Test
     fun viewModel_updatesQuarantineUnknownSendersStateAndStatusBanner() =
         runTest(testDispatcher) {
-            val repository = BlockingRepository(InMemoryBlockRuleDao())
+            val blockRuleDao = InMemoryBlockRuleDao()
+            val grantedContactsResolver =
+                object : ContactsResolver {
+                    override fun hasReadContactsPermission(): Boolean = true
+
+                    override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+                    override fun searchContacts(
+                        query: String,
+                        limit: Int,
+                    ): List<ContactSummary> = emptyList()
+
+                    override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+                }
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = blockRuleDao,
+                    passbookDao = null,
+                    singleMessageOverrideDao = null,
+                    blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
+                    contactsResolver = grantedContactsResolver,
+                )
             val viewModel =
                 BlockingViewModel(
                     repository = repository,

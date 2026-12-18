@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -52,12 +55,17 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -69,7 +77,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
@@ -93,6 +105,61 @@ fun BlockingRoute(
     viewModel: BlockingViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasRequestedContactsOnce by rememberSaveable { mutableStateOf(false) }
+
+    val contactsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            val activity = context.findActivity()
+            val permanentlyDenied =
+                !granted &&
+                    hasRequestedContactsOnce &&
+                    activity != null &&
+                    !ActivityCompat.shouldShowRequestPermissionRationale(
+                        activity,
+                        Manifest.permission.READ_CONTACTS,
+                    )
+            viewModel.onContactsPermissionResult(
+                granted = granted,
+                permanentlyDenied = permanentlyDenied,
+            )
+        }
+
+    val launchContactsPermissionOrSettings: () -> Unit = {
+        val activity = context.findActivity()
+        val shouldOpenSettings =
+            state.isContactsPermissionPermanentlyDenied ||
+                (
+                    hasRequestedContactsOnce &&
+                        activity != null &&
+                        !ActivityCompat.shouldShowRequestPermissionRationale(
+                            activity,
+                            Manifest.permission.READ_CONTACTS,
+                        )
+                )
+        if (shouldOpenSettings) {
+            openAppDetailsSettings(context)
+        } else {
+            hasRequestedContactsOnce = true
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    viewModel.refreshContactsPermission()
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(initialSender, initialReportBody, openReportOnLaunch) {
         viewModel.applyInitialContext(
@@ -106,9 +173,11 @@ fun BlockingRoute(
         state = state,
         onBackClick = onBackClick,
         onSelectFilter = viewModel::selectFilter,
-        onOpenAddRule = { viewModel.openAddRuleOverlay(state.selectedFilter ?: BlockRuleType.SENDER) },
+        onSelectRuleKindFilter = viewModel::selectRuleKindFilter,
+        onOpenAddRule = { viewModel.openAddRuleOverlay(state.effectiveFilterKind ?: BlockingRuleKind.SENDER) },
         onDismissAddRule = viewModel::dismissAddRuleOverlay,
         onDraftRuleTypeSelected = viewModel::onDraftRuleTypeSelected,
+        onDraftRuleKindSelected = viewModel::onDraftRuleKindSelected,
         onDraftPatternChanged = viewModel::onDraftPatternChanged,
         onSaveDraftRule = viewModel::saveDraftRule,
         onRequestRemoveRule = viewModel::requestDeleteRule,
@@ -130,7 +199,15 @@ fun BlockingRoute(
         onDeleteQuarantinedMessage = viewModel::deleteQuarantinedMessage,
         onReportQuarantinedMessage = viewModel::reportQuarantinedMessageTo1909,
         onRetryQuarantinedLoad = viewModel::retryQuarantinedLoad,
-        onToggleQuarantineUnknownSenders = viewModel::setQuarantineUnknownSenders,
+        onToggleQuarantineUnknownSenders = { enabled ->
+            if (enabled && !state.isContactsPermissionGranted) {
+                viewModel.requestEnableUnknownSenderQuarantineAfterPermission()
+                launchContactsPermissionOrSettings()
+            } else {
+                viewModel.setQuarantineUnknownSenders(enabled)
+            }
+        },
+        onRequestContactsPermission = launchContactsPermissionOrSettings,
         onTrustedSenderInputChanged = viewModel::updateTrustedSenderInput,
         onAddTrustedSender = viewModel::addTrustedSender,
         onRemoveTrustedSender = viewModel::removeTrustedSender,
@@ -173,9 +250,26 @@ fun BlockingScreen(
     onAddTrustedSender: () -> Unit = {},
     onRemoveTrustedSender: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    onSelectRuleKindFilter: ((BlockingRuleKind?) -> Unit)? = null,
+    onDraftRuleKindSelected: ((BlockingRuleKind) -> Unit)? = null,
+    onRequestContactsPermission: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount = (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size ?: 0
+    val handleSelectRuleKindFilter: (BlockingRuleKind?) -> Unit = { kind ->
+        if (onSelectRuleKindFilter != null) {
+            onSelectRuleKindFilter(kind)
+        } else {
+            onSelectFilter(kind?.takeIf { !it.isExtended }?.legacyType)
+        }
+    }
+    val handleDraftRuleKindSelected: (BlockingRuleKind) -> Unit = { kind ->
+        if (onDraftRuleKindSelected != null) {
+            onDraftRuleKindSelected(kind)
+        } else {
+            onDraftRuleTypeSelected(kind.legacyType)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
@@ -349,11 +443,12 @@ fun BlockingScreen(
                     BlockingTab.BLOCK_RULES -> {
                         BlockRulesTabContent(
                             state = state,
-                            onSelectFilter = onSelectFilter,
+                            onSelectRuleKindFilter = handleSelectRuleKindFilter,
                             onOpenAddRule = onOpenAddRule,
                             onRemoveRule = onRequestRemoveRule,
                             onRetryLoad = onRetryLoad,
                             onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                            onRequestContactsPermission = onRequestContactsPermission,
                             onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                             onAddTrustedSender = onAddTrustedSender,
                             onRemoveTrustedSender = onRemoveTrustedSender,
@@ -365,7 +460,7 @@ fun BlockingScreen(
 
         BlockingOverlays(
             activeOverlay = state.activeOverlay,
-            onDraftRuleTypeSelected = onDraftRuleTypeSelected,
+            onDraftRuleKindSelected = handleDraftRuleKindSelected,
             onDraftPatternChanged = onDraftPatternChanged,
             onSaveDraftRule = onSaveDraftRule,
             onDismissAddRule = onDismissAddRule,
@@ -389,7 +484,7 @@ fun BlockingScreen(
 @Composable
 private fun BlockingOverlays(
     activeOverlay: BlockingOverlayState,
-    onDraftRuleTypeSelected: (BlockRuleType) -> Unit,
+    onDraftRuleKindSelected: (BlockingRuleKind) -> Unit,
     onDraftPatternChanged: (String) -> Unit,
     onSaveDraftRule: () -> Unit,
     onDismissAddRule: () -> Unit,
@@ -411,10 +506,10 @@ private fun BlockingOverlays(
 
         is BlockingOverlayState.AddRule -> {
             AddBlockRuleOverlay(
-                selectedType = activeOverlay.draftRuleType,
+                selectedKind = activeOverlay.draftRuleKind,
                 pattern = activeOverlay.draftPattern,
                 errorText = activeOverlay.draftErrorRes?.resolve() ?: activeOverlay.draftError,
-                onSelectType = onDraftRuleTypeSelected,
+                onSelectKind = onDraftRuleKindSelected,
                 onPatternChanged = onDraftPatternChanged,
                 onSave = onSaveDraftRule,
                 onDismiss = onDismissAddRule,
@@ -590,8 +685,8 @@ private fun QuarantinedMessageCard(
             is QuarantineReason.BlockedRule ->
                 stringResource(
                     R.string.blocking_reason_blocked_rule_format,
-                    stringResource(reason.ruleType.labelRes),
-                    reason.pattern,
+                    stringResource(reason.ruleKind.labelRes),
+                    formatRulePatternDisplay(reason.ruleKind, reason.pattern),
                 )
         }
     val reasonContainerColor =
@@ -739,8 +834,8 @@ private fun QuarantinedMessageReviewModal(
             is QuarantineReason.BlockedRule ->
                 stringResource(
                     R.string.blocking_reason_matched_rule_format,
-                    stringResource(reason.ruleType.labelRes).lowercase(locale),
-                    reason.pattern,
+                    stringResource(reason.ruleKind.labelRes).lowercase(locale),
+                    formatRulePatternDisplay(reason.ruleKind, reason.pattern),
                 )
         }
 
@@ -830,11 +925,12 @@ private fun QuarantinedMessageReviewModal(
 @Composable
 private fun BlockRulesTabContent(
     state: BlockingUiState,
-    onSelectFilter: (BlockRuleType?) -> Unit,
+    onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
     onOpenAddRule: () -> Unit,
     onRemoveRule: (BlockRuleItem) -> Unit,
     onRetryLoad: () -> Unit,
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit = {},
+    onRequestContactsPermission: () -> Unit = {},
     onTrustedSenderInputChanged: (String) -> Unit = {},
     onAddTrustedSender: () -> Unit = {},
     onRemoveTrustedSender: (String) -> Unit = {},
@@ -853,8 +949,9 @@ private fun BlockRulesTabContent(
             ) {
                 BlockRulesHeaderSection(
                     state = state,
-                    onSelectFilter = onSelectFilter,
+                    onSelectRuleKindFilter = onSelectRuleKindFilter,
                     onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                    onRequestContactsPermission = onRequestContactsPermission,
                 )
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Loading,
@@ -877,8 +974,9 @@ private fun BlockRulesTabContent(
             ) {
                 BlockRulesHeaderSection(
                     state = state,
-                    onSelectFilter = onSelectFilter,
+                    onSelectRuleKindFilter = onSelectRuleKindFilter,
                     onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                    onRequestContactsPermission = onRequestContactsPermission,
                 )
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Error,
@@ -905,8 +1003,9 @@ private fun BlockRulesTabContent(
             ) {
                 BlockRulesHeaderSection(
                     state = state,
-                    onSelectFilter = onSelectFilter,
+                    onSelectRuleKindFilter = onSelectRuleKindFilter,
                     onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                    onRequestContactsPermission = onRequestContactsPermission,
                 )
                 Box(
                     modifier =
@@ -981,8 +1080,9 @@ private fun BlockRulesTabContent(
                 item(key = "block_rules_header") {
                     BlockRulesHeaderSection(
                         state = state,
-                        onSelectFilter = onSelectFilter,
+                        onSelectRuleKindFilter = onSelectRuleKindFilter,
                         onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                        onRequestContactsPermission = onRequestContactsPermission,
                     )
                 }
                 items(content.rules, key = { it.ruleId }) { rule ->
@@ -1015,6 +1115,7 @@ private fun BlockRuleCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val displayPattern = formatRulePatternDisplay(rule.kind, rule.pattern)
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
@@ -1041,14 +1142,14 @@ private fun BlockRuleCard(
                     shape = CircleShape,
                 ) {
                     Text(
-                        text = stringResource(rule.type.labelRes),
+                        text = stringResource(rule.kind.labelRes),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
                 Text(
-                    text = rule.pattern,
+                    text = displayPattern,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = colors.onSurface,
                     maxLines = 1,
@@ -1064,7 +1165,7 @@ private fun BlockRuleCard(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Delete,
-                    contentDescription = stringResource(R.string.blocking_remove_rule_cd_format, rule.pattern),
+                    contentDescription = stringResource(R.string.blocking_remove_rule_cd_format, displayPattern),
                     tint = colors.error,
                 )
             }
@@ -1075,10 +1176,10 @@ private fun BlockRuleCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddBlockRuleOverlay(
-    selectedType: BlockRuleType,
+    selectedKind: BlockingRuleKind,
     pattern: String,
     errorText: String?,
-    onSelectType: (BlockRuleType) -> Unit,
+    onSelectKind: (BlockingRuleKind) -> Unit,
     onPatternChanged: (String) -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit,
@@ -1114,47 +1215,71 @@ private fun AddBlockRuleOverlay(
                         .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                for (type in BlockRuleType.entries) {
-                    val isSelected = type == selectedType
+                for (kind in BlockingRuleKind.entries) {
+                    val isSelected = kind == selectedKind
                     PrivateSmsFilterChip(
                         selected = isSelected,
-                        onClick = { onSelectType(type) },
-                        label = { Text(stringResource(type.labelRes)) },
-                        modifier = Modifier.testTag("draft_rule_type_${type.name}"),
+                        onClick = { onSelectKind(kind) },
+                        label = { Text(stringResource(kind.labelRes)) },
+                        modifier = Modifier.testTag("draft_rule_type_${kind.name}"),
                     )
                 }
             }
-            OutlinedTextField(
-                value = pattern,
-                onValueChange = onPatternChanged,
-                label = {
+            if (selectedKind == BlockingRuleKind.NON_NUMERIC) {
+                Surface(
+                    color = colors.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("add_block_rule_non_numeric_hint"),
+                ) {
                     Text(
-                        stringResource(
-                            R.string.blocking_rule_value_label_format,
-                            stringResource(selectedType.labelRes),
-                        ),
+                        text = stringResource(R.string.blocking_hint_non_numeric),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp),
                     )
-                },
-                placeholder = {
-                    Text(
-                        when (selectedType) {
-                            BlockRuleType.SENDER -> stringResource(R.string.blocking_placeholder_sender)
-                            BlockRuleType.HEADER -> stringResource(R.string.blocking_placeholder_header)
-                            BlockRuleType.PREFIX -> stringResource(R.string.blocking_placeholder_prefix)
-                            BlockRuleType.KEYWORD -> stringResource(R.string.blocking_placeholder_keyword)
-                        },
+                }
+            } else {
+                OutlinedTextField(
+                    value = pattern,
+                    onValueChange = onPatternChanged,
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.blocking_rule_value_label_format,
+                                stringResource(selectedKind.labelRes),
+                            ),
+                        )
+                    },
+                    placeholder = {
+                        selectedKind.placeholderRes?.let { Text(stringResource(it)) }
+                    },
+                    isError = errorText != null,
+                    supportingText = {
+                        val helperText = errorText ?: selectedKind.helperHintRes?.let { stringResource(it) }
+                        if (helperText != null) {
+                            Text(helperText)
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = PrivateSmsTextFieldDefaults.outlinedColors(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("add_block_rule_input"),
+                )
+                if (selectedKind == BlockingRuleKind.INTERNATIONAL_PREFIX) {
+                    PrivateSmsFilterChip(
+                        selected = pattern.trim() == ExtendedBlockRuleMatcher.NON_LOCAL_INTERNATIONAL_INPUT,
+                        onClick = { onPatternChanged(ExtendedBlockRuleMatcher.NON_LOCAL_INTERNATIONAL_INPUT) },
+                        label = { Text(stringResource(R.string.blocking_intl_non_local_quick_cta)) },
+                        modifier = Modifier.testTag("add_block_rule_intl_non_local_chip"),
                     )
-                },
-                isError = errorText != null,
-                supportingText = errorText?.let { err -> { Text(err) } },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("add_block_rule_input"),
-            )
+                }
+            }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
