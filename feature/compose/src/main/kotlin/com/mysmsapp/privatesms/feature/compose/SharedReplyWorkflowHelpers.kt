@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolv
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
 import java.text.Normalizer
+import java.util.Locale
 
 /**
  * Metadata key for persisting whether GSM-7 simple-characters conversion is enabled in composers.
@@ -159,7 +160,7 @@ sealed interface StrictMmsAttachmentLoadResult {
         fun formatErrorMessage(): String {
             val names =
                 unreadableAttachments
-                    .map { it.displayName.trim().ifEmpty { "attachment" } }
+                    .map { sanitizeAttachmentDisplayName(it.displayName) }
                     .distinct()
             return when (names.size) {
                 0 -> "Could not read selected attachment. Please pick the file again."
@@ -170,6 +171,16 @@ sealed interface StrictMmsAttachmentLoadResult {
             }
         }
     }
+}
+
+private fun sanitizeAttachmentDisplayName(rawName: String): String {
+    val trimmed = rawName.trim()
+    if (trimmed.isEmpty()) return "attachment"
+    val lower = trimmed.lowercase(Locale.ROOT)
+    if (lower.startsWith("content://") || lower.startsWith("file://")) {
+        return "attachment"
+    }
+    return trimmed
 }
 
 /**

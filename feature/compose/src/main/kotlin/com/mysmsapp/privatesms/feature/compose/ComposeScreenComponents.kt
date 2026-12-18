@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContactPage
@@ -23,8 +22,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
@@ -183,8 +181,7 @@ internal fun ComposeControlsAndCounterRow(
 
             if (showSimpleCharsChip) {
                 val simpleCharsCd = stringResource(R.string.compose_simple_chars_cd)
-                val colors = MaterialTheme.colorScheme
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = uiState.simpleCharactersEnabled,
                     onClick = { onToggleSimpleCharacters.invoke(!uiState.simpleCharactersEnabled) },
                     label = {
@@ -193,31 +190,10 @@ internal fun ComposeControlsAndCounterRow(
                             style = MaterialTheme.typography.labelMedium,
                         )
                     },
-                    leadingIcon =
-                        if (uiState.simpleCharactersEnabled) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    border =
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = uiState.simpleCharactersEnabled,
-                            borderColor = colors.outline,
-                            selectedBorderColor = colors.primary,
-                            selectedBorderWidth = 1.5.dp,
-                        ),
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
                             .semantics { contentDescription = simpleCharsCd }
-                            .testTag("compose_simple_chars_toggle"),
+                            .testTag(ComposeTestTags.SIMPLE_CHARS_TOGGLE),
                 )
             }
         }
@@ -260,19 +236,39 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
             isOverMmsBudget = effectiveMmsBudget?.isOverBudget == true,
             warningLevel = warningLevel,
         )
-    Text(
-        text = statusCounterText,
-        modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),
-        style = MaterialTheme.typography.bodySmall.copy(fontWeight = counterFontWeight),
-        color = counterColor,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
-    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = statusCounterText,
+            modifier = Modifier.testTag(ComposeTestTags.SEGMENT_COUNTER),
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = counterFontWeight),
+            color = counterColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (segmentMetrics != null && segmentMetrics.charCount > 0) {
+            Text(
+                text =
+                    stringResource(
+                        R.string.compose_segment_remaining_format,
+                        segmentMetrics.remainingInCurrentSegment,
+                    ),
+                modifier = Modifier.testTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = counterFontWeight),
+                color = counterColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 @Composable
-private fun resolveComposeStatusCounterStyle(
+internal fun resolveComposeStatusCounterStyle(
     isOverMmsBudget: Boolean,
     warningLevel: SmsSegmentWarningLevel,
 ): Pair<androidx.compose.ui.graphics.Color, FontWeight> {
@@ -285,10 +281,10 @@ private fun resolveComposeStatusCounterStyle(
             else -> colors.onSurfaceVariant
         }
     val weight =
-        if (isOverMmsBudget || warningLevel != SmsSegmentWarningLevel.NONE) {
-            FontWeight.SemiBold
-        } else {
-            FontWeight.Normal
+        when {
+            isOverMmsBudget -> FontWeight.SemiBold
+            warningLevel != SmsSegmentWarningLevel.NONE -> FontWeight.Medium
+            else -> FontWeight.Normal
         }
     return color to weight
 }
@@ -447,7 +443,7 @@ internal fun ObserveComposeCompletionEffects(
     uiState: ComposeUiState,
     defaultSentConfirmation: String,
     defaultScheduledConfirmation: String,
-    onMessageSent: () -> Unit,
+    onMessageSent: (String) -> Unit,
     onMessageSentWithConfirmation: ((String) -> Unit)?,
     onMessageScheduled: (String) -> Unit,
 ) {
@@ -457,7 +453,7 @@ internal fun ObserveComposeCompletionEffects(
             if (onMessageSentWithConfirmation != null) {
                 onMessageSentWithConfirmation(confirmation)
             } else {
-                onMessageSent()
+                onMessageSent(confirmation)
             }
         }
     }

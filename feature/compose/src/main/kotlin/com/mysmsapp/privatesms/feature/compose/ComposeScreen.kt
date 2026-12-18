@@ -105,6 +105,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.SmsEncoding
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
@@ -177,6 +178,8 @@ object ComposeTestTags {
     const val SEND_LOADING_INDICATOR = "compose_send_loading_indicator"
     const val SIM_CHIP = "compose_sim_chip"
     const val SEGMENT_COUNTER = "compose_segment_counter"
+    const val SEGMENT_REMAINING_COUNTER = "compose_segment_remaining_counter"
+    const val SIMPLE_CHARS_TOGGLE = "compose_simple_chars_toggle"
     const val SIM_PERMISSION_DIALOG = "compose_sim_permission_dialog"
     const val ATTACH_BUTTON = "compose_attach_button"
     const val ATTACHMENT_STRIP = "compose_attachment_strip"
@@ -1949,8 +1952,8 @@ fun ComposeRoute(
     initialRecipients: String = "",
     initialBody: String = "",
     onBackClick: () -> Unit,
-    onMessageSent: () -> Unit = onBackClick,
-    onMessageScheduled: (String) -> Unit = { onMessageSent() },
+    onMessageSent: (String) -> Unit = { onBackClick() },
+    onMessageScheduled: (String) -> Unit = { onMessageSent(it) },
     initialAttachmentUris: List<String> = emptyList(),
     onMessageSentWithConfirmation: ((String) -> Unit)? = null,
 ) {
@@ -2652,15 +2655,27 @@ fun ComposeScreen(
                 } else {
                     stringResource(R.string.compose_schedule_part_plural_format, segmentMetrics.segmentCount)
                 }
-            ScheduleSendModalBottomSheet(
-                selectedPreset = uiState.selectedPreset.toSharedPreset(),
-                customScheduledEpochMillis = uiState.customScheduledEpochMillis,
-                simAndPartSummary =
+            val encodingLabel = if (segmentMetrics.encoding == SmsEncoding.UCS_2) "UCS-2" else "GSM-7"
+            val simAndPartSummary =
+                if (segmentMetrics.charCount > 0) {
+                    stringResource(
+                        R.string.compose_schedule_sim_part_remaining_format,
+                        uiState.selectedSimChipLabel,
+                        partLabel,
+                        segmentMetrics.remainingInCurrentSegment,
+                        encodingLabel,
+                    )
+                } else {
                     stringResource(
                         R.string.compose_schedule_sim_part_format,
                         uiState.selectedSimChipLabel,
                         partLabel,
-                    ),
+                    )
+                }
+            ScheduleSendModalBottomSheet(
+                selectedPreset = uiState.selectedPreset.toSharedPreset(),
+                customScheduledEpochMillis = uiState.customScheduledEpochMillis,
+                simAndPartSummary = simAndPartSummary,
                 canScheduleExactAlarms = uiState.canScheduleExactAlarms,
                 laterTodayLabel = stringResource(R.string.compose_schedule_tonight_label),
                 laterTodayTimeText = "",
