@@ -69,6 +69,8 @@ class BackupWorkerFactory(
 }
 
 object BackupScheduler {
+    const val MONTHLY_REPEAT_INTERVAL_DAYS: Long = 30L
+
     /**
      * Builds a [PeriodicWorkRequest] that uses [NetworkType.NOT_REQUIRED] so primary SAF
      * backups execute reliably across 14+ days offline without OAuth or Wi-Fi blockers.
@@ -79,6 +81,7 @@ object BackupScheduler {
                 ScheduleFrequency.MANUAL -> return null
                 ScheduleFrequency.DAILY -> 1L
                 ScheduleFrequency.WEEKLY -> 7L
+                ScheduleFrequency.MONTHLY -> MONTHLY_REPEAT_INTERVAL_DAYS
             }
 
         val constraints =
