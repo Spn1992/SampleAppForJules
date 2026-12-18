@@ -1,27 +1,30 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import java.util.Locale
 
 enum class PassbookDirectionFilter(
     val label: String,
+    @StringRes val labelResId: Int,
 ) {
-    ALL("All"),
-    DEBIT("Debits"),
-    CREDIT("Credits"),
+    ALL("All", R.string.passbook_direction_all),
+    DEBIT("Debits", R.string.passbook_direction_debit),
+    CREDIT("Credits", R.string.passbook_direction_credit),
 }
 
 enum class PassbookExpenseCategory(
     val label: String,
+    @StringRes val labelResId: Int,
 ) {
-    FOOD_AND_DINING("Food & Dining"),
-    BILLS_AND_UTILITIES("Bills & Utilities"),
-    SHOPPING("Shopping"),
-    TRAVEL("Travel"),
-    SUBSCRIPTIONS("Subscriptions"),
-    TRANSFERS("Transfers"),
-    OTHER("Other"),
+    FOOD_AND_DINING("Food & Dining", R.string.passbook_category_food_and_dining),
+    BILLS_AND_UTILITIES("Bills & Utilities", R.string.passbook_category_bills_and_utilities),
+    SHOPPING("Shopping", R.string.passbook_category_shopping),
+    TRAVEL("Travel", R.string.passbook_category_travel),
+    SUBSCRIPTIONS("Subscriptions", R.string.passbook_category_subscriptions),
+    TRANSFERS("Transfers", R.string.passbook_category_transfers),
+    OTHER("Other", R.string.passbook_category_other),
     ;
 
     companion object {
@@ -193,9 +196,4 @@ object PassbookExpenseCategorizer {
             else -> PassbookExpenseCategory.OTHER
         }
     }
-
-    fun categorize(
-        txn: FinancialTransaction,
-        categoryOverrides: Map<String, PassbookExpenseCategory>,
-    ): PassbookExpenseCategory = categorize(txn, categoryOverrides[txn.id])
 }

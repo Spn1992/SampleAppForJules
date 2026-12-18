@@ -59,7 +59,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -76,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -99,6 +99,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -150,6 +151,7 @@ fun PassbookScreen(
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
+    val resources = LocalResources.current
     val coroutineScope = rememberCoroutineScope()
     val effectiveOnSetCategoryOverride: (String, PassbookExpenseCategory?) -> Unit =
         onSetCategoryOverride ?: { txnId, category ->
@@ -213,7 +215,9 @@ fun PassbookScreen(
                         localCsvFeedback =
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    val out = opener() ?: error("Could not open CSV export file")
+                                    val out =
+                                        opener()
+                                            ?: error(resources.getString(R.string.passbook_csv_export_open_error))
                                     out.use { stream ->
                                         PassbookCsvExporter.writeTransactionsToStream(
                                             transactions = txns,
@@ -224,9 +228,15 @@ fun PassbookScreen(
                                 }
                             }.fold(
                                 onSuccess = { count ->
-                                    "Exported $count settled transaction(s) to unencrypted CSV (${scope.label})."
+                                    resources.getString(
+                                        R.string.passbook_csv_export_success,
+                                        count,
+                                        resources.getString(scope.labelResId),
+                                    )
                                 },
-                                onFailure = { err -> err.message ?: "CSV export failed" },
+                                onFailure = { err ->
+                                    err.message ?: resources.getString(R.string.passbook_csv_export_failed)
+                                },
                             )
                     }
                 }
@@ -1201,19 +1211,19 @@ private fun UpcomingAutoPayBanner(
                         Text(
                             text = "${notice.merchantDisplayName} · $shortBank ··${notice.last4}",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                         Text(
                             text = statusDetail,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = InrCurrencyFormatter.formatMaskedOrValue(notice.amountPaise, hideBalances),
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
             }
@@ -1305,7 +1315,7 @@ internal fun ActivityTransactionRow(
 
                 if (categoryOverride != null) {
                     StateBadgePill(
-                        text = categoryOverride.label,
+                        text = stringResource(categoryOverride.labelResId),
                         backgroundColor = MaterialTheme.colorScheme.primaryContainer,
                         textColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
@@ -1468,10 +1478,10 @@ private fun TransactionDetailOverlay(
             }
 
             // Merchant link override
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = merchantInput,
                 onValueChange = { merchantInput = it },
-                label = { Text(stringResource(R.string.passbook_detail_merchant_label)) },
+                label = stringResource(R.string.passbook_detail_merchant_label),
                 singleLine = true,
                 modifier =
                     Modifier
@@ -1526,9 +1536,9 @@ private fun TransactionDetailOverlay(
                             FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = isSelected,
-                                borderColor = MaterialTheme.colorScheme.outline,
-                                selectedBorderColor = Color.Transparent,
-                                selectedBorderWidth = 0.dp,
+                                borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                                selectedBorderWidth = 1.5.dp,
                             ),
                         modifier =
                             Modifier
@@ -1581,14 +1591,14 @@ private fun CategoryOverrideSelector(
     ) {
         val isAutoSelected = currentCategoryOverride == null
         CategoryOptionChip(
-            label = stringResource(R.string.passbook_detail_category_auto, autoCategory.label),
+            label = stringResource(R.string.passbook_detail_category_auto, stringResource(autoCategory.labelResId)),
             isSelected = isAutoSelected,
             testTag = "category_chip_AUTO",
             onClick = { onSelectCategoryOverride(null) },
         )
         PassbookExpenseCategory.entries.forEach { category ->
             CategoryOptionChip(
-                label = category.label,
+                label = stringResource(category.labelResId),
                 isSelected = currentCategoryOverride == category,
                 testTag = "category_chip_${category.name}",
                 onClick = { onSelectCategoryOverride(category) },
@@ -1638,9 +1648,9 @@ private fun CategoryOptionChip(
             FilterChipDefaults.filterChipBorder(
                 enabled = true,
                 selected = isSelected,
-                borderColor = MaterialTheme.colorScheme.outline,
-                selectedBorderColor = Color.Transparent,
-                selectedBorderWidth = 0.dp,
+                borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
+                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                selectedBorderWidth = 1.5.dp,
             ),
         modifier =
             Modifier

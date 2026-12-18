@@ -87,10 +87,6 @@ data class PassbookBudgetSummary(
 ) {
     val hasAnyBudget: Boolean
         get() = overallProgress != null || categoryProgresses.isNotEmpty()
-
-    companion object {
-        val EMPTY = PassbookBudgetSummary()
-    }
 }
 
 /**

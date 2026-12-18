@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +59,7 @@ import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
 object PassbookBudgetTestTags {
@@ -133,10 +134,11 @@ internal fun PassbookBudgetHeroStrip(
                         },
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text =
@@ -207,7 +209,7 @@ internal fun PassbookBudgetAlertBannerItem(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scopeLabel = alert.category?.label ?: stringResource(R.string.passbook_budget_overall_label)
+    val scopeLabel = alert.category?.let { stringResource(it.labelResId) } ?: stringResource(R.string.passbook_budget_overall_label)
     val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
     val containerColor =
         if (isExceeded) {
@@ -342,10 +344,11 @@ internal fun PassbookCategoryBudgetsCard(
                             InrCurrencyFormatter.formatMaskedOrValue(progress.remainingPaise, hideBalances),
                         )
                     }
+                val categoryLabel = stringResource(category.labelResId)
                 val rowCd =
                     stringResource(
                         R.string.passbook_budget_progress_cd,
-                        category.label,
+                        categoryLabel,
                         progress.utilizationPercent,
                         spentLabel,
                         limitLabel,
@@ -366,13 +369,14 @@ internal fun PassbookCategoryBudgetsCard(
                             },
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = category.label,
+                            text = categoryLabel,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -472,13 +476,16 @@ internal fun PassbookBudgetEditorDialog(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
-            Text(
-                text = stringResource(R.string.passbook_budget_dialog_scope_label),
+            SectionHeader(
+                title = stringResource(R.string.passbook_budget_dialog_scope_label),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -486,13 +493,15 @@ internal fun PassbookBudgetEditorDialog(
                     selected = selectedCategory == null,
                     onClick = { selectedCategory = null },
                     label = { Text(stringResource(R.string.passbook_budget_dialog_scope_overall)) },
+                    role = Role.RadioButton,
                     modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChip(null)),
                 )
                 PassbookExpenseCategory.entries.forEach { category ->
                     PrivateSmsFilterChip(
                         selected = selectedCategory == category,
                         onClick = { selectedCategory = category },
-                        label = { Text(category.label) },
+                        label = { Text(stringResource(category.labelResId)) },
+                        role = Role.RadioButton,
                         modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChip(category)),
                     )
                 }
@@ -550,7 +559,7 @@ internal fun PassbookBudgetEditorDialog(
             }
 
             if (currentConfig != null) {
-                OutlinedButton(
+                PrivateSmsOutlinedButton(
                     onClick = {
                         onClear(selectedCategory, monthOnly)
                         onDismiss()
@@ -558,17 +567,17 @@ internal fun PassbookBudgetEditorDialog(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
                             .testTag(PassbookBudgetTestTags.BUDGET_CLEAR_BUTTON),
                 ) {
                     Text(stringResource(R.string.passbook_budget_dialog_clear))
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
                     onClick = onDismiss,
