@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -188,11 +191,18 @@ fun PrivateSmsOutlinedButton(
 }
 
 /**
- * Shared accessible Material 3 [FilterChip] whose unselected border defaults to opaque
- * `LocalPrivateSmsExtendedColors.current.controlBorder` (>= 3:1 across Light, Dark, and AMOLED),
- * preserving `minimumInteractiveComponentSize()` and optional [Role] semantics (e.g. [Role.RadioButton]).
+ * Shared accessible Material 3 [FilterChip] satisfying WCAG 2.2 SC 1.4.1 (Use of Color) and
+ * SC 1.4.11 (Non-text Contrast) across Light, Dark, and AMOLED themes:
+ * - Renders a decorative [Icons.Filled.Check] leading icon by default when [selected] is `true`
+ *   (customizable via [selectedLeadingIcon] and swapping cleanly with unselected [leadingIcon]).
+ * - Maintains a visible `1.5.dp` `primary` selected border alongside the `1.dp` opaque
+ *   `LocalPrivateSmsExtendedColors.current.controlBorder` unselected border.
+ * - Preserves `minimumInteractiveComponentSize()` and optional [Role] semantics (e.g. [Role.RadioButton]).
  */
+const val PRIVATE_SMS_FILTER_CHIP_CHECK_TAG = "private_sms_filter_chip_selected_icon"
+
 @Composable
+@Suppress("LongParameterList")
 fun PrivateSmsFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
@@ -209,22 +219,42 @@ fun PrivateSmsFilterChip(
             enabled = enabled,
             selected = selected,
             borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
+            selectedBorderColor = MaterialTheme.colorScheme.primary,
             borderWidth = 1.dp,
+            selectedBorderWidth = 1.5.dp,
         ),
+    selectedLeadingIcon: (@Composable () -> Unit)? = {
+        Icon(
+            imageVector = Icons.Filled.Check,
+            contentDescription = null,
+            modifier =
+                Modifier
+                    .size(FilterChipDefaults.IconSize)
+                    .testTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG),
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+    },
 ) {
     val chipModifier =
         modifier
             .minimumInteractiveComponentSize()
+            .heightIn(min = 48.dp)
             .let { base ->
                 if (role != null) base.semantics { this.role = role } else base
             }
+    val resolvedLeadingIcon: (@Composable () -> Unit)? =
+        if (selected) {
+            selectedLeadingIcon ?: leadingIcon
+        } else {
+            leadingIcon
+        }
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = label,
         modifier = chipModifier,
         enabled = enabled,
-        leadingIcon = leadingIcon,
+        leadingIcon = resolvedLeadingIcon,
         trailingIcon = trailingIcon,
         shape = shape,
         colors = colors,

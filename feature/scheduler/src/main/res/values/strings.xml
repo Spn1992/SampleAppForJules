@@ -8,6 +8,7 @@
     <string name="scheduler_sheet_dismiss">Dismiss</string>
     <string name="scheduler_sheet_edit_header">Edit scheduled message</string>
     <string name="scheduler_sheet_edit_body_label">Message text</string>
+    <string name="scheduler_sheet_edit_body_required_error">Enter a message before saving.</string>
     <string name="scheduler_sheet_edit_reschedule_label">Send time</string>
     <string name="scheduler_sheet_edit_preset_keep">Keep current time</string>
     <string name="scheduler_sheet_edit_preset_15m">+15 min</string>

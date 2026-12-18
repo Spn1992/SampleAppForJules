@@ -170,4 +170,43 @@ class PrivateSmsInputFieldsTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
+
+    @Test
+    fun `PrivateSmsLabeledTextField exposes Error semantics, Polite liveRegion, and error precedence over helper text`() {
+        var value by mutableStateOf("")
+        var error by mutableStateOf<String?>("Title is required")
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsLabeledTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    label = "Reminder title",
+                    supportingText = "Shown when valid",
+                    errorMessage = error,
+                    errorTestTag = "title_error_text",
+                    modifier = Modifier.fillMaxWidth().testTag("title_input"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("title_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Title is required"))
+        composeRule
+            .onNodeWithTag("title_error_text", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule.onNodeWithText("Title is required").assertIsDisplayed()
+        composeRule.onNodeWithText("Shown when valid").assertDoesNotExist()
+
+        error = null
+        composeRule.waitForIdle()
+
+        val fieldSemantics = composeRule.onNodeWithTag("title_input").fetchSemanticsNode().config
+        assertNull(fieldSemantics.getOrElseNullable(SemanticsProperties.Error) { null })
+        composeRule.onNodeWithTag("title_error_text", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Shown when valid").assertIsDisplayed()
+    }
 }

@@ -28,6 +28,8 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatch
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,7 +37,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -73,9 +77,11 @@ class RemindersViewModel
             val armedDirectBootCount: Int,
             val isFinanceLocked: Boolean,
             val errorState: RemindersErrorState? = null,
+            val pendingCompletionIds: Set<String> = emptySet(),
         )
 
         private val errorFlow = MutableStateFlow<RemindersErrorState?>(null)
+        private val pendingCompletionIdsFlow = MutableStateFlow<Set<String>>(emptySet())
 
         private val isFinanceLockedFlow: Flow<Boolean> =
             combine(
@@ -94,12 +100,14 @@ class RemindersViewModel
                 coordinator.armedDirectBootCount,
                 isFinanceLockedFlow,
                 errorFlow,
-            ) { canExact, armedCount, isFinanceLocked, errorState ->
+                pendingCompletionIdsFlow,
+            ) { canExact, armedCount, isFinanceLocked, errorState, pendingCompletionIds ->
                 RemindersGateState(
                     canScheduleExactAlarms = canExact,
                     armedDirectBootCount = armedCount,
                     isFinanceLocked = isFinanceLocked,
                     errorState = errorState,
+                    pendingCompletionIds = pendingCompletionIds,
                 )
             }
 
@@ -147,6 +155,7 @@ class RemindersViewModel
                     armedDirectBootCount = gateState.armedDirectBootCount,
                     contactsResolver = contactsResolver,
                     contactDisplayNameCache = contactDisplayNameCache,
+                    pendingCompletionIds = gateState.pendingCompletionIds,
                 ).copy(
                     isFinanceLocked = gateState.isFinanceLocked,
                     errorMessage = gateState.errorState?.message,
@@ -204,9 +213,63 @@ class RemindersViewModel
         }
 
         fun onMarkReminderCompleted(reminderId: String) {
+            pendingCompletionIdsFlow.update { it - reminderId }
             runMutation("Could not mark reminder as completed.") {
                 coordinator.markReminderCompleted(reminderId)
             }
+        }
+
+        fun onStageReminderCompletion(reminderId: String) {
+            val previousIds = pendingCompletionIdsFlow.getAndUpdate { setOf(reminderId) } - reminderId
+            if (previousIds.isNotEmpty()) {
+                commitReminderCompletions(previousIds)
+            }
+        }
+
+        fun onCancelStagedReminderCompletion(reminderId: String) {
+            pendingCompletionIdsFlow.update { it - reminderId }
+        }
+
+        fun onCommitStagedReminderCompletion(reminderId: String) {
+            var shouldCommit = false
+            pendingCompletionIdsFlow.update { current ->
+                if (reminderId in current) {
+                    shouldCommit = true
+                    current - reminderId
+                } else {
+                    current
+                }
+            }
+            if (shouldCommit) {
+                commitReminderCompletions(setOf(reminderId))
+            }
+        }
+
+        fun flushStagedCompletions() {
+            val toCommit = pendingCompletionIdsFlow.getAndUpdate { emptySet() }
+            if (toCommit.isNotEmpty()) {
+                commitReminderCompletions(toCommit)
+            }
+        }
+
+        private fun commitReminderCompletions(reminderIds: Set<String>) {
+            runMutation("Could not mark reminder as completed.") {
+                reminderIds.forEach { id ->
+                    coordinator.markReminderCompleted(id)
+                }
+            }
+        }
+
+        override fun onCleared() {
+            val toCommit = pendingCompletionIdsFlow.getAndUpdate { emptySet() }
+            if (toCommit.isNotEmpty()) {
+                CoroutineScope(SupervisorJob() + dispatcherProvider.io).launch {
+                    toCommit.forEach { id ->
+                        runCatching { coordinator.markReminderCompleted(id) }
+                    }
+                }
+            }
+            super.onCleared()
         }
 
         fun onConfirmSuggestedReminder(reminderId: String) {
@@ -301,19 +364,8 @@ class RemindersViewModel
                     title = trimmedTitle,
                     reminderType = reminderType,
                     eventEpochMillis = triggerEpochMillis,
+                    recurrenceRule = normalizedRecurrenceRule,
                 )
-                withContext(dispatcherProvider.io) {
-                    reminderDao.getReminderWithSchedules(reminderId)?.reminder?.let { existing ->
-                        if (existing.recurrenceRule != normalizedRecurrenceRule) {
-                            reminderDao.upsertReminder(
-                                existing.copy(
-                                    recurrenceRule = normalizedRecurrenceRule,
-                                    updatedAtEpochMillis = System.currentTimeMillis(),
-                                ),
-                            )
-                        }
-                    }
-                }
             }
         }
 
@@ -370,6 +422,7 @@ private fun buildRemindersUiState(
     armedDirectBootCount: Int,
     contactsResolver: ContactsResolver,
     contactDisplayNameCache: RemindersContactDisplayNameCache,
+    pendingCompletionIds: Set<String> = emptySet(),
 ): RemindersUiState {
     val suggestedCards =
         reminders
@@ -378,8 +431,10 @@ private fun buildRemindersUiState(
 
     val activeCards =
         reminders
-            .filter { it.reminder.status == ReminderStatus.ACTIVE.name }
-            .map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = false) }
+            .filter {
+                it.reminder.status == ReminderStatus.ACTIVE.name &&
+                    it.reminder.reminderId !in pendingCompletionIds
+            }.map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = false) }
 
     val completedCards =
         reminders

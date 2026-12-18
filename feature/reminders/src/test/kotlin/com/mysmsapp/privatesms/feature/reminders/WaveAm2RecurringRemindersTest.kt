@@ -9,6 +9,10 @@ import android.graphics.Canvas
 import android.os.Build
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -317,6 +322,155 @@ class WaveAm2RecurringRemindersTest {
             val clearedCard = afterClear.activeReminders.first { it.reminderId == seededId }
             assertNull(clearedCard.repeatLabel)
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recurringReminder_stagedCompletionUndoPreservesDueDateAndAlarms_andDismissOrFlushCommitsOnce() =
+        runBlocking {
+            val viewModel = buildViewModel()
+            val now = System.currentTimeMillis()
+            val firstDueMillis = now + 86_400_000L
+            val secondDueMillis = now + 2 * 86_400_000L
+            val firstId = "12121212-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+            val firstScheduleId = "34343434-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+            val secondId = "56565656-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+            val secondScheduleId = "78787878-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+            database.reminderScheduleDao().upsertReminderWithSchedule(
+                ReminderEntity(
+                    reminderId = firstId,
+                    reminderType = ReminderType.BILL.name,
+                    title = "Weekly Groceries",
+                    eventEpochMillis = firstDueMillis,
+                    status = ReminderStatus.ACTIVE.name,
+                    recurrenceRule = "FREQ=WEEKLY;INTERVAL=1",
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+                ReminderScheduleEntity(
+                    scheduleId = firstScheduleId,
+                    reminderId = firstId,
+                    triggerEpochMillis = firstDueMillis,
+                    exactAlarmGranted = true,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+            database.reminderScheduleDao().upsertReminderWithSchedule(
+                ReminderEntity(
+                    reminderId = secondId,
+                    reminderType = ReminderType.CUSTOM.name,
+                    title = "Daily Stretch",
+                    eventEpochMillis = secondDueMillis,
+                    status = ReminderStatus.ACTIVE.name,
+                    recurrenceRule = "FREQ=DAILY;INTERVAL=1",
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+                ReminderScheduleEntity(
+                    scheduleId = secondScheduleId,
+                    reminderId = secondId,
+                    triggerEpochMillis = secondDueMillis,
+                    exactAlarmGranted = true,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+
+            viewModel.uiState.first { state ->
+                state.activeReminders.any { it.reminderId == firstId } &&
+                    state.activeReminders.any { it.reminderId == secondId }
+            }
+
+            // 1. Stage completion -> hidden from active list, Room row & schedule untouched
+            viewModel.onStageReminderCompletion(firstId)
+            val stagedState = viewModel.uiState.first { state -> state.activeReminders.none { it.reminderId == firstId } }
+            assertTrue(stagedState.activeReminders.any { it.reminderId == secondId })
+            val duringStage = database.reminderScheduleDao().getReminderWithSchedules(firstId)!!
+            assertEquals(firstDueMillis, duringStage.reminder.eventEpochMillis)
+            assertEquals(listOf(firstScheduleId), duringStage.schedules.map { it.scheduleId })
+
+            // 2. Undo cancels staged completion -> reappears with original due date & schedule untouched
+            viewModel.onCancelStagedReminderCompletion(firstId)
+            val restoredState = viewModel.uiState.first { state -> state.activeReminders.any { it.reminderId == firstId } }
+            assertEquals(firstDueMillis, restoredState.activeReminders.first { it.reminderId == firstId }.eventEpochMillis)
+            val afterUndo = database.reminderScheduleDao().getReminderWithSchedules(firstId)!!
+            assertEquals(firstDueMillis, afterUndo.reminder.eventEpochMillis)
+            assertEquals(listOf(firstScheduleId), afterUndo.schedules.map { it.scheduleId })
+
+            // 3. Stage first, then stage second -> first flushes and advances once; second is staged
+            viewModel.onStageReminderCompletion(firstId)
+            viewModel.onStageReminderCompletion(secondId)
+            val afterFirstFlush = database.reminderScheduleDao().getReminderWithSchedules(firstId)!!
+            val advancedFirstDueMillis = afterFirstFlush.reminder.eventEpochMillis
+            assertTrue("Expected recurring reminder to advance on flush", advancedFirstDueMillis > firstDueMillis)
+
+            // Late dismiss callback for already-flushed firstId must be idempotent (no double-advance)
+            viewModel.onCommitStagedReminderCompletion(firstId)
+            assertEquals(
+                advancedFirstDueMillis,
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules(firstId)!!
+                    .reminder.eventEpochMillis,
+            )
+
+            // 4. Flush remaining staged completion (e.g. leaving composition) commits secondId
+            viewModel.flushStagedCompletions()
+            val afterSecondFlush = database.reminderScheduleDao().getReminderWithSchedules(secondId)!!
+            assertTrue(
+                "Expected second recurring reminder to advance on flush",
+                afterSecondFlush.reminder.eventEpochMillis > secondDueMillis,
+            )
+        }
+
+    @Test
+    fun reminderEditorBottomSheet_showsProgrammaticErrorAndPoliteLiveRegionWhenTitleBlank() {
+        val fixedNow = Instant.parse("2026-05-15T10:00:00Z").toEpochMilli()
+        var saveCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                ReminderEditorBottomSheet(
+                    sheetTitle = "New Reminder",
+                    initialTitle = "",
+                    initialType = ReminderType.CUSTOM,
+                    initialEventEpochMillis = null,
+                    nowProvider = { fixedNow },
+                    onDismiss = {},
+                    onSave = { _, _, _, _ -> saveCount++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Initially no error before user interacts or attempts save
+        composeRule.onNodeWithTag("new_reminder_title_error", useUnmergedTree = true).assertDoesNotExist()
+
+        // Attempting to save while blank shows programmatic error and blocks save
+        composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, saveCount)
+        composeRule
+            .onNodeWithTag("new_reminder_title_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Enter a reminder title."))
+        composeRule
+            .onNodeWithTag("new_reminder_title_error", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        // Typing a title clears the error; clearing it again re-displays error (dirty state)
+        composeRule.onNodeWithTag("new_reminder_title_input").performTextInput("Pay rent")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_reminder_title_error", useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("new_reminder_title_input").performTextClearance()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("new_reminder_title_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Enter a reminder title."))
+        composeRule.onNodeWithTag("new_reminder_title_error", useUnmergedTree = true).assertIsDisplayed()
+    }
 
     @Suppress("LongMethod")
     private fun buildViewModel(): RemindersViewModel {
