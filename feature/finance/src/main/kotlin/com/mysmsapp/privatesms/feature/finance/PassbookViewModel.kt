@@ -1073,7 +1073,7 @@ class PassbookViewModel(
                 )
             val nextOverrides = current.userOverrides + (transactionId to override)
             val repo = repository
-            val nextSummary =
+            val overrideResult =
                 computeOverriddenSummary(
                     repo = repo,
                     engine = engine,
@@ -1087,6 +1087,7 @@ class PassbookViewModel(
                     now = now,
                     monthLabelOverride = monthLabelOverrideFlow.value,
                 )
+            val nextSummary = overrideResult.summary
             if (repo != null) {
                 latestPersistedSnapshot =
                     PersistedLedgerSnapshot(
@@ -1107,10 +1108,11 @@ class PassbookViewModel(
                 withContext(ioDispatcher) {
                     repo.saveUserOverride(transactionId, newState, newMerchantName, now)
                     if (nextSummary.allTransactions.isNotEmpty()) {
-                        repo.persistDerivedLedgerOnly(
-                            summary = nextSummary,
+                        persistOverrideDelta(
+                            repo = repo,
+                            previous = overrideResult.previousSnapshot,
+                            nextSummary = nextSummary,
                             nowMillis = now,
-                            clearExistingDerived = true,
                         )
                     }
                 }
@@ -1130,6 +1132,56 @@ private data class PersistedLedgerSnapshot(
     val overrides: Map<String, UserTransactionOverride>,
 )
 
+private data class OverriddenSummaryResult(
+    val summary: MonthlyPassbookSummary,
+    val previousSnapshot: PersistedLedgerSnapshot?,
+)
+
+private suspend fun persistOverrideDelta(
+    repo: OfflinePassbookRepository,
+    previous: PersistedLedgerSnapshot?,
+    nextSummary: MonthlyPassbookSummary,
+    nowMillis: Long,
+) {
+    if (previous == null) {
+        repo.persistDerivedLedgerOnly(
+            summary = nextSummary,
+            nowMillis = nowMillis,
+            clearExistingDerived = true,
+        )
+        return
+    }
+    val prevTxnsById = previous.transactions.associateBy { it.id }
+    val prevAccountsById = previous.accounts.associateBy { it.accountId }
+    val prevRemindersById = previous.reminders.associateBy { it.reminderId }
+    val nextReminderIds = nextSummary.syncedReminders.mapTo(HashSet()) { it.reminderId }
+
+    val changedTransactions =
+        nextSummary.allTransactions.filter { txn -> prevTxnsById[txn.id] != txn }
+    val changedAccounts =
+        nextSummary.accounts.filter { account -> prevAccountsById[account.accountId] != account }
+    val changedReminders =
+        nextSummary.syncedReminders.filter { reminder -> prevRemindersById[reminder.reminderId] != reminder }
+    val removedReminderIds =
+        previous.reminders.mapNotNull { reminder ->
+            reminder.reminderId.takeIf { it !in nextReminderIds }
+        }
+    val hasDelta =
+        listOf(changedTransactions, changedAccounts, changedReminders, removedReminderIds)
+            .any { it.isNotEmpty() }
+    if (!hasDelta) {
+        return
+    }
+    repo.persistDerivedLedgerDelta(
+        accounts = changedAccounts,
+        transactions = changedTransactions,
+        reminders = changedReminders,
+        deletedReminderIds = removedReminderIds,
+        nowMillis = nowMillis,
+        pruneHiddenSuppressed = false,
+    )
+}
+
 @Suppress("LongParameterList")
 private suspend fun computeOverriddenSummary(
     repo: OfflinePassbookRepository?,
@@ -1140,13 +1192,17 @@ private suspend fun computeOverriddenSummary(
     nextOverrides: Map<String, UserTransactionOverride>,
     now: Long,
     monthLabelOverride: String?,
-): MonthlyPassbookSummary {
+): OverriddenSummaryResult {
     if (repo == null) {
-        return engine.processCorpus(
-            messages = current.messages,
-            userOverrides = nextOverrides,
-            referenceTimeEpochMillis = now,
-            monthLabelOverride = monthLabelOverride,
+        return OverriddenSummaryResult(
+            summary =
+                engine.processCorpus(
+                    messages = current.messages,
+                    userOverrides = nextOverrides,
+                    referenceTimeEpochMillis = now,
+                    monthLabelOverride = monthLabelOverride,
+                ),
+            previousSnapshot = null,
         )
     }
     val sourceTransactions =
@@ -1159,12 +1215,23 @@ private suspend fun computeOverriddenSummary(
     val sourceReminders =
         snapshot?.reminders?.takeIf { it.isNotEmpty() }
             ?: current.summary.syncedReminders
-    return engine.buildSummaryFromPersistedRows(
-        transactions = sourceTransactions,
-        accounts = sourceAccounts,
-        reminders = sourceReminders,
-        userOverrides = nextOverrides,
-        referenceTimeEpochMillis = now,
-        monthLabelOverride = monthLabelOverride,
+    val summary =
+        engine.buildSummaryFromPersistedRows(
+            transactions = sourceTransactions,
+            accounts = sourceAccounts,
+            reminders = sourceReminders,
+            userOverrides = nextOverrides,
+            referenceTimeEpochMillis = now,
+            monthLabelOverride = monthLabelOverride,
+        )
+    return OverriddenSummaryResult(
+        summary = summary,
+        previousSnapshot =
+            PersistedLedgerSnapshot(
+                transactions = sourceTransactions,
+                accounts = sourceAccounts,
+                reminders = sourceReminders,
+                overrides = current.userOverrides,
+            ),
     )
 }
