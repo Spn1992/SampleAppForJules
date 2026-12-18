@@ -2,8 +2,6 @@ package com.mysmsapp.privatesms
 
 import android.content.Context
 import android.content.pm.ActivityInfo
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,7 +53,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -301,10 +298,6 @@ class WaveCrossCuttingAppFixesTest {
                     SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expandedState),
             ).assertIsDisplayed()
         composeRule.onNodeWithTag(RecentOtpsTestTags.copyButton("thread:1")).assertIsDisplayed()
-
-        val screenshot = File("/tmp/wave_cross_cutting_recent_otps_200pct_320dp.png")
-        captureScreenshot(screenshot)
-        assertTrue(screenshot.exists() && screenshot.length() > 0L)
     }
 
     @Test
@@ -346,10 +339,6 @@ class WaveCrossCuttingAppFixesTest {
         composeRule.onNodeWithTag("inbox_open_reminders_card").assertIsDisplayed()
         composeRule.onNodeWithTag("inbox_open_scheduler_card").assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.OPEN_BLOCKING_BUTTON).assertIsDisplayed()
-
-        val inboxScreenshot = File("/tmp/wave_cross_cutting_inbox_200pct_320dp.png")
-        captureScreenshot(inboxScreenshot)
-        assertTrue(inboxScreenshot.exists() && inboxScreenshot.length() > 0L)
     }
 
     @Test
@@ -413,21 +402,6 @@ class WaveCrossCuttingAppFixesTest {
         val stringsXml = stringsFile.readText()
         assertFalse(stringsXml.contains("name=\"action_open_settings\""))
         assertFalse(stringsXml.contains("name=\"recent_otps_window_label\""))
-    }
-
-    private fun captureScreenshot(targetFile: File) {
-        composeRule.runOnUiThread {
-            val rootView = composeRule.activity.window.decorView.rootView
-            val width = rootView.width.coerceAtLeast(1)
-            val height = rootView.height.coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            rootView.draw(canvas)
-            FileOutputStream(targetFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
-            bitmap.recycle()
-        }
     }
 
     private class CountingThreadTriageStateDao(
