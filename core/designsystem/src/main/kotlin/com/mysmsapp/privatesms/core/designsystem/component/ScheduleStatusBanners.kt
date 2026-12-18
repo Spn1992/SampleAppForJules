@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -330,10 +331,17 @@ fun PerSegmentNeedsAttentionCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val localizedRetryLabel =
+                    when {
+                        item.failedPartCount == 1 -> stringResource(R.string.schedule_retry_one_failed_part)
+                        item.failedPartCount > 1 ->
+                            stringResource(R.string.schedule_retry_multiple_failed_parts_format, item.failedPartCount)
+                        else -> stringResource(R.string.schedule_retry_remaining_parts)
+                    }
                 val retryActionCd =
                     stringResource(
                         R.string.schedule_retry_action_cd_format,
-                        item.retryButtonLabel,
+                        localizedRetryLabel,
                         item.recipientTitle,
                     )
                 PrivateSmsPrimaryButton(
@@ -350,7 +358,7 @@ fun PerSegmentNeedsAttentionCard(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(
-                        text = item.retryButtonLabel,
+                        text = localizedRetryLabel,
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -383,11 +391,12 @@ fun PerSegmentNeedsAttentionCard(
 
 enum class PrimaryBottomNavTab(
     val label: String,
+    @StringRes val labelRes: Int,
 ) {
-    MESSAGES("Messages"),
-    REMINDERS("Reminders"),
-    FINANCE("Finance"),
-    SEARCH("Search"),
+    MESSAGES("Messages", R.string.bottom_nav_messages),
+    REMINDERS("Reminders", R.string.bottom_nav_reminders),
+    FINANCE("Finance", R.string.bottom_nav_finance),
+    SEARCH("Search", R.string.bottom_nav_search),
 }
 
 @Composable
@@ -461,7 +470,7 @@ fun MySmsBottomNavBar(
                         )
                     }
                     Text(
-                        text = tab.label,
+                        text = stringResource(tab.labelRes),
                         style =
                             MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
