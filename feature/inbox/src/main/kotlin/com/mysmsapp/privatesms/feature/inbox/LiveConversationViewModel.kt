@@ -50,7 +50,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
-import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
@@ -59,6 +58,13 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordina
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
+import com.mysmsapp.privatesms.feature.compose.KEY_SIMPLE_CHARACTERS_ENABLED
+import com.mysmsapp.privatesms.feature.compose.SharedSchedulePresetValidator
+import com.mysmsapp.privatesms.feature.compose.SimpleCharacterConverter
+import com.mysmsapp.privatesms.feature.compose.StrictMmsAttachmentLoadResult
+import com.mysmsapp.privatesms.feature.compose.calculateDraftMmsBudgetOrNull
+import com.mysmsapp.privatesms.feature.compose.loadMmsAttachmentsStrict
+import com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.OtpExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
@@ -208,6 +214,8 @@ class LiveConversationViewModel(
     private var deepLinkHighlightedMessageId: String? = null
     private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
     private var hasUserToggledSignature: Boolean = false
+    private var hasUserToggledSimpleCharacters: Boolean = false
+    private var hasUserAdjustedChatFontScale: Boolean = false
 
     private data class MessageEvalSignature(
         val sender: String,
@@ -239,19 +247,78 @@ class LiveConversationViewModel(
     private fun loadSignatureSettings() {
         val dao = appMetadataDao ?: return
         viewModelScope.launch {
-            val loaded =
+            val (loaded, persistedSimpleChars, persistedFontScale) =
                 withContext(ioDispatcher) {
-                    SmsSignatureResolver.loadSignatureSettings(
-                        subscriptionIds = _uiState.value.availableSims.map { it.subscriptionId },
-                        readMetadata = { key -> dao.getByKey(key)?.metadataValue },
-                    )
+                    val sigSettings =
+                        SmsSignatureResolver.loadSignatureSettings(
+                            subscriptionIds = _uiState.value.availableSims.map { it.subscriptionId },
+                            readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+                        )
+                    val simpleChars =
+                        dao.getByKey(KEY_SIMPLE_CHARACTERS_ENABLED)?.metadataValue?.toBooleanStrictOrNull() ?: false
+                    val fontScale =
+                        dao
+                            .getByKey(KEY_CHAT_FONT_SCALE)
+                            ?.metadataValue
+                            ?.toFloatOrNull()
+                            ?.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX)
+                            ?: 1.0f
+                    Triple(sigSettings, simpleChars, fontScale)
                 }
             _uiState.update { current ->
                 current.copy(
                     isSignatureEnabled =
                         if (hasUserToggledSignature) current.isSignatureEnabled else loaded.isEnabled,
                     globalSignature = if (current.globalSignature.isEmpty()) loaded.globalSignature else current.globalSignature,
-                    perSimSignatures = mergePersistedPerSimSignatures(current.perSimSignatures, loaded.perSimSignatures),
+                    perSimSignatures =
+                        mergePersistedPerSimSignatures(
+                            current = current.perSimSignatures,
+                            persisted = loaded.perSimSignatures,
+                            overriddenSubscriptionIds = overriddenPerSimSignatureIds,
+                        ),
+                    simpleCharactersEnabled =
+                        if (hasUserToggledSimpleCharacters) current.simpleCharactersEnabled else persistedSimpleChars,
+                    chatFontScale =
+                        if (hasUserAdjustedChatFontScale) current.chatFontScale else persistedFontScale,
+                )
+            }
+        }
+    }
+
+    fun setSimpleCharactersEnabled(enabled: Boolean) {
+        hasUserToggledSimpleCharacters = true
+        _uiState.update { it.copy(simpleCharactersEnabled = enabled) }
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                val now = System.currentTimeMillis()
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = KEY_SIMPLE_CHARACTERS_ENABLED,
+                        metadataValue = enabled.toString(),
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun onChatFontScaleChanged(scale: Float) {
+        val clamped = scale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX)
+        hasUserAdjustedChatFontScale = true
+        _uiState.update { it.copy(chatFontScale = clamped) }
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                val now = System.currentTimeMillis()
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = KEY_CHAT_FONT_SCALE,
+                        metadataValue = clamped.toString(),
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
                 )
             }
         }
@@ -269,20 +336,6 @@ class LiveConversationViewModel(
             subscriptionIds = subIdsToLoad,
             readMetadata = { key -> dao.getByKey(key)?.metadataValue },
         )
-    }
-
-    private fun mergePersistedPerSimSignatures(
-        current: Map<Int, String>,
-        persisted: Map<Int, String>,
-    ): Map<Int, String> {
-        if (persisted.isEmpty()) return current
-        val merged = current.toMutableMap()
-        persisted.forEach { (subId, sig) ->
-            if (subId !in overriddenPerSimSignatureIds && subId !in merged) {
-                merged[subId] = sig
-            }
-        }
-        return merged
     }
 
     fun setGlobalSignature(signature: String) {
@@ -1461,6 +1514,7 @@ class LiveConversationViewModel(
                                 mergePersistedPerSimSignatures(
                                     current = next.perSimSignatures,
                                     persisted = refreshed.persistedSimSignatures,
+                                    overriddenSubscriptionIds = overriddenPerSimSignatureIds,
                                 ),
                         )
                     }
@@ -1755,33 +1809,16 @@ class LiveConversationViewModel(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
         _uiState.update { current ->
-            val customMillis =
-                if (
-                    preset == ScheduleSendPreset.CUSTOM && current.customScheduledEpochMillis == null
-                ) {
-                    ScheduleSendTimeCalculator.computePresetEpochMillis(
-                        preset = ScheduleSendPreset.CUSTOM,
-                        nowEpochMillis = nowEpochMillis,
-                    )
-                } else {
-                    current.customScheduledEpochMillis
-                }
-            val targetMillis =
-                ScheduleSendTimeCalculator.computePresetEpochMillis(
+            val validated =
+                SharedSchedulePresetValidator.selectPreset(
                     preset = preset,
+                    currentCustomEpochMillis = current.customScheduledEpochMillis,
                     nowEpochMillis = nowEpochMillis,
-                    customEpochMillis = customMillis,
                 )
-            val error =
-                if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, nowEpochMillis)) {
-                    null
-                } else {
-                    "Choose a future date and time"
-                }
             current.copy(
-                selectedSchedulePreset = preset,
-                customScheduledEpochMillis = customMillis,
-                scheduleValidationError = error,
+                selectedSchedulePreset = validated.selectedPreset,
+                customScheduledEpochMillis = validated.customScheduledEpochMillis,
+                scheduleValidationError = validated.validationError,
             )
         }
     }
@@ -1792,28 +1829,17 @@ class LiveConversationViewModel(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
         _uiState.update { current ->
-            val baseMillis =
-                current.customScheduledEpochMillis
-                    ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
-                        preset = ScheduleSendPreset.CUSTOM,
-                        nowEpochMillis = nowEpochMillis,
-                    )
-            val adjusted =
-                ScheduleSendTimeCalculator.adjustCustomEpochMillis(
-                    baseEpochMillis = baseMillis,
+            val validated =
+                SharedSchedulePresetValidator.adjustCustomSchedule(
+                    currentCustomEpochMillis = current.customScheduledEpochMillis,
                     deltaDays = deltaDays,
                     deltaMinutes = deltaMinutes,
+                    nowEpochMillis = nowEpochMillis,
                 )
-            val error =
-                if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)) {
-                    null
-                } else {
-                    "Choose a future date and time"
-                }
             current.copy(
-                selectedSchedulePreset = ScheduleSendPreset.CUSTOM,
-                customScheduledEpochMillis = adjusted,
-                scheduleValidationError = error,
+                selectedSchedulePreset = validated.selectedPreset,
+                customScheduledEpochMillis = validated.customScheduledEpochMillis,
+                scheduleValidationError = validated.validationError,
             )
         }
     }
@@ -1871,11 +1897,17 @@ class LiveConversationViewModel(
                 scheduleValidationError = null,
             )
         }
-        val effectiveScheduledBody =
+        val signedScheduledBody =
             SmsSignatureResolver.applySignatureToBody(
                 body = draft,
                 activeSignature = snapshot.activeSignature,
             )
+        val effectiveScheduledBody =
+            if (snapshot.simpleCharactersEnabled) {
+                SimpleCharacterConverter.convert(signedScheduledBody)
+            } else {
+                signedScheduledBody
+            }
         viewModelScope.launch {
             val outcome =
                 runCatching {
@@ -2030,7 +2062,7 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val budget =
                 withContext(ioDispatcher) {
-                    estimateDraftMmsBudget(
+                    calculateDraftMmsBudgetOrNull(
                         attachments = attachments,
                         textBody = draft,
                         subscriptionId = subId,
@@ -2041,7 +2073,7 @@ class LiveConversationViewModel(
                 }
             _uiState.update { current ->
                 if (current.pendingAttachments == attachments) {
-                    current.copy(mmsBudget = budget.withTextBody(currentActiveDraft(current)))
+                    current.copy(mmsBudget = budget?.withTextBody(currentActiveDraft(current)))
                 } else {
                     current
                 }
@@ -2209,9 +2241,10 @@ class LiveConversationViewModel(
         if (!canDispatchReply(snapshot, draft, recipient, groupRecipients)) return
 
         val bodyToSend =
-            SmsSignatureResolver.applySignatureToBody(
-                body = draft,
-                activeSignature = snapshot.activeSignature,
+            resolveOutboundReplyBody(
+                snapshot = snapshot,
+                draft = draft,
+                isGroupThread = isGroupThread,
             )
         val attachments = snapshot.pendingAttachments
         if (isGroupThread || attachments.isNotEmpty()) {
@@ -2232,6 +2265,23 @@ class LiveConversationViewModel(
             bodyToSend = bodyToSend,
             subId = snapshot.selectedSubscriptionId,
         )
+    }
+
+    private fun resolveOutboundReplyBody(
+        snapshot: ConversationMoveUiState,
+        draft: String,
+        isGroupThread: Boolean,
+    ): String {
+        val signedBody =
+            SmsSignatureResolver.applySignatureToBody(
+                body = draft,
+                activeSignature = snapshot.activeSignature,
+            )
+        return if (snapshot.simpleCharactersEnabled && !isGroupThread && snapshot.pendingAttachments.isEmpty()) {
+            SimpleCharacterConverter.convert(signedBody)
+        } else {
+            signedBody
+        }
     }
 
     private fun sendSmsReply(
@@ -2343,10 +2393,10 @@ class LiveConversationViewModel(
         val primaryRecipient = boundSenderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: recipients.first()
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
+            val inputs = loadStrictMmsAttachmentInputsOrReportError(attachments, draft) ?: return@launch
             val result =
                 try {
                     withContext(ioDispatcher) {
-                        val inputs = loadMmsAttachmentInputs(attachments, draft) ?: return@withContext null
                         coordinator.sendMultimediaMessage(
                             OutboundMmsRequest(
                                 recipients = recipients,
@@ -2369,6 +2419,67 @@ class LiveConversationViewModel(
                     return@launch
                 }
             handleMmsSubmissionResult(result, primaryRecipient)
+        }
+    }
+
+    private suspend fun loadStrictMmsAttachmentInputsOrReportError(
+        attachments: List<DraftMmsAttachment>,
+        draft: String,
+    ): List<com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput>? {
+        if (attachments.isEmpty()) {
+            if (draft.isBlank()) {
+                reportMmsAttachmentLoadError(
+                    message = "Add a message or attachment before sending.",
+                    canRetry = false,
+                )
+                return null
+            }
+            return emptyList()
+        }
+        val loader = mmsAttachmentUriLoader
+        if (loader == null) {
+            reportMmsAttachmentLoadError(
+                message = "MMS sending is not available on this screen.",
+                canRetry = false,
+            )
+            return null
+        }
+        val loadResult =
+            try {
+                withContext(ioDispatcher) {
+                    loadMmsAttachmentsStrict(attachments, loader)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                reportMmsAttachmentLoadError(
+                    message = "Could not read selected attachment. Please pick the file again.",
+                    canRetry = true,
+                )
+                return null
+            }
+        return when (loadResult) {
+            is StrictMmsAttachmentLoadResult.Unreadable -> {
+                reportMmsAttachmentLoadError(
+                    message = loadResult.formatErrorMessage(),
+                    canRetry = true,
+                )
+                null
+            }
+            is StrictMmsAttachmentLoadResult.Loaded -> loadResult.inputs
+        }
+    }
+
+    private fun reportMmsAttachmentLoadError(
+        message: String,
+        canRetry: Boolean,
+    ) {
+        _uiState.update {
+            it.copy(
+                isSendingReply = false,
+                mmsStatusMessage = message,
+                canRetryReplySend = canRetry,
+            )
         }
     }
 
@@ -2409,22 +2520,6 @@ class LiveConversationViewModel(
             return null
         }
         return coordinator
-    }
-
-    private suspend fun loadMmsAttachmentInputs(
-        attachments: List<DraftMmsAttachment>,
-        draft: String,
-    ): List<com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput>? {
-        val loader = mmsAttachmentUriLoader
-        if (attachments.isEmpty()) {
-            return if (draft.isBlank()) null else emptyList()
-        }
-        if (loader == null) return null
-        val loaded =
-            attachments.mapNotNull { att ->
-                runCatching { Uri.parse(att.uri) }.getOrNull()?.let { loader.readAttachmentInput(it) }
-            }
-        return loaded.takeIf { it.isNotEmpty() }
     }
 
     private suspend fun handleMmsSubmissionResult(

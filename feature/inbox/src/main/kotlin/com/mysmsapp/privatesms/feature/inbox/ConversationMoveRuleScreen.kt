@@ -17,12 +17,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,7 +93,6 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -116,6 +117,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -131,6 +133,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -157,6 +160,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SampledLocalImageThumbnail
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
@@ -188,6 +192,9 @@ import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.feature.compose.SimpleCharacterConverter
+import com.mysmsapp.privatesms.feature.compose.SmsSegmentWarningLevel
+import com.mysmsapp.privatesms.feature.compose.resolveSmsSegmentWarningLevel
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -276,6 +283,10 @@ data class MmsMessageMeta(
     val simLabel: String? = null,
 )
 
+internal const val CHAT_FONT_SCALE_MIN = 0.85f
+internal const val CHAT_FONT_SCALE_MAX = 2.0f
+internal const val KEY_CHAT_FONT_SCALE = "chat_font_scale"
+
 data class ConversationMoveUiState(
     val threadHeader: TraiHeaderInfo,
     val contactDisplayName: String? = null,
@@ -334,6 +345,8 @@ data class ConversationMoveUiState(
     val perSimSignatures: Map<Int, String> = emptyMap(),
     val isSignatureEnabled: Boolean = true,
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
+    val simpleCharactersEnabled: Boolean = false,
+    val chatFontScale: Float = 1.0f,
 ) {
     val activeSignature: String?
         get() =
@@ -517,6 +530,8 @@ fun ConversationMoveRuleScreen(
     onOpenThreadGallery: (() -> Unit)? = null,
     onCloseThreadGallery: (() -> Unit)? = null,
     onJumpToMessageFromGallery: ((String) -> Unit)? = null,
+    onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
+    onChatFontScaleChanged: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -898,10 +913,9 @@ fun ConversationMoveRuleScreen(
     }
 
     pendingDeleteMessage?.let { messageToDelete ->
-        AlertDialog(
+        PrivateSmsAlertDialog(
             onDismissRequest = { pendingDeleteMessage = null },
-            title = { Text("Delete message?") },
-            text = { Text("This message will be moved to Trash.") },
+            title = stringResource(R.string.inbox_delete_messages_title),
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -924,7 +938,7 @@ fun ConversationMoveRuleScreen(
                             .heightIn(min = 48.dp)
                             .testTag("delete_message_confirm_button"),
                 ) {
-                    Text("Delete", color = colors.error)
+                    Text(stringResource(R.string.inbox_delete_messages_confirm), color = colors.error)
                 }
             },
             dismissButton = {
@@ -935,11 +949,13 @@ fun ConversationMoveRuleScreen(
                             .heightIn(min = 48.dp)
                             .testTag("delete_message_cancel_button"),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
                 }
             },
             modifier = Modifier.testTag("delete_message_confirmation_dialog"),
-        )
+        ) {
+            Text(stringResource(R.string.inbox_delete_messages_body))
+        }
     }
 
     pendingUrlSafetyAssessment?.let { assessment ->
@@ -1240,12 +1256,55 @@ fun ConversationMoveRuleScreen(
                 }
             }
 
+            var localChatFontScale by
+                remember(state.chatFontScale) {
+                    mutableFloatStateOf(state.chatFontScale.coerceIn(CHAT_FONT_SCALE_MIN, CHAT_FONT_SCALE_MAX))
+                }
+            val currentOnChatFontScaleChanged by rememberUpdatedState(onChatFontScaleChanged)
+            var localSimpleCharactersEnabled by
+                remember(state.simpleCharactersEnabled) {
+                    mutableStateOf(state.simpleCharactersEnabled)
+                }
+            val effectiveSimpleCharactersEnabled =
+                if (onToggleSimpleCharacters != null) {
+                    state.simpleCharactersEnabled
+                } else {
+                    localSimpleCharactersEnabled
+                }
+
             LazyColumn(
                 state = listState,
                 modifier =
                     Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.count { it.pressed } >= 2) {
+                                        val zoomChange = event.calculateZoom()
+                                        if (zoomChange != 1f) {
+                                            val nextScale =
+                                                (localChatFontScale * zoomChange).coerceIn(
+                                                    CHAT_FONT_SCALE_MIN,
+                                                    CHAT_FONT_SCALE_MAX,
+                                                )
+                                            if (nextScale != localChatFontScale) {
+                                                localChatFontScale = nextScale
+                                                currentOnChatFontScaleChanged?.invoke(nextScale)
+                                            }
+                                            event.changes.forEach { change ->
+                                                if (change.pressed) {
+                                                    change.consume()
+                                                }
+                                            }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        },
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 if (hasDatePill) {
@@ -1318,6 +1377,7 @@ fun ConversationMoveRuleScreen(
                                 isStarred = isItemStarred,
                                 senderAttributionLabel = senderAttributionLabel,
                                 searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
+                                chatFontScale = localChatFontScale,
                                 onSelectMessage = { id ->
                                     if (effectiveMultiSelectActive) {
                                         handleToggleSelection(id)
@@ -1476,13 +1536,16 @@ fun ConversationMoveRuleScreen(
                                         .heightIn(min = 48.dp)
                                         .testTag("conversation_open_scheduler_button"),
                             ) {
-                                Text("View queue", color = colors.primary)
+                                Text(stringResource(R.string.inbox_schedule_view_queue), color = colors.primary)
                             }
                             TextButton(
                                 onClick = onDismissScheduleConfirmation,
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
-                                Text("Dismiss", color = colors.onSecondaryContainer)
+                                Text(
+                                    stringResource(R.string.inbox_schedule_dismiss),
+                                    color = colors.onSecondaryContainer,
+                                )
                             }
                         }
                     },
@@ -1530,6 +1593,11 @@ fun ConversationMoveRuleScreen(
                 onVoiceTypingResult = onVoiceTypingResult,
                 onVoiceTypingUnavailable = reportActionFeedback,
                 onDisableSignatureClick = onToggleSignatureEnabled?.let { toggle -> { toggle(false) } },
+                simpleCharactersEnabled = effectiveSimpleCharactersEnabled,
+                onToggleSimpleCharacters = { enabled ->
+                    localSimpleCharactersEnabled = enabled
+                    onToggleSimpleCharacters?.invoke(enabled)
+                },
             )
         }
 
@@ -1541,11 +1609,17 @@ fun ConversationMoveRuleScreen(
                     ?.draft
                     ?.ifEmpty { state.replyDraft }
                     ?: state.replyDraft
-            val effectiveScheduleDraft =
+            val signedScheduleDraft =
                 SmsSignatureResolver.applySignatureToBody(
                     body = activeScheduleDraft,
                     activeSignature = state.activeSignature,
                 )
+            val effectiveScheduleDraft =
+                if (state.simpleCharactersEnabled) {
+                    SimpleCharacterConverter.convert(signedScheduleDraft)
+                } else {
+                    signedScheduleDraft
+                }
             val segmentMetrics =
                 remember(effectiveScheduleDraft) {
                     SmsSegmentCounter.calculate(effectiveScheduleDraft)
@@ -2585,13 +2659,13 @@ private fun Modifier.messageSelectionSemantics(
         }
     }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IncomingSmsBubble(
     item: EvaluatedSmsMessage,
     mmsMeta: MmsMessageMeta? = null,
     senderAttributionLabel: String? = null,
     searchQuery: String = "",
+    chatFontScale: Float = 1.0f,
     isHighlighted: Boolean,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
@@ -2674,6 +2748,7 @@ private fun IncomingSmsBubble(
                         selectActionLabel = selectActionLabel,
                         onToggleSelectionAction = onToggleSelectionAction,
                     ).combinedClickable(
+                        role = Role.Button,
                         onClick = onClick,
                         onLongClick = onLongClick,
                     ).testTag("sms_bubble_${item.sms.messageId}"),
@@ -2721,9 +2796,14 @@ private fun IncomingSmsBubble(
                                     ),
                             )
                         }
+                    val baseBodyStyle = MaterialTheme.typography.bodyLarge
                     Text(
                         text = annotatedBody,
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
+                        style =
+                            baseBodyStyle.copy(
+                                fontSize = baseBodyStyle.fontSize * chatFontScale,
+                                lineHeight = 23.sp * chatFontScale,
+                            ),
                         color = textColor,
                     )
                 }
@@ -2746,13 +2826,13 @@ private fun IncomingSmsBubble(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OutboundSmsBubble(
     item: EvaluatedSmsMessage,
     meta: OutboundMessageMeta,
     mmsMeta: MmsMessageMeta? = null,
     searchQuery: String = "",
+    chatFontScale: Float = 1.0f,
     isHighlighted: Boolean = false,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
@@ -2811,6 +2891,7 @@ private fun OutboundSmsBubble(
                                 )
                         }
                     }.combinedClickable(
+                        role = Role.Button,
                         onClick = onClick,
                         onLongClick = onLongClick,
                     ).testTag("outbound_sms_bubble_${item.sms.messageId}"),
@@ -2856,9 +2937,14 @@ private fun OutboundSmsBubble(
                                     ),
                             )
                         }
+                    val baseBodyStyle = MaterialTheme.typography.bodyLarge
                     Text(
                         text = annotatedBody,
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
+                        style =
+                            baseBodyStyle.copy(
+                                fontSize = baseBodyStyle.fontSize * chatFontScale,
+                                lineHeight = 23.sp * chatFontScale,
+                            ),
                         color = bodyColor,
                     )
                 }
@@ -3489,6 +3575,7 @@ private fun ConversationMessageListItem(
     isStarred: Boolean,
     senderAttributionLabel: String?,
     searchQuery: String,
+    chatFontScale: Float = 1.0f,
     onSelectMessage: (String) -> Unit,
     onLongPressMessage: (String) -> Unit,
     onToggleSelectionAction: ((String) -> Unit)? = null,
@@ -3515,6 +3602,7 @@ private fun ConversationMessageListItem(
                 meta = outboundMeta,
                 mmsMeta = mmsMeta,
                 searchQuery = searchQuery,
+                chatFontScale = chatFontScale,
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
@@ -3536,6 +3624,7 @@ private fun ConversationMessageListItem(
                 mmsMeta = mmsMeta,
                 senderAttributionLabel = senderAttributionLabel,
                 searchQuery = searchQuery,
+                chatFontScale = chatFontScale,
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
@@ -3736,6 +3825,12 @@ private fun MessageActionButton(
     }
 }
 
+private data class ReplyBarStatusDisplay(
+    val text: String,
+    val color: Color,
+    val fontWeight: FontWeight,
+)
+
 @Composable
 private fun rememberReplyBarStatus(
     draft: String,
@@ -3745,13 +3840,18 @@ private fun rememberReplyBarStatus(
     isGroupMmsThread: Boolean = false,
     groupTotalPeopleCount: Int = 0,
     activeSignature: String? = null,
-): Pair<String, Color> {
-    val colors = MaterialTheme.colorScheme
-    val effectiveDraft =
+    simpleCharactersEnabled: Boolean = false,
+): ReplyBarStatusDisplay {
+    val signedDraft =
         remember(draft, activeSignature) {
             SmsSignatureResolver.applySignatureToBody(body = draft, activeSignature = activeSignature)
         }
+    val effectiveDraft =
+        remember(signedDraft, simpleCharactersEnabled) {
+            if (simpleCharactersEnabled) SimpleCharacterConverter.convert(signedDraft) else signedDraft
+        }
     val segmentMetrics = remember(effectiveDraft) { SmsSegmentCounter.calculate(effectiveDraft) }
+    val segmentWarningLevel = remember(segmentMetrics) { resolveSmsSegmentWarningLevel(segmentMetrics) }
     val effectiveMmsBudget =
         if (pendingAttachments.isNotEmpty()) {
             mmsBudget?.withTextBody(effectiveDraft) ?: remember(pendingAttachments, effectiveDraft) {
@@ -3774,9 +3874,42 @@ private fun rememberReplyBarStatus(
             else ->
                 segmentMetrics.formatSummary()
         }
-    val statusColor = if (effectiveMmsBudget?.isOverBudget == true) colors.error else colors.onSurfaceVariant
+    val (statusColor, statusFontWeight) =
+        resolveReplyBarStatusStyle(
+            isOverMmsBudget = effectiveMmsBudget?.isOverBudget == true,
+            isMmsStatus = isGroupMmsThread || effectiveMmsBudget != null,
+            segmentWarningLevel = segmentWarningLevel,
+        )
     val statusText = if (isDraftSaved && draft.isNotBlank()) "Draft saved · $baseStatusText" else baseStatusText
-    return statusText to statusColor
+    return ReplyBarStatusDisplay(
+        text = statusText,
+        color = statusColor,
+        fontWeight = statusFontWeight,
+    )
+}
+
+@Composable
+private fun resolveReplyBarStatusStyle(
+    isOverMmsBudget: Boolean,
+    isMmsStatus: Boolean,
+    segmentWarningLevel: SmsSegmentWarningLevel,
+): Pair<Color, FontWeight> {
+    val colors = MaterialTheme.colorScheme
+    val color =
+        when {
+            isOverMmsBudget -> colors.error
+            isMmsStatus -> colors.onSurfaceVariant
+            segmentWarningLevel == SmsSegmentWarningLevel.UCS2 -> colors.error
+            segmentWarningLevel == SmsSegmentWarningLevel.MULTIPART -> colors.tertiary
+            else -> colors.onSurfaceVariant
+        }
+    val weight =
+        if (isOverMmsBudget || (!isMmsStatus && segmentWarningLevel != SmsSegmentWarningLevel.NONE)) {
+            FontWeight.SemiBold
+        } else {
+            FontWeight.Normal
+        }
+    return color to weight
 }
 
 @Composable
@@ -3863,6 +3996,57 @@ private fun ConversationReplySendButton(
 }
 
 @Composable
+private fun ConversationSimpleCharactersChip(
+    draft: String,
+    activeSignature: String?,
+    isMms: Boolean,
+    simpleCharactersEnabled: Boolean,
+    onToggleSimpleCharacters: ((Boolean) -> Unit)?,
+) {
+    if (isMms || onToggleSimpleCharacters == null) return
+    val hasConvertibleChars =
+        remember(draft, activeSignature) {
+            val combined =
+                SmsSignatureResolver.applySignatureToBody(
+                    body = draft,
+                    activeSignature = activeSignature,
+                )
+            SimpleCharacterConverter.hasConvertibleNonGsm7Chars(combined)
+        }
+    if (!simpleCharactersEnabled && !hasConvertibleChars) return
+    val colors = MaterialTheme.colorScheme
+    FilterChip(
+        selected = simpleCharactersEnabled,
+        onClick = { onToggleSimpleCharacters(!simpleCharactersEnabled) },
+        label = { Text(stringResource(R.string.inbox_simple_characters_label)) },
+        leadingIcon =
+            if (simpleCharactersEnabled) {
+                {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                    )
+                }
+            } else {
+                null
+            },
+        border =
+            FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = simpleCharactersEnabled,
+                borderColor = colors.outline,
+                selectedBorderColor = colors.primary,
+                selectedBorderWidth = 1.5.dp,
+            ),
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .testTag("conversation_simple_characters_chip"),
+    )
+}
+
+@Composable
 private fun ConversationReplyBar(
     threadKey: String,
     replyDraftStateFlow: StateFlow<ConversationReplyDraftState>?,
@@ -3895,6 +4079,8 @@ private fun ConversationReplyBar(
     onVoiceTypingResult: ((String) -> Unit)? = null,
     onVoiceTypingUnavailable: (String) -> Unit = {},
     onDisableSignatureClick: (() -> Unit)? = null,
+    simpleCharactersEnabled: Boolean = false,
+    onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var showQuickReplyStrip by remember(threadKey) { mutableStateOf(false) }
@@ -3919,7 +4105,7 @@ private fun ConversationReplyBar(
     val canSend = isSmsRoleHeld && !isSendingReply && (draft.isNotBlank() || pendingAttachments.isNotEmpty())
     val canSchedule =
         isSmsRoleHeld && !isSendingReply && draft.isNotBlank() && pendingAttachments.isEmpty() && !isGroupMmsThread
-    val (statusText, statusColor) =
+    val replyBarStatus =
         rememberReplyBarStatus(
             draft = draft,
             isDraftSaved = isDraftSaved,
@@ -3928,6 +4114,7 @@ private fun ConversationReplyBar(
             isGroupMmsThread = isGroupMmsThread,
             groupTotalPeopleCount = groupTotalPeopleCount,
             activeSignature = activeSignature,
+            simpleCharactersEnabled = simpleCharactersEnabled,
         )
 
     Surface(
@@ -3982,12 +4169,20 @@ private fun ConversationReplyBar(
                     }
 
                     Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = statusColor,
+                        text = replyBarStatus.text,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = replyBarStatus.fontWeight),
+                        color = replyBarStatus.color,
                         modifier = Modifier.testTag("conversation_segment_counter"),
                     )
                 }
+
+                ConversationSimpleCharactersChip(
+                    draft = draft,
+                    activeSignature = activeSignature,
+                    isMms = isMms,
+                    simpleCharactersEnabled = simpleCharactersEnabled,
+                    onToggleSimpleCharacters = onToggleSimpleCharacters,
+                )
 
                 val visibleSmartReplies =
                     if (draft.isBlank()) contextualSmartReplies else emptyList()
@@ -4804,8 +4999,8 @@ private fun DestinationChip(
                 enabled = true,
                 selected = isSelected,
                 borderColor = colors.outline,
-                selectedBorderColor = Color.Transparent,
-                selectedBorderWidth = 0.dp,
+                selectedBorderColor = colors.primary,
+                selectedBorderWidth = 1.5.dp,
             ),
         modifier =
             Modifier

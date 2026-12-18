@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,6 +79,7 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -115,7 +117,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
-import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
@@ -291,6 +292,7 @@ data class ComposeUiState(
     val isStatusError: Boolean = false,
     val lastFailedAction: ComposeRetryAction? = null,
     val sentSuccessfully: Boolean = false,
+    val sentConfirmationMessage: String? = null,
     val scheduledSuccessfully: Boolean = false,
     val scheduledConfirmationMessage: String? = null,
     val availableSims: List<ActiveSimSlot> = emptyList(),
@@ -319,6 +321,7 @@ data class ComposeUiState(
     val selectedRecipients: List<SelectedRecipientChip> = emptyList(),
     val recipientQuery: String = "",
     val recentContacts: List<ContactSummary> = emptyList(),
+    val simpleCharactersEnabled: Boolean = false,
 ) {
     val activeSignature: String?
         get() =
@@ -339,7 +342,14 @@ data class ComposeUiState(
             ) != null
 
     val effectiveBodyWithSignature: String
-        get() = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
+        get() {
+            val rawWithSig = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
+            return if (simpleCharactersEnabled && !isMmsMode) {
+                SimpleCharacterConverter.convert(rawWithSig)
+            } else {
+                rawWithSig
+            }
+        }
     val parsedRecipients: List<String>
         get() {
             val combined = ArrayList<String>(selectedRecipients.size + 2)
@@ -543,6 +553,42 @@ class ComposeViewModel(
         if (initialAttachmentUris.isNotEmpty()) {
             stageSharedAttachmentUriStrings(initialAttachmentUris)
         }
+        loadSimpleCharactersPreference()
+    }
+
+    private fun loadSimpleCharactersPreference() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            val enabled =
+                withContext(ioDispatcher) {
+                    runCatching { dao.getByKey(KEY_SIMPLE_CHARACTERS_ENABLED)?.metadataValue }
+                        .getOrNull()
+                        ?.trim()
+                        ?.equals("true", ignoreCase = true)
+                        ?: false
+                }
+            _uiState.update { it.copy(simpleCharactersEnabled = enabled) }
+        }
+    }
+
+    fun setSimpleCharactersEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(simpleCharactersEnabled = enabled) }
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                val now = System.currentTimeMillis()
+                runCatching {
+                    dao.upsert(
+                        AppMetadataEntity(
+                            metadataKey = KEY_SIMPLE_CHARACTERS_ENABLED,
+                            metadataValue = enabled.toString(),
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     private fun loadRecentContacts() {
@@ -647,16 +693,12 @@ class ComposeViewModel(
     private fun mergePersistedPerSimSignatures(
         current: Map<Int, String>,
         persisted: Map<Int, String>,
-    ): Map<Int, String> {
-        if (persisted.isEmpty()) return current
-        val merged = current.toMutableMap()
-        persisted.forEach { (subId, sig) ->
-            if (subId !in overriddenPerSimSignatureIds && subId !in merged) {
-                merged[subId] = sig
-            }
-        }
-        return merged
-    }
+    ): Map<Int, String> =
+        com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures(
+            current = current,
+            persisted = persisted,
+            overriddenSubscriptionIds = overriddenPerSimSignatureIds,
+        )
 
     private fun canRestorePersistedDraft(current: ComposeUiState): Boolean {
         val hasText = current.recipients.isNotEmpty() || current.body.isNotEmpty()
@@ -1351,7 +1393,7 @@ class ComposeViewModel(
         viewModelScope.launch {
             val budget =
                 withContext(ioDispatcher) {
-                    estimateDraftMmsBudget(
+                    calculateDraftMmsBudgetOrNull(
                         attachments = attachments,
                         textBody = body,
                         subscriptionId = subId,
@@ -1362,7 +1404,7 @@ class ComposeViewModel(
                 }
             _uiState.update { current ->
                 if (current.pendingAttachments == attachments) {
-                    current.copy(mmsBudget = budget.withTextBody(current.effectiveBodyWithSignature))
+                    current.copy(mmsBudget = budget?.withTextBody(current.effectiveBodyWithSignature))
                 } else {
                     current
                 }
@@ -1407,28 +1449,16 @@ class ComposeViewModel(
     fun onSelectSchedulePreset(preset: SchedulePresetOption) {
         val now = System.currentTimeMillis()
         _uiState.update { current ->
-            val customMillis =
-                if (preset == SchedulePresetOption.CUSTOM && current.customScheduledEpochMillis == null) {
-                    SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, now)
-                } else {
-                    current.customScheduledEpochMillis
-                }
-            val targetMillis =
-                SchedulePresetCalculator.computePresetEpochMillis(
-                    preset = preset,
+            val validated =
+                SharedSchedulePresetValidator.selectPreset(
+                    preset = preset.toSharedPreset(),
+                    currentCustomEpochMillis = current.customScheduledEpochMillis,
                     nowEpochMillis = now,
-                    customEpochMillis = customMillis,
                 )
-            val error =
-                if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, now)) {
-                    null
-                } else {
-                    "Choose a future date and time"
-                }
             current.copy(
-                selectedPreset = preset,
-                customScheduledEpochMillis = customMillis,
-                scheduleValidationError = error,
+                selectedPreset = validated.selectedPreset.toComposePreset(),
+                customScheduledEpochMillis = validated.customScheduledEpochMillis,
+                scheduleValidationError = validated.validationError,
             )
         }
     }
@@ -1620,14 +1650,14 @@ class ComposeViewModel(
             )
         }
         viewModelScope.launch {
-            val result =
+            val outcome =
                 withContext(ioDispatcher) {
                     ComposeViewModelHelpers.dispatchComposeMms(coordinator, mmsAttachmentUriLoader, snapshot, recipientList)
                 }
-            if (result is MmsSubmissionResult.InFlight) {
+            if (outcome is ComposeMmsDispatchOutcome.Submitted && outcome.result is MmsSubmissionResult.InFlight) {
                 clearPersistedDraft(recipientList)
             }
-            _uiState.update { ComposeViewModelHelpers.applyMmsSubmissionResult(it, result) }
+            _uiState.update { ComposeViewModelHelpers.applyMmsDispatchOutcome(it, outcome) }
         }
     }
 }
@@ -1673,25 +1703,17 @@ private object ComposeViewModelHelpers {
         deltaDays: Long,
         deltaMinutes: Long,
     ): ComposeUiState {
-        val baseMillis =
-            current.customScheduledEpochMillis
-                ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM, nowEpochMillis)
-        val adjusted =
-            ScheduleSendTimeCalculator.adjustCustomEpochMillis(
-                baseEpochMillis = baseMillis,
+        val validated =
+            SharedSchedulePresetValidator.adjustCustomSchedule(
+                currentCustomEpochMillis = current.customScheduledEpochMillis,
                 deltaDays = deltaDays,
                 deltaMinutes = deltaMinutes,
+                nowEpochMillis = nowEpochMillis,
             )
-        val error =
-            if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)) {
-                null
-            } else {
-                "Choose a future date and time"
-            }
         return current.copy(
-            selectedPreset = SchedulePresetOption.CUSTOM,
-            customScheduledEpochMillis = adjusted,
-            scheduleValidationError = error,
+            selectedPreset = validated.selectedPreset.toComposePreset(),
+            customScheduledEpochMillis = validated.customScheduledEpochMillis,
+            scheduleValidationError = validated.validationError,
         )
     }
 
@@ -1733,19 +1755,23 @@ private object ComposeViewModelHelpers {
         result: OutboundSmsResult,
     ): ComposeUiState =
         when (result) {
-            is OutboundSmsResult.Sent ->
+            is OutboundSmsResult.Sent -> {
+                val confirmation = "Message queued in outbox for sending."
                 current.copy(
                     isSending = false,
                     sentSuccessfully = true,
+                    sentConfirmationMessage = confirmation,
                     isDraftSaved = false,
-                    statusMessage = "Message queued in outbox for sending.",
+                    statusMessage = confirmation,
                     isStatusError = false,
                     lastFailedAction = null,
                 )
+            }
             is OutboundSmsResult.Failed ->
                 current.copy(
                     isSending = false,
                     sentSuccessfully = false,
+                    sentConfirmationMessage = null,
                     statusMessage = "Message failed to send. Saved in failed messages for retry.",
                     isStatusError = true,
                     lastFailedAction = ComposeRetryAction.SEND,
@@ -1802,67 +1828,82 @@ private object ComposeViewModelHelpers {
         loader: MmsAttachmentUriLoader?,
         snapshot: ComposeUiState,
         recipientList: List<String>,
-    ): MmsSubmissionResult? {
+    ): ComposeMmsDispatchOutcome {
         val inputs =
-            if (snapshot.pendingAttachments.isNotEmpty()) {
-                snapshot.pendingAttachments.mapNotNull { att ->
-                    runCatching { Uri.parse(att.uri) }.getOrNull()?.let { uri -> loader?.readAttachmentInput(uri) }
-                }
-            } else {
-                emptyList()
+            when (val loadResult = loadMmsAttachmentsStrict(snapshot.pendingAttachments, loader)) {
+                is StrictMmsAttachmentLoadResult.Unreadable ->
+                    return ComposeMmsDispatchOutcome.UnreadableAttachments(loadResult.formatErrorMessage())
+                is StrictMmsAttachmentLoadResult.Loaded -> loadResult.inputs
             }
-        if (snapshot.pendingAttachments.isNotEmpty() && inputs.isEmpty()) {
-            return null
-        }
         val effectiveSubId =
             if (snapshot.selectedSubscriptionId >= 0) {
                 snapshot.selectedSubscriptionId
             } else {
                 SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
             }
-        return coordinator.sendMultimediaMessage(
-            OutboundMmsRequest(
-                recipients = recipientList,
-                textBody = snapshot.effectiveBodyWithSignature.takeIf { it.isNotBlank() },
-                attachments = inputs,
-                subscriptionId = effectiveSubId,
-            ),
-        )
+        val result =
+            coordinator.sendMultimediaMessage(
+                OutboundMmsRequest(
+                    recipients = recipientList,
+                    textBody = snapshot.effectiveBodyWithSignature.takeIf { it.isNotBlank() },
+                    attachments = inputs,
+                    subscriptionId = effectiveSubId,
+                ),
+            )
+        return ComposeMmsDispatchOutcome.Submitted(result)
     }
 
-    fun applyMmsSubmissionResult(
+    fun applyMmsDispatchOutcome(
         current: ComposeUiState,
-        result: MmsSubmissionResult?,
+        outcome: ComposeMmsDispatchOutcome,
     ): ComposeUiState =
-        when (result) {
-            null ->
+        when (outcome) {
+            is ComposeMmsDispatchOutcome.UnreadableAttachments ->
                 current.copy(
                     isSending = false,
                     sentSuccessfully = false,
-                    statusMessage = "Could not read selected attachment. Please pick the file again.",
+                    sentConfirmationMessage = null,
+                    statusMessage = outcome.errorMessage,
                     isStatusError = true,
                     lastFailedAction = ComposeRetryAction.SEND,
                 )
-            is MmsSubmissionResult.InFlight ->
-                current.copy(
-                    isSending = false,
-                    sentSuccessfully = true,
-                    isDraftSaved = false,
-                    pendingAttachments = emptyList(),
-                    mmsBudget = null,
-                    statusMessage = "MMS queued in outbox for sending.",
-                    isStatusError = false,
-                    lastFailedAction = null,
-                )
-            is MmsSubmissionResult.Rejected ->
-                current.copy(
-                    isSending = false,
-                    sentSuccessfully = false,
-                    statusMessage = result.error.userMessage,
-                    isStatusError = true,
-                    lastFailedAction = ComposeRetryAction.SEND,
-                )
+            is ComposeMmsDispatchOutcome.Submitted ->
+                when (val result = outcome.result) {
+                    is MmsSubmissionResult.InFlight -> {
+                        val confirmation = "MMS queued in outbox for sending."
+                        current.copy(
+                            isSending = false,
+                            sentSuccessfully = true,
+                            sentConfirmationMessage = confirmation,
+                            isDraftSaved = false,
+                            pendingAttachments = emptyList(),
+                            mmsBudget = null,
+                            statusMessage = confirmation,
+                            isStatusError = false,
+                            lastFailedAction = null,
+                        )
+                    }
+                    is MmsSubmissionResult.Rejected ->
+                        current.copy(
+                            isSending = false,
+                            sentSuccessfully = false,
+                            sentConfirmationMessage = null,
+                            statusMessage = result.error.userMessage,
+                            isStatusError = true,
+                            lastFailedAction = ComposeRetryAction.SEND,
+                        )
+                }
         }
+}
+
+private sealed interface ComposeMmsDispatchOutcome {
+    data class UnreadableAttachments(
+        val errorMessage: String,
+    ) : ComposeMmsDispatchOutcome
+
+    data class Submitted(
+        val result: MmsSubmissionResult,
+    ) : ComposeMmsDispatchOutcome
 }
 
 private fun dispatchPendingContactPickAction(
@@ -1905,8 +1946,11 @@ fun ComposeRoute(
     onMessageSent: () -> Unit = onBackClick,
     onMessageScheduled: (String) -> Unit = { onMessageSent() },
     initialAttachmentUris: List<String> = emptyList(),
+    onMessageSentWithConfirmation: ((String) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val defaultSentConfirmation = stringResource(R.string.compose_default_sent_confirmation)
+    val defaultScheduledConfirmation = stringResource(R.string.compose_default_scheduled_confirmation)
 
     LaunchedEffect(initialRecipients, initialBody, initialAttachmentUris) {
         applyInitialComposeRouteInputs(
@@ -1925,19 +1969,14 @@ fun ComposeRoute(
         }
     }
 
-    LaunchedEffect(uiState.sentSuccessfully) {
-        if (uiState.sentSuccessfully) {
-            onMessageSent()
-        }
-    }
-
-    LaunchedEffect(uiState.scheduledSuccessfully) {
-        if (uiState.scheduledSuccessfully) {
-            onMessageScheduled(
-                uiState.scheduledConfirmationMessage ?: "Message scheduled.",
-            )
-        }
-    }
+    ObserveComposeCompletionEffects(
+        uiState = uiState,
+        defaultSentConfirmation = defaultSentConfirmation,
+        defaultScheduledConfirmation = defaultScheduledConfirmation,
+        onMessageSent = onMessageSent,
+        onMessageSentWithConfirmation = onMessageSentWithConfirmation,
+        onMessageScheduled = onMessageScheduled,
+    )
 
     var pendingContactPickAction by remember { mutableStateOf(PendingContactPickAction.NONE) }
     val coroutineScope = rememberCoroutineScope()
@@ -2111,6 +2150,7 @@ fun ComposeRoute(
         onBackClick = onBackClick,
         onDismissAttachmentValidationError = viewModel::dismissAttachmentValidationError,
         onToggleSignatureEnabled = viewModel::setSignatureEnabled,
+        onToggleSimpleCharacters = viewModel::setSimpleCharactersEnabled,
         onInsertQuickReplyTemplate = viewModel::onInsertQuickReplyTemplate,
         onVoiceTypingClick = {
             VoiceTypingSupport.launchVoiceTyping(
@@ -2213,6 +2253,7 @@ fun ComposeScreen(
     onRetryStatusActionClick: () -> Unit = {},
     onDismissAttachmentValidationError: () -> Unit = {},
     onToggleSignatureEnabled: ((Boolean) -> Unit)? = null,
+    onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
     onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
     onVoiceTypingClick: (() -> Unit)? = null,
     onVoiceTypingResult: ((String) -> Unit)? = null,
@@ -2299,6 +2340,7 @@ fun ComposeScreen(
                             OutlinedButton(
                                 onClick = onRequestDefaultSmsRoleClick,
                                 shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
@@ -2473,6 +2515,7 @@ fun ComposeScreen(
                     onAttachDocumentClick = onAttachDocumentClick,
                     showQuickReplyTemplates = showQuickReplyStrip,
                     onToggleQuickReplyTemplates = { showQuickReplyStrip = !showQuickReplyStrip },
+                    onToggleSimpleCharacters = onToggleSimpleCharacters,
                 )
 
                 uiState.statusMessage?.let { message ->
@@ -2492,6 +2535,7 @@ fun ComposeScreen(
                                         OutlinedButton(
                                             onClick = onRetryStatusActionClick,
                                             shape = CircleShape,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                             modifier =
                                                 Modifier
                                                     .heightIn(min = 48.dp)
@@ -2506,6 +2550,7 @@ fun ComposeScreen(
                                         OutlinedButton(
                                             onClick = onRequestDefaultSmsRoleClick,
                                             shape = CircleShape,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                             modifier =
                                                 Modifier
                                                     .heightIn(min = 48.dp)
@@ -2687,12 +2732,13 @@ private fun InlineContactsPermissionCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
             ) {
                 OutlinedButton(
                     onClick = onAllowContactsClick,
+                    border = BorderStroke(1.dp, colors.outline),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)

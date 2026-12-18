@@ -8,16 +8,11 @@ import android.net.Uri
 import android.provider.ContactsContract
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,8 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -38,6 +31,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
@@ -473,7 +467,6 @@ internal fun buildMessageBodyAnnotatedString(
         }
     }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UrlSafetyConfirmationDialog(
     assessment: UrlSafetyAssessment,
@@ -482,87 +475,30 @@ internal fun UrlSafetyConfirmationDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
+        title = stringResource(R.string.inbox_url_safety_title),
         modifier = Modifier.testTag("conversation_url_safety_dialog"),
-        title = {
-            Text(
-                text = stringResource(R.string.inbox_url_safety_title),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() },
-            )
-        },
-        text = {
-            Column(
+        confirmButton = {
+            TextButton(
+                onClick = onOpenInBrowser,
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_url_safety_open"),
             ) {
-                Text(
-                    text = stringResource(R.string.inbox_url_safety_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
-                Surface(
-                    color = colors.surfaceContainerHigh,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = assessment.displayUrl,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = colors.onSurface,
-                        modifier =
-                            Modifier
-                                .padding(10.dp)
-                                .testTag("conversation_url_safety_full_url"),
-                    )
-                }
-                val allWarnings = assessment.riskSignals.map { it.label } + assessment.contextReasons
-                if (allWarnings.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (warning in allWarnings) {
-                            Surface(
-                                color = colors.errorContainer,
-                                shape = RoundedCornerShape(8.dp),
-                            ) {
-                                Text(
-                                    text = warning,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+                Text(stringResource(R.string.inbox_url_safety_open))
             }
         },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(
-                    onClick = onCopyLink,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("conversation_url_safety_copy"),
-                ) {
-                    Text(stringResource(R.string.inbox_url_safety_copy))
-                }
-                TextButton(
-                    onClick = onOpenInBrowser,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("conversation_url_safety_open"),
-                ) {
-                    Text(stringResource(R.string.inbox_url_safety_open))
-                }
+        neutralButton = {
+            TextButton(
+                onClick = onCopyLink,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_url_safety_copy"),
+            ) {
+                Text(stringResource(R.string.inbox_url_safety_copy))
             }
         },
         dismissButton = {
@@ -576,7 +512,54 @@ internal fun UrlSafetyConfirmationDialog(
                 Text(stringResource(R.string.inbox_url_safety_cancel))
             }
         },
-    )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.inbox_url_safety_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            Surface(
+                color = colors.surfaceContainerHigh,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = assessment.displayUrl,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = colors.onSurface,
+                    modifier =
+                        Modifier
+                            .padding(10.dp)
+                            .testTag("conversation_url_safety_full_url"),
+                )
+            }
+            val allWarnings = assessment.riskSignals.map { it.label } + assessment.contextReasons
+            if (allWarnings.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (warning in allWarnings) {
+                        Surface(
+                            color = colors.errorContainer,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = warning,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 internal fun launchDialerIntent(
