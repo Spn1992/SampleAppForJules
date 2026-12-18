@@ -72,7 +72,6 @@ import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -265,12 +264,13 @@ fun SettingsRoute(
         } else {
             null
         }
-    val isPinConfigured =
+    val isVaultPinConfigured =
         if (authSessionManager != null) {
             authSessionManager.isPinConfigured.collectAsStateWithLifecycle().value
         } else {
             false
         }
+    val isPinConfigured = isVaultPinConfigured || uiState.hasConfiguredPinForErasure
     val isBiometricAvailableForErase =
         authOrchestrator?.isBiometricAvailable(allowDeviceCredentialFallback = true) == true
     val eraseBiometricTitle = stringResource(R.string.settings_erase_all_biometric_title)
@@ -370,15 +370,21 @@ fun SettingsRoute(
             viewModel.onContactsPermissionResult(granted)
         }
 
-    val resolvedVersionLabel = remember(context) { resolveAppVersionLabel(context) }
-    LaunchedEffect(viewModel, resolvedVersionLabel) {
+    LaunchedEffect(viewModel, context) {
+        val resolvedVersionLabel = withContext(Dispatchers.IO) { resolveAppVersionLabel(context) }
         viewModel.onAppVersionResolved(resolvedVersionLabel)
     }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.onForegroundResume()
-        viewModel.onRefreshNotificationChannels(NotificationChannelStatusReader.readChannels(context))
-        onPauseOrDispose { }
+        val refreshJob =
+            coroutineScope.launch {
+                val channels = withContext(Dispatchers.IO) { NotificationChannelStatusReader.readChannels(context) }
+                viewModel.onRefreshNotificationChannels(channels)
+            }
+        onPauseOrDispose {
+            refreshJob.cancel()
+        }
     }
 
     LaunchedEffect(viewModel) {
@@ -556,6 +562,7 @@ fun SettingsRoute(
                     viewModel.onEraseAllAuthenticationSucceeded()
                 },
                 onPinError = { message -> erasePinError = message },
+                verifyPin = viewModel::verifyPinForDataErasure,
             )
         }
     }
@@ -1375,7 +1382,7 @@ private fun SettingsAppearanceCard(
 
             if (showDynamicColorToggle) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                PrivateSmsToggleRow(
+                SettingsToggleRow(
                     title = stringResource(R.string.settings_dynamic_color_title),
                     subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
                     checked = dynamicColor,

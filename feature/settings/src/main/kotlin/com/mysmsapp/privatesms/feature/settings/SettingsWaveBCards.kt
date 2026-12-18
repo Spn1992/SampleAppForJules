@@ -55,7 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
@@ -423,7 +422,7 @@ internal fun SettingsNotificationsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            PrivateSmsToggleRow(
+            SettingsToggleRow(
                 title = stringResource(R.string.settings_notifications_hide_previews_title),
                 subtitle = stringResource(R.string.settings_notifications_hide_previews_subtitle),
                 checked = hideNotificationPreviews,

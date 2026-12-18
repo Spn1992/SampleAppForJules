@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -80,12 +80,12 @@ fun VaultAndRecycleBinStatefulRoute(
     var authFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var isVerifyingPin by remember { mutableStateOf(false) }
 
-    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsState()
-    val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsState()
-    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsState()
-    val isPinConfigured by authSessionManager.isPinConfigured.collectAsState()
-    val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsState()
-    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsState()
+    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+    val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+    val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+    val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
+    val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
     var remainingThrottleSeconds by remember { mutableLongStateOf(0L) }
 
     val promptTitle = stringResource(R.string.vault_biometric_prompt_title)
@@ -109,7 +109,7 @@ fun VaultAndRecycleBinStatefulRoute(
         remember(stateMachine, biometricLockedFlow) {
             stateMachine.observeInventory(biometricLockedFlow)
         }
-    val inventoryState by inventoryFlow.collectAsState(initial = null)
+    val inventoryState by inventoryFlow.collectAsStateWithLifecycle(initialValue = null)
     val inventory =
         inventoryState
             ?: VaultTrashInventory(
@@ -126,12 +126,12 @@ fun VaultAndRecycleBinStatefulRoute(
         remember(dao) {
             dao.observeMessagesByState(MessageStorageState.VAULT_OWNED)
         }
-    val vaultEntities by vaultEntitiesFlow.collectAsState(initial = emptyList())
+    val vaultEntities by vaultEntitiesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val trashEntitiesFlow =
         remember(dao) {
             dao.observeMessagesByState(MessageStorageState.TRASH_OWNED)
         }
-    val trashEntities by trashEntitiesFlow.collectAsState(initial = emptyList())
+    val trashEntities by trashEntitiesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     // Auto-lock immediately when host lifecycle enters ON_STOP; re-check timeout on ON_RESUME.
     DisposableEffect(lifecycleOwner, authSessionManager) {

@@ -626,6 +626,7 @@ internal fun SettingsEraseAllPinOverlay(
     onRetryBiometric: () -> Unit,
     onAuthenticated: () -> Unit,
     onPinError: (String) -> Unit,
+    verifyPin: (CharArray) -> Boolean = { candidate -> authSessionManager.verifyPinForAction(candidate) },
 ) {
     FlagSecureScreenEffect(enabled = true)
     MySmsModalBottomSheet(
@@ -646,7 +647,7 @@ internal fun SettingsEraseAllPinOverlay(
             onSubmitPinForUnlock = { pin ->
                 authOrchestrator.submitPin(
                     pin = pin,
-                    verify = { candidate -> authSessionManager.verifyPinForAction(candidate) },
+                    verify = verifyPin,
                     onSuccess = onAuthenticated,
                     onFailure = { onPinError(failedMessage) },
                 )
