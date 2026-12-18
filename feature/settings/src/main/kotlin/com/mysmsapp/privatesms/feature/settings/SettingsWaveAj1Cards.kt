@@ -22,8 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -121,9 +120,25 @@ internal fun SettingsDatabaseEncryptionCard(
                 }
             }
 
+            val encryptionStateDesc =
+                when {
+                    encryptionState.isRecoveryMode ->
+                        stringResource(R.string.settings_db_encryption_state_recovery)
+                    encryptionState.isResetPendingRestart ->
+                        stringResource(R.string.settings_db_encryption_state_reset_pending)
+                    else ->
+                        stringResource(R.string.settings_db_encryption_state_healthy)
+                }
+
             Text(
                 text = encryptionState.statusLabel,
-                modifier = Modifier.testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_STATUS),
+                modifier =
+                    Modifier
+                        .testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_STATUS)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            stateDescription = encryptionStateDesc
+                        },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color =
@@ -299,95 +314,77 @@ internal fun SettingsSmsSignatureCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f).padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            Text(
+                text = stringResource(R.string.settings_sms_signature_title),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            val sigSwitchCd = stringResource(R.string.settings_sms_signature_switch_cd)
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_sms_signature_title),
+                subtitle = stringResource(R.string.settings_sms_signature_subtitle),
+                checked = isSignatureEnabled,
+                onCheckedChange = onToggleSignatureEnabled,
+                modifier =
+                    Modifier
+                        .testTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH)
+                        .semantics { contentDescription = sigSwitchCd },
+            )
+
+            if (isSignatureEnabled) {
+                OutlinedTextField(
+                    value = globalDraft,
+                    onValueChange = { globalDraft = it },
+                    label = { Text(stringResource(R.string.settings_sms_signature_global_label)) },
+                    placeholder = { Text(stringResource(R.string.settings_sms_signature_global_placeholder)) },
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_INPUT),
+                )
+
+                Button(
+                    onClick = { onSaveGlobalSignature(globalDraft) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_SAVE_BUTTON),
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
                 ) {
+                    Text(stringResource(R.string.settings_sms_signature_save_global_cta))
+                }
+
+                if (activeSims.isNotEmpty()) {
+                    HorizontalDivider()
                     Text(
-                        text = stringResource(R.string.settings_sms_signature_title),
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleMedium,
+                        text = stringResource(R.string.settings_sms_signature_per_sim_header),
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    activeSims.forEach { sim ->
+                        val persistedSimSig = perSimSignatures[sim.subscriptionId].orEmpty()
+                        PerSimSignatureEditorRow(
+                            sim = sim,
+                            persistedSignature = persistedSimSig,
+                            onSave = { updated -> onSavePerSimSignature(sim.subscriptionId, updated) },
+                        )
+                    }
+                } else {
                     Text(
-                        text = stringResource(R.string.settings_sms_signature_subtitle),
+                        text = stringResource(R.string.settings_sms_signature_per_sim_empty_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                val sigSwitchCd = stringResource(R.string.settings_sms_signature_switch_cd)
-                Switch(
-                    checked = isSignatureEnabled,
-                    onCheckedChange = onToggleSignatureEnabled,
-                    colors =
-                        SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                            uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        ),
-                    modifier =
-                        Modifier
-                            .testTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH)
-                            .semantics { contentDescription = sigSwitchCd },
-                )
-            }
-
-            OutlinedTextField(
-                value = globalDraft,
-                onValueChange = { globalDraft = it },
-                label = { Text(stringResource(R.string.settings_sms_signature_global_label)) },
-                placeholder = { Text(stringResource(R.string.settings_sms_signature_global_placeholder)) },
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_INPUT),
-            )
-
-            Button(
-                onClick = { onSaveGlobalSignature(globalDraft) },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_SAVE_BUTTON),
-                shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-            ) {
-                Text(stringResource(R.string.settings_sms_signature_save_global_cta))
-            }
-
-            if (activeSims.isNotEmpty()) {
-                HorizontalDivider()
-                Text(
-                    text = stringResource(R.string.settings_sms_signature_per_sim_header),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                activeSims.forEach { sim ->
-                    val persistedSimSig = perSimSignatures[sim.subscriptionId].orEmpty()
-                    PerSimSignatureEditorRow(
-                        sim = sim,
-                        persistedSignature = persistedSimSig,
-                        onSave = { updated -> onSavePerSimSignature(sim.subscriptionId, updated) },
-                    )
-                }
-            } else {
-                Text(
-                    text = stringResource(R.string.settings_sms_signature_per_sim_empty_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
