@@ -9,6 +9,8 @@ import kotlinx.serialization.Serializable
  * hashes, or any unknown key) are strictly excluded on both export and restore.
  */
 object BackupSettingsAllowlist {
+    const val SIM_SIGNATURE_KEY_PREFIX: String = "sms_signature_sim_"
+
     val ALLOWED_KEYS: Set<String> =
         setOf(
             "default_inbox_tab",
@@ -23,9 +25,14 @@ object BackupSettingsAllowlist {
             "whole_app_flag_secure_enabled",
             "sms_signature_enabled",
             "sms_signature_global",
+            "otp_clipboard_auto_clear_seconds",
         )
 
-    fun filterAllowed(entries: Map<String, String>): Map<String, String> = entries.filterKeys { key -> key in ALLOWED_KEYS }
+    fun isAllowedKey(key: String): Boolean =
+        key in ALLOWED_KEYS ||
+            (key.startsWith(SIM_SIGNATURE_KEY_PREFIX) && key.substring(SIM_SIGNATURE_KEY_PREFIX.length).toIntOrNull() != null)
+
+    fun filterAllowed(entries: Map<String, String>): Map<String, String> = entries.filterKeys(::isAllowedKey)
 }
 
 @Serializable
@@ -98,6 +105,21 @@ data class ThreadTriageStateBackupRecord(
     val updatedAtMillis: Long,
 )
 
+@Serializable
+data class PassbookTransactionOverrideBackupRecord(
+    val transactionId: String,
+    val overriddenState: String? = null,
+    val overriddenMerchantName: String? = null,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PassbookCategoryOverrideBackupRecord(
+    val transactionId: String,
+    val categoryName: String,
+    val updatedAtEpochMillis: Long,
+)
+
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
     val customFoldersRestored: Int = 0,
@@ -105,6 +127,8 @@ data class RestoredOrganizationCounts(
     val singleMessageOverridesRestored: Int = 0,
     val threadTriageStatesRestored: Int = 0,
     val settingsRestored: Int = 0,
+    val passbookTransactionOverridesRestored: Int = 0,
+    val passbookCategoryOverridesRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -113,7 +137,9 @@ data class RestoredOrganizationCounts(
                 starredMessagesRestored +
                 singleMessageOverridesRestored +
                 threadTriageStatesRestored +
-                settingsRestored
+                settingsRestored +
+                passbookTransactionOverridesRestored +
+                passbookCategoryOverridesRestored
 }
 
 internal data class ParsedCanonicalMessageId(

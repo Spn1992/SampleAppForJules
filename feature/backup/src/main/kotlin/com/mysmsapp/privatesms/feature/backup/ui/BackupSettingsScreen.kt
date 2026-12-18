@@ -14,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,7 +52,6 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -89,7 +87,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -112,6 +109,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
@@ -138,6 +136,7 @@ import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
+import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import kotlinx.coroutines.delay
@@ -635,6 +634,19 @@ fun BackupSettingsRoute(
                 openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
             },
             onClickRestoreFolder = {
+                val configuredSaf = state.safFolder
+                if (configuredSaf != null && configuredSaf.hasPersistedReadWritePermission) {
+                    viewModel.onOpenSafRestorePicker(configuredSaf.treeUri)
+                } else {
+                    val initialUri = configuredSaf?.treeUri?.let(Uri::parse)
+                    openRestoreFolderLauncher.launch(initialUri)
+                }
+            },
+            onDismissSafRestorePicker = viewModel::onDismissSafRestorePicker,
+            onSelectSafArchive = viewModel::onSafArchiveSelected,
+            onRetrySafRestorePicker = viewModel::onRetrySafRestorePicker,
+            onChooseAnotherRestoreFolder = {
+                viewModel.onDismissSafRestorePicker()
                 val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
                 openRestoreFolderLauncher.launch(initialUri)
             },
@@ -858,6 +870,10 @@ fun BackupSettingsScreen(
     onSetupVaultPinForRecovery: (() -> Unit)? = null,
     onClickRestoreFile: () -> Unit = {},
     onClickRestoreFolder: () -> Unit = {},
+    onDismissSafRestorePicker: () -> Unit = {},
+    onSelectSafArchive: (SafArchiveEntry) -> Unit = {},
+    onRetrySafRestorePicker: () -> Unit = {},
+    onChooseAnotherRestoreFolder: () -> Unit = {},
     onClickRestoreDrive: () -> Unit = {},
     onDismissDriveRestorePicker: () -> Unit = {},
     onSelectDriveArchive: (DriveRemoteArchive) -> Unit = {},
@@ -912,7 +928,6 @@ fun BackupSettingsScreen(
                 if (state.statusMessage != null) {
                     val isErrorStatus = isBackupStatusErrorMessage(state.statusMessage, state)
                     val canRetryOperation = isErrorStatus && canRetryFailedBackupOperation(state)
-                    @OptIn(ExperimentalLayoutApi::class)
                     AccessibleStatusBanner(
                         message = state.statusMessage,
                         severity =
@@ -1048,6 +1063,18 @@ fun BackupSettingsScreen(
             }
         }
 
+        if (state.showSafRestorePickerSheet) {
+            SafRestorePickerBottomSheet(
+                archives = state.safLocalArchives,
+                isLoading = state.isLoadingSafArchives,
+                errorMessage = state.safArchivePickerError,
+                onDismiss = onDismissSafRestorePicker,
+                onContinueWithArchive = onSelectSafArchive,
+                onRetry = onRetrySafRestorePicker,
+                onChooseAnotherFolder = onChooseAnotherRestoreFolder,
+            )
+        }
+
         if (state.showDriveRestorePickerSheet && state.isDriveSupportedInFlavor) {
             DriveRestorePickerBottomSheet(
                 archives = state.driveRemoteArchives,
@@ -1077,7 +1104,7 @@ fun BackupSettingsScreen(
     }
 
     if (state.showAppDataKeystoreWarningDialog) {
-        AlertDialog(
+        PrivateSmsAlertDialog(
             onDismissRequest = onDismissAppDataKeystoreWarning,
             icon = {
                 Icon(
@@ -1086,16 +1113,9 @@ fun BackupSettingsScreen(
                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             },
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_appdata_warning_title),
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = stringResource(R.string.backup_appdata_warning_title),
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(stringResource(R.string.backup_appdata_warning_body))
-                }
+                Text(stringResource(R.string.backup_appdata_warning_body))
             },
             confirmButton = {
                 TextButton(
@@ -1129,18 +1149,12 @@ fun BackupSettingsScreen(
 
     if (state.showRecoveryKeyDialog && state.printableRecoveryKey.isNotEmpty()) {
         FlagSecureScreenEffect(enabled = true)
-        AlertDialog(
+        PrivateSmsAlertDialog(
             onDismissRequest = onDismissRecoveryKeyDialog,
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_recovery_key_dialog_title),
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = stringResource(R.string.backup_recovery_key_dialog_title),
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
@@ -1190,20 +1204,12 @@ fun BackupSettingsScreen(
     }
 
     if (state.showRetentionDialog) {
-        AlertDialog(
+        PrivateSmsAlertDialog(
             onDismissRequest = onDismissRetentionDialog,
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_retention_dialog_title),
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = stringResource(R.string.backup_retention_dialog_title),
             text = {
                 Column(
-                    modifier =
-                        Modifier
-                            .verticalScroll(rememberScrollState())
-                            .selectableGroup(),
+                    modifier = Modifier.selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     listOf(5, 10, 20).forEach { count ->
@@ -1259,24 +1265,17 @@ fun BackupSettingsScreen(
 
     val pendingRestore = state.pendingRestoreConfirmation
     if (pendingRestore != null) {
-        AlertDialog(
+        PrivateSmsAlertDialog(
             onDismissRequest = onCancelRestoreConflict,
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_restore_conflict_title),
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = stringResource(R.string.backup_restore_conflict_title),
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        stringResource(
-                            R.string.backup_restore_conflict_body,
-                            pendingRestore.conflictingMessageCount,
-                            pendingRestore.totalArchiveMessages,
-                        ),
-                    )
-                }
+                Text(
+                    stringResource(
+                        R.string.backup_restore_conflict_body,
+                        pendingRestore.conflictingMessageCount,
+                        pendingRestore.totalArchiveMessages,
+                    ),
+                )
             },
             confirmButton = {
                 TextButton(
@@ -1341,17 +1340,11 @@ private fun BackupScheduleDialog(
     var draftChargingOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.chargingOnly) }
     var draftWifiOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.wifiOnlyForDriveMirror) }
 
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.backup_schedule_dialog_title),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.backup_schedule_dialog_title),
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(
@@ -1672,7 +1665,6 @@ private fun PrimarySafBackupCard(
                 modifier = Modifier.testTag("saf_metadata_text"),
             )
 
-            @OptIn(ExperimentalLayoutApi::class)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2039,7 +2031,6 @@ private fun ScheduleAndEncryptionSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CredentialRecoveryNoticeBanner(
     message: String,
@@ -2293,6 +2284,7 @@ private fun RestoreUnlockCredentialInput(
             onValueChange = onSecretChange,
             enabled = enabled,
             singleLine = true,
+            isError = errorText != null,
             shape = RoundedCornerShape(12.dp),
             label = {
                 Text(
@@ -2324,6 +2316,25 @@ private fun RestoreUnlockCredentialInput(
                     fontFamily = if (isPassphrase) FontFamily.Default else FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            },
+            supportingText = {
+                if (errorText != null) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Assertive }
+                                .testTag("unlock_error_text"),
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.backup_unlock_helper_text),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             },
             trailingIcon =
                 if (isPassphrase) {
@@ -2367,26 +2378,6 @@ private fun RestoreUnlockCredentialInput(
                     .fillMaxWidth()
                     .testTag("unlock_credential_input"),
         )
-
-        Text(
-            text = stringResource(R.string.backup_unlock_helper_text),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-
-        if (errorText != null) {
-            Text(
-                text = errorText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier =
-                    Modifier
-                        .padding(horizontal = 4.dp)
-                        .semantics { liveRegion = LiveRegionMode.Assertive }
-                        .testTag("unlock_error_text"),
-            )
-        }
     }
 }
 
@@ -2556,7 +2547,7 @@ private fun validateNewPassphrase(
         else -> null
     }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SetBackupPassphraseDialog(
     errorMessage: String?,
@@ -2622,6 +2613,11 @@ private fun SetBackupPassphraseDialog(
                 color = extendedColors.subtleText,
             )
 
+            val displayError = localError ?: errorMessage
+            val isMismatchError = displayError == mismatchErrorMessage
+            val isNewPassphraseError = displayError != null && !isMismatchError
+            val isConfirmPassphraseError = displayError != null && isMismatchError
+
             OutlinedTextField(
                 value = newPassphrase,
                 onValueChange = {
@@ -2629,8 +2625,32 @@ private fun SetBackupPassphraseDialog(
                     localError = null
                 },
                 singleLine = true,
+                isError = isNewPassphraseError,
                 label = { Text(stringResource(R.string.backup_set_passphrase_new_label)) },
                 visualTransformation = passwordTransformation,
+                supportingText = {
+                    if (isNewPassphraseError) {
+                        Text(
+                            text = displayError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier =
+                                Modifier
+                                    .semantics { liveRegion = LiveRegionMode.Assertive }
+                                    .testTag("passphrase_error_text"),
+                        )
+                    } else {
+                        Text(
+                            text = strengthLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extendedColors.subtleText,
+                            modifier =
+                                Modifier
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag("passphrase_strength_label"),
+                        )
+                    }
+                },
                 trailingIcon = {
                     PassphraseVisibilityToggleButton(
                         showSecret = showPassphrase,
@@ -2652,37 +2672,31 @@ private fun SetBackupPassphraseDialog(
                     localError = null
                 },
                 singleLine = true,
+                isError = isConfirmPassphraseError,
                 label = { Text(stringResource(R.string.backup_set_passphrase_confirm_label)) },
                 visualTransformation = passwordTransformation,
+                supportingText =
+                    if (isConfirmPassphraseError) {
+                        {
+                            Text(
+                                text = displayError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier =
+                                    Modifier
+                                        .semantics { liveRegion = LiveRegionMode.Assertive }
+                                        .testTag("passphrase_error_text"),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 colors = textFieldColors,
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .testTag("confirm_passphrase_input"),
             )
-
-            Text(
-                text = strengthLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = extendedColors.subtleText,
-                modifier =
-                    Modifier
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("passphrase_strength_label"),
-            )
-
-            val displayError = localError ?: errorMessage
-            if (displayError != null) {
-                Text(
-                    text = displayError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Assertive }
-                            .testTag("passphrase_error_text"),
-                )
-            }
 
             FlowRow(
                 modifier =

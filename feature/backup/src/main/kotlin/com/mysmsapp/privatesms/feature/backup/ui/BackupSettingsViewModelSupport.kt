@@ -35,6 +35,20 @@ internal fun buildInitialBackupSettingsUiState(
     )
 }
 
+internal fun mergeHydratedBackupSettingsUiState(
+    current: BackupSettingsUiState,
+    hydrated: BackupSettingsUiState,
+): BackupSettingsUiState =
+    current.copy(
+        safFolder = hydrated.safFolder,
+        lastVerifiedLabel = hydrated.lastVerifiedLabel,
+        isDriveSupportedInFlavor = hydrated.isDriveSupportedInFlavor,
+        driveStatus = hydrated.driveStatus,
+        driveBannerAlert = hydrated.driveBannerAlert,
+        scheduleConfig = hydrated.scheduleConfig,
+        contentSelection = hydrated.contentSelection,
+    )
+
 internal fun refreshBackupSettingsUiState(
     current: BackupSettingsUiState,
     configRepository: BackupConfigRepository,

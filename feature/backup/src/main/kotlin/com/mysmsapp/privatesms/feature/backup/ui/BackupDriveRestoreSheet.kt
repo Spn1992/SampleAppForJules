@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,11 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -61,6 +60,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -179,19 +179,12 @@ internal fun DriveRestorePickerBottomSheet(
 
     val archiveToDelete = pendingDeleteArchive
     if (archiveToDelete != null && onDeleteArchive != null) {
-        AlertDialog(
+        PrivateSmsAlertDialog(
             modifier = Modifier.testTag("drive_delete_single_confirm_dialog"),
             onDismissRequest = { pendingDeleteArchive = null },
-            title = {
-                Text(
-                    text = stringResource(R.string.backup_drive_delete_single_title),
-                    modifier = Modifier.semantics { heading() },
-                )
-            },
+            title = stringResource(R.string.backup_drive_delete_single_title),
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(stringResource(R.string.backup_drive_delete_single_body, archiveToDelete.name))
-                }
+                Text(stringResource(R.string.backup_drive_delete_single_body, archiveToDelete.name))
             },
             confirmButton = {
                 TextButton(
@@ -358,9 +351,12 @@ private fun DriveRemoteArchiveRow(
     onRequestDelete: (() -> Unit)? = null,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
+    val locale = LocalLocale.current.platformLocale
+    val visibleScopeLabel = stringResource(R.string.backup_drive_scope_visible_short)
+    val hiddenScopeLabel = stringResource(R.string.backup_drive_scope_hidden_short)
     val containerColor =
         if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         }
@@ -432,7 +428,13 @@ private fun DriveRemoteArchiveRow(
                     }
                 }
                 Text(
-                    text = formatDriveArchiveMetadata(archive),
+                    text =
+                        formatDriveArchiveMetadata(
+                            archive = archive,
+                            locale = locale,
+                            visibleScopeLabel = visibleScopeLabel,
+                            hiddenScopeLabel = hiddenScopeLabel,
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -462,6 +464,8 @@ internal fun formatDriveArchiveMetadata(
     archive: DriveRemoteArchive,
     zoneId: ZoneId = ZoneId.systemDefault(),
     locale: Locale = Locale.getDefault(),
+    visibleScopeLabel: String = "Visible folder",
+    hiddenScopeLabel: String = "Hidden app storage",
 ): String {
     val parts = mutableListOf<String>()
     archive.createdTimeEpochMs?.let { epochMs ->
@@ -478,8 +482,8 @@ internal fun formatDriveArchiveMetadata(
     }
     val scopeLabel =
         when (archive.scopeMode) {
-            DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> "Visible folder"
-            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "Hidden app storage"
+            DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> visibleScopeLabel
+            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> hiddenScopeLabel
         }
     parts.add(scopeLabel)
     return parts.joinToString(" · ")

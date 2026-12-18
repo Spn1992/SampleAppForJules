@@ -441,6 +441,12 @@ class BackupOrchestrator
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
                                         financeRecordCount++
                                     }
+                                    for (txOverride in dataSource.passbookTransactionOverrides()) {
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookTransactionOverride(txOverride))
+                                    }
+                                    for (categoryOverride in dataSource.passbookCategoryOverrides()) {
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCategoryOverride(categoryOverride))
+                                    }
                                 }
                                 val vaultBlobDelta =
                                     writeVaultAndTrashRecords(
