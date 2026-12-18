@@ -58,9 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -113,6 +111,8 @@ fun BlockingRoute(
         onDraftRuleTypeSelected = viewModel::onDraftRuleTypeSelected,
         onDraftPatternChanged = viewModel::onDraftPatternChanged,
         onSaveDraftRule = viewModel::saveDraftRule,
+        onRequestRemoveRule = viewModel::requestDeleteRule,
+        onDismissRemoveRule = viewModel::dismissDeleteRuleConfirmation,
         onRemoveRule = viewModel::removeRule,
         onRetryLoad = viewModel::retryLoad,
         onOpenReport1909 = { viewModel.openReport1909Dialog() },
@@ -125,6 +125,8 @@ fun BlockingRoute(
         onReviewQuarantinedMessage = viewModel::openQuarantinedReview,
         onDismissQuarantinedReview = viewModel::dismissQuarantinedReview,
         onRestoreQuarantinedMessage = viewModel::restoreQuarantinedMessage,
+        onRequestDeleteQuarantinedMessage = viewModel::requestDeleteQuarantinedMessage,
+        onDismissDeleteQuarantinedMessage = viewModel::dismissDeleteQuarantinedConfirmation,
         onDeleteQuarantinedMessage = viewModel::deleteQuarantinedMessage,
         onReportQuarantinedMessage = viewModel::reportQuarantinedMessageTo1909,
         onRetryQuarantinedLoad = viewModel::retryQuarantinedLoad,
@@ -145,6 +147,8 @@ fun BlockingScreen(
     onDraftRuleTypeSelected: (BlockRuleType) -> Unit = {},
     onDraftPatternChanged: (String) -> Unit = {},
     onSaveDraftRule: () -> Unit = {},
+    onRequestRemoveRule: (BlockRuleItem) -> Unit = {},
+    onDismissRemoveRule: () -> Unit = {},
     onRemoveRule: (String) -> Unit = {},
     onRetryLoad: () -> Unit = {},
     onOpenReport1909: () -> Unit = {},
@@ -157,6 +161,8 @@ fun BlockingScreen(
     onReviewQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
     onDismissQuarantinedReview: () -> Unit = {},
     onRestoreQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
+    onRequestDeleteQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
+    onDismissDeleteQuarantinedMessage: () -> Unit = {},
     onDeleteQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
     onReportQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
     onRetryQuarantinedLoad: () -> Unit = {},
@@ -165,8 +171,6 @@ fun BlockingScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount = (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size ?: 0
-    var pendingDeleteRule by remember { mutableStateOf<BlockRuleItem?>(null) }
-    var pendingDeleteQuarantined by remember { mutableStateOf<QuarantinedMessageItem?>(null) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
@@ -331,7 +335,7 @@ fun BlockingScreen(
                             quarantinedState = state.quarantinedState,
                             onReviewMessage = onReviewQuarantinedMessage,
                             onRestoreMessage = onRestoreQuarantinedMessage,
-                            onDeleteMessage = { pendingDeleteQuarantined = it },
+                            onDeleteMessage = onRequestDeleteQuarantinedMessage,
                             onRetryLoad = onRetryQuarantinedLoad,
                         )
                     }
@@ -341,7 +345,7 @@ fun BlockingScreen(
                             state = state,
                             onSelectFilter = onSelectFilter,
                             onOpenAddRule = onOpenAddRule,
-                            onRemoveRule = { pendingDeleteRule = it },
+                            onRemoveRule = onRequestRemoveRule,
                             onRetryLoad = onRetryLoad,
                             onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                         )
@@ -351,9 +355,7 @@ fun BlockingScreen(
         }
 
         BlockingOverlays(
-            state = state,
-            pendingDeleteRule = pendingDeleteRule,
-            pendingDeleteQuarantined = pendingDeleteQuarantined,
+            activeOverlay = state.activeOverlay,
             onDraftRuleTypeSelected = onDraftRuleTypeSelected,
             onDraftPatternChanged = onDraftPatternChanged,
             onSaveDraftRule = onSaveDraftRule,
@@ -363,19 +365,13 @@ fun BlockingScreen(
             onConfirmSendReport1909 = onConfirmSendReport1909,
             onDismissReport1909 = onDismissReport1909,
             onRestoreQuarantinedMessage = onRestoreQuarantinedMessage,
-            onRequestDeleteQuarantined = { pendingDeleteQuarantined = it },
+            onRequestDeleteQuarantined = onRequestDeleteQuarantinedMessage,
             onReportQuarantinedMessage = onReportQuarantinedMessage,
             onDismissQuarantinedReview = onDismissQuarantinedReview,
-            onConfirmDeleteRule = { rule ->
-                pendingDeleteRule = null
-                onRemoveRule(rule.ruleId)
-            },
-            onDismissDeleteRule = { pendingDeleteRule = null },
-            onConfirmDeleteQuarantined = { item ->
-                pendingDeleteQuarantined = null
-                onDeleteQuarantinedMessage(item)
-            },
-            onDismissDeleteQuarantined = { pendingDeleteQuarantined = null },
+            onConfirmDeleteRule = { rule -> onRemoveRule(rule.ruleId) },
+            onDismissDeleteRule = onDismissRemoveRule,
+            onConfirmDeleteQuarantined = onDeleteQuarantinedMessage,
+            onDismissDeleteQuarantined = onDismissDeleteQuarantinedMessage,
         )
     }
 }
@@ -383,9 +379,7 @@ fun BlockingScreen(
 @Suppress("LongParameterList")
 @Composable
 private fun BlockingOverlays(
-    state: BlockingUiState,
-    pendingDeleteRule: BlockRuleItem?,
-    pendingDeleteQuarantined: QuarantinedMessageItem?,
+    activeOverlay: BlockingOverlayState,
     onDraftRuleTypeSelected: (BlockRuleType) -> Unit,
     onDraftPatternChanged: (String) -> Unit,
     onSaveDraftRule: () -> Unit,
@@ -403,54 +397,61 @@ private fun BlockingOverlays(
     onConfirmDeleteQuarantined: (QuarantinedMessageItem) -> Unit,
     onDismissDeleteQuarantined: () -> Unit,
 ) {
-    if (state.showAddRuleOverlay) {
-        AddBlockRuleOverlay(
-            selectedType = state.draftRuleType,
-            pattern = state.draftPattern,
-            errorText = state.draftError,
-            onSelectType = onDraftRuleTypeSelected,
-            onPatternChanged = onDraftPatternChanged,
-            onSave = onSaveDraftRule,
-            onDismiss = onDismissAddRule,
-        )
-    }
+    when (activeOverlay) {
+        BlockingOverlayState.None -> Unit
 
-    state.report1909Draft?.let { draft ->
-        Report1909ConfirmationOverlay(
-            draft = draft,
-            isSubmitting = state.isSubmittingReport,
-            errorMessage = state.report1909Error,
-            onSenderChanged = onUpdateReport1909Sender,
-            onExcerptChanged = onUpdateReport1909Excerpt,
-            onConfirmSend = onConfirmSendReport1909,
-            onDismiss = onDismissReport1909,
-        )
-    }
+        is BlockingOverlayState.AddRule -> {
+            AddBlockRuleOverlay(
+                selectedType = activeOverlay.draftRuleType,
+                pattern = activeOverlay.draftPattern,
+                errorText = activeOverlay.draftError,
+                onSelectType = onDraftRuleTypeSelected,
+                onPatternChanged = onDraftPatternChanged,
+                onSave = onSaveDraftRule,
+                onDismiss = onDismissAddRule,
+            )
+        }
 
-    state.reviewingQuarantinedMessage?.let { item ->
-        QuarantinedMessageReviewModal(
-            item = item,
-            onRestoreClick = { onRestoreQuarantinedMessage(item) },
-            onDeleteClick = { onRequestDeleteQuarantined(item) },
-            onReport1909Click = { onReportQuarantinedMessage(item) },
-            onDismiss = onDismissQuarantinedReview,
-        )
-    }
+        is BlockingOverlayState.Report1909 -> {
+            Report1909ConfirmationOverlay(
+                draft = activeOverlay.draft,
+                isSubmitting = activeOverlay.isSubmitting,
+                errorMessage = activeOverlay.errorMessage,
+                onSenderChanged = onUpdateReport1909Sender,
+                onExcerptChanged = onUpdateReport1909Excerpt,
+                onConfirmSend = onConfirmSendReport1909,
+                onDismiss = onDismissReport1909,
+            )
+        }
 
-    pendingDeleteRule?.let { rule ->
-        ConfirmDeleteRuleDialog(
-            rule = rule,
-            onConfirm = { onConfirmDeleteRule(rule) },
-            onDismiss = onDismissDeleteRule,
-        )
-    }
+        is BlockingOverlayState.ReviewingQuarantined -> {
+            val item = activeOverlay.item
+            QuarantinedMessageReviewModal(
+                item = item,
+                onRestoreClick = { onRestoreQuarantinedMessage(item) },
+                onDeleteClick = { onRequestDeleteQuarantined(item) },
+                onReport1909Click = { onReportQuarantinedMessage(item) },
+                onDismiss = onDismissQuarantinedReview,
+            )
+        }
 
-    pendingDeleteQuarantined?.let { item ->
-        ConfirmDeleteQuarantinedDialog(
-            item = item,
-            onConfirm = { onConfirmDeleteQuarantined(item) },
-            onDismiss = onDismissDeleteQuarantined,
-        )
+        is BlockingOverlayState.ConfirmDeleteRule -> {
+            val rule = activeOverlay.rule
+            ConfirmDeleteRuleDialog(
+                rule = rule,
+                onConfirm = { onConfirmDeleteRule(rule) },
+                onDismiss = onDismissDeleteRule,
+            )
+        }
+
+        is BlockingOverlayState.ConfirmDeleteQuarantined -> {
+            val item = activeOverlay.item
+            ConfirmDeleteQuarantinedDialog(
+                item = item,
+                onConfirm = { onConfirmDeleteQuarantined(item) },
+                onDismiss = onDismissDeleteQuarantined,
+            )
+        }
     }
 }
 
@@ -575,12 +576,25 @@ private fun QuarantinedMessageCard(
     val reasonLabel =
         when (val reason = item.reason) {
             QuarantineReason.Spam -> stringResource(R.string.blocking_reason_spam)
+            QuarantineReason.UnknownSender -> stringResource(R.string.blocking_reason_unknown_sender)
             is QuarantineReason.BlockedRule ->
                 stringResource(
                     R.string.blocking_reason_blocked_rule_format,
                     reason.ruleType.displayLabel,
                     reason.pattern,
                 )
+        }
+    val reasonContainerColor =
+        if (item.reason == QuarantineReason.UnknownSender) {
+            colors.secondaryContainer
+        } else {
+            colors.errorContainer.copy(alpha = 0.7f)
+        }
+    val reasonContentColor =
+        if (item.reason == QuarantineReason.UnknownSender) {
+            colors.onSecondaryContainer
+        } else {
+            colors.onErrorContainer
         }
 
     Surface(
@@ -621,13 +635,13 @@ private fun QuarantinedMessageCard(
             }
 
             Surface(
-                color = colors.errorContainer.copy(alpha = 0.7f),
+                color = reasonContainerColor,
                 shape = CircleShape,
             ) {
                 Text(
                     text = reasonLabel,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onErrorContainer,
+                    color = reasonContentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -722,6 +736,7 @@ private fun QuarantinedMessageReviewModal(
     val reasonDescription =
         when (val reason = item.reason) {
             QuarantineReason.Spam -> stringResource(R.string.blocking_reason_marked_spam)
+            QuarantineReason.UnknownSender -> stringResource(R.string.blocking_reason_unknown_sender_detail)
             is QuarantineReason.BlockedRule ->
                 stringResource(
                     R.string.blocking_reason_matched_rule_format,

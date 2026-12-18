@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.blocking
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -132,12 +135,15 @@ class WaveAk3BlockingSafeguardsTest {
                     state =
                         BlockingUiState(
                             contentState = BlockingContentState.Empty,
-                            report1909Draft =
-                                Report1909Draft(
-                                    senderAddress = "   ",
-                                    messageExcerpt = "",
+                            activeOverlay =
+                                BlockingOverlayState.Report1909(
+                                    draft =
+                                        Report1909Draft(
+                                            senderAddress = "   ",
+                                            messageExcerpt = "",
+                                        ),
+                                    errorMessage = "Enter both the spam sender and complaint description before reporting to 1909.",
                                 ),
-                            report1909Error = "Enter both the spam sender and complaint description before reporting to 1909.",
                         ),
                     onConfirmSendReport1909 = { sendClicked = true },
                 )
@@ -158,10 +164,13 @@ class WaveAk3BlockingSafeguardsTest {
                     state =
                         BlockingUiState(
                             contentState = BlockingContentState.Empty,
-                            report1909Draft =
-                                Report1909Draft(
-                                    senderAddress = "VM-SPAMCO-P",
-                                    messageExcerpt = "Unsolicited loan offer",
+                            activeOverlay =
+                                BlockingOverlayState.Report1909(
+                                    draft =
+                                        Report1909Draft(
+                                            senderAddress = "VM-SPAMCO-P",
+                                            messageExcerpt = "Unsolicited loan offer",
+                                        ),
                                 ),
                         ),
                     onConfirmSendReport1909 = { sendClicked = true },
@@ -183,14 +192,22 @@ class WaveAk3BlockingSafeguardsTest {
                 createdAtEpochMillis = 1_700_000_000_000L,
             )
         var removedRuleId: String? = null
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                selectedTab = BlockingTab.BLOCK_RULES,
+                contentState = BlockingContentState.Populated(listOf(sampleRule)),
+            ),
+        )
         composeRule.setContent {
             MySmsTheme {
                 BlockingScreen(
-                    state =
-                        BlockingUiState(
-                            selectedTab = BlockingTab.BLOCK_RULES,
-                            contentState = BlockingContentState.Populated(listOf(sampleRule)),
-                        ),
+                    state = uiState,
+                    onRequestRemoveRule = { rule ->
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.ConfirmDeleteRule(rule))
+                    },
+                    onDismissRemoveRule = {
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+                    },
                     onRemoveRule = { removedRuleId = it },
                 )
             }

@@ -69,19 +69,40 @@ data class Report1909Draft(
     }
 }
 
+sealed interface BlockingOverlayState {
+    data object None : BlockingOverlayState
+
+    data class AddRule(
+        val draftRuleType: BlockRuleType = BlockRuleType.SENDER,
+        val draftPattern: String = "",
+        val draftError: String? = null,
+    ) : BlockingOverlayState
+
+    data class Report1909(
+        val draft: Report1909Draft,
+        val errorMessage: String? = null,
+        val isSubmitting: Boolean = false,
+    ) : BlockingOverlayState
+
+    data class ReviewingQuarantined(
+        val item: QuarantinedMessageItem,
+    ) : BlockingOverlayState
+
+    data class ConfirmDeleteRule(
+        val rule: BlockRuleItem,
+    ) : BlockingOverlayState
+
+    data class ConfirmDeleteQuarantined(
+        val item: QuarantinedMessageItem,
+    ) : BlockingOverlayState
+}
+
 data class BlockingUiState(
     val contentState: BlockingContentState = BlockingContentState.Loading,
     val selectedTab: BlockingTab = BlockingTab.BLOCK_RULES,
     val quarantinedState: QuarantinedContentState = QuarantinedContentState.Loading,
-    val reviewingQuarantinedMessage: QuarantinedMessageItem? = null,
     val selectedFilter: BlockRuleType? = null,
-    val showAddRuleOverlay: Boolean = false,
-    val draftRuleType: BlockRuleType = BlockRuleType.SENDER,
-    val draftPattern: String = "",
-    val draftError: String? = null,
-    val report1909Draft: Report1909Draft? = null,
-    val report1909Error: String? = null,
-    val isSubmittingReport: Boolean = false,
+    val activeOverlay: BlockingOverlayState = BlockingOverlayState.None,
     val statusBannerMessage: String? = null,
     val statusBannerIsError: Boolean = false,
     val quarantineUnknownSenders: Boolean = false,
@@ -175,10 +196,13 @@ class BlockingViewModel(
         if (openReport && (cleanSender.isNotEmpty() || cleanBody.isNotEmpty())) {
             _uiState.update {
                 it.copy(
-                    report1909Draft =
-                        Report1909Draft(
-                            senderAddress = cleanSender,
-                            messageExcerpt = cleanBody,
+                    activeOverlay =
+                        BlockingOverlayState.Report1909(
+                            draft =
+                                Report1909Draft(
+                                    senderAddress = cleanSender,
+                                    messageExcerpt = cleanBody,
+                                ),
                         ),
                 )
             }
@@ -192,10 +216,12 @@ class BlockingViewModel(
             _uiState.update {
                 it.copy(
                     selectedTab = BlockingTab.BLOCK_RULES,
-                    showAddRuleOverlay = true,
-                    draftRuleType = inferredType,
-                    draftPattern = cleanSender,
-                    draftError = null,
+                    activeOverlay =
+                        BlockingOverlayState.AddRule(
+                            draftRuleType = inferredType,
+                            draftPattern = cleanSender,
+                            draftError = null,
+                        ),
                 )
             }
         }
@@ -256,13 +282,31 @@ class BlockingViewModel(
                                 QuarantinedContentState.Populated(messages)
                             }
                         _uiState.update { current ->
-                            val stillReviewing =
-                                current.reviewingQuarantinedMessage?.let { reviewing ->
-                                    messages.firstOrNull { it.smsId == reviewing.smsId }
+                            val reconciledOverlay =
+                                when (val overlay = current.activeOverlay) {
+                                    is BlockingOverlayState.ReviewingQuarantined -> {
+                                        val refreshed = messages.firstOrNull { it.smsId == overlay.item.smsId }
+                                        if (refreshed != null) {
+                                            BlockingOverlayState.ReviewingQuarantined(refreshed)
+                                        } else {
+                                            BlockingOverlayState.None
+                                        }
+                                    }
+
+                                    is BlockingOverlayState.ConfirmDeleteQuarantined -> {
+                                        val refreshed = messages.firstOrNull { it.smsId == overlay.item.smsId }
+                                        if (refreshed != null) {
+                                            BlockingOverlayState.ConfirmDeleteQuarantined(refreshed)
+                                        } else {
+                                            BlockingOverlayState.None
+                                        }
+                                    }
+
+                                    else -> overlay
                                 }
                             current.copy(
                                 quarantinedState = nextState,
-                                reviewingQuarantinedMessage = stillReviewing,
+                                activeOverlay = reconciledOverlay,
                             )
                         }
                     }
@@ -270,11 +314,49 @@ class BlockingViewModel(
     }
 
     fun openQuarantinedReview(item: QuarantinedMessageItem) {
-        _uiState.update { it.copy(reviewingQuarantinedMessage = item) }
+        _uiState.update { it.copy(activeOverlay = BlockingOverlayState.ReviewingQuarantined(item)) }
     }
 
     fun dismissQuarantinedReview() {
-        _uiState.update { it.copy(reviewingQuarantinedMessage = null) }
+        _uiState.update { current ->
+            if (current.activeOverlay is BlockingOverlayState.ReviewingQuarantined) {
+                current.copy(activeOverlay = BlockingOverlayState.None)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun requestDeleteQuarantinedMessage(item: QuarantinedMessageItem) {
+        _uiState.update {
+            it.copy(activeOverlay = BlockingOverlayState.ConfirmDeleteQuarantined(item))
+        }
+    }
+
+    fun dismissDeleteQuarantinedConfirmation() {
+        _uiState.update { current ->
+            if (current.activeOverlay is BlockingOverlayState.ConfirmDeleteQuarantined) {
+                current.copy(activeOverlay = BlockingOverlayState.None)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun requestDeleteRule(rule: BlockRuleItem) {
+        _uiState.update {
+            it.copy(activeOverlay = BlockingOverlayState.ConfirmDeleteRule(rule))
+        }
+    }
+
+    fun dismissDeleteRuleConfirmation() {
+        _uiState.update { current ->
+            if (current.activeOverlay is BlockingOverlayState.ConfirmDeleteRule) {
+                current.copy(activeOverlay = BlockingOverlayState.None)
+            } else {
+                current
+            }
+        }
     }
 
     fun restoreQuarantinedMessage(item: QuarantinedMessageItem) {
@@ -294,14 +376,17 @@ class BlockingViewModel(
                     } else {
                         "Message restored to inbox."
                     }
-                _uiState.update {
-                    it.copy(
-                        reviewingQuarantinedMessage =
-                            if (it.reviewingQuarantinedMessage?.smsId == item.smsId) {
-                                null
-                            } else {
-                                it.reviewingQuarantinedMessage
-                            },
+                _uiState.update { current ->
+                    val nextOverlay =
+                        when (val overlay = current.activeOverlay) {
+                            is BlockingOverlayState.ReviewingQuarantined ->
+                                if (overlay.item.smsId == item.smsId) BlockingOverlayState.None else overlay
+                            is BlockingOverlayState.ConfirmDeleteQuarantined ->
+                                if (overlay.item.smsId == item.smsId) BlockingOverlayState.None else overlay
+                            else -> overlay
+                        }
+                    current.copy(
+                        activeOverlay = nextOverlay,
                         statusBannerMessage = bannerText,
                         statusBannerIsError = false,
                     )
@@ -318,6 +403,17 @@ class BlockingViewModel(
     }
 
     fun deleteQuarantinedMessage(item: QuarantinedMessageItem) {
+        _uiState.update { current ->
+            val nextOverlay =
+                when (val overlay = current.activeOverlay) {
+                    is BlockingOverlayState.ReviewingQuarantined ->
+                        if (overlay.item.smsId == item.smsId) BlockingOverlayState.None else overlay
+                    is BlockingOverlayState.ConfirmDeleteQuarantined ->
+                        if (overlay.item.smsId == item.smsId) BlockingOverlayState.None else overlay
+                    else -> overlay
+                }
+            current.copy(activeOverlay = nextOverlay)
+        }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -326,12 +422,6 @@ class BlockingViewModel(
             }.onSuccess {
                 _uiState.update {
                     it.copy(
-                        reviewingQuarantinedMessage =
-                            if (it.reviewingQuarantinedMessage?.smsId == item.smsId) {
-                                null
-                            } else {
-                                it.reviewingQuarantinedMessage
-                            },
                         statusBannerMessage = "Quarantined message deleted.",
                         statusBannerIsError = false,
                     )
@@ -339,7 +429,8 @@ class BlockingViewModel(
             }.onFailure {
                 _uiState.update {
                     it.copy(
-                        statusBannerMessage = "Could not delete message. Please try again.",
+                        statusBannerMessage =
+                            "Could not permanently delete message. Make sure this app is your default SMS app and try again.",
                         statusBannerIsError = true,
                     )
                 }
@@ -350,13 +441,16 @@ class BlockingViewModel(
     fun reportQuarantinedMessageTo1909(item: QuarantinedMessageItem) {
         _uiState.update {
             it.copy(
-                reviewingQuarantinedMessage = null,
-                report1909Draft =
-                    Report1909Draft(
-                        senderAddress = item.senderAddress,
-                        messageExcerpt = item.body,
+                activeOverlay =
+                    BlockingOverlayState.Report1909(
+                        draft =
+                            Report1909Draft(
+                                senderAddress = item.senderAddress,
+                                messageExcerpt = item.body,
+                            ),
+                        errorMessage = null,
+                        isSubmitting = false,
                     ),
-                report1909Error = null,
             )
         }
     }
@@ -372,62 +466,83 @@ class BlockingViewModel(
     ) {
         _uiState.update {
             it.copy(
-                showAddRuleOverlay = true,
-                draftRuleType = initialType,
-                draftPattern = initialPattern,
-                draftError = null,
+                activeOverlay =
+                    BlockingOverlayState.AddRule(
+                        draftRuleType = initialType,
+                        draftPattern = initialPattern,
+                        draftError = null,
+                    ),
             )
         }
     }
 
     fun dismissAddRuleOverlay() {
-        _uiState.update {
-            it.copy(
-                showAddRuleOverlay = false,
-                draftError = null,
-            )
+        _uiState.update { current ->
+            if (current.activeOverlay is BlockingOverlayState.AddRule) {
+                current.copy(activeOverlay = BlockingOverlayState.None)
+            } else {
+                current
+            }
         }
     }
 
     fun onDraftRuleTypeSelected(type: BlockRuleType) {
-        _uiState.update { it.copy(draftRuleType = type, draftError = null) }
+        _uiState.update { current ->
+            val addRule = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+            current.copy(activeOverlay = addRule.copy(draftRuleType = type, draftError = null))
+        }
     }
 
     fun onDraftPatternChanged(pattern: String) {
-        _uiState.update { it.copy(draftPattern = pattern, draftError = null) }
+        _uiState.update { current ->
+            val addRule = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+            current.copy(activeOverlay = addRule.copy(draftPattern = pattern, draftError = null))
+        }
     }
 
     fun saveDraftRule() {
-        val current = _uiState.value
-        val trimmed = current.draftPattern.trim()
+        val addRule = _uiState.value.activeOverlay as? BlockingOverlayState.AddRule ?: return
+        val trimmed = addRule.draftPattern.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(draftError = "Enter a value to block.") }
+            _uiState.update { current ->
+                val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+                current.copy(activeOverlay = active.copy(draftError = "Enter a value to block."))
+            }
             return
         }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    repository.addRule(type = current.draftRuleType, rawPattern = trimmed)
+                    repository.addRule(type = addRule.draftRuleType, rawPattern = trimmed)
                 }
             }.onSuccess {
                 _uiState.update {
                     it.copy(
-                        showAddRuleOverlay = false,
-                        draftPattern = "",
-                        draftError = null,
+                        activeOverlay = BlockingOverlayState.None,
                         statusBannerMessage = "Rule saved on this device.",
                         statusBannerIsError = false,
                     )
                 }
             }.onFailure {
-                _uiState.update {
-                    it.copy(draftError = "Could not save rule. Please try again.")
+                _uiState.update { current ->
+                    val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+                    current.copy(
+                        activeOverlay = active.copy(draftError = "Could not save rule. Please try again."),
+                    )
                 }
             }
         }
     }
 
     fun removeRule(ruleId: String) {
+        _uiState.update { current ->
+            val overlay = current.activeOverlay
+            if (overlay is BlockingOverlayState.ConfirmDeleteRule && overlay.rule.ruleId == ruleId) {
+                current.copy(activeOverlay = BlockingOverlayState.None)
+            } else {
+                current
+            }
+        }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -457,59 +572,79 @@ class BlockingViewModel(
     ) {
         _uiState.update {
             it.copy(
-                report1909Draft =
-                    Report1909Draft(
-                        senderAddress = senderAddress,
-                        messageExcerpt = messageExcerpt,
+                activeOverlay =
+                    BlockingOverlayState.Report1909(
+                        draft =
+                            Report1909Draft(
+                                senderAddress = senderAddress,
+                                messageExcerpt = messageExcerpt,
+                            ),
+                        errorMessage = null,
+                        isSubmitting = false,
                     ),
-                report1909Error = null,
             )
         }
     }
 
     fun updateReport1909Sender(senderAddress: String) {
         _uiState.update { current ->
-            val draft = current.report1909Draft ?: return@update current
+            val report = current.activeOverlay as? BlockingOverlayState.Report1909 ?: return@update current
             current.copy(
-                report1909Draft = draft.copy(senderAddress = senderAddress),
-                report1909Error = null,
+                activeOverlay =
+                    report.copy(
+                        draft = report.draft.copy(senderAddress = senderAddress),
+                        errorMessage = null,
+                    ),
             )
         }
     }
 
     fun updateReport1909Excerpt(excerpt: String) {
         _uiState.update { current ->
-            val draft = current.report1909Draft ?: return@update current
+            val report = current.activeOverlay as? BlockingOverlayState.Report1909 ?: return@update current
             current.copy(
-                report1909Draft = draft.copy(messageExcerpt = excerpt),
-                report1909Error = null,
+                activeOverlay =
+                    report.copy(
+                        draft = report.draft.copy(messageExcerpt = excerpt),
+                        errorMessage = null,
+                    ),
             )
         }
     }
 
     fun dismissReport1909Dialog() {
-        _uiState.update {
-            it.copy(
-                report1909Draft = null,
-                report1909Error = null,
-                isSubmittingReport = false,
-            )
+        _uiState.update { current ->
+            if (current.activeOverlay is BlockingOverlayState.Report1909) {
+                current.copy(activeOverlay = BlockingOverlayState.None)
+            } else {
+                current
+            }
         }
     }
 
     fun confirmSendReport1909() {
-        val draft = _uiState.value.report1909Draft ?: return
+        val report = _uiState.value.activeOverlay as? BlockingOverlayState.Report1909 ?: return
+        val draft = report.draft
         if (!draft.isValid) {
-            _uiState.update {
-                it.copy(
-                    report1909Error =
-                        "Enter both the spam sender and a brief complaint description before sending to 1909.",
+            _uiState.update { current ->
+                val active = current.activeOverlay as? BlockingOverlayState.Report1909 ?: return@update current
+                current.copy(
+                    activeOverlay =
+                        active.copy(
+                            errorMessage =
+                                "Enter both the spam sender and a brief complaint description before sending to 1909.",
+                        ),
                 )
             }
             return
         }
         val payload = draft.buildComplaintPayload()
-        _uiState.update { it.copy(isSubmittingReport = true, report1909Error = null) }
+        _uiState.update { current ->
+            val active = current.activeOverlay as? BlockingOverlayState.Report1909 ?: return@update current
+            current.copy(
+                activeOverlay = active.copy(isSubmitting = true, errorMessage = null),
+            )
+        }
         viewModelScope.launch {
             val result =
                 withContext(ioDispatcher) {
@@ -519,9 +654,7 @@ class BlockingViewModel(
                 Report1909DispatchResult.Queued -> {
                     _uiState.update {
                         it.copy(
-                            report1909Draft = null,
-                            report1909Error = null,
-                            isSubmittingReport = false,
+                            activeOverlay = BlockingOverlayState.None,
                             statusBannerMessage = "Spam report SMS queued to 1909.",
                             statusBannerIsError = false,
                         )
@@ -530,12 +663,16 @@ class BlockingViewModel(
 
                 is Report1909DispatchResult.Failed -> {
                     val errorMessage = "Could not queue 1909 report: ${result.reason}"
-                    _uiState.update {
-                        it.copy(
-                            isSubmittingReport = false,
-                            report1909Error = errorMessage,
-                            statusBannerMessage = errorMessage,
-                            statusBannerIsError = true,
+                    _uiState.update { current ->
+                        val active =
+                            current.activeOverlay as? BlockingOverlayState.Report1909
+                                ?: return@update current
+                        current.copy(
+                            activeOverlay =
+                                active.copy(
+                                    isSubmitting = false,
+                                    errorMessage = errorMessage,
+                                ),
                         )
                     }
                 }
@@ -561,6 +698,22 @@ class BlockingViewModel(
             } else {
                 BlockingContentState.Populated(filtered)
             }
-        _uiState.update { it.copy(contentState = nextContent) }
+        _uiState.update { current ->
+            val reconciledOverlay =
+                when (val overlay = current.activeOverlay) {
+                    is BlockingOverlayState.ConfirmDeleteRule ->
+                        if (allRules.any { it.ruleId == overlay.rule.ruleId }) {
+                            overlay
+                        } else {
+                            BlockingOverlayState.None
+                        }
+
+                    else -> overlay
+                }
+            current.copy(
+                contentState = nextContent,
+                activeOverlay = reconciledOverlay,
+            )
+        }
     }
 }

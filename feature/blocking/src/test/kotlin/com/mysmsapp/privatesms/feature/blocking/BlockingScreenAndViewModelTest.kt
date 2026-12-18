@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -82,14 +85,25 @@ class BlockingScreenAndViewModelTest {
                 createdAtEpochMillis = 1_700_000_000_000L,
             )
         var removedId: String? = null
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                contentState = BlockingContentState.Populated(listOf(sampleRule)),
+            ),
+        )
         composeRule.setContent {
             MySmsTheme {
                 BlockingScreen(
-                    state =
-                        BlockingUiState(
-                            contentState = BlockingContentState.Populated(listOf(sampleRule)),
-                        ),
-                    onRemoveRule = { removedId = it },
+                    state = uiState,
+                    onRequestRemoveRule = { rule ->
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.ConfirmDeleteRule(rule))
+                    },
+                    onDismissRemoveRule = {
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+                    },
+                    onRemoveRule = {
+                        removedId = it
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+                    },
                 )
             }
         }
@@ -110,10 +124,13 @@ class BlockingScreenAndViewModelTest {
                     state =
                         BlockingUiState(
                             contentState = BlockingContentState.Empty,
-                            report1909Draft =
-                                Report1909Draft(
-                                    senderAddress = "VM-LOANSP-P",
-                                    messageExcerpt = "Pre-approved instant loan",
+                            activeOverlay =
+                                BlockingOverlayState.Report1909(
+                                    draft =
+                                        Report1909Draft(
+                                            senderAddress = "VM-LOANSP-P",
+                                            messageExcerpt = "Pre-approved instant loan",
+                                        ),
                                 ),
                         ),
                     onConfirmSendReport1909 = { confirmed = true },
@@ -136,9 +153,11 @@ class BlockingScreenAndViewModelTest {
                     state =
                         BlockingUiState(
                             contentState = BlockingContentState.Empty,
-                            showAddRuleOverlay = true,
-                            draftRuleType = BlockRuleType.KEYWORD,
-                            draftPattern = "",
+                            activeOverlay =
+                                BlockingOverlayState.AddRule(
+                                    draftRuleType = BlockRuleType.KEYWORD,
+                                    draftPattern = "",
+                                ),
                         ),
                     onDraftPatternChanged = { typed = it },
                     onSaveDraftRule = { saved = true },

@@ -57,7 +57,7 @@ class WaveR3BlockingLocaleAndInsetsTest {
                     state =
                         BlockingUiState(
                             selectedTab = BlockingTab.BLOCK_RULES,
-                            showAddRuleOverlay = true,
+                            activeOverlay = BlockingOverlayState.AddRule(),
                         ),
                 )
             }

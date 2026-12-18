@@ -60,9 +60,11 @@ class WaveI1BlockingOverlaysTest {
                     state =
                         BlockingUiState(
                             contentState = BlockingContentState.Empty,
-                            showAddRuleOverlay = true,
-                            draftRuleType = BlockRuleType.SENDER,
-                            draftPattern = "+919876543210",
+                            activeOverlay =
+                                BlockingOverlayState.AddRule(
+                                    draftRuleType = BlockRuleType.SENDER,
+                                    draftPattern = "+919876543210",
+                                ),
                         ),
                     onDismissAddRule = { dismissCount++ },
                 )
@@ -95,10 +97,13 @@ class WaveI1BlockingOverlaysTest {
                     state =
                         BlockingUiState(
                             contentState = BlockingContentState.Empty,
-                            report1909Draft =
-                                Report1909Draft(
-                                    senderAddress = "VM-SPAMCO",
-                                    messageExcerpt = "Instant loan approved today",
+                            activeOverlay =
+                                BlockingOverlayState.Report1909(
+                                    draft =
+                                        Report1909Draft(
+                                            senderAddress = "VM-SPAMCO",
+                                            messageExcerpt = "Instant loan approved today",
+                                        ),
                                 ),
                         ),
                     onDismissReport1909 = { dismissCount++ },
