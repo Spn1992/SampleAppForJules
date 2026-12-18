@@ -70,6 +70,79 @@ class OfflinePassbookRepository
         suspend fun getFinancialEligibleMessagesSnapshot(): List<PassbookSmsRecord> =
             dao.getFinancialEligibleMessagesSnapshot().map { it.toDomain() }
 
+        suspend fun getFinancialEligibleMessagesByIds(smsIds: Collection<String>): List<PassbookSmsRecord> {
+            val distinctIds = smsIds.filter { it.isNotBlank() }.distinct()
+            if (distinctIds.isEmpty()) return emptyList()
+            return distinctIds
+                .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getFinancialEligibleMessagesByIds(chunk) }
+                .sortedByDescending { it.timestampEpochMillis }
+                .map { it.toDomain() }
+        }
+
+        suspend fun getTransactionsByRrns(rrns: Collection<String>): List<FinancialTransaction> {
+            val distinctRrns = rrns.filter { it.isNotBlank() }.distinct()
+            if (distinctRrns.isEmpty()) return emptyList()
+            return distinctRrns
+                .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getTransactionsByRrns(chunk) }
+                .sortedBy { it.occurredAtEpochMillis }
+                .map { it.toDomain() }
+        }
+
+        suspend fun getInternalTransferBankTransactionsInWindow(
+            minTimestampMillis: Long,
+            maxTimestampMillis: Long,
+        ): List<FinancialTransaction> {
+            if (minTimestampMillis > maxTimestampMillis) return emptyList()
+            return dao
+                .getInternalTransferBankTransactionsInWindow(
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                ).map { it.toDomain() }
+        }
+
+        suspend fun getInternalTransferBankTransactionsByCounterpartyLast4(
+            counterpartyLast4Values: Collection<String>,
+        ): List<FinancialTransaction> {
+            val distinctLast4 = counterpartyLast4Values.filter { it.isNotBlank() }.distinct()
+            if (distinctLast4.isEmpty()) return emptyList()
+            return distinctLast4
+                .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getInternalTransferBankTransactionsByCounterpartyLast4(chunk) }
+                .sortedBy { it.occurredAtEpochMillis }
+                .map { it.toDomain() }
+        }
+
+        suspend fun getInternalTransferBankCandidates(
+            deltaTimestampsMillis: Collection<Long>,
+            counterpartyLast4Values: Collection<String> = emptyList(),
+            windowMillis: Long = FORTY_EIGHT_HOURS_MS,
+        ): List<FinancialTransaction> {
+            val byId = LinkedHashMap<String, FinancialTransaction>()
+            for ((minTs, maxTs) in mergeTimeWindows(deltaTimestampsMillis, windowMillis)) {
+                for (txn in getInternalTransferBankTransactionsInWindow(minTs, maxTs)) {
+                    byId[txn.id] = txn
+                }
+            }
+            for (txn in getInternalTransferBankTransactionsByCounterpartyLast4(counterpartyLast4Values)) {
+                byId[txn.id] = txn
+            }
+            return byId.values.sortedBy { it.occurredAtEpochMillis }
+        }
+
+        suspend fun getOpenUpcomingMandates(): List<FinancialTransaction> = dao.getOpenUpcomingMandates().map { it.toDomain() }
+
+        suspend fun getTransactionsByAccountIds(accountIds: Collection<String>): List<FinancialTransaction> {
+            val distinctAccountIds = accountIds.filter { it.isNotBlank() }.distinct()
+            if (distinctAccountIds.isEmpty()) return emptyList()
+            return distinctAccountIds
+                .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getTransactionsByAccountIds(chunk) }
+                .sortedBy { it.occurredAtEpochMillis }
+                .map { it.toDomain() }
+        }
+
         suspend fun getUserOverridesSnapshot(): Map<String, UserTransactionOverride> =
             dao.getOverridesSnapshot().associate { entity -> entity.transactionId to entity.toDomain() }
 
@@ -194,6 +267,32 @@ class OfflinePassbookRepository
                 pruneHiddenSuppressed = pruneHiddenSuppressed,
             )
             logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
+        }
+
+        @Suppress("LongParameterList")
+        suspend fun persistDerivedLedgerDelta(
+            accounts: List<FinancialAccountRef> = emptyList(),
+            transactions: List<FinancialTransaction> = emptyList(),
+            reminders: List<SmartReminderItem> = emptyList(),
+            deletedTransactionIds: Collection<String> = emptyList(),
+            deletedAccountIds: Collection<String> = emptyList(),
+            deletedReminderIds: Collection<String> = emptyList(),
+            obsoleteReminderLinkedTransactionIds: Collection<String> = emptyList(),
+            nowMillis: Long = System.currentTimeMillis(),
+            pruneHiddenSuppressed: Boolean = true,
+        ) {
+            dao.syncDerivedDelta(
+                accounts = accounts.map { it.toEntity(nowMillis) },
+                transactions = transactions.map { it.toEntity(nowMillis) },
+                reminders = reminders.map { it.toEntity(nowMillis) },
+                deletedTransactionIds = deletedTransactionIds.filter { it.isNotBlank() }.distinct(),
+                deletedAccountIds = deletedAccountIds.filter { it.isNotBlank() }.distinct(),
+                deletedReminderIds = deletedReminderIds.filter { it.isNotBlank() }.distinct(),
+                obsoleteReminderLinkedTransactionIds =
+                    obsoleteReminderLinkedTransactionIds.filter { it.isNotBlank() }.distinct(),
+                pruneHiddenSuppressed = pruneHiddenSuppressed,
+            )
+            logger.info("passbook_delta_persisted", mapOf("status" to "ok"))
         }
 
         suspend fun persistComputedLedger(
@@ -325,8 +424,31 @@ class OfflinePassbookRepository
         companion object {
             const val DEFAULT_RECONCILE_PAGE_SIZE = 250
             const val DEFAULT_DELETE_CHUNK_SIZE = 200
+            const val DEFAULT_QUERY_CHUNK_SIZE = 250
+            const val FORTY_EIGHT_HOURS_MS: Long = 48L * 60L * 60L * 1000L
             const val FINANCIAL_CATEGORY_NAME = "TRANSACTIONS"
             private const val SMS_ID_PREFIX = "sms:"
             private const val MMS_ID_PREFIX = "mms:"
+
+            internal fun mergeTimeWindows(
+                timestampsMillis: Collection<Long>,
+                windowMillis: Long,
+            ): List<Pair<Long, Long>> {
+                if (timestampsMillis.isEmpty()) return emptyList()
+                val effectiveWindow = windowMillis.coerceAtLeast(0L)
+                val sorted = timestampsMillis.sorted()
+                val merged = ArrayList<Pair<Long, Long>>()
+                for (ts in sorted) {
+                    val start = if (ts > Long.MIN_VALUE + effectiveWindow) ts - effectiveWindow else Long.MIN_VALUE
+                    val end = if (ts < Long.MAX_VALUE - effectiveWindow) ts + effectiveWindow else Long.MAX_VALUE
+                    if (merged.isEmpty() || start > merged.last().second) {
+                        merged.add(start to end)
+                    } else {
+                        val last = merged.removeAt(merged.lastIndex)
+                        merged.add(last.first to maxOf(last.second, end))
+                    }
+                }
+                return merged
+            }
         }
     }

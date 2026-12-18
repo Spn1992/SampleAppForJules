@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
@@ -121,6 +123,55 @@ class WaveAt3FinanceA11yAndCleanupTest {
             .onNode(
                 hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
                     hasAnyAncestor(hasTestTag("passbook_category_FOOD_AND_DINING")),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+    }
+
+    @Test
+    fun transactionDetailSheet_stateAndCategoryChips_renderSelectedCheckmarkIconAndSemantics() {
+        val summary = sampleSummary()
+        val txn = summary.settledActivity.first()
+        composeRule.setContent {
+            var categoryOverride by remember { mutableStateOf<PassbookExpenseCategory?>(null) }
+            MySmsTheme {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = emptyList(),
+                            summary = summary,
+                            selectedTransactionId = txn.id,
+                            categoryOverrides = categoryOverride?.let { mapOf(txn.id to it) } ?: emptyMap(),
+                        ),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onSetCategoryOverride = { _, category -> categoryOverride = category },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertRadioChipSelectedWithCheckmark("state_chip_${FinancialTransactionState.POSTED_EXPENSE.name}")
+        assertRadioChipSelectedWithCheckmark("category_chip_AUTO")
+
+        composeRule.onNodeWithTag("category_chip_TRAVEL").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertRadioChipSelectedWithCheckmark("category_chip_TRAVEL")
+    }
+
+    private fun assertRadioChipSelectedWithCheckmark(chipTag: String) {
+        composeRule
+            .onNodeWithTag(chipTag)
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(chipTag)),
                 useUnmergedTree = true,
             ).assertIsDisplayed()
     }

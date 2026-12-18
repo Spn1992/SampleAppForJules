@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -53,7 +52,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,7 +61,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +96,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
@@ -1502,7 +1500,7 @@ private fun TransactionDetailOverlay(
             ) {
                 FinancialTransactionState.entries.forEach { option ->
                     val isSelected = option == selectedState
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = isSelected,
                         onClick = { selectedState = option },
                         label = {
@@ -1511,18 +1509,7 @@ private fun TransactionDetailOverlay(
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         },
-                        leadingIcon =
-                            if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
+                        role = Role.RadioButton,
                         shape = CircleShape,
                         colors =
                             FilterChipDefaults.filterChipColors(
@@ -1532,19 +1519,9 @@ private fun TransactionDetailOverlay(
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                                 selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
                             ),
-                        border =
-                            FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = isSelected,
-                                borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
-                                selectedBorderColor = MaterialTheme.colorScheme.primary,
-                                selectedBorderWidth = 1.5.dp,
-                            ),
                         modifier =
                             Modifier
-                                .minimumInteractiveComponentSize()
                                 .semantics {
-                                    role = Role.RadioButton
                                     selected = isSelected
                                 }.testTag("state_chip_${option.name}"),
                     )
@@ -1614,7 +1591,7 @@ private fun CategoryOptionChip(
     testTag: String,
     onClick: () -> Unit,
 ) {
-    FilterChip(
+    PrivateSmsFilterChip(
         selected = isSelected,
         onClick = onClick,
         label = {
@@ -1623,18 +1600,7 @@ private fun CategoryOptionChip(
                 style = MaterialTheme.typography.labelMedium,
             )
         },
-        leadingIcon =
-            if (isSelected) {
-                {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                    )
-                }
-            } else {
-                null
-            },
+        role = Role.RadioButton,
         shape = CircleShape,
         colors =
             FilterChipDefaults.filterChipColors(
@@ -1644,19 +1610,9 @@ private fun CategoryOptionChip(
                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                 selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
             ),
-        border =
-            FilterChipDefaults.filterChipBorder(
-                enabled = true,
-                selected = isSelected,
-                borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
-                selectedBorderColor = MaterialTheme.colorScheme.primary,
-                selectedBorderWidth = 1.5.dp,
-            ),
         modifier =
             Modifier
-                .minimumInteractiveComponentSize()
                 .semantics {
-                    role = Role.RadioButton
                     selected = isSelected
                 }.testTag(testTag),
     )

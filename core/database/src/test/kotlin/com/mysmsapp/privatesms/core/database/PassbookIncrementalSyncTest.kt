@@ -1,0 +1,517 @@
+package com.mysmsapp.privatesms.core.database
+
+import android.content.Context
+import android.os.Build
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class PassbookIncrementalSyncTest {
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var repository: OfflinePassbookRepository
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        repository = OfflinePassbookRepository(database.passbookDao())
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `getFinancialEligibleMessagesByIds filters eligibility, phishing, and vault or trash tombstones`() =
+        runTest {
+            val baseTime = 1_764_000_000_000L
+            val messages =
+                listOf(
+                    smsMeta("sms:101", baseTime + 1_000L),
+                    smsMeta("sms:102", baseTime + 2_000L),
+                    smsMeta("sms:103", baseTime + 3_000L),
+                    smsMeta("sms:104", baseTime + 4_000L),
+                    smsMeta("sms:105", baseTime + 5_000L),
+                    smsMeta("mms:201", baseTime + 6_000L),
+                )
+            database.passbookDao().upsertSmsMessages(messages)
+            database.classificationAuditDao().upsertAll(
+                listOf(
+                    auditRecord("sms:101", passbookEligible = true, phishingFlagged = false, evaluatedAt = baseTime),
+                    auditRecord("sms:102", passbookEligible = false, phishingFlagged = false, evaluatedAt = baseTime),
+                    auditRecord("sms:103", passbookEligible = true, phishingFlagged = true, evaluatedAt = baseTime),
+                    auditRecord("sms:104", passbookEligible = true, phishingFlagged = false, evaluatedAt = baseTime),
+                    auditRecord("sms:105", passbookEligible = true, phishingFlagged = false, evaluatedAt = baseTime),
+                    auditRecord("mms:201", passbookEligible = true, phishingFlagged = false, evaluatedAt = baseTime),
+                ),
+            )
+            val vaultMetaId =
+                database.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 1L,
+                        address = "AD-HDFCBK-T",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = null,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        timestampMillis = baseTime,
+                        isRead = true,
+                        displayTitle = "AD-HDFCBK-T",
+                        previewSummary = "Vault alert",
+                        createdAtMillis = baseTime,
+                        updatedAtMillis = baseTime,
+                    ),
+                )
+            database.vaultTrashDao().upsertSuppressionTombstone(
+                SuppressionTombstoneEntity(
+                    messageMetaId = vaultMetaId,
+                    protocol = MessageProtocol.SMS,
+                    suppressedProviderId = 104L,
+                    suppressedProviderUri = "content://sms/104",
+                    envelopeFingerprint = "fp-104",
+                    ownershipState = MessageStorageState.VAULT_OWNED,
+                    createdAtMillis = baseTime,
+                ),
+            )
+            val trashMetaId =
+                database.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 2L,
+                        address = "AD-HDFCBK-T",
+                        protocol = MessageProtocol.MMS,
+                        providerMessageId = null,
+                        storageState = MessageStorageState.TRASH_OWNED,
+                        timestampMillis = baseTime,
+                        isRead = true,
+                        displayTitle = "AD-HDFCBK-T",
+                        previewSummary = "Trash alert",
+                        createdAtMillis = baseTime,
+                        updatedAtMillis = baseTime,
+                    ),
+                )
+            database.vaultTrashDao().upsertSuppressionTombstone(
+                SuppressionTombstoneEntity(
+                    messageMetaId = trashMetaId,
+                    protocol = MessageProtocol.MMS,
+                    suppressedProviderId = 201L,
+                    suppressedProviderUri = "content://mms/201",
+                    envelopeFingerprint = "fp-201",
+                    ownershipState = MessageStorageState.TRASH_OWNED,
+                    createdAtMillis = baseTime,
+                ),
+            )
+
+            val result =
+                repository.getFinancialEligibleMessagesByIds(
+                    listOf("sms:101", "sms:102", "sms:103", "sms:104", "mms:201", "sms:999"),
+                )
+            assertEquals(listOf("sms:101"), result.map { it.smsId })
+            assertTrue(repository.getFinancialEligibleMessagesByIds(emptyList()).isEmpty())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `indexed candidate queries return matching rrn, 48h internal transfer, open mandate, and account rows`() =
+        runTest {
+            val baseTime = 1_764_000_000_000L
+            val hourMs = 60L * 60L * 1000L
+            database.passbookDao().upsertSmsMessages(
+                (1..6).map { idx -> smsMeta("sms:$idx", baseTime + idx * hourMs) },
+            )
+            val seededTxns =
+                listOf(
+                    sampleTxn(
+                        id = "txn_rrn",
+                        sourceSmsId = "sms:1",
+                        accountId = "acct_bank_1234",
+                        rrn = "532100001111",
+                        occurredAt = baseTime + hourMs,
+                    ),
+                    sampleTxn(
+                        id = "txn_transfer_window",
+                        sourceSmsId = "sms:2",
+                        accountId = "acct_bank_1234",
+                        state = FinancialTransactionState.INTERNAL_TRANSFER,
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        counterpartyLast4 = "8888",
+                        occurredAt = baseTime + 10L * hourMs,
+                    ),
+                    sampleTxn(
+                        id = "txn_transfer_cp_only",
+                        sourceSmsId = "sms:3",
+                        accountId = "acct_bank_1234",
+                        state = FinancialTransactionState.INTERNAL_TRANSFER,
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        counterpartyLast4 = "9999",
+                        occurredAt = baseTime - 120L * hourMs,
+                    ),
+                    sampleTxn(
+                        id = "txn_transfer_card_ignored",
+                        sourceSmsId = "sms:4",
+                        accountId = "acct_card_9999",
+                        state = FinancialTransactionState.INTERNAL_TRANSFER,
+                        accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                        last4 = "9999",
+                        counterpartyLast4 = "9999",
+                        occurredAt = baseTime + 11L * hourMs,
+                    ),
+                    sampleTxn(
+                        id = "txn_open_mandate",
+                        sourceSmsId = "sms:5",
+                        accountId = "acct_bank_5678",
+                        last4 = "5678",
+                        state = FinancialTransactionState.UPCOMING_MANDATE,
+                        mandateStatus = MandateLifecycleStatus.OPEN,
+                        occurredAt = baseTime + 12L * hourMs,
+                    ),
+                    sampleTxn(
+                        id = "txn_superseded_mandate",
+                        sourceSmsId = "sms:6",
+                        accountId = "acct_bank_5678",
+                        last4 = "5678",
+                        state = FinancialTransactionState.UPCOMING_MANDATE,
+                        mandateStatus = MandateLifecycleStatus.SUPERSEDED,
+                        occurredAt = baseTime + 13L * hourMs,
+                    ),
+                )
+            repository.persistDerivedLedgerDelta(
+                transactions = seededTxns,
+                nowMillis = baseTime,
+                pruneHiddenSuppressed = false,
+            )
+
+            assertEquals(listOf("txn_rrn"), repository.getTransactionsByRrns(listOf("532100001111")).map { it.id })
+            assertEquals(
+                listOf("txn_transfer_cp_only", "txn_transfer_window"),
+                repository
+                    .getInternalTransferBankCandidates(
+                        deltaTimestampsMillis = listOf(baseTime + 20L * hourMs),
+                        counterpartyLast4Values = listOf("9999"),
+                    ).map { it.id },
+            )
+            assertEquals(listOf("txn_open_mandate"), repository.getOpenUpcomingMandates().map { it.id })
+            assertEquals(
+                listOf("txn_open_mandate", "txn_superseded_mandate"),
+                repository.getTransactionsByAccountIds(listOf("acct_bank_5678")).map { it.id },
+            )
+
+            val sqliteDb = database.openHelper.writableDatabase
+            val rrnPlan =
+                explainQueryPlan(
+                    sqliteDb,
+                    "SELECT * FROM financial_transactions WHERE rrn IN ('532100001111')",
+                )
+            assertTrue("Expected rrn index seek, got: $rrnPlan", rrnPlan.contains("index_financial_transactions_rrn"))
+
+            val mandatePlan =
+                explainQueryPlan(
+                    sqliteDb,
+                    "SELECT * FROM financial_transactions WHERE state = 'UPCOMING_MANDATE' AND mandateStatus = 'OPEN'",
+                )
+            assertTrue(
+                "Expected state+mandateStatus index seek, got: $mandatePlan",
+                mandatePlan.contains("index_financial_transactions_state_mandateStatus"),
+            )
+
+            val accountPlan =
+                explainQueryPlan(
+                    sqliteDb,
+                    "SELECT * FROM financial_transactions WHERE accountId IN ('acct_bank_5678')",
+                )
+            assertTrue(
+                "Expected accountId index seek, got: $accountPlan",
+                accountPlan.contains("index_financial_transactions_accountId"),
+            )
+            assertFalse("Must not SCAN financial_transactions for accountId", accountPlan.contains("SCAN financial_transactions"))
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `persistDerivedLedgerDelta writes only changed rows, removes obsolete reminders, and avoids full snapshots`() =
+        runTest {
+            val t0 = 1_764_000_000_000L
+            val t1 = t0 + 60_000L
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    smsMeta("sms:1", t0),
+                    smsMeta("sms:2", t0 + 1_000L),
+                    smsMeta("sms:3", t1),
+                ),
+            )
+            val acct1 = sampleAccount("acct_1", "1234", balancePaise = 500_000L, lastSmsId = "sms:1", ts = t0)
+            val txn1 = sampleTxn("txn_1", "sms:1", "acct_1", occurredAt = t0)
+            val txn2 =
+                sampleTxn(
+                    id = "txn_2",
+                    sourceSmsId = "sms:2",
+                    accountId = "acct_1",
+                    state = FinancialTransactionState.UPCOMING_MANDATE,
+                    mandateStatus = MandateLifecycleStatus.OPEN,
+                    occurredAt = t0 + 1_000L,
+                )
+            val rem2 = sampleReminder("rem_2", "sms:2", "txn_2", dueAt = t0 + 86_400_000L)
+            repository.persistDerivedLedgerDelta(
+                accounts = listOf(acct1),
+                transactions = listOf(txn1, txn2),
+                reminders = listOf(rem2),
+                nowMillis = t0,
+                pruneHiddenSuppressed = false,
+            )
+
+            val fullSnapshotCalls = AtomicInteger(0)
+            val clearCalls = AtomicInteger(0)
+            val txnWrites = AtomicInteger(0)
+            val accountWrites = AtomicInteger(0)
+            val realDao = database.passbookDao()
+            val spyDao =
+                object : PassbookDao by realDao {
+                    override suspend fun syncDerivedDelta(
+                        accounts: List<FinancialAccountEntity>,
+                        transactions: List<FinancialTransactionEntity>,
+                        reminders: List<SmartReminderEntity>,
+                        deletedTransactionIds: List<String>,
+                        deletedAccountIds: List<String>,
+                        deletedReminderIds: List<String>,
+                        obsoleteReminderLinkedTransactionIds: List<String>,
+                        pruneHiddenSuppressed: Boolean,
+                    ) {
+                        super.syncDerivedDelta(
+                            accounts = accounts,
+                            transactions = transactions,
+                            reminders = reminders,
+                            deletedTransactionIds = deletedTransactionIds,
+                            deletedAccountIds = deletedAccountIds,
+                            deletedReminderIds = deletedReminderIds,
+                            obsoleteReminderLinkedTransactionIds = obsoleteReminderLinkedTransactionIds,
+                            pruneHiddenSuppressed = pruneHiddenSuppressed,
+                        )
+                    }
+
+                    override suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity> {
+                        fullSnapshotCalls.incrementAndGet()
+                        return realDao.getTransactionsSnapshot()
+                    }
+
+                    override suspend fun getAccountsSnapshot(): List<FinancialAccountEntity> {
+                        fullSnapshotCalls.incrementAndGet()
+                        return realDao.getAccountsSnapshot()
+                    }
+
+                    override suspend fun getRemindersSnapshot(): List<SmartReminderEntity> {
+                        fullSnapshotCalls.incrementAndGet()
+                        return realDao.getRemindersSnapshot()
+                    }
+
+                    override suspend fun clearTransactions(): Int {
+                        clearCalls.incrementAndGet()
+                        return realDao.clearTransactions()
+                    }
+
+                    override suspend fun clearAccounts(): Int {
+                        clearCalls.incrementAndGet()
+                        return realDao.clearAccounts()
+                    }
+
+                    override suspend fun clearReminders(): Int {
+                        clearCalls.incrementAndGet()
+                        return realDao.clearReminders()
+                    }
+
+                    override suspend fun upsertTransactions(transactions: List<FinancialTransactionEntity>) {
+                        txnWrites.addAndGet(transactions.size)
+                        realDao.upsertTransactions(transactions)
+                    }
+
+                    override suspend fun upsertAccounts(accounts: List<FinancialAccountEntity>) {
+                        accountWrites.addAndGet(accounts.size)
+                        realDao.upsertAccounts(accounts)
+                    }
+                }
+            val spyRepo = OfflinePassbookRepository(spyDao)
+
+            // Delta supersedes txn_2, adds txn_3, updates acct_1, passes unchanged txn_1, and drops obsolete reminder for txn_2
+            val supersededTxn2 = txn2.copy(mandateStatus = MandateLifecycleStatus.SUPERSEDED, supersededByTransactionId = "txn_3")
+            val txn3 = sampleTxn("txn_3", "sms:3", "acct_1", rrn = "532100009999", occurredAt = t1)
+            val updatedAcct1 = acct1.copy(reportedBalancePaise = 490_000L, lastSmsId = "sms:3", lastSmsTimestampMillis = t1)
+
+            spyRepo.persistDerivedLedgerDelta(
+                accounts = listOf(updatedAcct1),
+                transactions = listOf(txn1, supersededTxn2, txn3),
+                reminders = emptyList(),
+                obsoleteReminderLinkedTransactionIds = listOf("txn_2"),
+                nowMillis = t1,
+                pruneHiddenSuppressed = false,
+            )
+
+            assertEquals("Delta sync must not load full derived snapshots", 0, fullSnapshotCalls.get())
+            assertEquals("Delta sync must not clear derived tables", 0, clearCalls.get())
+            assertEquals("Unchanged txn_1 must be skipped; only txn_2 + txn_3 written", 2, txnWrites.get())
+            assertEquals("Only updated acct_1 written", 1, accountWrites.get())
+            assertEquals(3, realDao.countTransactions())
+            assertEquals(0, realDao.countReminders())
+
+            val persistedTxn2 = realDao.getTransactionsByIds(listOf("txn_2")).single()
+            assertEquals("Updated transaction must preserve initial createdAt", t0, persistedTxn2.createdAt)
+            assertEquals(t1, persistedTxn2.updatedAt)
+            assertEquals(MandateLifecycleStatus.SUPERSEDED, persistedTxn2.mandateStatus)
+
+            val persistedAcct1 = realDao.getAccountsByIds(listOf("acct_1")).single()
+            assertEquals("Updated account must preserve initial createdAt", t0, persistedAcct1.createdAt)
+            assertEquals(490_000L, persistedAcct1.reportedBalancePaise)
+        }
+
+    private fun smsMeta(
+        smsId: String,
+        timestampMillis: Long,
+    ): SmsMessageMetaEntity =
+        SmsMessageMetaEntity(
+            smsId = smsId,
+            senderAddress = "AD-HDFCBK-T",
+            previewBody = "Alert for $smsId",
+            timestampEpochMillis = timestampMillis,
+            simSlot = 0,
+            category = "TRANSACTIONS",
+            createdAt = timestampMillis,
+            updatedAt = timestampMillis,
+        )
+
+    private fun auditRecord(
+        messageId: String,
+        passbookEligible: Boolean,
+        phishingFlagged: Boolean,
+        evaluatedAt: Long,
+    ): ClassificationAuditEntity =
+        ClassificationAuditEntity(
+            messageId = messageId,
+            category = "TRANSACTIONS",
+            customFolderName = null,
+            labelsCsv = "",
+            transactionScore = 0.9,
+            promotionScore = 0.0,
+            confidence = 0.95,
+            traiSuffix = "T",
+            traiPriorWeight = 1.0,
+            winningRuleId = "rule-1",
+            rulePackVersion = "v1",
+            normalizedTemplateHash = "hash",
+            phishingFlagged = phishingFlagged,
+            passbookEligible = passbookEligible,
+            visibleInAllMessages = true,
+            evaluatedAtEpochMs = evaluatedAt,
+        )
+
+    private fun sampleAccount(
+        accountId: String,
+        last4: String,
+        balancePaise: Long,
+        lastSmsId: String,
+        ts: Long,
+    ): FinancialAccountRef =
+        FinancialAccountRef(
+            accountId = accountId,
+            institution = "HDFC Bank",
+            displayName = "HDFC Bank ··$last4",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = last4,
+            reportedBalancePaise = balancePaise,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = ts,
+            lastSmsId = lastSmsId,
+        )
+
+    @Suppress("LongParameterList")
+    private fun sampleTxn(
+        id: String,
+        sourceSmsId: String,
+        accountId: String,
+        state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
+        mandateStatus: MandateLifecycleStatus = MandateLifecycleStatus.NONE,
+        accountKind: AccountKind = AccountKind.BANK_ACCOUNT,
+        last4: String = "1234",
+        counterpartyLast4: String? = null,
+        rrn: String? = null,
+        occurredAt: Long = 1_764_000_000_000L,
+    ): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = sourceSmsId,
+            accountId = accountId,
+            institution = "HDFC Bank",
+            accountKind = accountKind,
+            last4 = last4,
+            counterpartyLast4 = counterpartyLast4,
+            state = state,
+            mandateStatus = mandateStatus,
+            rrn = rrn,
+            merchantRaw = "MERCHANT",
+            merchantNormalized = "merchant",
+            merchantDisplayName = "Merchant",
+            amountPaise = 10_000L,
+            occurredAtEpochMillis = occurredAt,
+            paymentRail = PaymentRail.UPI,
+            direction = TransactionDirection.DEBIT,
+            confidence = 0.95f,
+        )
+
+    private fun sampleReminder(
+        reminderId: String,
+        sourceSmsId: String,
+        linkedTransactionId: String,
+        dueAt: Long,
+    ): SmartReminderItem =
+        SmartReminderItem(
+            reminderId = reminderId,
+            sourceSmsId = sourceSmsId,
+            linkedTransactionId = linkedTransactionId,
+            title = "AutoPay ₹100",
+            provider = "Netflix",
+            amountPaise = 10_000L,
+            dueAtEpochMillis = dueAt,
+            umnOrMandateRef = "UMN123",
+            accountLast4 = "1234",
+            state = ReminderLifecycleState.ACTIVE,
+        )
+
+    private fun explainQueryPlan(
+        db: SupportSQLiteDatabase,
+        sql: String,
+    ): String {
+        val details = mutableListOf<String>()
+        db.query("EXPLAIN QUERY PLAN $sql").use { cursor ->
+            val detailCol = cursor.getColumnIndex("detail")
+            val index = if (detailCol >= 0) detailCol else cursor.columnCount - 1
+            while (cursor.moveToNext()) {
+                details +=
+                    cursor
+                        .getString(index)
+                        .replace("SEARCH TABLE ", "SEARCH ")
+                        .replace("SCAN TABLE ", "SCAN ")
+            }
+        }
+        return details.joinToString(separator = " | ")
+    }
+}
