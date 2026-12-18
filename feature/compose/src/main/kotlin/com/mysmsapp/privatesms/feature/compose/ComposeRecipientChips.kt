@@ -41,6 +41,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -179,6 +181,7 @@ internal object ComposeRecipientChipHelpers {
 }
 
 @Composable
+@Suppress("LongParameterList")
 internal fun ComposeRecipientChipsField(
     selectedRecipients: List<SelectedRecipientChip>,
     queryText: String,
@@ -189,9 +192,15 @@ internal fun ComposeRecipientChipsField(
     onRemoveRecipient: (String) -> Unit,
     onPickContactClick: () -> Unit,
     modifier: Modifier = Modifier,
+    errorMessage: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val borderColor = if (isError) colors.error else colors.outline
+    val recipientsInputCd = stringResource(R.string.compose_recipients_input_cd)
+    val fallbackErrorText = stringResource(R.string.compose_recipients_invalid_fallback_error)
+    val resolvedErrorText =
+        errorMessage?.takeIf { it.isNotBlank() }
+            ?: if (isError) fallbackErrorText else null
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -273,6 +282,10 @@ internal fun ComposeRecipientChipsField(
                                     .heightIn(min = 48.dp)
                                     .padding(vertical = 12.dp)
                                     .semantics {
+                                        contentDescription = recipientsInputCd
+                                        if (resolvedErrorText != null) {
+                                            error(resolvedErrorText)
+                                        }
                                         if (selectedRecipients.isNotEmpty()) {
                                             text =
                                                 AnnotatedString(

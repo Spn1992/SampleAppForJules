@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -49,11 +54,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 
 @Composable
@@ -86,7 +95,7 @@ internal fun ComposeControlsAndCounterRow(
             !uiState.isMmsMode &&
             (
                 uiState.simpleCharactersEnabled ||
-                    SimpleCharacterConverter.hasConvertibleNonGsm7Chars(combinedBodyWithSignature)
+                    SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combinedBodyWithSignature)
             )
 
     FlowRow(
@@ -436,6 +445,138 @@ internal fun ComposeScheduleAttachmentsNote() {
                 .testTag(ComposeTestTags.SCHEDULE_ATTACHMENTS_NOTE)
                 .semantics { liveRegion = LiveRegionMode.Polite },
     )
+}
+
+@Composable
+internal fun ComposeMultiRecipientModeRow(
+    uiState: ComposeUiState,
+    onSelectMode: ((MultiRecipientSendMode) -> Unit)?,
+) {
+    if (!uiState.hasMultipleRecipients || uiState.pendingAttachments.isNotEmpty()) return
+    val effectiveMode = uiState.effectiveMultiRecipientSendMode
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(ComposeTestTags.MULTI_RECIPIENT_MODE_ROW),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) {
+            PrivateSmsFilterChip(
+                selected = effectiveMode == MultiRecipientSendMode.GROUP_MMS,
+                enabled = uiState.isCarrierGroupMmsEnabled,
+                onClick = { onSelectMode?.invoke(MultiRecipientSendMode.GROUP_MMS) },
+                role = Role.RadioButton,
+                label = {
+                    Text(
+                        text = stringResource(R.string.compose_group_mms_mode_label),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
+                modifier = Modifier.testTag(ComposeTestTags.GROUP_MMS_MODE_CHIP),
+            )
+            PrivateSmsFilterChip(
+                selected = effectiveMode == MultiRecipientSendMode.MASS_SMS,
+                onClick = { onSelectMode?.invoke(MultiRecipientSendMode.MASS_SMS) },
+                role = Role.RadioButton,
+                label = {
+                    Text(
+                        text = stringResource(R.string.compose_mass_sms_mode_label),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
+                modifier = Modifier.testTag(ComposeTestTags.MASS_SMS_MODE_CHIP),
+            )
+        }
+        if (!uiState.isCarrierGroupMmsEnabled) {
+            Text(
+                text = stringResource(R.string.compose_group_mms_carrier_disabled_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(ComposeTestTags.GROUP_MMS_CARRIER_DISABLED_NOTE)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ComposeSendActionButton(
+    uiState: ComposeUiState,
+    onSendClick: () -> Unit,
+    onScheduleLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val actionColors = LocalPrivateSmsExtendedColors.current.primaryAction
+    val scheme = MaterialTheme.colorScheme
+    val containerColor =
+        if (uiState.canSend) {
+            actionColors.container
+        } else {
+            scheme.onSurface.copy(alpha = 0.12f)
+        }
+    val contentColor =
+        if (uiState.canSend) {
+            actionColors.content
+        } else {
+            scheme.onSurface.copy(alpha = 0.38f)
+        }
+    val scheduleLongPressLabel = stringResource(R.string.compose_send_long_press_schedule_label)
+
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .combinedClickable(
+                    enabled = uiState.canSend,
+                    role = Role.Button,
+                    onClick = onSendClick,
+                    onLongClickLabel = if (uiState.canSchedule) scheduleLongPressLabel else null,
+                    onLongClick = if (uiState.canSchedule) onScheduleLongPress else null,
+                ).testTag(ComposeTestTags.SEND_BUTTON),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (uiState.isSending) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.compose_sending_progress_cd),
+                    variant = AccessibleProgressIndicatorVariant.Circular,
+                    strokeWidth = 2.dp,
+                    modifier =
+                        Modifier
+                            .padding(end = 8.dp)
+                            .size(18.dp)
+                            .testTag(ComposeTestTags.SEND_LOADING_INDICATOR),
+                )
+                Text(
+                    text = stringResource(R.string.compose_sending_label),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            } else {
+                Text(
+                    text =
+                        stringResource(
+                            if (uiState.isMmsMode) R.string.compose_send_mms_cta else R.string.compose_send_sms_cta,
+                        ),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
 }
 
 @Composable

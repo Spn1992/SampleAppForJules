@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
@@ -279,7 +280,7 @@ class WaveAu4ComposeFixesTest {
 
     @Test
     fun composeStatusCounter_switchesRemainingCharsToGsm7WhenSimpleCharactersEnabled() {
-        assertEquals("नमस्ते 😊 \"hi\"", SimpleCharacterConverter.convert("नमस्ते 😊 “hi”"))
+        assertEquals("नमस्ते 😊 \"hi\"", SmsSimpleCharacterTransliterator.transliterate("नमस्ते 😊 “hi”"))
 
         composeRule.setContent {
             MySmsTheme {
