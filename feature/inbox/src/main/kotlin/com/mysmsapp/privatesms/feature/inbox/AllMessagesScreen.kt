@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -316,12 +317,13 @@ private fun AllMessagesListCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
+                FlowRow(
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (isSelectionMode) {
                         Checkbox(
@@ -380,11 +382,11 @@ private fun AllMessagesBulkDeleteDialog(
 ) {
     val colors = MaterialTheme.colorScheme
     val titleText =
-        if (selectedCount == 1) {
-            stringResource(R.string.inbox_all_messages_bulk_delete_title_single)
-        } else {
-            stringResource(R.string.inbox_all_messages_bulk_delete_title_plural, selectedCount)
-        }
+        pluralStringResource(
+            R.plurals.inbox_all_messages_bulk_delete_title,
+            selectedCount,
+            selectedCount,
+        )
     MySmsModalDialog(
         onDismissRequest = onDismiss,
         testTag = "all_messages_bulk_delete_dialog",

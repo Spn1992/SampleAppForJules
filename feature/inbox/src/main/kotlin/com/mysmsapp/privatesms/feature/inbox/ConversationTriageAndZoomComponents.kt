@@ -49,7 +49,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -159,7 +158,7 @@ internal fun formatScheduleTargetTime(
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
-            .format(DateTimeFormatter.ofPattern("d MMM, h:mm a", locale))
+            .format(InboxFormattingCache.dateTimeFormatter("d MMM, h:mm a", locale))
     }.getOrDefault("")
 }
 
@@ -264,7 +263,7 @@ internal fun ConversationTextSizeControlBar(
             }
             HorizontalDivider(
                 thickness = 1.dp,
-                color = colors.outlineVariant.copy(alpha = 0.5f),
+                color = LocalPrivateSmsExtendedColors.current.cardBorder,
             )
         }
     }
