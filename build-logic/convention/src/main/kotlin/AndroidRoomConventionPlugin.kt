@@ -19,13 +19,10 @@ class AndroidRoomConventionPlugin : Plugin<Project> {
 
             extensions.configure<KspExtension> {
                 arg(RoomSchemaArgProvider(schemasDir))
-                arg("room.incremental", "true")
-                arg("room.generateKotlin", "true")
             }
 
             dependencies {
                 add("implementation", libs.findLibrary("androidx-room-runtime").get())
-                add("implementation", libs.findLibrary("androidx-room-ktx").get())
                 add("implementation", libs.findLibrary("androidx-sqlite-ktx").get())
                 add("implementation", libs.findLibrary("sqlcipher-android").get())
                 add("ksp", libs.findLibrary("androidx-room-compiler").get())
