@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import javax.inject.Inject
@@ -77,14 +76,10 @@ class MmsAutoDownloadPreferencesStore
             value: Boolean,
             nowMillis: Long,
         ) {
-            val existing = appMetadataDao.getByKey(key)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = key,
-                    metadataValue = value.toString(),
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+            appMetadataDao.upsertValue(
+                key = key,
+                value = value.toString(),
+                nowMillis = nowMillis,
             )
         }
 

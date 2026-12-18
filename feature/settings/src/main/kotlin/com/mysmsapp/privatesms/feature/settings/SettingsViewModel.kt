@@ -1770,6 +1770,7 @@ class SettingsViewModel private constructor(
                 )
             } else {
                 customFolderDao?.deleteFolderById(folderId)
+                keywordSortingRulesStore?.deleteRulesByCustomFolderName(folderName)
             }
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
             _uiState.update {
@@ -1799,6 +1800,10 @@ class SettingsViewModel private constructor(
                             displayName = trimmed,
                             normalizedName = trimmed.lowercase(),
                         ),
+                    )
+                    keywordSortingRulesStore?.renameCustomFolder(
+                        oldFolderName = existing.displayName,
+                        newFolderName = trimmed,
                     )
                 }
             }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.model.PhishingBanner
@@ -13,6 +14,7 @@ import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.intelligence.rules.KeywordSortingRuleMatcher
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.Lazy
@@ -25,7 +27,7 @@ import javax.inject.Singleton
 /**
  * Optional persistence collaborators used by [AndroidSmsNotificationDispatcher] to:
  * 1. Resolve the user's persisted OTP clipboard auto-clear delay setting.
- * 2. Resolve user category overrides (`SingleMessageOverrideDao`, `ScopedMoveRuleDao`).
+ * 2. Resolve user category overrides (`SingleMessageOverrideDao`, `ScopedMoveRuleDao`, `KeywordSortingRuleDao`).
  * 3. Detect phishing/scam flags (`ClassificationAuditDao`).
  */
 @Singleton
@@ -34,6 +36,7 @@ class NotificationRoutingStores private constructor(
     private val scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)?,
     private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val classificationAuditDaoProvider: (() -> ClassificationAuditDao?)?,
+    private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)? = null,
 ) {
     @Inject
     constructor(
@@ -41,11 +44,13 @@ class NotificationRoutingStores private constructor(
         scopedMoveRuleDao: Lazy<ScopedMoveRuleDao>,
         singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         classificationAuditDao: Lazy<ClassificationAuditDao>,
+        keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
     ) : this(
         appMetadataDaoProvider = { appMetadataDao.get() },
         scopedMoveRuleDaoProvider = { scopedMoveRuleDao.get() },
         singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         classificationAuditDaoProvider = { classificationAuditDao.get() },
+        keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
     )
 
     constructor(
@@ -53,11 +58,13 @@ class NotificationRoutingStores private constructor(
         scopedMoveRuleDao: ScopedMoveRuleDao? = null,
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
         classificationAuditDao: ClassificationAuditDao? = null,
+        keywordSortingRuleDao: KeywordSortingRuleDao? = null,
     ) : this(
         appMetadataDaoProvider = appMetadataDao?.let { dao -> { dao } },
         scopedMoveRuleDaoProvider = scopedMoveRuleDao?.let { dao -> { dao } },
         singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         classificationAuditDaoProvider = classificationAuditDao?.let { dao -> { dao } },
+        keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
     )
 
     internal fun appMetadataDaoOrNull(): AppMetadataDao? = appMetadataDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
@@ -69,6 +76,9 @@ class NotificationRoutingStores private constructor(
 
     internal fun classificationAuditDaoOrNull(): ClassificationAuditDao? =
         classificationAuditDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
+
+    internal fun keywordSortingRuleDaoOrNull(): KeywordSortingRuleDao? =
+        keywordSortingRuleDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
 }
 
 internal data class ResolvedNotificationRouting(
@@ -258,6 +268,7 @@ internal object NotificationSafetyAndRoutingResolver {
                     categoryOverride
                         ?: findSingleMessageOverride(candidateIds, stores)
                         ?: findMatchingScopedRuleCategory(sender, body, stores)
+                        ?: findMatchingKeywordRuleCategory(sender, body, stores)
                         ?: callerCategory
                 val auditPhishingOrSpam = isAuditPhishingOrSpam(candidateIds, stores)
                 resolvedCategory to auditPhishingOrSpam
@@ -319,6 +330,22 @@ internal object NotificationSafetyAndRoutingResolver {
                     rule.normalizedTemplateHash == templateHash
             }
         return similarMatch ?: rules.firstOrNull { it.scope == RuleScope.ALL_NON_OTP }
+    }
+
+    private suspend fun findMatchingKeywordRuleCategory(
+        sender: String,
+        body: String,
+        stores: NotificationRoutingStores,
+    ): SmsCategory? {
+        val dao = stores.keywordSortingRuleDaoOrNull() ?: return null
+        if (body.isBlank() || NotificationChannelRouter.isOtpMessage(body)) return null
+        if (TraiHeaderParser.parse(sender.trim()).suffix == TraiSuffix.P) return null
+        val specs =
+            runCatching {
+                dao.getEnabledSnapshot().map { it.toMatchSpec() }
+            }.getOrNull().orEmpty()
+        if (specs.isEmpty()) return null
+        return KeywordSortingRuleMatcher.compile(specs).findFirstMatch(body)?.targetCategory
     }
 
     private suspend fun isAuditPhishingOrSpam(

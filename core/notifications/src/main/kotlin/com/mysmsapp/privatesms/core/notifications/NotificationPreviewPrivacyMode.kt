@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.notifications
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -73,15 +72,10 @@ class AppMetadataNotificationPreviewPreferencesStore
         }
 
         override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
-            val now = System.currentTimeMillis()
-            val existing = appMetadataDao.getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)
-            appMetadataDao.upsert(
-                AppMetadataEntity(
-                    metadataKey = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
-                    metadataValue = mode.name,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
-                    updatedAtEpochMillis = now,
-                ),
+            appMetadataDao.upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = mode.name,
+                nowMillis = System.currentTimeMillis(),
             )
         }
     }
