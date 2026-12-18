@@ -22,6 +22,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +31,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
@@ -56,8 +62,10 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 object ScheduledMessageActionSheetTestTags {
     const val SCRIM = "scheduled_action_sheet_scrim"
@@ -88,6 +96,13 @@ object ScheduledMessageActionSheetTestTags {
     const val ADJUST_PLUS_15M = "scheduled_action_sheet_adjust_plus_15m"
     const val ADJUST_MINUS_1M = "scheduled_action_sheet_adjust_minus_1m"
     const val ADJUST_PLUS_1M = "scheduled_action_sheet_adjust_plus_1m"
+    const val PICK_DATE_BUTTON = "scheduled_action_sheet_pick_date_button"
+    const val PICK_TIME_BUTTON = "scheduled_action_sheet_pick_time_button"
+    const val DATE_PICKER_CONFIRM = "scheduled_action_sheet_date_picker_confirm"
+    const val DATE_PICKER_DISMISS = "scheduled_action_sheet_date_picker_dismiss"
+    const val TIME_PICKER_MODAL = "scheduled_action_sheet_time_picker_modal"
+    const val TIME_PICKER_CONFIRM = "scheduled_action_sheet_time_picker_confirm"
+    const val TIME_PICKER_DISMISS = "scheduled_action_sheet_time_picker_dismiss"
 
     fun simChip(subId: Int?): String = if (subId == null) "scheduled_action_sheet_sim_default" else "scheduled_action_sheet_sim_$subId"
 }
@@ -124,7 +139,7 @@ private const val ONE_HOUR_MILLIS = 60L * 60L * 1_000L
  * matching approved Stitch mockup `0c27aba3f1de4cde903bbe187e7b63d4`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-@Suppress("CyclomaticComplexMethod")
+@Suppress("CyclomaticComplexMethod", "LongParameterList")
 @Composable
 fun ScheduledMessageActionSheet(
     target: ScheduledMessageActionSheetTarget,
@@ -136,6 +151,7 @@ fun ScheduledMessageActionSheet(
     modifier: Modifier = Modifier,
     availableSims: List<ActiveSimSlot> = emptyList(),
     openDirectlyInEditMode: Boolean = false,
+    confirmCancelInternally: Boolean = true,
     onSaveEditWithDetails: (
         (
             scheduleUuid: String,
@@ -153,6 +169,8 @@ fun ScheduledMessageActionSheet(
         mutableStateOf(if (openDirectlyInEditMode) ActionSheetMode.EDIT else ActionSheetMode.ACTIONS)
     }
     var showCancelConfirmDialog by remember(target.scheduleUuid) { mutableStateOf(false) }
+    var showDatePicker by remember(target.scheduleUuid) { mutableStateOf(false) }
+    var showTimePicker by remember(target.scheduleUuid) { mutableStateOf(false) }
     var draftBody by remember(target.scheduleUuid, target.bodyText) { mutableStateOf(target.bodyText) }
     var bodyDirty by remember(target.scheduleUuid, target.bodyText) { mutableStateOf(false) }
     var submitAttempted by remember(target.scheduleUuid) { mutableStateOf(false) }
@@ -176,7 +194,7 @@ fun ScheduledMessageActionSheet(
 
     MySmsModalBottomSheet(
         onDismissRequest = {
-            if (!showCancelConfirmDialog) {
+            if (!showCancelConfirmDialog && !showDatePicker && !showTimePicker) {
                 if (mode == ActionSheetMode.EDIT && !openDirectlyInEditMode) {
                     mode = ActionSheetMode.ACTIONS
                 } else {
@@ -210,7 +228,12 @@ fun ScheduledMessageActionSheet(
                         }
                     },
                     onCancelClick = {
-                        showCancelConfirmDialog = true
+                        if (confirmCancelInternally) {
+                            showCancelConfirmDialog = true
+                        } else {
+                            onConfirmCancel(target.scheduleUuid)
+                            onDismiss()
+                        }
                     },
                     onDismiss = onDismiss,
                 )
@@ -260,6 +283,8 @@ fun ScheduledMessageActionSheet(
                         customEpochMillis = adjusted
                         showPastTimeError = adjusted <= liveNow
                     },
+                    onOpenDatePicker = { showDatePicker = true },
+                    onOpenTimePicker = { showTimePicker = true },
                     onBack = {
                         if (openDirectlyInEditMode) {
                             onDismiss()
@@ -330,6 +355,68 @@ fun ScheduledMessageActionSheet(
                 showCancelConfirmDialog = false
                 onConfirmCancel(target.scheduleUuid)
                 onDismiss()
+            },
+        )
+    }
+
+    if (showDatePicker) {
+        val zone = ZoneId.systemDefault()
+        val initialZoned = Instant.ofEpochMilli(effectiveEpochMillis).atZone(zone)
+        SchedulerDatePickerModal(
+            initialEpochDay = initialZoned.toLocalDate().toEpochDay(),
+            onDismiss = { showDatePicker = false },
+            onConfirmEpochDay = { selectedEpochDay ->
+                val liveNow = clockMillis()
+                val base =
+                    resolveRescheduleEpochMillis(
+                        preset = selectedPreset,
+                        currentScheduledEpochMillis = target.scheduledForEpochMillis,
+                        customEpochMillis = customEpochMillis,
+                        nowEpochMillis = liveNow,
+                    )
+                val baseTime = Instant.ofEpochMilli(base).atZone(zone).toLocalTime()
+                val updated =
+                    LocalDate
+                        .ofEpochDay(selectedEpochDay)
+                        .atTime(baseTime)
+                        .atZone(zone)
+                        .toInstant()
+                        .toEpochMilli()
+                selectedPreset = ReschedulePreset.CUSTOM
+                customEpochMillis = updated
+                showPastTimeError = updated <= liveNow
+                showDatePicker = false
+            },
+        )
+    }
+
+    if (showTimePicker) {
+        val zone = ZoneId.systemDefault()
+        val initialZoned = Instant.ofEpochMilli(effectiveEpochMillis).atZone(zone)
+        SchedulerTimePickerModal(
+            initialHour = initialZoned.hour,
+            initialMinute = initialZoned.minute,
+            onDismiss = { showTimePicker = false },
+            onConfirmTime = { hour, minute ->
+                val liveNow = clockMillis()
+                val base =
+                    resolveRescheduleEpochMillis(
+                        preset = selectedPreset,
+                        currentScheduledEpochMillis = target.scheduledForEpochMillis,
+                        customEpochMillis = customEpochMillis,
+                        nowEpochMillis = liveNow,
+                    )
+                val baseDate = Instant.ofEpochMilli(base).atZone(zone).toLocalDate()
+                val updated =
+                    baseDate
+                        .atTime(LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59)))
+                        .atZone(zone)
+                        .toInstant()
+                        .toEpochMilli()
+                selectedPreset = ReschedulePreset.CUSTOM
+                customEpochMillis = updated
+                showPastTimeError = updated <= liveNow
+                showTimePicker = false
             },
         )
     }
@@ -504,6 +591,8 @@ private fun ActionSheetEditContent(
     onSelectSim: (Int?) -> Unit,
     onSelectPreset: (ReschedulePreset) -> Unit,
     onAdjustTime: (deltaDays: Long, deltaMinutes: Long) -> Unit,
+    onOpenDatePicker: () -> Unit,
+    onOpenTimePicker: () -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit,
 ) {
@@ -605,6 +694,8 @@ private fun ActionSheetEditContent(
             isPastTimeError = isPastTimeError,
             onSelectPreset = onSelectPreset,
             onAdjustTime = onAdjustTime,
+            onOpenDatePicker = onOpenDatePicker,
+            onOpenTimePicker = onOpenTimePicker,
         )
 
         FlowRow(
@@ -683,13 +774,17 @@ private fun SimSelectorSection(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun ReschedulePresetAndMinuteControls(
     selectedPreset: ReschedulePreset,
     formattedPreview: String,
     isPastTimeError: Boolean,
     onSelectPreset: (ReschedulePreset) -> Unit,
     onAdjustTime: (deltaDays: Long, deltaMinutes: Long) -> Unit,
+    onOpenDatePicker: () -> Unit,
+    onOpenTimePicker: () -> Unit,
 ) {
+    val buttonBorder = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
     Row(
         modifier =
             Modifier
@@ -721,6 +816,35 @@ private fun ReschedulePresetAndMinuteControls(
             label = stringResource(R.string.scheduler_sheet_edit_preset_tomorrow),
             testTag = ScheduledMessageActionSheetTestTags.PRESET_TOMORROW,
         )
+    }
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        OutlinedButton(
+            onClick = onOpenDatePicker,
+            shape = CircleShape,
+            border = buttonBorder,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ScheduledMessageActionSheetTestTags.PICK_DATE_BUTTON),
+        ) {
+            Text(text = stringResource(R.string.scheduler_sheet_pick_date))
+        }
+        OutlinedButton(
+            onClick = onOpenTimePicker,
+            shape = CircleShape,
+            border = buttonBorder,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(ScheduledMessageActionSheetTestTags.PICK_TIME_BUTTON),
+        ) {
+            Text(text = stringResource(R.string.scheduler_sheet_pick_time))
+        }
     }
 
     FlowRow(
@@ -857,4 +981,118 @@ private fun SchedulerOptionFilterChip(
         role = Role.RadioButton,
         modifier = Modifier.testTag(testTag),
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SchedulerDatePickerModal(
+    initialEpochDay: Long,
+    onDismiss: () -> Unit,
+    onConfirmEpochDay: (Long) -> Unit,
+) {
+    val initialUtcMillis =
+        remember(initialEpochDay) {
+            LocalDate
+                .ofEpochDay(initialEpochDay)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        }
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val selectedMillis = datePickerState.selectedDateMillis
+                    if (selectedMillis != null) {
+                        val selectedDay =
+                            Instant
+                                .ofEpochMilli(selectedMillis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                                .toEpochDay()
+                        onConfirmEpochDay(selectedDay)
+                    } else {
+                        onDismiss()
+                    }
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.DATE_PICKER_CONFIRM),
+            ) {
+                Text(stringResource(R.string.scheduler_dialog_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ScheduledMessageActionSheetTestTags.DATE_PICKER_DISMISS),
+            ) {
+                Text(stringResource(R.string.scheduler_dialog_cancel))
+            }
+        },
+    ) {
+        DatePicker(state = datePickerState)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SchedulerTimePickerModal(
+    initialHour: Int,
+    initialMinute: Int,
+    onDismiss: () -> Unit,
+    onConfirmTime: (Int, Int) -> Unit,
+) {
+    val timePickerState = rememberTimePickerState(initialHour = initialHour, initialMinute = initialMinute)
+    MySmsModalDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        testTag = ScheduledMessageActionSheetTestTags.TIME_PICKER_MODAL,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.scheduler_sheet_select_time),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            TimePicker(state = timePickerState)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ScheduledMessageActionSheetTestTags.TIME_PICKER_DISMISS),
+                ) {
+                    Text(stringResource(R.string.scheduler_dialog_cancel))
+                }
+                TextButton(
+                    onClick = { onConfirmTime(timePickerState.hour, timePickerState.minute) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ScheduledMessageActionSheetTestTags.TIME_PICKER_CONFIRM),
+                ) {
+                    Text(stringResource(R.string.scheduler_dialog_ok))
+                }
+            }
+        }
+    }
 }
