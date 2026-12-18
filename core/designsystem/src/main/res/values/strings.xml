@@ -85,6 +85,15 @@
     <string name="schedule_retry_action_cd_format">%1$s for %2$s</string>
     <string name="schedule_edit_or_cancel_cd_format">Edit or cancel scheduled message for %1$s</string>
     <string name="schedule_edit_or_cancel_label">Edit or cancel</string>
+    <string name="schedule_retry_one_failed_part">Retry 1 Failed Part</string>
+    <string name="schedule_retry_multiple_failed_parts_format">Retry %1$d Failed Parts</string>
+    <string name="schedule_retry_remaining_parts">Retry Remaining Parts</string>
+
+    <!-- MySmsBottomNavBar -->
+    <string name="bottom_nav_messages">Messages</string>
+    <string name="bottom_nav_reminders">Reminders</string>
+    <string name="bottom_nav_finance">Finance</string>
+    <string name="bottom_nav_search">Search</string>
 
     <!-- RestrictedSettingsUnlockGuide -->
     <string name="unlock_offline_private_badge_cd">Offline and Private: zero network permissions</string>

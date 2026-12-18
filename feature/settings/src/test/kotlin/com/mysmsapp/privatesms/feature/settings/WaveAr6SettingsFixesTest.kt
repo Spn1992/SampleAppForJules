@@ -70,7 +70,13 @@ class WaveAr6SettingsFixesTest {
     fun `finance lock only passbook gates destructive data erasure until authenticated`() =
         runTest(testDispatcher) {
             val financePinStore = InMemoryFinancePinStore()
-            val financeManager = FinanceAuthSessionManager(pinStore = financePinStore)
+            val financeManager =
+                FinanceAuthSessionManager(
+                    pinStore = financePinStore,
+                    pbkdf2Iterations = 10_000,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
             financeManager.awaitHydration()
             financeManager.configureFinancePin("123456".toCharArray())
             financeManager.setFinanceLockEnabled(enabled = true)
@@ -114,8 +120,12 @@ class WaveAr6SettingsFixesTest {
 
                     override fun clear() = Unit
                 }
-            val financeManager = FinanceAuthSessionManager(pinStore = failingPinStore)
-            financeManager.awaitHydration()
+            val financeManager =
+                FinanceAuthSessionManager(
+                    pinStore = failingPinStore,
+                    pbkdf2Iterations = 10_000,
+                    ioDispatcher = testDispatcher,
+                )
             var eraseCount = 0
             val viewModel =
                 createSettingsViewModel(

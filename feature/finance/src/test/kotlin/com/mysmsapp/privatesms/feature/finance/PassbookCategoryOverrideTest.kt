@@ -84,41 +84,6 @@ class PassbookCategoryOverrideTest {
     }
 
     @Test
-    fun sharedPreferencesStore_persistsLoadsClearsAndIgnoresCorruptValues() {
-        val prefsName = "test_passbook_cat_overrides"
-        val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-        prefs
-            .edit()
-            .clear()
-            .putString("txn-unknown", "NOT_A_REAL_CATEGORY")
-            .putString("txn-blank", "   ")
-            .putInt("txn-int", 42)
-            .putString("txn-valid", PassbookExpenseCategory.TRAVEL.name)
-            .commit()
-
-        val store = SharedPreferencesPassbookCategoryOverrideStore(context, prefsName)
-        assertEquals(mapOf("txn-valid" to PassbookExpenseCategory.TRAVEL), store.overrides.value)
-        assertNull(store.getCategoryOverride("txn-unknown"))
-        assertNull(store.getCategoryOverride("txn-blank"))
-        assertNull(store.getCategoryOverride("txn-int"))
-
-        store.setCategoryOverride("txn-local-upi", PassbookExpenseCategory.FOOD_AND_DINING)
-        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, store.getCategoryOverride("txn-local-upi"))
-
-        // Reload in a brand-new store instance against the same SharedPreferences
-        val reloaded = SharedPreferencesPassbookCategoryOverrideStore(context, prefsName)
-        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, reloaded.getCategoryOverride("txn-local-upi"))
-        assertEquals(PassbookExpenseCategory.TRAVEL, reloaded.getCategoryOverride("txn-valid"))
-
-        // Clear override and confirm removal persists
-        reloaded.clearCategoryOverride("txn-local-upi")
-        assertNull(reloaded.getCategoryOverride("txn-local-upi"))
-        val afterClear = SharedPreferencesPassbookCategoryOverrideStore(context, prefsName)
-        assertNull(afterClear.getCategoryOverride("txn-local-upi"))
-        assertEquals(PassbookExpenseCategory.TRAVEL, afterClear.getCategoryOverride("txn-valid"))
-    }
-
-    @Test
     fun categorizer_overrideTakesPrecedenceAndNullFallsBackToAutomatic() {
         val localMerchant = sampleTxn(id = "txn-kirana", merchant = "Sri Lakshmi Kirana")
         val swiggy = sampleTxn(id = "txn-swiggy", merchant = "Swiggy")

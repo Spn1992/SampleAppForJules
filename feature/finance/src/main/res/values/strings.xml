@@ -23,7 +23,6 @@
     <string name="passbook_upcoming_autopay_title">Upcoming AutoPay · 24h RBI Notice</string>
     <string name="passbook_mandate_inspect_action">Inspect upcoming AutoPay mandate</string>
     <string name="passbook_mandate_open_detail">Will be debited %1$s · Mandate %2$s · Not in spend</string>
-    <string name="passbook_mandate_expired_detail">Scheduled %1$s · Mandate %2$s · Opted-out (48h expired) · Not in spend</string>
     <string name="passbook_mandate_default_ref">e-Mandate</string>
     <string name="passbook_txn_inspect_action">Inspect transaction details</string>
     <string name="passbook_badge_internal_transfer">Internal Transfer</string>
@@ -100,4 +99,23 @@
     <string name="passbook_budget_dialog_save">Save budget</string>
     <string name="passbook_budget_dialog_clear">Clear budget</string>
     <string name="passbook_budget_month_badge">%1$s only</string>
+    <string name="passbook_direction_all">All</string>
+    <string name="passbook_direction_debit">Debits</string>
+    <string name="passbook_direction_credit">Credits</string>
+    <string name="passbook_category_food_and_dining">Food &amp; Dining</string>
+    <string name="passbook_category_bills_and_utilities">Bills &amp; Utilities</string>
+    <string name="passbook_category_shopping">Shopping</string>
+    <string name="passbook_category_travel">Travel</string>
+    <string name="passbook_category_subscriptions">Subscriptions</string>
+    <string name="passbook_category_transfers">Transfers</string>
+    <string name="passbook_category_other">Other</string>
+    <string name="passbook_csv_scope_active_filtered">Active filtered view</string>
+    <string name="passbook_csv_scope_full_settled">All settled transactions</string>
+    <string name="passbook_csv_export_open_error">Could not open CSV export file</string>
+    <string name="passbook_csv_export_success">Exported %1$d settled transaction(s) to unencrypted CSV (%2$s).</string>
+    <string name="passbook_csv_export_failed">CSV export failed</string>
+    <string name="passbook_subtitle_transfer_to">%1$s ··%2$s to ··%3$s</string>
+    <string name="passbook_subtitle_excluded_from_spend">%1$s ··%2$s · Excluded from spend</string>
+    <string name="passbook_subtitle_mandate_cap">%1$s ··%2$s · Cap up to %3$s · ₹0 spend</string>
+    <string name="passbook_subtitle_upi_ref">%1$s ··%2$s · UPI Ref %3$s</string>
 </resources>

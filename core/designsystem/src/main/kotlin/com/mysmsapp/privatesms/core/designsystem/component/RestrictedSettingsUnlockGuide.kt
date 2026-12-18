@@ -35,8 +35,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.OemSkin
 
 /**
@@ -202,12 +201,11 @@ fun RestrictedSettingsUnlockScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val primaryIsAppInfo = phase == UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = if (primaryIsAppInfo) onOpenAppInfoClick else onRetryRolePromptClick,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .testTag(
                                     if (primaryIsAppInfo) {
                                         UnlockGuideTestTags.OPEN_APP_INFO_BUTTON
@@ -216,11 +214,6 @@ fun RestrictedSettingsUnlockScreen(
                                     },
                                 ),
                         shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         if (primaryIsAppInfo) {
@@ -823,7 +816,7 @@ private fun ChecklistStatusIndicator(status: ChecklistItemStatus) {
                         .size(28.dp)
                         .border(
                             width = 2.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
+                            color = LocalPrivateSmsExtendedColors.current.controlBorder,
                             shape = CircleShape,
                         ).semantics {
                             contentDescription = upcomingStepCd

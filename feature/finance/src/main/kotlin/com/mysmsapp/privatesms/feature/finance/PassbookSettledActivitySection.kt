@@ -18,18 +18,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,11 +45,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -142,38 +137,14 @@ private fun PassbookActivityFiltersBar(
                 .padding(bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
+        PrivateSmsSearchField(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
-            singleLine = true,
+            label = stringResource(R.string.passbook_search_label),
+            placeholder = stringResource(R.string.passbook_search_placeholder),
+            clearButtonContentDescription = stringResource(R.string.passbook_search_clear_cd),
+            clearButtonTestTag = "passbook_search_clear_btn",
             shape = RoundedCornerShape(16.dp),
-            label = { Text(stringResource(R.string.passbook_search_label)) },
-            placeholder = { Text(stringResource(R.string.passbook_search_placeholder)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                )
-            },
-            trailingIcon =
-                if (searchQuery.isNotEmpty()) {
-                    {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("passbook_search_clear_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.passbook_search_clear_cd),
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -198,70 +169,22 @@ private fun PassbookActivityFiltersBar(
             ) {
                 PassbookDirectionFilter.entries.forEach { dir ->
                     val isSelected = directionFilter == dir
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = isSelected,
                         onClick = { onSelectDirectionFilter(dir) },
-                        leadingIcon =
-                            if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                        label = { Text(dir.label) },
-                        border =
-                            FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = isSelected,
-                                borderColor = MaterialTheme.colorScheme.outline,
-                                selectedBorderColor = MaterialTheme.colorScheme.primary,
-                                selectedBorderWidth = 1.5.dp,
-                            ),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    role = Role.RadioButton
-                                    selected = isSelected
-                                }.testTag("passbook_direction_${dir.name}"),
+                        label = { Text(stringResource(dir.labelResId)) },
+                        role = Role.RadioButton,
+                        modifier = Modifier.testTag("passbook_direction_${dir.name}"),
                     )
                 }
             }
             PassbookExpenseCategory.entries.forEach { category ->
                 val isSelected = selectedCategory == category
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = isSelected,
                     onClick = { onToggleCategoryFilter(category) },
-                    leadingIcon =
-                        if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    label = { Text(category.label) },
-                    border =
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = MaterialTheme.colorScheme.outline,
-                            selectedBorderColor = MaterialTheme.colorScheme.primary,
-                            selectedBorderWidth = 1.5.dp,
-                        ),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("passbook_category_${category.name}"),
+                    label = { Text(stringResource(category.labelResId)) },
+                    modifier = Modifier.testTag("passbook_category_${category.name}"),
                 )
             }
         }
@@ -536,6 +459,7 @@ private fun bottomSegmentBorderPath(
         lineTo(width - half, 0f)
     }
 
+@Composable
 internal fun formatActivityTransactionSubtitle(
     txn: FinancialTransaction,
     hideBalances: Boolean,
@@ -549,23 +473,42 @@ internal fun formatActivityTransactionSubtitle(
     return when (txn.state) {
         FinancialTransactionState.INTERNAL_TRANSFER -> {
             if (txn.counterpartyLast4 != null) {
-                "$shortInst ··${txn.last4} to ··${txn.counterpartyLast4}"
+                stringResource(
+                    R.string.passbook_subtitle_transfer_to,
+                    shortInst,
+                    txn.last4,
+                    txn.counterpartyLast4!!,
+                )
             } else {
-                "$shortInst ··${txn.last4} · Excluded from spend"
+                stringResource(
+                    R.string.passbook_subtitle_excluded_from_spend,
+                    shortInst,
+                    txn.last4,
+                )
             }
         }
         FinancialTransactionState.MANDATE_REGISTRATION -> {
-            "$shortInst ··${txn.last4} · Cap up to ${InrCurrencyFormatter.formatMaskedOrValue(
-                txn.maxMandateCapPaise ?: txn.amountPaise,
-                hideBalances,
-            )} · ₹0 spend"
+            stringResource(
+                R.string.passbook_subtitle_mandate_cap,
+                shortInst,
+                txn.last4,
+                InrCurrencyFormatter.formatMaskedOrValue(
+                    txn.maxMandateCapPaise ?: txn.amountPaise,
+                    hideBalances,
+                ),
+            )
         }
         FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
             "$shortInst ··${txn.last4}"
         }
         else -> {
             if (txn.rrn != null && !txn.isAutoPayMatched) {
-                "$shortInst ··${txn.last4} · UPI Ref ${txn.rrn}"
+                stringResource(
+                    R.string.passbook_subtitle_upi_ref,
+                    shortInst,
+                    txn.last4,
+                    txn.rrn!!,
+                )
             } else {
                 "$shortInst ··${txn.last4}"
             }

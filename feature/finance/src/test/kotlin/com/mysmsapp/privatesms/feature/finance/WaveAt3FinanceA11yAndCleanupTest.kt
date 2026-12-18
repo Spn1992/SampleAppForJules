@@ -1,0 +1,257 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.app.Application
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.Locale
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class WaveAt3FinanceA11yAndCleanupTest {
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = ApplicationProvider.getApplicationContext<Application>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                Shadows.shadowOf(app.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    @Test
+    fun settledActivityFilterChips_renderSelectedCheckmarkIconAndRadioRole() {
+        composeRule.setContent {
+            var selectedDirection by remember { mutableStateOf(PassbookDirectionFilter.ALL) }
+            var selectedCategory by remember { mutableStateOf<PassbookExpenseCategory?>(null) }
+            MySmsTheme {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = emptyList(),
+                            summary = sampleSummary(),
+                            directionFilter = selectedDirection,
+                            selectedCategory = selectedCategory,
+                        ),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onSelectDirectionFilter = { selectedDirection = it },
+                    onToggleCategoryFilter = { category ->
+                        selectedCategory = if (selectedCategory == category) null else category
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("passbook_filter_chips_row"))
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("passbook_direction_ALL")
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag("passbook_direction_ALL")),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").assertIsSelected()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag("passbook_category_FOOD_AND_DINING")),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+    }
+
+    @Test
+    fun budgetEditorDialog_atFontScale200AndAmoled_exposesSemanticsAndReflows() {
+        val budgets =
+            listOf(
+                PassbookBudgetConfig(
+                    scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                    limitPaise = 100_000L,
+                ),
+            )
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme(themePreference = ThemePreference.AMOLED) {
+                    PassbookBudgetEditorDialog(
+                        initialCategory = null,
+                        monthLabel = "Nov 2026",
+                        activeYearMonth = "2026-11",
+                        existingBudgets = budgets,
+                        hideBalances = false,
+                        onDismiss = {},
+                        onSave = { _, _, _ -> },
+                        onClear = { _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.scopeChip(null))
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag(PassbookBudgetTestTags.scopeChip(null))),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+
+        // Clear amount and attempt save -> programmatic error semantics exposed on text field
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT)
+            .performScrollTo()
+            .performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT)
+            .performScrollTo()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.BUDGET_CLEAR_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun csvExporter_usesRootLocaleDecimalFormatRegardlessOfDefaultLocale() {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.FRANCE)
+            val txn =
+                FinancialTransaction(
+                    id = "txn-fr",
+                    sourceSmsId = "sms-fr",
+                    accountId = "acct-hdfc-1234",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "1234",
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    merchantRaw = "SWIGGY",
+                    merchantNormalized = "swiggy",
+                    merchantDisplayName = "Swiggy",
+                    amountPaise = 149_950L,
+                    occurredAtEpochMillis = 1_764_400_000_000L,
+                    paymentRail = PaymentRail.UPI,
+                    direction = TransactionDirection.DEBIT,
+                )
+            val csv = PassbookCsvExporter.formatTransactionsToCsv(listOf(txn))
+            assertTrue("Expected dot-decimal amount_inr under Locale.FRANCE: $csv", csv.contains(",1499.50,"))
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    private fun sampleSummary(): MonthlyPassbookSummary {
+        val txn =
+            FinancialTransaction(
+                id = "txn-1",
+                sourceSmsId = "SMS-1",
+                accountId = "acct-hdfc-1234",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "1234",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                merchantRaw = "SWIGGY",
+                merchantNormalized = "swiggy",
+                merchantDisplayName = "Swiggy",
+                amountPaise = 50_000L,
+                occurredAtEpochMillis = 1_764_400_000_000L,
+                paymentRail = PaymentRail.UPI,
+                direction = TransactionDirection.DEBIT,
+            )
+        return MonthlyPassbookSummary(
+            monthLabel = "Nov 2026",
+            netSpendPaise = 50_000L,
+            settledExpenseCount = 1,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = emptyList(),
+            openUpcomingMandates = emptyList(),
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = listOf(txn),
+            allTransactions = listOf(txn),
+            syncedReminders = emptyList(),
+            spendChartBuckets = emptyList(),
+        )
+    }
+}

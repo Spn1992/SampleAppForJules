@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import java.io.BufferedWriter
@@ -11,15 +12,11 @@ import java.util.Locale
 
 enum class PassbookCsvExportScope(
     val label: String,
+    @StringRes val labelResId: Int,
 ) {
-    ACTIVE_FILTERED("Active filtered view"),
-    FULL_SETTLED("All settled transactions"),
+    ACTIVE_FILTERED("Active filtered view", R.string.passbook_csv_scope_active_filtered),
+    FULL_SETTLED("All settled transactions", R.string.passbook_csv_scope_full_settled),
 }
-
-data class PassbookCsvExportResult(
-    val exportedCount: Int,
-    val scope: PassbookCsvExportScope,
-)
 
 /**
  * RFC 4180 CSV exporter for finance passbook transactions.
@@ -68,7 +65,7 @@ object PassbookCsvExporter {
         val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
         val category = PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id]).label
         val direction = txn.direction.name
-        val amountInr = String.format(Locale.US, "%.2f", txn.amountPaise / 100.0)
+        val amountInr = String.format(Locale.ROOT, "%.2f", txn.amountPaise / 100.0)
         val institution = AccountMaskValidator.redactAccountRuns(txn.institution)
         val accountKind = txn.accountKind.name
         val maskedLast4 = "····${AccountMaskValidator.requireMaskedLast4(txn.last4)}"
