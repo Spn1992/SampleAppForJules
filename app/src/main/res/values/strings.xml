@@ -240,4 +240,25 @@
     <!-- Wave AM1: Accessible single-tap / keyboard multi-select -->
     <string name="inbox_thread_select_action">Select conversation</string>
     <string name="inbox_thread_deselect_action">Deselect conversation</string>
+
+    <!-- Encrypted storage recovery overlay -->
+    <string name="database_recovery_title">Encrypted storage recovery needed</string>
+    <string name="database_recovery_body">Your device could not unlock the key for your private app storage. Your existing data file was not deleted.</string>
+    <string name="database_recovery_reason">Details: %1$s — %2$s</string>
+    <string name="database_recovery_preserved_notice">Your unreadable local data file has been kept on this device.</string>
+    <string name="database_recovery_safe_title">Your SMS and MMS messages are safe</string>
+    <string name="database_recovery_safe_body">Resetting private app storage only clears unreadable app-only data (saved rules, Private Vault copies, Recycle Bin, and Passbook records) and creates a new encryption key. Your device\'s SMS and MMS messages are never deleted.</string>
+    <string name="database_recovery_reset_action">Reset private app storage</string>
+    <string name="database_recovery_continue_temp_action">Continue in temporary read-only mode</string>
+    <string name="database_recovery_completed_title">Private storage reset complete</string>
+    <plurals name="database_recovery_removed_files_count">
+        <item quantity="one">1 unreadable local file</item>
+        <item quantity="other">%1$d unreadable local files</item>
+    </plurals>
+    <string name="database_recovery_completed_body">Created a new encryption key (v%1$d) and cleared %2$s. Restart the app to open your fresh private storage.</string>
+    <string name="database_recovery_restart_app_action">Restart app</string>
+    <string name="database_recovery_confirm_title">Reset unreadable private storage?</string>
+    <string name="database_recovery_confirm_body">This removes the unreadable local storage file and creates a new encryption key. Your device\'s SMS and MMS messages stay safe and will not be deleted.</string>
+    <string name="database_recovery_confirm_action">Reset storage</string>
+    <string name="database_recovery_reset_failed_fallback">Storage reset failed unexpectedly.</string>
 </resources>
