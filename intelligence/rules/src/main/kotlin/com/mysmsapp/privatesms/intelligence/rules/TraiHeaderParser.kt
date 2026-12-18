@@ -48,6 +48,7 @@ object TraiHeaderParser {
         Regex("[\\s()-]")
 
     private const val PERSONAL_NUMBER_SUBTITLE = "Personal number"
+    private const val TRAI_NUMERIC_LENGTH = 10
 
     fun parse(rawSender: String): TraiHeaderInfo {
         val trimmed = rawSender.trim()
@@ -164,8 +165,7 @@ object TraiHeaderParser {
     }
 
     private fun isExcludedTraiSeries(digits: String): Boolean =
-        digits.startsWith("140") ||
-            digits.startsWith("160") ||
+        (digits.length == TRAI_NUMERIC_LENGTH && (digits.startsWith("140") || digits.startsWith("160"))) ||
             digits.startsWith("91140") ||
             digits.startsWith("91160")
 }
