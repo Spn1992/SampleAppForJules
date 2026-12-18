@@ -6,11 +6,16 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -177,6 +182,185 @@ class ComposeExitConfirmationNavigationTest {
                 .fetchSemanticsNodes()
                 .isEmpty(),
         )
+    }
+
+    @Test
+    fun composeExit_fromConversationDeliversImmediatelyToConversationWithoutReplayingOnInbox() {
+        val viewModel = buildComposeViewModel()
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Forwarded from conversation")
+
+        composeRule.setContent {
+            TestMultiDestinationComposeNavHost(
+                viewModel = viewModel,
+                intermediateRoute = "conversation_stub",
+            )
+        }
+
+        composeRule.onNodeWithTag("open_intermediate_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("intermediate_open_compose_button").performClick()
+        composeRule.waitForIdle()
+
+        viewModel.onSendClicked()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule
+                .onAllNodes(hasTestTag("intermediate_confirmation_text"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("intermediate_confirmation_text").assertIsDisplayed()
+
+        // Navigate back to Inbox and verify the confirmation does NOT replay late on Inbox.
+        composeRule.onNodeWithTag("intermediate_back_to_inbox_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB).assertIsDisplayed()
+        assertTrue(
+            composeRule
+                .onAllNodes(hasTestTag(InboxTestTags.VAULT_STATUS_BANNER))
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    fun composeExit_fromSchedulerDeliversImmediatelyToSchedulerWithoutReplayingOnInbox() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context).also { openDb = it }
+        val viewModel = buildComposeViewModel(scheduleDb = db)
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Scheduled from scheduler")
+        viewModel.onSelectSchedulePreset(SchedulePresetOption.TOMORROW_MORNING)
+
+        composeRule.setContent {
+            TestMultiDestinationComposeNavHost(
+                viewModel = viewModel,
+                intermediateRoute = AppRoutes.SCHEDULER,
+            )
+        }
+
+        composeRule.onNodeWithTag("open_intermediate_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("intermediate_open_compose_button").performClick()
+        composeRule.waitForIdle()
+
+        viewModel.onConfirmScheduleClicked(nowEpochMillis = 1_796_500_000_000L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule
+                .onAllNodes(hasTestTag("intermediate_confirmation_text"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("intermediate_confirmation_text").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("intermediate_back_to_inbox_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB).assertIsDisplayed()
+        assertTrue(
+            composeRule
+                .onAllNodes(hasTestTag(InboxTestTags.VAULT_STATUS_BANNER))
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+    }
+
+    @Composable
+    private fun TestMultiDestinationComposeNavHost(
+        viewModel: ComposeViewModel,
+        intermediateRoute: String,
+    ) {
+        MySmsTheme(darkTheme = false) {
+            val navController = rememberNavController()
+            NavHost(
+                navController = navController,
+                startDestination = AppRoutes.INBOX,
+            ) {
+                composable(AppRoutes.INBOX) { inboxBackStackEntry ->
+                    var inboxStatusBanner by remember { mutableStateOf<String?>(null) }
+                    ConsumeComposeExitConfirmationEffect(
+                        backStackEntry = inboxBackStackEntry,
+                        onConfirmation = { confirmation -> inboxStatusBanner = confirmation },
+                    )
+                    Column {
+                        TextButton(
+                            onClick = { navController.navigate(intermediateRoute) },
+                            modifier = Modifier.testTag("open_intermediate_button"),
+                        ) {
+                            Text("Open Intermediate")
+                        }
+                        InboxHomeScreen(
+                            appName = "MySMSApp",
+                            isSmsRoleHeld = true,
+                            sortingState = InboxSortingState.UpToDate(categorizedMessages = 0),
+                            threads = emptyList(),
+                            vaultTrashInventory =
+                                VaultTrashInventory(
+                                    vaultConversationCount = 0,
+                                    vaultMessageCount = 0,
+                                    vaultMmsPhotoCount = 0,
+                                    isVaultBiometricLocked = true,
+                                    recycleBinMessageCount = 0,
+                                    recycleBinMmsCount = 0,
+                                    recycleBinLeadItemTitle = null,
+                                    hiddenThreads = emptyList(),
+                                ),
+                            statusBannerMessage = inboxStatusBanner,
+                            onDismissStatusBanner = { inboxStatusBanner = null },
+                            onOpenSettingsClick = {},
+                            onOpenComposeClick = { navController.navigate(AppRoutes.COMPOSE) },
+                            onOpenVaultAndRecycleBinClick = {},
+                        )
+                    }
+                }
+                composable(intermediateRoute) { intermediateEntry ->
+                    var confirmation by remember { mutableStateOf<String?>(null) }
+                    ConsumeComposeExitConfirmationEffect(
+                        backStackEntry = intermediateEntry,
+                        onConfirmation = { message -> confirmation = message },
+                    )
+                    Column {
+                        confirmation?.let { message ->
+                            Text(
+                                text = message,
+                                modifier = Modifier.testTag("intermediate_confirmation_text"),
+                            )
+                        }
+                        TextButton(
+                            onClick = { navController.navigate(AppRoutes.COMPOSE) },
+                            modifier = Modifier.testTag("intermediate_open_compose_button"),
+                        ) {
+                            Text("Open Compose")
+                        }
+                        TextButton(
+                            onClick = { navController.popBackStack() },
+                            modifier = Modifier.testTag("intermediate_back_to_inbox_button"),
+                        ) {
+                            Text("Back to Inbox")
+                        }
+                    }
+                }
+                composable(AppRoutes.COMPOSE) {
+                    val exitComposeWithConfirmation: (String) -> Unit = { confirmation ->
+                        deliverComposeExitConfirmation(
+                            navController = navController,
+                            confirmationMessage = confirmation,
+                        )
+                        navController.popBackStack()
+                    }
+                    ComposeRoute(
+                        viewModel = viewModel,
+                        onBackClick = { navController.popBackStack() },
+                        onMessageSent = exitComposeWithConfirmation,
+                        onMessageScheduled = exitComposeWithConfirmation,
+                        onMessageSentWithConfirmation = exitComposeWithConfirmation,
+                    )
+                }
+            }
+        }
     }
 
     @Composable
