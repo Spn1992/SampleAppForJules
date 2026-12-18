@@ -242,17 +242,6 @@ interface ReminderScheduleDao {
     }
 
     @Transaction
-    suspend fun upsertReminderWithSchedules(
-        reminder: ReminderEntity,
-        schedules: List<ReminderScheduleEntity>,
-    ) {
-        upsertReminder(reminder)
-        if (schedules.isNotEmpty()) {
-            upsertSchedules(schedules)
-        }
-    }
-
-    @Transaction
     suspend fun upsertRemindersWithSchedulesBatch(
         reminders: List<ReminderEntity>,
         schedules: List<ReminderScheduleEntity>,
@@ -434,12 +423,6 @@ interface ScheduledMessageLedgerDao {
         deletePartsForMessage(message.scheduleUuid)
         upsertParts(parts)
     }
-
-    @Transaction
-    suspend fun upsertMessageWithParts(
-        message: ScheduledMessageEntity,
-        parts: List<ScheduledMessagePartEntity>,
-    ) = insertScheduledMessageWithParts(message, parts)
 
     @Transaction
     @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")

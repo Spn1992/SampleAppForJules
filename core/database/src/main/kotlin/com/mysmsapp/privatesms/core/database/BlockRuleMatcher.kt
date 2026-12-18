@@ -100,8 +100,6 @@ class BlockRuleMatcher private constructor(
 
     suspend fun loadAllRules(): List<BlockRuleEntity> = blockRuleDao.getAllRules()
 
-    suspend fun loadAllTrustedSenders(): List<TrustedSenderEntity> = trustedSenderDao?.getAll().orEmpty()
-
     suspend fun loadCompiledRules(): CompiledBlockRuleSet = getOrCompile(blockRuleDao.getAllRules())
 
     fun compile(rules: List<BlockRuleEntity>): CompiledBlockRuleSet = compileRules(rules)

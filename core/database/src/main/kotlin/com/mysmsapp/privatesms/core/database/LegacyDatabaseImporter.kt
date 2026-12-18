@@ -290,13 +290,10 @@ class LegacyDatabaseImporter(
         }
 
     private suspend fun markImportCompleted(now: Long) {
-        targetDatabase.appMetadataDao().upsert(
-            AppMetadataEntity(
-                metadataKey = METADATA_KEY_IMPORT_COMPLETED,
-                metadataValue = "true",
-                createdAtEpochMillis = now,
-                updatedAtEpochMillis = now,
-            ),
+        targetDatabase.appMetadataDao().upsertValue(
+            key = METADATA_KEY_IMPORT_COMPLETED,
+            value = "true",
+            nowMillis = now,
         )
     }
 

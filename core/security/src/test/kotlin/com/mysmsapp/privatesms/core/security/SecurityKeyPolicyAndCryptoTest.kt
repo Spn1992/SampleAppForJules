@@ -60,32 +60,16 @@ class SecurityKeyPolicyAndCryptoTest {
     }
 
     @Test
-    fun sqlCipherPassphraseManager_persistsAndReloads256BitKeyWithoutPlaintextOnDisk() {
-        val dir = tempFolder.newFolder("keys")
-        val wrapper = EphemeralAesGcmKeyWrapper()
-        val manager1 = SqlCipherPassphraseManager(dir, wrapper)
-        val key1 = manager1.getOrCreateDatabaseKey()
-        assertEquals(32, key1.size)
-
-        val wrappedDiskBytes = File(dir, "sqlcipher_db_key_v1.bin").readBytes()
-        assertFalse(wrappedDiskBytes.decodeToString().contains(key1.decodeToString()))
-
-        val manager2 = SqlCipherPassphraseManager(dir, wrapper)
-        val key2 = manager2.getOrCreateDatabaseKey()
-        assertArrayEquals(key1, key2)
-    }
-
-    @Test
     fun keystoreDatabaseKeyManager_migratesLegacySqlCipherKeyWithoutDataLoss() {
         val noBackupDir = tempFolder.newFolder("no_backup")
         val legacyDir = File(noBackupDir, "keystore_wrapped").apply { mkdirs() }
         val wrapper = EphemeralAesGcmKeyWrapper()
 
-        // Seed a legacy SqlCipherPassphraseManager key before sqlcipher_master_key.enc exists
-        val legacyManager = SqlCipherPassphraseManager(legacyDir, wrapper)
-        val legacyKey = legacyManager.getOrCreateDatabaseKey()
-        assertEquals(32, legacyKey.size)
-        assertTrue(File(legacyDir, "sqlcipher_db_key_v1.bin").exists())
+        // Seed a legacy sqlcipher_db_key_v1.bin blob before sqlcipher_master_key.enc exists
+        val legacyKey = ByteArray(32) { idx -> (idx + 7).toByte() }
+        val legacyFile = File(legacyDir, "sqlcipher_db_key_v1.bin")
+        legacyFile.writeBytes(wrapper.wrap(legacyKey, "privatesms:sqlcipher:db-key:v1".encodeToByteArray()))
+        assertTrue(legacyFile.exists())
 
         val canonicalKeyFile = File(noBackupDir, "sqlcipher_master_key.enc")
         assertFalse(canonicalKeyFile.exists())

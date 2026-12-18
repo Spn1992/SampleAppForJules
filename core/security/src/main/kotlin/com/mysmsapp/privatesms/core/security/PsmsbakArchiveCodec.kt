@@ -146,8 +146,6 @@ object PsmsbakArchiveCodec {
                 prefix[idx] == BackupEnvelopeHeader.MAGIC_BYTES[idx]
             }
 
-    fun inspectHeader(archiveBytes: ByteArray): PsmsbakHeader = parseSections(archiveBytes).first
-
     fun decryptAndVerify(
         archiveBytes: ByteArray,
         credential: BackupUnlockCredential,

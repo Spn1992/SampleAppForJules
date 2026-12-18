@@ -255,10 +255,6 @@ class OfflinePassbookRepositoryTest {
                 nowMillis = 1_763_100_000_000L,
             )
 
-            // Filtered financial snapshot returns only TRANSACTIONS messages
-            val financialOnly = repository.getFinancialMessagesSnapshot()
-            assertEquals(listOf("sms:101"), financialOnly.map { it.smsId })
-
             // Simulate external deletion of sms:101 (financial) and mms:201 (MMS), keeping sms:102
             val observedChunks = mutableListOf<List<String>>()
             val result =
