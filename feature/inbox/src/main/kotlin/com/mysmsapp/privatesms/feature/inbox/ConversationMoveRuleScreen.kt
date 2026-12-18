@@ -29,6 +29,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -96,13 +97,11 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarDuration
@@ -161,7 +160,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.SampledLocalImageThumbnail
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
@@ -1482,7 +1484,7 @@ fun ConversationMoveRuleScreen(
                             },
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
-                            Text("OK", color = colors.primary)
+                            Text(stringResource(R.string.inbox_action_ok), color = colors.primary)
                         }
                     },
                 )
@@ -1852,7 +1854,7 @@ private fun GroupParticipantsBottomSheetContent(
                 .padding(bottom = 24.dp),
     ) {
         Text(
-            text = "Group participants",
+            text = stringResource(R.string.inbox_group_participants_title),
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
             color = colors.onSurface,
             modifier =
@@ -1861,7 +1863,7 @@ private fun GroupParticipantsBottomSheetContent(
                     .testTag("group_participants_sheet_title"),
         )
         Text(
-            text = "$count people · Group MMS",
+            text = stringResource(R.string.inbox_group_participants_subtitle, count),
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant,
             modifier =
@@ -1894,9 +1896,9 @@ private fun GroupParticipantsBottomSheetContent(
             participant =
                 GroupParticipantUiModel(
                     address = "",
-                    displayName = "You",
+                    displayName = stringResource(R.string.inbox_group_participants_you),
                     isSelf = true,
-                    subtitle = "This device · $selectedSimLabel",
+                    subtitle = stringResource(R.string.inbox_group_participants_this_device_sim, selectedSimLabel),
                 ),
             index = participants.size,
             onMessageClick = null,
@@ -1908,7 +1910,7 @@ private fun GroupParticipantsBottomSheetContent(
             modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
         )
         Text(
-            text = "Replies send as a Group MMS to all participants.",
+            text = stringResource(R.string.inbox_group_participants_footer),
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -1974,7 +1976,7 @@ private fun GroupParticipantRow(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ChatBubbleOutline,
-                    contentDescription = "Message ${participant.primaryLabel}",
+                    contentDescription = stringResource(R.string.inbox_group_message_participant_cd, participant.primaryLabel),
                     tint = colors.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
@@ -2161,13 +2163,13 @@ private fun ConversationTopBarContactAvatar(
     onOpenOrAddContact: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.secondaryContainer,
-        shape = CircleShape,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier =
             Modifier
-                .padding(end = 10.dp)
-                .size(40.dp)
+                .padding(end = 6.dp)
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(CircleShape)
                 .then(
                     if (canOpenOrAddContact) {
                         Modifier.clickable(
@@ -2180,30 +2182,36 @@ private fun ConversationTopBarContactAvatar(
                     },
                 ).testTag("conversation_top_bar_avatar"),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (contactBitmap != null) {
-                Image(
-                    bitmap = contactBitmap,
-                    contentDescription = displayTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape),
-                )
-            } else if (avatarInitials != null) {
-                Text(
-                    text = avatarInitials,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = colors.onSecondaryContainer,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.Person,
-                    contentDescription = null,
-                    tint = colors.onSecondaryContainer,
-                    modifier = Modifier.size(20.dp),
-                )
+        Surface(
+            color = colors.secondaryContainer,
+            shape = CircleShape,
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (contactBitmap != null) {
+                    Image(
+                        bitmap = contactBitmap,
+                        contentDescription = displayTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape),
+                    )
+                } else if (avatarInitials != null) {
+                    Text(
+                        text = avatarInitials,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.onSecondaryContainer,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Person,
+                        contentDescription = null,
+                        tint = colors.onSecondaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -2297,10 +2305,11 @@ private fun ConversationTopBar(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier =
                                     Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable(
                                             role = Role.Button,
-                                            onClickLabel = "View group participants",
+                                            onClickLabel = stringResource(R.string.inbox_view_group_participants_action),
                                             onClick = onOpenGroupParticipants,
                                         ).testTag("conversation_top_bar_subtitle"),
                             )
@@ -2321,7 +2330,7 @@ private fun ConversationTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.inbox_action_back_cd),
                             tint = colors.onSurface,
                         )
                     }
@@ -2354,7 +2363,7 @@ private fun ConversationTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Search,
-                            contentDescription = "Search in conversation",
+                            contentDescription = stringResource(R.string.inbox_search_in_conversation_cd),
                             tint = colors.onSurface,
                         )
                     }
@@ -2368,7 +2377,7 @@ private fun ConversationTopBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Call,
-                                contentDescription = "Call $displayTitle",
+                                contentDescription = stringResource(R.string.inbox_call_contact_cd, displayTitle),
                                 tint = colors.onSurface,
                             )
                         }
@@ -2383,7 +2392,7 @@ private fun ConversationTopBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
-                                contentDescription = "More options",
+                                contentDescription = stringResource(R.string.inbox_more_options_cd),
                                 tint = colors.onSurface,
                             )
                         }
@@ -2561,11 +2570,11 @@ private fun GroupOverlappingAvatarBadge(
         modifier =
             modifier
                 .heightIn(min = 48.dp)
-                .width(46.dp)
+                .widthIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = "View group participants",
+                    onClickLabel = stringResource(R.string.inbox_view_group_participants_action),
                     onClick = onClick,
                 ).testTag("conversation_group_avatar_badge"),
         contentAlignment = Alignment.Center,
@@ -3720,7 +3729,7 @@ private fun MessageActionBar(
         Surface(
             color = colors.surfaceContainerLowest,
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -4015,35 +4024,11 @@ private fun ConversationSimpleCharactersChip(
             SimpleCharacterConverter.hasConvertibleNonGsm7Chars(combined)
         }
     if (!simpleCharactersEnabled && !hasConvertibleChars) return
-    val colors = MaterialTheme.colorScheme
-    FilterChip(
+    PrivateSmsFilterChip(
         selected = simpleCharactersEnabled,
         onClick = { onToggleSimpleCharacters(!simpleCharactersEnabled) },
         label = { Text(stringResource(R.string.inbox_simple_characters_label)) },
-        leadingIcon =
-            if (simpleCharactersEnabled) {
-                {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                    )
-                }
-            } else {
-                null
-            },
-        border =
-            FilterChipDefaults.filterChipBorder(
-                enabled = true,
-                selected = simpleCharactersEnabled,
-                borderColor = colors.outline,
-                selectedBorderColor = colors.primary,
-                selectedBorderWidth = 1.5.dp,
-            ),
-        modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .testTag("conversation_simple_characters_chip"),
+        modifier = Modifier.testTag("conversation_simple_characters_chip"),
     )
 }
 
@@ -4241,10 +4226,10 @@ private fun ConversationReplyBar(
                                 .heightIn(min = 48.dp)
                                 .testTag("conversation_reply_input"),
                         textStyle = MaterialTheme.typography.bodyLarge,
-                        label = { Text("Reply") },
+                        label = { Text(stringResource(R.string.inbox_reply_label)) },
                         placeholder = {
                             Text(
-                                text = "Write a reply",
+                                text = stringResource(R.string.inbox_reply_placeholder),
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                         },
@@ -4288,14 +4273,14 @@ private fun ConversationReplyBar(
                                 .clickable(
                                     enabled = canSchedule,
                                     role = Role.Button,
-                                    onClickLabel = "Schedule SMS",
+                                    onClickLabel = stringResource(R.string.inbox_schedule_sms_cd),
                                     onClick = onScheduleClick,
                                 ),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Outlined.Schedule,
-                                contentDescription = "Schedule SMS",
+                                contentDescription = stringResource(R.string.inbox_schedule_sms_cd),
                                 tint = if (canSchedule) colors.primary else colors.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp),
                             )
@@ -4339,7 +4324,6 @@ private fun ConversationReplySimChip(
         onSelectSim = onSelectSim,
         onRequestSimPermissionRationale = onRequestSimPermissionRationale,
         chipTestTag = "conversation_sim_chip",
-        borderColor = colors.primary.copy(alpha = 0.5f),
         contentColor = colors.onSecondaryContainer,
         labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
         modifier = Modifier.heightIn(min = 48.dp),
@@ -4423,7 +4407,7 @@ fun MessageActionsBottomSheetContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Message actions",
+                text = stringResource(R.string.inbox_message_actions_title),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurface,
                 modifier = Modifier.semantics { heading() },
@@ -4435,7 +4419,7 @@ fun MessageActionsBottomSheetContent(
                     modifier = Modifier.testTag("message_actions_otp_badge"),
                 ) {
                     Text(
-                        text = "OTP $detectedOtp",
+                        text = stringResource(R.string.inbox_message_actions_otp_label, detectedOtp),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -4469,19 +4453,17 @@ fun MessageActionsBottomSheetContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Copy OTP",
+                        text = stringResource(R.string.inbox_message_actions_copy_otp),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     )
                 }
             }
-            OutlinedButton(
+            PrivateSmsOutlinedButton(
                 onClick = onCopyMessage,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, colors.outline),
                 modifier =
                     Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("message_action_copy_message"),
             ) {
                 Icon(
@@ -4491,7 +4473,7 @@ fun MessageActionsBottomSheetContent(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Copy message",
+                    text = stringResource(R.string.inbox_message_actions_copy_message),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 )
             }
@@ -4507,8 +4489,8 @@ fun MessageActionsBottomSheetContent(
         if (onMessageDetailsClick != null) {
             MessageActionRow(
                 icon = Icons.Outlined.Info,
-                title = "Message details",
-                subtitle = "Timestamp, type, SIM, and delivery info",
+                title = stringResource(R.string.inbox_message_details_title),
+                subtitle = stringResource(R.string.inbox_message_actions_details_subtitle),
                 tint = colors.onSurface,
                 testTag = "message_action_details",
                 onClick = onMessageDetailsClick,
@@ -4516,10 +4498,11 @@ fun MessageActionsBottomSheetContent(
         }
         MessageActionRow(
             icon = Icons.AutoMirrored.Outlined.DriveFileMove,
-            title = "Move & Set Rule",
+            title = stringResource(R.string.inbox_message_actions_move_and_rule),
             subtitle =
-                selectedCustomFolderName?.let { "Custom folder: $it" }
-                    ?: "Move to category or custom folder",
+                selectedCustomFolderName?.let {
+                    stringResource(R.string.inbox_message_actions_custom_folder_format, it)
+                } ?: stringResource(R.string.inbox_message_actions_move_subtitle),
             tint = colors.onSurface,
             testTag = "message_action_move_and_set_rule",
             onClick = onMoveAndSetRuleClick,
@@ -4527,16 +4510,16 @@ fun MessageActionsBottomSheetContent(
         if (showBlockAndReportActions) {
             MessageActionRow(
                 icon = Icons.Outlined.Block,
-                title = "Block sender",
-                subtitle = "Suppress future alerts from this sender on device",
+                title = stringResource(R.string.inbox_menu_block_sender),
+                subtitle = stringResource(R.string.inbox_message_actions_block_subtitle),
                 tint = colors.onSurface,
                 testTag = "message_action_block_sender",
                 onClick = onBlockSenderClick,
             )
             MessageActionRow(
                 icon = Icons.Outlined.Report,
-                title = "Report spam to 1909",
-                subtitle = "Prepare TRAI DND complaint with confirmation",
+                title = stringResource(R.string.inbox_message_actions_report_1909_title),
+                subtitle = stringResource(R.string.inbox_message_actions_report_1909_subtitle),
                 tint = colors.onSurface,
                 testTag = "message_action_report_1909",
                 onClick = onReportSpam1909Click,
@@ -4551,7 +4534,7 @@ fun MessageActionsBottomSheetContent(
 
         MessageActionRow(
             icon = Icons.Outlined.Delete,
-            title = "Move to Trash",
+            title = stringResource(R.string.inbox_message_actions_move_to_trash),
             subtitle = null,
             tint = colors.error,
             testTag = "message_action_move_to_trash",
@@ -4651,17 +4634,18 @@ private fun CustomFolderPickerOverlay(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     SectionHeader(
-                        title = "Choose or create folder",
+                        title = stringResource(R.string.inbox_custom_folder_dialog_title),
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSurface,
                     )
                     Text(
-                        text = "Pick an existing custom folder or create a new one stored offline on your device.",
+                        text = stringResource(R.string.inbox_custom_folder_dialog_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
 
                     if (existingFolders.isNotEmpty()) {
+                        val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
                         Column(
                             modifier = Modifier.selectableGroup(),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -4674,7 +4658,7 @@ private fun CustomFolderPickerOverlay(
                                     border =
                                         BorderStroke(
                                             1.dp,
-                                            if (isSelected) colors.primary else colors.outlineVariant,
+                                            if (isSelected) colors.primary else controlBorder,
                                         ),
                                     modifier =
                                         Modifier
@@ -4723,20 +4707,21 @@ private fun CustomFolderPickerOverlay(
                     OutlinedTextField(
                         value = newFolderName,
                         onValueChange = { newFolderName = it },
-                        label = { Text("New folder name") },
-                        placeholder = { Text("e.g., Bills, Travel, Receipts") },
+                        label = { Text(stringResource(R.string.inbox_custom_folder_name_label)) },
+                        placeholder = { Text(stringResource(R.string.inbox_custom_folder_name_placeholder)) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
+                        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .testTag("custom_folder_name_input"),
                     )
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         TextButton(
                             onClick = onDismiss,
@@ -4745,9 +4730,8 @@ private fun CustomFolderPickerOverlay(
                                     .heightIn(min = 48.dp)
                                     .testTag("custom_folder_cancel_button"),
                         ) {
-                            Text("Cancel")
+                            Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
                         PrivateSmsPrimaryButton(
                             onClick = { onSelectFolder(newFolderName.trim()) },
                             enabled = newFolderName.trim().isNotEmpty(),
@@ -4756,7 +4740,7 @@ private fun CustomFolderPickerOverlay(
                                 Modifier
                                     .testTag("custom_folder_save_button"),
                         ) {
-                            Text("Use folder")
+                            Text(stringResource(R.string.inbox_custom_folder_use_cta))
                         }
                     }
                 }
@@ -4797,7 +4781,7 @@ fun MoveMessageBottomSheetContent(
                 .padding(bottom = 18.dp),
     ) {
         SectionHeader(
-            title = "Move message & set rule",
+            title = stringResource(R.string.inbox_move_sheet_title),
             style = MaterialTheme.typography.titleLarge,
             color = colors.onSurface,
         )
@@ -4808,10 +4792,11 @@ fun MoveMessageBottomSheetContent(
         Surface(
             color = colors.surfaceContainerLow,
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = onWhyCardClick)
                     .testTag("why_is_this_here_card"),
         ) {
@@ -4822,7 +4807,7 @@ fun MoveMessageBottomSheetContent(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Info,
-                    contentDescription = "Why is this here info",
+                    contentDescription = stringResource(R.string.inbox_why_is_this_here_info_cd),
                     tint = colors.onSurfaceVariant,
                     modifier =
                         Modifier
@@ -4834,7 +4819,7 @@ fun MoveMessageBottomSheetContent(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Why is this here?",
+                        text = stringResource(R.string.inbox_why_is_this_here_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.onSurface,
                     )
@@ -4879,7 +4864,7 @@ fun MoveMessageBottomSheetContent(
 
         // Section Label
         Text(
-            text = "Apply to future messages from $senderDisplay",
+            text = stringResource(R.string.inbox_move_sheet_apply_future, senderDisplay),
             style = MaterialTheme.typography.titleSmall,
             color = colors.onSurfaceVariant,
         )
@@ -4930,7 +4915,7 @@ fun MoveMessageBottomSheetContent(
                     selectedDestination.displayName
                 }
             Text(
-                text = "Move to $targetLabel",
+                text = stringResource(R.string.inbox_move_sheet_move_to, targetLabel),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             )
         }
@@ -4948,7 +4933,7 @@ fun MoveMessageBottomSheetContent(
                     .testTag("just_this_message_cta"),
         ) {
             Text(
-                text = "Just this message",
+                text = stringResource(R.string.inbox_move_sheet_just_this_message),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.primary,
             )
@@ -4964,7 +4949,7 @@ private fun DestinationChip(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    FilterChip(
+    PrivateSmsFilterChip(
         selected = isSelected,
         onClick = onClick,
         label = {
@@ -4973,18 +4958,7 @@ private fun DestinationChip(
                 style = MaterialTheme.typography.labelLarge,
             )
         },
-        leadingIcon =
-            if (isSelected) {
-                {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(FilterChipDefaults.IconSize),
-                    )
-                }
-            } else {
-                null
-            },
+        role = Role.RadioButton,
         shape = CircleShape,
         colors =
             FilterChipDefaults.filterChipColors(
@@ -4995,21 +4969,10 @@ private fun DestinationChip(
                 selectedLabelColor = colors.onSecondaryContainer,
                 selectedLeadingIconColor = colors.onSecondaryContainer,
             ),
-        border =
-            FilterChipDefaults.filterChipBorder(
-                enabled = true,
-                selected = isSelected,
-                borderColor = colors.outline,
-                selectedBorderColor = colors.primary,
-                selectedBorderWidth = 1.5.dp,
-            ),
         modifier =
             Modifier
-                .minimumInteractiveComponentSize()
-                .semantics {
-                    role = Role.RadioButton
-                    selected = isSelected
-                }.testTag("dest_chip_${category.name}"),
+                .semantics { selected = isSelected }
+                .testTag("dest_chip_${category.name}"),
     )
 }
 
@@ -5032,7 +4995,7 @@ private fun ScopedRuleRadioCard(
         if (isSelected) {
             BorderStroke(2.dp, colors.primary)
         } else {
-            BorderStroke(1.dp, colors.outline)
+            BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
         }
     val ringColor = if (isSelected) colors.primary else colors.onSurfaceVariant
 
@@ -5122,7 +5085,7 @@ fun WhyIsThisHereSheetContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionHeader(
-                title = "Why is this here?",
+                title = stringResource(R.string.inbox_why_is_this_here_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.onSurface,
             )
@@ -5131,7 +5094,7 @@ fun WhyIsThisHereSheetContent(
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = "Close",
+                    contentDescription = stringResource(R.string.inbox_action_close_cd),
                     tint = colors.onSurfaceVariant,
                 )
             }
@@ -5139,23 +5102,28 @@ fun WhyIsThisHereSheetContent(
 
         // 1. Parsed TRAI Suffix Prior Signal
         WhySignalDetailRow(
-            label = "TRAI Header Signal",
+            label = stringResource(R.string.inbox_why_trai_header_label),
             primaryValue = "$senderDisplay • ${why.traiSignalSummary}",
-            secondaryValue = "Parsed suffix: ${decision.traiHeader.displaySubtitle}",
+            secondaryValue = stringResource(R.string.inbox_why_trai_parsed_suffix, decision.traiHeader.displaySubtitle),
             testTag = "why_trai_signal_row",
         )
 
         // 2. Winning Content Anchor or Scoped User Rule
         val ruleHeading =
             if (why.appliedScopedRule != null) {
-                "Winning Scoped User Rule"
+                stringResource(R.string.inbox_why_winning_scoped_rule)
             } else {
-                "Winning Content Intent / Anchor"
+                stringResource(R.string.inbox_why_winning_content_intent)
             }
         WhySignalDetailRow(
             label = ruleHeading,
             primaryValue = why.winningSignalSummary,
-            secondaryValue = "Rule ID: ${decision.winningRuleId} • Pack v${decision.rulePackVersion}",
+            secondaryValue =
+                stringResource(
+                    R.string.inbox_why_rule_id_version,
+                    decision.winningRuleId,
+                    decision.rulePackVersion,
+                ),
             testTag = "why_winning_rule_row",
         )
 
@@ -5163,7 +5131,7 @@ fun WhyIsThisHereSheetContent(
         Surface(
             color = colors.surfaceContainerLow,
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -5179,12 +5147,17 @@ fun WhyIsThisHereSheetContent(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Passbook & Alert Gate",
+                        text = stringResource(R.string.inbox_why_passbook_gate_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.onSurface,
                     )
                     Text(
-                        text = "Placed in ${decision.category.displayName} • ${why.passbookNote}",
+                        text =
+                            stringResource(
+                                R.string.inbox_why_passbook_gate_body,
+                                decision.category.displayName,
+                                why.passbookNote,
+                            ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -5195,14 +5168,13 @@ fun WhyIsThisHereSheetContent(
         Spacer(modifier = Modifier.height(4.dp))
 
         // Edit Rule Action (Acceptance Criterion 5)
-        OutlinedButton(
+        PrivateSmsOutlinedButton(
             onClick = onEditRuleClick,
             shape = CircleShape,
             border = BorderStroke(1.5.dp, colors.primary),
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag("why_edit_rule_button"),
         ) {
             Icon(
@@ -5213,7 +5185,12 @@ fun WhyIsThisHereSheetContent(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (why.appliedScopedRule != null) "Edit rule" else "Set or edit rule",
+                text =
+                    if (why.appliedScopedRule != null) {
+                        stringResource(R.string.inbox_why_edit_rule_cta)
+                    } else {
+                        stringResource(R.string.inbox_why_set_or_edit_rule_cta)
+                    },
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.primary,
             )
@@ -5229,7 +5206,7 @@ fun WhyIsThisHereSheetContent(
                         .testTag("why_remove_rule_button"),
             ) {
                 Text(
-                    text = "Remove scoped rule",
+                    text = stringResource(R.string.inbox_why_remove_scoped_rule_cta),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.error,
                 )
@@ -5249,7 +5226,7 @@ private fun WhySignalDetailRow(
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()

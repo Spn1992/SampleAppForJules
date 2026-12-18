@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms
 import android.app.Activity
 import android.content.Intent
 import android.os.Process
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,7 +24,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseResetResult
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import kotlinx.coroutines.launch
 
@@ -108,7 +106,6 @@ fun DatabaseRecoveryOverlay(
 
     val scope = rememberCoroutineScope()
     val resetFailedFallback = stringResource(R.string.database_recovery_reset_failed_fallback)
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     var showConfirmResetDialog by remember { mutableStateOf(false) }
     var isResetting by remember { mutableStateOf(false) }
     var resetErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -246,16 +243,14 @@ fun DatabaseRecoveryOverlay(
                         }
                     }
 
-                    OutlinedButton(
+                    PrivateSmsOutlinedButton(
                         onClick = onContinueTemporarySession,
                         enabled = !isResetting,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .testTag(DatabaseRecoveryTestTags.CONTINUE_TEMP_BUTTON),
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, extendedColors.controlBorder),
                     ) {
                         Text(stringResource(R.string.database_recovery_continue_temp_action))
                     }
