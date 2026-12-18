@@ -323,7 +323,7 @@ class DriveOAuthHardeningTest {
                 assertTrue(
                     fixture.viewModel.uiState.value.statusMessage
                         .orEmpty()
-                        .contains("missing scope permissions", ignoreCase = true),
+                        .contains("missing folder permissions", ignoreCase = true),
                 )
             } finally {
                 Dispatchers.resetMain()

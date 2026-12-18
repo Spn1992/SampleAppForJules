@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
@@ -71,6 +72,7 @@ class BackupSettingsViewModel
         private val options: BackupSettingsViewModelOptions = BackupSettingsViewModelOptions(),
         private val safStorage: SafBackupStorage? = null,
         private val driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
+        internal val financeAuthSessionManager: FinanceAuthSessionManager? = null,
     ) : ViewModel() {
         @Inject
         @Suppress("LongParameterList")
@@ -85,6 +87,7 @@ class BackupSettingsViewModel
             dispatcherProvider: DispatcherProvider,
             safStorage: SafBackupStorage,
             driveSyncClient: DriveSyncClient,
+            financeAuthSessionManager: FinanceAuthSessionManager,
         ) : this(
             configRepository = configRepository,
             orchestrator = orchestrator,
@@ -99,6 +102,7 @@ class BackupSettingsViewModel
                 ),
             safStorage = safStorage,
             driveSyncClient = driveSyncClient,
+            financeAuthSessionManager = financeAuthSessionManager,
         )
 
         private val onScheduleUpdated get() = options.onScheduleUpdated
@@ -162,7 +166,7 @@ class BackupSettingsViewModel
         }
 
         fun onDismissStatusMessage() {
-            _uiState.update { it.copy(statusMessage = null) }
+            _uiState.update { it.copy(statusMessage = null, failedOperation = null) }
         }
 
         fun refreshState() {
@@ -178,11 +182,17 @@ class BackupSettingsViewModel
 
         fun onTriggerBackupNow() {
             if (_uiState.value.isBackingUp) return
-            _uiState.update { it.copy(isBackingUp = true, statusMessage = null) }
+            _uiState.update { it.copy(isBackingUp = true, statusMessage = null, failedOperation = null) }
             viewModelScope.launch {
-                val status = runBackupNowAndFormatStatus(orchestrator, clockEpochMs())
+                val outcome = runBackupNowAndFormatOutcome(orchestrator, clockEpochMs())
                 refreshState()
-                _uiState.update { it.copy(isBackingUp = false, statusMessage = status) }
+                _uiState.update {
+                    it.copy(
+                        isBackingUp = false,
+                        statusMessage = outcome.message,
+                        failedOperation = outcome.failedOperation,
+                    )
+                }
             }
         }
 
@@ -209,7 +219,12 @@ class BackupSettingsViewModel
                     configRepository.updateDriveSyncStatus(currentStatus.copy(enabled = true))
                     refreshState()
                     _uiState.update {
-                        it.copy(isAuthorizingDrive = false, pendingDriveOAuthUrl = null, statusMessage = "Google Drive sync enabled")
+                        it.copy(
+                            isAuthorizingDrive = false,
+                            pendingDriveOAuthUrl = null,
+                            statusMessage = "Google Drive sync enabled",
+                            failedOperation = null,
+                        )
                     }
                 } else {
                     startDriveOAuthFlow()
@@ -271,12 +286,20 @@ class BackupSettingsViewModel
                             isAuthorizingDrive = false,
                             pendingDriveOAuthUrl = null,
                             statusMessage = e.message ?: "Google Drive sign-in could not be started",
+                            failedOperation = BackupRetryOperation.DriveSync,
                         )
                     }
                     return
                 }
             val pendingRequest = request.toPending(createdAtEpochMs = clockEpochMs())
-            _uiState.update { it.copy(isAuthorizingDrive = true, pendingDriveOAuthUrl = null, statusMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isAuthorizingDrive = true,
+                    pendingDriveOAuthUrl = null,
+                    statusMessage = null,
+                    failedOperation = null,
+                )
+            }
             viewModelScope.launch {
                 persistPendingDriveOAuthRequest(configRepository, pendingRequest, effectiveIoDispatcher)
                 _uiState.update {
@@ -295,7 +318,14 @@ class BackupSettingsViewModel
 
         fun onDriveOAuthBrowserLaunchFailed(message: String) {
             viewModelScope.launch { clearPendingDriveOAuthState(configRepository, effectiveIoDispatcher) }
-            _uiState.update { it.copy(isAuthorizingDrive = false, pendingDriveOAuthUrl = null, statusMessage = message) }
+            _uiState.update {
+                it.copy(
+                    isAuthorizingDrive = false,
+                    pendingDriveOAuthUrl = null,
+                    statusMessage = message,
+                    failedOperation = BackupRetryOperation.DriveSync,
+                )
+            }
         }
 
         fun onBackupSettingsResumed() {
@@ -344,11 +374,13 @@ class BackupSettingsViewModel
 
         private fun finishDriveOAuthFlow(statusMessage: String) {
             refreshState()
+            val isSuccess = statusMessage == "Google Drive connected"
             _uiState.update {
                 it.copy(
                     isAuthorizingDrive = false,
                     pendingDriveOAuthUrl = null,
                     statusMessage = statusMessage,
+                    failedOperation = if (isSuccess) null else BackupRetryOperation.DriveSync,
                 )
             }
         }
@@ -390,17 +422,55 @@ class BackupSettingsViewModel
                 it.copy(
                     contentSelection = selection,
                     statusMessage = "Backup content updated: ${selection.summaryLabel()}",
+                    failedOperation = null,
                 )
             }
         }
 
+        private fun isFinanceLockLocked(): Boolean =
+            financeAuthSessionManager?.let { it.isFinanceLockEnabled.value && !it.isFinanceUnlocked.value } == true
+
+        fun onDeleteDriveArchiveAuthenticated(
+            archive: DriveRemoteArchive,
+            financeVerified: Boolean = false,
+        ) {
+            if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) {
+                authGate.revokeDriveDelete()
+                return
+            }
+            if (isFinanceLockLocked() && !financeVerified) {
+                authGate.revokeDriveDelete()
+                _uiState.update {
+                    it.copy(
+                        driveArchivePickerError = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
+                    )
+                }
+                return
+            }
+            authGate.authorizeDriveDelete()
+            onDeleteDriveArchive(archive)
+        }
+
         fun onDeleteDriveArchive(archive: DriveRemoteArchive) {
             if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) return
+            if (!authGate.consumeDriveDelete()) {
+                _uiState.update {
+                    it.copy(
+                        driveArchivePickerError = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
+                    )
+                }
+                return
+            }
             _uiState.update {
                 it.copy(
                     isDeletingDriveBackups = true,
                     isLoadingDriveArchives = true,
                     statusMessage = null,
+                    failedOperation = null,
                 )
             }
             viewModelScope.launch {
@@ -413,35 +483,44 @@ class BackupSettingsViewModel
                         nowEpochMs = clockEpochMs(),
                         ioDispatcher = effectiveIoDispatcher,
                     )
-                when (result) {
-                    is DriveSingleDeleteResult.Success -> {
-                        val pruneSuffix =
-                            when {
-                                result.prunedBlobCount > 0 ->
-                                    " · Pruned ${result.prunedBlobCount} unreferenced attachment blob(s)"
-                                result.skippedBlobPruningReason != null ->
-                                    " · ${result.skippedBlobPruningReason}"
-                                else -> ""
-                            }
-                        _uiState.update {
-                            it.copy(
-                                isDeletingDriveBackups = false,
-                                isLoadingDriveArchives = false,
-                                driveRemoteArchives = result.remainingArchives,
-                                statusMessage = "Deleted ${result.deletedArchive.name} from Google Drive$pruneSuffix",
-                            )
-                        }
-                    }
+                applySingleDriveDeleteResult(archive = archive, result = result)
+            }
+        }
 
-                    is DriveSingleDeleteResult.Failed -> {
-                        _uiState.update {
-                            it.copy(
-                                isDeletingDriveBackups = false,
-                                isLoadingDriveArchives = false,
-                                driveArchivePickerError = result.message,
-                                statusMessage = result.message,
-                            )
+        private fun applySingleDriveDeleteResult(
+            archive: DriveRemoteArchive,
+            result: DriveSingleDeleteResult,
+        ) {
+            when (result) {
+                is DriveSingleDeleteResult.Success -> {
+                    val pruneSuffix =
+                        when {
+                            result.prunedBlobCount > 0 ->
+                                " · Removed ${result.prunedBlobCount} unused media attachment(s)"
+                            result.skippedBlobPruningReason != null ->
+                                " · ${result.skippedBlobPruningReason}"
+                            else -> ""
                         }
+                    _uiState.update {
+                        it.copy(
+                            isDeletingDriveBackups = false,
+                            isLoadingDriveArchives = false,
+                            driveRemoteArchives = result.remainingArchives,
+                            statusMessage = "Deleted ${result.deletedArchive.name} from Google Drive$pruneSuffix",
+                            failedOperation = null,
+                        )
+                    }
+                }
+
+                is DriveSingleDeleteResult.Failed -> {
+                    _uiState.update {
+                        it.copy(
+                            isDeletingDriveBackups = false,
+                            isLoadingDriveArchives = false,
+                            driveArchivePickerError = result.message,
+                            statusMessage = result.message,
+                            failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
+                        )
                     }
                 }
             }
@@ -456,13 +535,44 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(showDeleteAllDriveDialog = false) }
         }
 
+        fun onConfirmDeleteAllDriveBackupsAuthenticated(financeVerified: Boolean = false) {
+            if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) {
+                authGate.revokeDriveDelete()
+                return
+            }
+            if (isFinanceLockLocked() && !financeVerified) {
+                authGate.revokeDriveDelete()
+                _uiState.update {
+                    it.copy(
+                        showDeleteAllDriveDialog = false,
+                        statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        failedOperation = BackupRetryOperation.DriveDeleteAll,
+                    )
+                }
+                return
+            }
+            authGate.authorizeDriveDelete()
+            onConfirmDeleteAllDriveBackups()
+        }
+
         fun onConfirmDeleteAllDriveBackups() {
             if (!_uiState.value.isDriveSupportedInFlavor || _uiState.value.isDeletingDriveBackups) return
+            if (!authGate.consumeDriveDelete()) {
+                _uiState.update {
+                    it.copy(
+                        showDeleteAllDriveDialog = false,
+                        statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        failedOperation = BackupRetryOperation.DriveDeleteAll,
+                    )
+                }
+                return
+            }
             _uiState.update {
                 it.copy(
                     showDeleteAllDriveDialog = false,
                     isDeletingDriveBackups = true,
                     statusMessage = "Deleting all cloud backups…",
+                    failedOperation = null,
                 )
             }
             viewModelScope.launch {
@@ -482,8 +592,9 @@ class BackupSettingsViewModel
                                 isDeletingDriveBackups = false,
                                 driveRemoteArchives = emptyList(),
                                 statusMessage =
-                                    "Deleted ${result.deletedArchiveCount} cloud backup archive(s) and " +
-                                        "${result.deletedBlobCount} attachment blob(s) from Google Drive.",
+                                    "Deleted ${result.deletedArchiveCount} cloud backup(s) and " +
+                                        "${result.deletedBlobCount} media attachment(s) from Google Drive.",
+                                failedOperation = null,
                             )
                         }
                     }
@@ -493,6 +604,7 @@ class BackupSettingsViewModel
                             it.copy(
                                 isDeletingDriveBackups = false,
                                 statusMessage = result.message,
+                                failedOperation = BackupRetryOperation.DriveDeleteAll,
                             )
                         }
                     }
@@ -510,6 +622,7 @@ class BackupSettingsViewModel
                     isImportingXml = true,
                     xmlImportProgressLabel = "Reading XML backup…",
                     statusMessage = null,
+                    failedOperation = null,
                 )
             }
             viewModelScope.launch {
@@ -542,6 +655,7 @@ class BackupSettingsViewModel
                             isImportingXml = false,
                             xmlImportProgressLabel = summary,
                             statusMessage = summary,
+                            failedOperation = null,
                         )
                     }
                 } catch (e: CancellationException) {
@@ -552,14 +666,58 @@ class BackupSettingsViewModel
                             isImportingXml = false,
                             xmlImportProgressLabel = null,
                             statusMessage = e.message ?: "XML import failed",
+                            failedOperation = BackupRetryOperation.XmlImport,
                         )
                     }
                 }
             }
         }
 
+        fun onPlaintextExportAuthenticated(financeVerified: Boolean = false) {
+            val financeLocked =
+                financeAuthSessionManager?.let { it.isFinanceLockEnabled.value && !it.isFinanceUnlocked.value } == true
+            if (financeLocked && !financeVerified) {
+                authGate.revokePlaintextExport()
+                _uiState.update {
+                    it.copy(
+                        showPlaintextExportDialog = false,
+                        statusMessage = AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                        failedOperation = BackupRetryOperation.PlaintextExport,
+                    )
+                }
+                return
+            }
+            authGate.authorizePlaintextExport(financeVerified = financeVerified)
+            _uiState.update { it.copy(showPlaintextExportDialog = true, failedOperation = null) }
+        }
+
+        fun onCancelPlaintextExportAuth() {
+            authGate.revokePlaintextExport()
+            _uiState.update { it.copy(showPlaintextExportDialog = false) }
+        }
+
         fun onOpenPlaintextExportDialog(show: Boolean) {
-            _uiState.update { it.copy(showPlaintextExportDialog = show) }
+            if (!show) {
+                _uiState.update { it.copy(showPlaintextExportDialog = false) }
+                return
+            }
+            if (!authGate.isPlaintextExportAuthorized || isFinanceLockBlockingPlaintextExport()) {
+                _uiState.update {
+                    it.copy(
+                        showPlaintextExportDialog = false,
+                        statusMessage = AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                        failedOperation = BackupRetryOperation.PlaintextExport,
+                    )
+                }
+                return
+            }
+            _uiState.update { it.copy(showPlaintextExportDialog = true) }
+        }
+
+        private fun isFinanceLockBlockingPlaintextExport(): Boolean {
+            val finance = financeAuthSessionManager ?: return false
+            val locked = finance.isFinanceLockEnabled.value && !finance.isFinanceUnlocked.value
+            return locked && !authGate.isFinanceVerifiedForPlaintextExport
         }
 
         @Suppress("LongMethod")
@@ -569,12 +727,24 @@ class BackupSettingsViewModel
             openOutputStream: () -> OutputStream?,
         ) {
             if (_uiState.value.isExportingPlaintext) return
+            if (isFinanceLockBlockingPlaintextExport() || !authGate.consumePlaintextExport()) {
+                authGate.revokePlaintextExport()
+                _uiState.update {
+                    it.copy(
+                        showPlaintextExportDialog = false,
+                        statusMessage = AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                        failedOperation = BackupRetryOperation.PlaintextExport,
+                    )
+                }
+                return
+            }
             _uiState.update {
                 it.copy(
                     showPlaintextExportDialog = false,
                     isExportingPlaintext = true,
                     plaintextExportProgressLabel = "Exporting ${format.displayName} (OTPs redacted)…",
                     statusMessage = null,
+                    failedOperation = null,
                 )
             }
             activePlaintextExportJob =
@@ -594,7 +764,8 @@ class BackupSettingsViewModel
                                                 _uiState.update {
                                                     it.copy(
                                                         plaintextExportProgressLabel =
-                                                            "Exported ${progress.exportedCount} message(s) to ${format.extension.uppercase()}…",
+                                                            "Exported ${progress.exportedCount} message(s) to " +
+                                                                "${format.extension.uppercase(java.util.Locale.ROOT)}…",
                                                     )
                                                 }
                                             },
@@ -603,12 +774,14 @@ class BackupSettingsViewModel
                                 }
                             }
                         val doneMsg =
-                            "Exported ${result.exportedCount} message(s) to unencrypted ${format.extension.uppercase()} (OTPs redacted)."
+                            "Exported ${result.exportedCount} message(s) to unencrypted " +
+                                "${format.extension.uppercase(java.util.Locale.ROOT)} (OTPs redacted)."
                         _uiState.update {
                             it.copy(
                                 isExportingPlaintext = false,
                                 plaintextExportProgressLabel = doneMsg,
                                 statusMessage = doneMsg,
+                                failedOperation = null,
                             )
                         }
                     } catch (_: CancellationException) {
@@ -617,6 +790,7 @@ class BackupSettingsViewModel
                                 isExportingPlaintext = false,
                                 plaintextExportProgressLabel = "Plaintext export cancelled.",
                                 statusMessage = "Plaintext export cancelled.",
+                                failedOperation = BackupRetryOperation.PlaintextExport,
                             )
                         }
                     } catch (e: Exception) {
@@ -625,6 +799,7 @@ class BackupSettingsViewModel
                                 isExportingPlaintext = false,
                                 plaintextExportProgressLabel = null,
                                 statusMessage = e.message ?: "Plaintext export failed",
+                                failedOperation = BackupRetryOperation.PlaintextExport,
                             )
                         }
                     } finally {
@@ -654,12 +829,12 @@ class BackupSettingsViewModel
         }
 
         fun onPassphraseChangeAuthenticated() {
-            authGate.authorizePassphraseChange()
+            authGate.setPassphraseChangeAuthorized(true)
             _uiState.update { it.copy(showPassphraseDialog = true, passphraseError = null) }
         }
 
         fun onOpenPassphraseDialog(show: Boolean) {
-            if (!show) authGate.revokePassphraseChange()
+            if (!show) authGate.setPassphraseChangeAuthorized(false)
             _uiState.update { it.applyPassphraseDialogToggle(show, authGate.isPassphraseChangeAuthorized) }
         }
 
@@ -672,14 +847,14 @@ class BackupSettingsViewModel
             }
             viewModelScope.launch {
                 val saveError = persistBackupPassphrase(configRepository, effectiveIoDispatcher, passphrase)
-                if (saveError == null) authGate.revokePassphraseChange()
+                if (saveError == null) authGate.setPassphraseChangeAuthorized(false)
                 _uiState.update { if (saveError == null) it.applyPassphraseSaved() else it.copy(passphraseError = saveError) }
             }
         }
 
-        fun onRevokeBackupAuthState() {
-            authGate.revokeAll()
-            _uiState.update { it.clearSensitiveDialogs() }
+        fun onRevokeBackupAuthState(preservePendingPlaintextExport: Boolean = false) {
+            authGate.revokeAll(preservePlaintextExport = preservePendingPlaintextExport)
+            _uiState.update { it.clearSensitiveDialogs(preservePendingPlaintextExport = preservePendingPlaintextExport) }
         }
 
         fun onRecoveryKeyAuthenticated() {
@@ -703,17 +878,32 @@ class BackupSettingsViewModel
 
         fun onRestoreFromSafFolderSelected(treeUri: String) {
             val storage =
-                safStorage ?: return _uiState.update { it.copy(statusMessage = "SAF backup folder storage is not configured") }
+                safStorage ?: return _uiState.update {
+                    it.copy(
+                        statusMessage = "Backup folder storage is not set up",
+                        failedOperation = BackupRetryOperation.Restore,
+                    )
+                }
             viewModelScope.launch {
                 loadLatestSafFolderArchive(storage, treeUri, effectiveIoDispatcher)
                     .onSuccess { latest ->
                         if (latest == null) {
-                            _uiState.update { it.copy(statusMessage = "No .psmsbak archives found in selected backup folder") }
+                            _uiState.update {
+                                it.copy(
+                                    statusMessage = "No encrypted backups found in the selected folder",
+                                    failedOperation = BackupRetryOperation.Restore,
+                                )
+                            }
                         } else {
                             onRestoreArchiveUriSelected(latest.uriString, latest.name, latest.sizeBytes, blobTreeUri = treeUri)
                         }
                     }.onFailure { error ->
-                        _uiState.update { it.copy(statusMessage = error.message ?: "Unable to read selected backup folder") }
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = error.message ?: "Unable to read selected backup folder",
+                                failedOperation = BackupRetryOperation.Restore,
+                            )
+                        }
                     }
             }
         }
@@ -726,6 +916,7 @@ class BackupSettingsViewModel
                     isLoadingDriveArchives = true,
                     driveArchivePickerError = null,
                     statusMessage = null,
+                    failedOperation = null,
                 )
             }
             viewModelScope.launch {
@@ -738,7 +929,16 @@ class BackupSettingsViewModel
                         effectiveIoDispatcher,
                     )
                 if (result is DriveArchivePickerLoadResult.Failed) refreshState()
-                _uiState.update { it.applyDrivePickerLoadResult(result) }
+                _uiState.update {
+                    it.applyDrivePickerLoadResult(result).copy(
+                        failedOperation =
+                            if (result is DriveArchivePickerLoadResult.Failed) {
+                                BackupRetryOperation.DriveRestorePicker
+                            } else {
+                                null
+                            },
+                    )
+                }
             }
         }
 
@@ -857,12 +1057,13 @@ class BackupSettingsViewModel
                         blobTreeUri = pendingUnlock.blobTreeUri,
                     ),
                 onFailure = { error ->
-                    val message = error.message ?: "Archive verification failed"
+                    val message = error.message ?: "Backup verification failed"
                     _uiState.update {
                         it.copy(
                             isRestoring = false,
                             pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
                             statusMessage = message,
+                            failedOperation = BackupRetryOperation.Restore,
                         )
                     }
                 },
@@ -911,7 +1112,13 @@ class BackupSettingsViewModel
                             ),
                         onFailure = { error ->
                             val message = error.message ?: "Restore failed"
-                            _uiState.update { it.copy(isRestoring = false, statusMessage = message) }
+                            _uiState.update {
+                                it.copy(
+                                    isRestoring = false,
+                                    statusMessage = message,
+                                    failedOperation = BackupRetryOperation.Restore,
+                                )
+                            }
                         },
                     )
                 }
@@ -971,12 +1178,17 @@ class BackupSettingsViewModel
             private const val TOKEN_EXPIRY_SKEW_MS = 60_000L
             const val AUTH_REQUIRED_PASSPHRASE_ERROR = "Verify your identity before changing the backup passphrase."
             const val AUTH_REQUIRED_SAVED_KEY_ERROR = "Verify your identity before unlocking with this device's saved backup key."
+            const val AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR =
+                "Verify your identity before exporting unencrypted messages."
+            const val AUTH_REQUIRED_DRIVE_DELETE_ERROR =
+                "Verify your identity before deleting cloud backups from Google Drive."
             const val CREDENTIAL_RECOVERY_NOTICE_TEXT =
-                "Local encryption credentials were reset after a Keystore or storage error. " +
-                    "Save your new printable recovery key and reconnect Google Drive if cloud mirroring is enabled."
+                "Local backup keys were reset after a device security storage error. " +
+                    "Save your new printable recovery key and reconnect Google Drive if cloud sync is enabled."
         }
     }
 
+@Suppress("TooManyFunctions")
 private class BackupSensitiveActionAuthGate {
     @Volatile
     var isPassphraseChangeAuthorized: Boolean = false
@@ -985,12 +1197,19 @@ private class BackupSensitiveActionAuthGate {
     @Volatile
     private var savedDeviceKeyRestoreAuthorized: Boolean = false
 
-    fun authorizePassphraseChange() {
-        isPassphraseChangeAuthorized = true
-    }
+    @Volatile
+    var isPlaintextExportAuthorized: Boolean = false
+        private set
 
-    fun revokePassphraseChange() {
-        isPassphraseChangeAuthorized = false
+    @Volatile
+    var isFinanceVerifiedForPlaintextExport: Boolean = false
+        private set
+
+    @Volatile
+    private var driveDeleteAuthorized: Boolean = false
+
+    fun setPassphraseChangeAuthorized(authorized: Boolean) {
+        isPassphraseChangeAuthorized = authorized
     }
 
     fun authorizeSavedDeviceKeyRestore() {
@@ -1007,9 +1226,45 @@ private class BackupSensitiveActionAuthGate {
         savedDeviceKeyRestoreAuthorized = false
     }
 
-    fun revokeAll() {
+    fun authorizePlaintextExport(financeVerified: Boolean = false) {
+        isPlaintextExportAuthorized = true
+        isFinanceVerifiedForPlaintextExport = financeVerified
+    }
+
+    fun consumePlaintextExport(): Boolean {
+        if (!isPlaintextExportAuthorized) return false
+        isPlaintextExportAuthorized = false
+        isFinanceVerifiedForPlaintextExport = false
+        return true
+    }
+
+    fun revokePlaintextExport() {
+        isPlaintextExportAuthorized = false
+        isFinanceVerifiedForPlaintextExport = false
+    }
+
+    fun authorizeDriveDelete() {
+        driveDeleteAuthorized = true
+    }
+
+    fun consumeDriveDelete(): Boolean {
+        if (!driveDeleteAuthorized) return false
+        driveDeleteAuthorized = false
+        return true
+    }
+
+    fun revokeDriveDelete() {
+        driveDeleteAuthorized = false
+    }
+
+    fun revokeAll(preservePlaintextExport: Boolean = false) {
         isPassphraseChangeAuthorized = false
         savedDeviceKeyRestoreAuthorized = false
+        driveDeleteAuthorized = false
+        if (!preservePlaintextExport) {
+            isPlaintextExportAuthorized = false
+            isFinanceVerifiedForPlaintextExport = false
+        }
     }
 }
 
@@ -1067,14 +1322,17 @@ private fun BackupSettingsUiState.applyPassphraseSaved(): BackupSettingsUiState 
         showPassphraseDialog = false,
         passphraseError = null,
         statusMessage = "Backup passphrase updated for future encrypted archives",
+        failedOperation = null,
     )
 
-private fun BackupSettingsUiState.clearSensitiveDialogs(): BackupSettingsUiState =
+private fun BackupSettingsUiState.clearSensitiveDialogs(preservePendingPlaintextExport: Boolean = false): BackupSettingsUiState =
     copy(
         showRecoveryKeyDialog = false,
         printableRecoveryKey = "",
         showPassphraseDialog = false,
         passphraseError = null,
+        showPlaintextExportDialog = if (preservePendingPlaintextExport) showPlaintextExportDialog else false,
+        showDeleteAllDriveDialog = false,
     )
 
 private fun BackupSettingsUiState.applySavedDeviceKeyAuthError(message: String): BackupSettingsUiState =

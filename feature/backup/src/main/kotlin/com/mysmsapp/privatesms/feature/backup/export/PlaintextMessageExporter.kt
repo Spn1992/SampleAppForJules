@@ -340,12 +340,25 @@ class PlaintextMessageExporter(
                 else -> "RECEIVED"
             }
 
+        private val CSV_FORMULA_TRIGGER_CHARS = setOf('=', '+', '-', '@', '\t', '\r')
+
+        internal fun sanitizeCsvFormula(value: String): String {
+            if (value.isEmpty()) return value
+            val firstChar = value[0]
+            val firstNonWhitespace = value.firstOrNull { !it.isWhitespace() }
+            val isFormulaTrigger =
+                firstChar in CSV_FORMULA_TRIGGER_CHARS ||
+                    (firstNonWhitespace != null && firstNonWhitespace in CSV_FORMULA_TRIGGER_CHARS)
+            return if (isFormulaTrigger) "'$value" else value
+        }
+
         internal fun escapeCsvField(value: String): String {
-            val needsQuoting = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+            val sanitized = sanitizeCsvFormula(value)
+            val needsQuoting = sanitized.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
             return if (!needsQuoting) {
-                value
+                sanitized
             } else {
-                "\"${value.replace("\"", "\"\"")}\""
+                "\"${sanitized.replace("\"", "\"\"")}\""
             }
         }
 

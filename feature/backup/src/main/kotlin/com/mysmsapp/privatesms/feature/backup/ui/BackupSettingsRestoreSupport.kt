@@ -142,7 +142,11 @@ internal sealed interface PendingRestoreStepResult {
         val message: String,
     ) : PendingRestoreStepResult {
         override fun applyTo(current: BackupSettingsUiState): BackupSettingsUiState =
-            current.copy(isRestoring = false, statusMessage = message)
+            current.copy(
+                isRestoring = false,
+                statusMessage = message,
+                failedOperation = BackupRetryOperation.Restore,
+            )
     }
 }
 
@@ -262,6 +266,7 @@ internal fun applyRestoreOutcomeState(
                 lastRestoreSummary = outcome.summary,
                 lastRestoreOrganizationCounts = outcome.organizationCounts.takeIf { it.totalItems > 0 },
                 statusMessage = formatRestoreCompletedStatus(outcome.summary, outcome.organizationCounts),
+                failedOperation = null,
             ) to false
 
         is RestoreOutcome.ConfirmationRequired ->
@@ -286,5 +291,6 @@ internal fun applyRestoreOutcomeState(
                 pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
                 pendingRestoreConfirmation = null,
                 statusMessage = outcome.reason,
+                failedOperation = BackupRetryOperation.Restore,
             ) to false
     }

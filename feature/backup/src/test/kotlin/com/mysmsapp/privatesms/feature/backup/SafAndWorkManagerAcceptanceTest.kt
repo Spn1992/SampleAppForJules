@@ -410,7 +410,10 @@ class SafAndWorkManagerAcceptanceTest {
                 )
             assertNotNull(day5Alert)
             assertEquals(DriveTokenHealthState.EXPIRING_SOON, day5Alert?.healthState)
-            assertEquals("Drive OAuth token expires in 2 days (Testing mode)", day5Alert?.message)
+            assertEquals(
+                "Google Drive sign-in expires in 2 days. Reconnect soon to keep cloud sync active.",
+                day5Alert?.message,
+            )
 
             // invalid_grant -> Alert banner while primary SAF backups continue
             val safDir = tempFolder.newFolder("saf_continues_when_drive_fails")
@@ -473,8 +476,8 @@ class SafAndWorkManagerAcceptanceTest {
                     nowEpochMs = issuedAt + 8 * DriveOAuthTokenTracker.MILLIS_PER_DAY,
                 )
             assertNotNull(mismatchAlert)
-            assertTrue(mismatchAlert!!.message.contains("client_user_mismatch"))
-            assertTrue(mismatchAlert.message.contains("Primary SAF backups continue"))
+            assertTrue(mismatchAlert!!.message.contains("Google Drive connection does not match this app installation"))
+            assertTrue(mismatchAlert.message.contains("Local folder backups continue"))
         }
 }
 

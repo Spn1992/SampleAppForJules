@@ -62,9 +62,29 @@ data class PendingRestoreConfirmation(
         get() = (archiveSource as? RestoreArchiveSource.InMemoryBytes)?.bytes
 }
 
+sealed interface BackupRetryOperation {
+    data object LocalBackup : BackupRetryOperation
+
+    data object DriveSync : BackupRetryOperation
+
+    data object DriveRestorePicker : BackupRetryOperation
+
+    data object Restore : BackupRetryOperation
+
+    data object PlaintextExport : BackupRetryOperation
+
+    data class DriveDeleteArchive(
+        val archive: DriveRemoteArchive,
+    ) : BackupRetryOperation
+
+    data object DriveDeleteAll : BackupRetryOperation
+
+    data object XmlImport : BackupRetryOperation
+}
+
 data class BackupSettingsUiState(
     val safFolder: SafFolderConfig? = null,
-    val lastVerifiedLabel: String = "No verified backup yet · Select a SAF folder",
+    val lastVerifiedLabel: String = "No verified backup yet · Choose a backup folder",
     val isBackingUp: Boolean = false,
     val isRestoring: Boolean = false,
     val isAuthorizingDrive: Boolean = false,
@@ -98,13 +118,14 @@ data class BackupSettingsUiState(
     val lastRestoreSummary: RestoreSummary? = null,
     val lastRestoreOrganizationCounts: RestoredOrganizationCounts? = null,
     val statusMessage: String? = null,
+    val failedOperation: BackupRetryOperation? = null,
 ) {
     companion object {
         fun previewMockupState(
             driveBannerAlert: DriveBannerAlert? =
                 DriveBannerAlert(
                     healthState = com.mysmsapp.privatesms.core.model.DriveTokenHealthState.EXPIRING_SOON,
-                    message = "Drive OAuth token expires in 2 days (Testing mode)",
+                    message = "Google Drive sign-in expires in 2 days. Reconnect soon to keep cloud sync active.",
                 ),
             showAppDataKeystoreWarningDialog: Boolean = false,
             pendingRestoreUnlock: PendingRestoreUnlock? = null,

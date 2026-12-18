@@ -71,15 +71,15 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
                 is DriveTokenResolution.Valid -> tokenResolution.accessToken
                 is DriveTokenResolution.Failure ->
                     return@withContext DriveSingleDeleteResult.Failed(
-                        "Google Drive authentication required (${tokenResolution.errorType.name})",
+                        formatDriveAuthErrorMessage(tokenResolution.errorType),
                     )
             }
 
         val scopeMode = archive.scopeMode
-        when (val delOutcome = driveSyncClient.deleteRemoteArchive(accessToken, scopeMode, archive.fileId)) {
+        when (driveSyncClient.deleteRemoteArchive(accessToken, scopeMode, archive.fileId)) {
             is DriveDeleteOutcome.Failure ->
                 return@withContext DriveSingleDeleteResult.Failed(
-                    "Could not delete ${archive.name} (${delOutcome.diagnosticCode})",
+                    "Could not delete ${archive.name} from Google Drive. Please try again.",
                 )
             is DriveDeleteOutcome.Success -> Unit
         }
@@ -93,7 +93,7 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
                         deletedArchive = archive,
                         remainingArchives = emptyList(),
                         prunedBlobCount = 0,
-                        skippedBlobPruningReason = "Could not verify remaining remote manifests; remote blobs retained safely.",
+                        skippedBlobPruningReason = "Could not verify remaining cloud backups; cloud attachments were kept safely.",
                     )
             }
 
@@ -143,7 +143,7 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
                 deletedArchive = archive,
                 remainingArchives = remainingArchives,
                 prunedBlobCount = 0,
-                skippedBlobPruningReason = "One or more remaining archives could not be verified cleanly; remote blobs retained safely.",
+                skippedBlobPruningReason = "Some remaining cloud backups could not be verified; cloud attachments were kept safely.",
             )
         }
 
@@ -251,7 +251,7 @@ internal suspend fun deleteAllDriveBackupsForActiveScope(
                 is DriveTokenResolution.Valid -> tokenResolution.accessToken
                 is DriveTokenResolution.Failure ->
                     return@withContext DriveDeleteAllResult.Failed(
-                        "Google Drive authentication required (${tokenResolution.errorType.name})",
+                        formatDriveAuthErrorMessage(tokenResolution.errorType),
                     )
             }
 
@@ -264,7 +264,7 @@ internal suspend fun deleteAllDriveBackupsForActiveScope(
                 )
             is DriveDeleteAllOutcome.Failure ->
                 DriveDeleteAllResult.Failed(
-                    "Could not delete cloud backups (${outcome.diagnosticCode})",
+                    "Could not delete cloud backups from Google Drive. Please try again.",
                 )
         }
     }

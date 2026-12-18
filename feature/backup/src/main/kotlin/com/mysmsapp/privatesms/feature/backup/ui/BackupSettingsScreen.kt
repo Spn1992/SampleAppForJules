@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -72,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,6 +89,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -114,13 +118,16 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
+import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
@@ -133,7 +140,9 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.ceil
 
 private enum class PendingBackupAuthAction(
     val promptTitle: String,
@@ -155,9 +164,29 @@ private enum class PendingBackupAuthAction(
         promptSubtitle = "Authenticate to unlock this archive with your saved device backup key",
         actionDescription = "unlock with the saved backup key",
     ),
+    EXPORT_PLAINTEXT(
+        promptTitle = "Export plaintext messages",
+        promptSubtitle = "Authenticate to export unencrypted messages",
+        actionDescription = "export plaintext messages",
+    ),
+    DELETE_DRIVE_ARCHIVE(
+        promptTitle = "Delete cloud backup",
+        promptSubtitle = "Authenticate to permanently delete this cloud backup from Google Drive",
+        actionDescription = "delete a Google Drive backup",
+    ),
+    DELETE_ALL_DRIVE_BACKUPS(
+        promptTitle = "Delete all cloud backups",
+        promptSubtitle = "Authenticate to permanently delete all encrypted backups from Google Drive",
+        actionDescription = "delete all Google Drive backups",
+    ),
 }
 
-@Suppress("CyclomaticComplexMethod")
+private fun PendingBackupAuthAction.requiresFinanceLockCheck(): Boolean =
+    this == PendingBackupAuthAction.EXPORT_PLAINTEXT ||
+        this == PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE ||
+        this == PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS
+
+@Suppress("CyclomaticComplexMethod", "LongMethod")
 @Composable
 fun BackupSettingsRoute(
     viewModel: BackupSettingsViewModel,
@@ -165,6 +194,7 @@ fun BackupSettingsRoute(
     authSessionManager: VaultAuthSessionManager = remember { VaultAuthSessionManager() },
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
     hasExistingProtectedVaultItems: Boolean = false,
+    financeAuthSessionManager: FinanceAuthSessionManager? = viewModel.financeAuthSessionManager,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
@@ -176,14 +206,44 @@ fun BackupSettingsRoute(
         )
 
     var pendingAuthAction by remember { mutableStateOf<PendingBackupAuthAction?>(null) }
+    var pendingDeleteDriveArchive by remember { mutableStateOf<DriveRemoteArchive?>(null) }
     var showRecoveryPinSheet by remember { mutableStateOf(false) }
     var isCreatingPinForRecovery by remember { mutableStateOf(false) }
+    var awaitingFinancePinForAction by remember { mutableStateOf(false) }
     var offerPinSetupInBanner by remember { mutableStateOf(false) }
     var recoveryAuthError by remember { mutableStateOf<String?>(null) }
+    var isLaunchingPlaintextExportPicker by remember { mutableStateOf(false) }
     val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
+    val isFinanceLockEnabled =
+        financeAuthSessionManager?.isFinanceLockEnabled?.collectAsStateWithLifecycle()?.value ?: false
+    val isFinanceUnlocked =
+        financeAuthSessionManager?.isFinanceUnlocked?.collectAsStateWithLifecycle()?.value ?: false
+    val isFinancePinConfigured =
+        financeAuthSessionManager?.isPinConfigured?.collectAsStateWithLifecycle()?.value ?: false
+    val financeThrottledUntilMillis =
+        financeAuthSessionManager?.throttledUntilMillis?.collectAsStateWithLifecycle()?.value ?: 0L
+    var financeRemainingThrottleSeconds by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(financeThrottledUntilMillis, financeAuthSessionManager, awaitingFinancePinForAction) {
+        val mgr = financeAuthSessionManager
+        if (mgr == null || !awaitingFinancePinForAction) {
+            financeRemainingThrottleSeconds = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val remainingMs = mgr.remainingThrottleMillis()
+            financeRemainingThrottleSeconds =
+                if (remainingMs > 0L) {
+                    ceil(remainingMs / 1000.0).toLong()
+                } else {
+                    0L
+                }
+            if (remainingMs <= 0L) break
+            delay(VaultAuthOrchestrator.THROTTLE_POLL_INTERVAL_MILLIS)
+        }
+    }
     val isBiometricAvailable = authOrchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
     val canBootstrapInitialPin =
         isAuthStateHydrated &&
@@ -200,11 +260,15 @@ fun BackupSettingsRoute(
                 when (event) {
                     Lifecycle.Event.ON_STOP -> {
                         pendingAuthAction = null
+                        pendingDeleteDriveArchive = null
                         showRecoveryPinSheet = false
                         isCreatingPinForRecovery = false
+                        awaitingFinancePinForAction = false
                         offerPinSetupInBanner = false
                         recoveryAuthError = null
-                        viewModel.onRevokeBackupAuthState()
+                        viewModel.onRevokeBackupAuthState(
+                            preservePendingPlaintextExport = isLaunchingPlaintextExportPicker,
+                        )
                     }
                     Lifecycle.Event.ON_RESUME -> {
                         viewModel.onBackupSettingsResumed()
@@ -219,16 +283,37 @@ fun BackupSettingsRoute(
         }
     }
 
-    fun completeAuthenticatedAction(action: PendingBackupAuthAction) {
+    fun needsFinanceVerification(action: PendingBackupAuthAction): Boolean =
+        action.requiresFinanceLockCheck() && isFinanceLockEnabled && !isFinanceUnlocked
+
+    fun completeAuthenticatedAction(
+        action: PendingBackupAuthAction,
+        financeVerified: Boolean = !isFinanceLockEnabled || isFinanceUnlocked,
+    ) {
         pendingAuthAction = null
         showRecoveryPinSheet = false
         isCreatingPinForRecovery = false
+        awaitingFinancePinForAction = false
         offerPinSetupInBanner = false
         recoveryAuthError = null
         when (action) {
             PendingBackupAuthAction.VIEW_RECOVERY_KEY -> viewModel.onRecoveryKeyAuthenticated()
             PendingBackupAuthAction.CHANGE_PASSPHRASE -> viewModel.onPassphraseChangeAuthenticated()
             PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY -> viewModel.onSavedDeviceKeyRestoreAuthenticated()
+            PendingBackupAuthAction.EXPORT_PLAINTEXT -> {
+                viewModel.onPlaintextExportAuthenticated(financeVerified = financeVerified)
+                viewModel.onOpenPlaintextExportDialog(true)
+            }
+            PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE -> {
+                val archive = pendingDeleteDriveArchive
+                pendingDeleteDriveArchive = null
+                if (archive != null) {
+                    viewModel.onDeleteDriveArchiveAuthenticated(archive, financeVerified = financeVerified)
+                }
+            }
+            PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS -> {
+                viewModel.onConfirmDeleteAllDriveBackupsAuthenticated(financeVerified = financeVerified)
+            }
         }
     }
 
@@ -236,18 +321,61 @@ fun BackupSettingsRoute(
         action: PendingBackupAuthAction,
         message: String,
     ) {
-        offerPinSetupInBanner = canBootstrapInitialPin
+        val allowPinBootstrap = canBootstrapInitialPin && !needsFinanceVerification(action)
+        offerPinSetupInBanner = allowPinBootstrap
         recoveryAuthError = message
-        if (!canBootstrapInitialPin) {
+        if (!allowPinBootstrap) {
             pendingAuthAction = null
+            pendingDeleteDriveArchive = null
         }
         if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
             viewModel.onSavedDeviceKeyAuthRejected(message)
         }
     }
 
+    fun fallbackToPinOrReportError(
+        action: PendingBackupAuthAction,
+        vaultPinPromptMessage: String,
+        noPinMessage: String,
+        allowPinBootstrapOnMissingPin: Boolean,
+    ) {
+        when {
+            isPinConfigured -> {
+                isCreatingPinForRecovery = false
+                awaitingFinancePinForAction = false
+                offerPinSetupInBanner = false
+                recoveryAuthError = vaultPinPromptMessage
+                showRecoveryPinSheet = true
+            }
+            needsFinanceVerification(action) &&
+                isFinancePinConfigured &&
+                !hasExistingProtectedVaultItems &&
+                !isAppLockEnabled &&
+                !hasPinStorageReadError -> {
+                isCreatingPinForRecovery = false
+                awaitingFinancePinForAction = true
+                offerPinSetupInBanner = false
+                recoveryAuthError = "Enter your Finance Passbook PIN to continue."
+                showRecoveryPinSheet = true
+            }
+            allowPinBootstrapOnMissingPin -> {
+                reportAuthUnavailableWithoutPin(action, noPinMessage)
+            }
+            else -> {
+                offerPinSetupInBanner = false
+                pendingAuthAction = null
+                pendingDeleteDriveArchive = null
+                recoveryAuthError = noPinMessage
+                if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
+                    viewModel.onSavedDeviceKeyAuthRejected(noPinMessage)
+                }
+            }
+        }
+    }
+
     fun launchBackupAuth(action: PendingBackupAuthAction) {
         pendingAuthAction = action
+        awaitingFinancePinForAction = false
         authOrchestrator.authenticateWithBiometrics(
             request =
                 VaultBiometricPromptRequest(
@@ -257,77 +385,59 @@ fun BackupSettingsRoute(
                     allowDeviceCredentialFallback = true,
                 ),
             onActivityUnavailable = {
-                if (isPinConfigured) {
-                    isCreatingPinForRecovery = false
-                    offerPinSetupInBanner = false
-                    recoveryAuthError = "Biometrics unavailable on this device. Use your Vault PIN."
-                    showRecoveryPinSheet = true
-                } else {
-                    val message =
-                        if (canBootstrapInitialPin) {
-                            "Biometric or device screen lock is unavailable. Set up a Vault PIN to ${action.actionDescription}."
-                        } else {
-                            "Biometric or device credential verification is required to ${action.actionDescription}."
-                        }
-                    reportAuthUnavailableWithoutPin(action, message)
-                }
+                val noPinMessage =
+                    if (canBootstrapInitialPin && !needsFinanceVerification(action)) {
+                        "Biometric or device screen lock is unavailable. Set up a Vault PIN to ${action.actionDescription}."
+                    } else {
+                        "Biometric or device credential verification is required to ${action.actionDescription}."
+                    }
+                fallbackToPinOrReportError(
+                    action = action,
+                    vaultPinPromptMessage = "Biometrics unavailable on this device. Use your Vault PIN.",
+                    noPinMessage = noPinMessage,
+                    allowPinBootstrapOnMissingPin = true,
+                )
             },
             onResult = { result ->
                 if (pendingAuthAction != action) return@authenticateWithBiometrics
                 when (result) {
                     VaultBiometricAuthResult.Succeeded -> {
                         authSessionManager.recordBiometricVerificationForAction()
-                        completeAuthenticatedAction(action)
+                        completeAuthenticatedAction(action = action, financeVerified = true)
                     }
 
                     VaultBiometricAuthResult.Unavailable -> {
-                        if (isPinConfigured) {
-                            isCreatingPinForRecovery = false
-                            offerPinSetupInBanner = false
-                            recoveryAuthError = "Biometrics unavailable. Enter your Vault PIN to continue."
-                            showRecoveryPinSheet = true
-                        } else {
-                            val message =
-                                if (canBootstrapInitialPin) {
-                                    "Biometric or device lock verification is unavailable. " +
-                                        "Set up a Vault PIN to ${action.actionDescription}."
-                                } else {
-                                    "Biometric or device lock verification is unavailable."
-                                }
-                            reportAuthUnavailableWithoutPin(action, message)
-                        }
+                        val noPinMessage =
+                            if (canBootstrapInitialPin && !needsFinanceVerification(action)) {
+                                "Biometric or device lock verification is unavailable. " +
+                                    "Set up a Vault PIN to ${action.actionDescription}."
+                            } else {
+                                "Biometric or device lock verification is unavailable."
+                            }
+                        fallbackToPinOrReportError(
+                            action = action,
+                            vaultPinPromptMessage = "Biometrics unavailable. Enter your Vault PIN to continue.",
+                            noPinMessage = noPinMessage,
+                            allowPinBootstrapOnMissingPin = true,
+                        )
                     }
 
                     VaultBiometricAuthResult.Cancelled -> {
-                        offerPinSetupInBanner = false
-                        if (isPinConfigured) {
-                            isCreatingPinForRecovery = false
-                            recoveryAuthError = "Biometric verification cancelled. Enter your Vault PIN to continue."
-                            showRecoveryPinSheet = true
-                        } else {
-                            pendingAuthAction = null
-                            val message = "Biometric verification cancelled. Verify your identity to ${action.actionDescription}."
-                            recoveryAuthError = message
-                            if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
-                                viewModel.onSavedDeviceKeyAuthRejected(message)
-                            }
-                        }
+                        fallbackToPinOrReportError(
+                            action = action,
+                            vaultPinPromptMessage = "Biometric verification cancelled. Enter your Vault PIN to continue.",
+                            noPinMessage = "Biometric verification cancelled. Verify your identity to ${action.actionDescription}.",
+                            allowPinBootstrapOnMissingPin = false,
+                        )
                     }
 
                     is VaultBiometricAuthResult.Failed -> {
-                        offerPinSetupInBanner = false
-                        if (isPinConfigured) {
-                            isCreatingPinForRecovery = false
-                            recoveryAuthError = "Biometric verification failed. Enter your Vault PIN to continue."
-                            showRecoveryPinSheet = true
-                        } else {
-                            pendingAuthAction = null
-                            val message = "Biometric verification failed. Verify your identity to ${action.actionDescription}."
-                            recoveryAuthError = message
-                            if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
-                                viewModel.onSavedDeviceKeyAuthRejected(message)
-                            }
-                        }
+                        fallbackToPinOrReportError(
+                            action = action,
+                            vaultPinPromptMessage = "Biometric verification failed. Enter your Vault PIN to continue.",
+                            noPinMessage = "Biometric verification failed. Verify your identity to ${action.actionDescription}.",
+                            allowPinBootstrapOnMissingPin = false,
+                        )
                     }
                 }
             },
@@ -351,6 +461,7 @@ fun BackupSettingsRoute(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("*/*"),
         ) { targetUri: Uri? ->
+            isLaunchingPlaintextExportPicker = false
             val request = pendingPlaintextExport
             pendingPlaintextExport = null
             if (targetUri != null && request != null) {
@@ -359,6 +470,8 @@ fun BackupSettingsRoute(
                     includeVaultAndTrash = request.second,
                     openOutputStream = { context.contentResolver.openOutputStream(targetUri) },
                 )
+            } else {
+                viewModel.onCancelPlaintextExportAuth()
             }
         }
 
@@ -476,18 +589,25 @@ fun BackupSettingsRoute(
             onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
             onToggleChargingOnly = viewModel::onToggleChargingOnly,
             onUpdateContentSelection = viewModel::onUpdateContentSelection,
-            onDeleteDriveArchive = viewModel::onDeleteDriveArchive,
+            onDeleteDriveArchive = { archive ->
+                pendingDeleteDriveArchive = archive
+                launchBackupAuth(PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE)
+            },
             onRequestDeleteAllDriveBackups = viewModel::onRequestDeleteAllDriveBackups,
             onDismissDeleteAllDriveBackups = viewModel::onDismissDeleteAllDriveBackups,
-            onConfirmDeleteAllDriveBackups = viewModel::onConfirmDeleteAllDriveBackups,
+            onConfirmDeleteAllDriveBackups = {
+                viewModel.onDismissDeleteAllDriveBackups()
+                launchBackupAuth(PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS)
+            },
             onClickImportXml = {
                 openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
             },
-            onClickExportPlaintext = { viewModel.onOpenPlaintextExportDialog(true) },
-            onDismissPlaintextExportDialog = { viewModel.onOpenPlaintextExportDialog(false) },
+            onClickExportPlaintext = { launchBackupAuth(PendingBackupAuthAction.EXPORT_PLAINTEXT) },
+            onDismissPlaintextExportDialog = viewModel::onCancelPlaintextExportAuth,
             onConfirmPlaintextExport = { format, includeVaultAndTrash ->
                 viewModel.onOpenPlaintextExportDialog(false)
                 pendingPlaintextExport = format to includeVaultAndTrash
+                isLaunchingPlaintextExportPicker = true
                 createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
             },
             onCancelPlaintextExport = viewModel::onCancelPlaintextExport,
@@ -533,14 +653,37 @@ fun BackupSettingsRoute(
             onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
             onCancelRestoreConflict = viewModel::onCancelPendingRestore,
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
+            onRetryFailedOperation = {
+                when (val op = state.failedOperation) {
+                    BackupRetryOperation.LocalBackup,
+                    null,
+                    -> viewModel.onTriggerBackupNow()
+                    BackupRetryOperation.DriveSync -> viewModel.onReconnectDriveOAuth()
+                    BackupRetryOperation.DriveRestorePicker -> viewModel.onOpenDriveRestorePicker()
+                    BackupRetryOperation.Restore ->
+                        openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                    BackupRetryOperation.PlaintextExport ->
+                        launchBackupAuth(PendingBackupAuthAction.EXPORT_PLAINTEXT)
+                    BackupRetryOperation.DriveDeleteAll ->
+                        viewModel.onRequestDeleteAllDriveBackups()
+                    is BackupRetryOperation.DriveDeleteArchive -> {
+                        pendingDeleteDriveArchive = op.archive
+                        launchBackupAuth(PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE)
+                    }
+                    BackupRetryOperation.XmlImport ->
+                        openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+                }
+            },
         )
 
         if (showRecoveryPinSheet) {
             FlagSecureScreenEffect(enabled = true)
             val dismissRecoveryPinSheet = {
                 pendingAuthAction = null
+                pendingDeleteDriveArchive = null
                 showRecoveryPinSheet = false
                 isCreatingPinForRecovery = false
+                awaitingFinancePinForAction = false
                 recoveryAuthError = null
             }
             @OptIn(ExperimentalMaterial3Api::class)
@@ -552,12 +695,27 @@ fun BackupSettingsRoute(
                 dragHandle = null,
                 containerColor = MaterialTheme.colorScheme.surface,
             ) {
+                val defaultPinStrings = defaultSharedVaultPinSheetStrings()
+                val pinSheetStrings =
+                    if (awaitingFinancePinForAction) {
+                        defaultPinStrings.copy(
+                            titleEnter = stringResource(R.string.backup_finance_pin_title_enter),
+                        )
+                    } else {
+                        defaultPinStrings
+                    }
                 SharedVaultPinSheet(
                     isPinConfigured = !isCreatingPinForRecovery,
-                    remainingThrottleSeconds = if (isCreatingPinForRecovery) 0L else authOrchestrator.remainingThrottleSeconds,
+                    remainingThrottleSeconds =
+                        when {
+                            isCreatingPinForRecovery -> 0L
+                            awaitingFinancePinForAction -> financeRemainingThrottleSeconds
+                            else -> authOrchestrator.remainingThrottleSeconds
+                        },
                     errorMessage = recoveryAuthError,
                     isBusy = authOrchestrator.isBusy,
                     isBiometricAvailable = isBiometricAvailable,
+                    strings = pinSheetStrings,
                     onClose = dismissRecoveryPinSheet,
                     onRequestBiometricUnlock = {
                         pendingAuthAction?.let(::launchBackupAuth)
@@ -567,21 +725,67 @@ fun BackupSettingsRoute(
                     },
                     onSubmitPinForUnlock = { pin ->
                         val targetAction = pendingAuthAction
-                        authOrchestrator.submitPin(
-                            pin = pin,
-                            verify = authSessionManager::verifyPinForAction,
-                            onSuccess = {
-                                if (targetAction != null && pendingAuthAction == targetAction) {
-                                    completeAuthenticatedAction(targetAction)
-                                } else {
-                                    showRecoveryPinSheet = false
-                                    recoveryAuthError = null
-                                }
-                            },
-                            onFailure = {
-                                recoveryAuthError = "Incorrect Vault PIN. Try again."
-                            },
-                        )
+                        if (awaitingFinancePinForAction) {
+                            authOrchestrator.submitPin(
+                                pin = pin,
+                                verify = { chars ->
+                                    val mgr = financeAuthSessionManager
+                                    if (mgr == null) {
+                                        false
+                                    } else {
+                                        val ok = mgr.unlockWithPin(chars)
+                                        if (ok) {
+                                            mgr.lockSession()
+                                        }
+                                        ok
+                                    }
+                                },
+                                onSuccess = {
+                                    if (targetAction != null && pendingAuthAction == targetAction) {
+                                        completeAuthenticatedAction(targetAction, financeVerified = true)
+                                    } else {
+                                        dismissRecoveryPinSheet()
+                                    }
+                                },
+                                onFailure = {
+                                    val remainingMs = financeAuthSessionManager?.remainingThrottleMillis() ?: 0L
+                                    financeRemainingThrottleSeconds =
+                                        if (remainingMs > 0L) {
+                                            ceil(remainingMs / 1000.0).toLong()
+                                        } else {
+                                            0L
+                                        }
+                                    recoveryAuthError = "Incorrect Finance Passbook PIN. Try again."
+                                },
+                            )
+                        } else {
+                            authOrchestrator.submitPin(
+                                pin = pin,
+                                verify = authSessionManager::verifyPinForAction,
+                                onSuccess = {
+                                    if (targetAction != null && pendingAuthAction == targetAction) {
+                                        if (needsFinanceVerification(targetAction)) {
+                                            if (isFinancePinConfigured) {
+                                                awaitingFinancePinForAction = true
+                                                recoveryAuthError = "Enter your Finance Passbook PIN to continue."
+                                            } else {
+                                                dismissRecoveryPinSheet()
+                                                recoveryAuthError =
+                                                    "Biometric or device screen lock is required while Finance Passbook lock is enabled."
+                                            }
+                                        } else {
+                                            completeAuthenticatedAction(targetAction)
+                                        }
+                                    } else {
+                                        showRecoveryPinSheet = false
+                                        recoveryAuthError = null
+                                    }
+                                },
+                                onFailure = {
+                                    recoveryAuthError = "Incorrect Vault PIN. Try again."
+                                },
+                            )
+                        }
                     },
                     onConfigureNewPin = { pin ->
                         val targetAction = pendingAuthAction
@@ -629,6 +833,7 @@ fun BackupSettingsScreen(
     onClickSchedule: () -> Unit = {},
     onDismissScheduleDialog: () -> Unit = {},
     onUpdateSchedule: (ScheduleFrequency, Boolean) -> Unit = { _, _ -> },
+    @Suppress("UnusedParameter")
     onToggleWifiOnlyForDriveMirror: (Boolean) -> Unit = {},
     onToggleChargingOnly: (Boolean) -> Unit = {},
     onUpdateContentSelection: (BackupContentSelection) -> Unit = {},
@@ -663,7 +868,15 @@ fun BackupSettingsScreen(
     onConfirmRestoreConflict: (Boolean) -> Unit = {},
     onCancelRestoreConflict: () -> Unit = {},
     onDismissStatusMessage: () -> Unit = {},
+    onRetryFailedOperation: (() -> Unit)? = null,
 ) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(state.statusMessage, state.failedOperation, recoveryAuthError) {
+        if (shouldAutoScrollBackupStatusToTop(state.statusMessage, recoveryAuthError, state)) {
+            scrollState.animateScrollTo(0)
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -676,7 +889,7 @@ fun BackupSettingsScreen(
                     Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scrollState)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -698,10 +911,8 @@ fun BackupSettingsScreen(
 
                 if (state.statusMessage != null) {
                     val isErrorStatus = isBackupStatusErrorMessage(state.statusMessage, state)
-                    val canRetryBackup =
-                        isErrorStatus &&
-                            state.safFolder?.hasPersistedReadWritePermission == true &&
-                            !state.isBackingUp
+                    val canRetryOperation = isErrorStatus && canRetryFailedBackupOperation(state)
+                    @OptIn(ExperimentalLayoutApi::class)
                     AccessibleStatusBanner(
                         message = state.statusMessage,
                         severity =
@@ -718,9 +929,10 @@ fun BackupSettingsScreen(
                         actionsContent =
                             if (isErrorStatus) {
                                 {
-                                    Row(
+                                    FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         TextButton(
                                             onClick = onDismissStatusMessage,
@@ -734,9 +946,9 @@ fun BackupSettingsScreen(
                                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                             )
                                         }
-                                        if (canRetryBackup) {
+                                        if (canRetryOperation) {
                                             TextButton(
-                                                onClick = onBackUpNow,
+                                                onClick = { onRetryFailedOperation?.invoke() ?: onBackUpNow() },
                                                 modifier =
                                                     Modifier
                                                         .heightIn(min = 48.dp)
@@ -803,7 +1015,7 @@ fun BackupSettingsScreen(
                         onClick = onRequestDeleteAllDriveBackups,
                         enabled = !state.isDeletingDriveBackups && !state.isBackingUp,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                         colors =
                             ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error,
@@ -817,9 +1029,9 @@ fun BackupSettingsScreen(
                         Text(
                             text =
                                 if (state.isDeletingDriveBackups) {
-                                    "Deleting cloud backups…"
+                                    stringResource(R.string.backup_deleting_all_cloud_btn)
                                 } else {
-                                    "Delete all cloud backups"
+                                    stringResource(R.string.backup_delete_all_cloud_btn)
                                 },
                             style = MaterialTheme.typography.labelLarge,
                         )
@@ -875,7 +1087,10 @@ fun BackupSettingsScreen(
                 )
             },
             title = {
-                Text(stringResource(R.string.backup_appdata_warning_title))
+                Text(
+                    text = stringResource(R.string.backup_appdata_warning_title),
+                    modifier = Modifier.semantics { heading() },
+                )
             },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -885,7 +1100,10 @@ fun BackupSettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = onConfirmAppDataKeystoreWarning,
-                    modifier = Modifier.testTag("confirm_appdata_lockin_btn"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_appdata_lockin_btn"),
                 ) {
                     Text(stringResource(R.string.backup_appdata_confirm_btn))
                 }
@@ -914,7 +1132,12 @@ fun BackupSettingsScreen(
         AlertDialog(
             onDismissRequest = onDismissRecoveryKeyDialog,
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-            title = { Text(stringResource(R.string.backup_recovery_key_dialog_title)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.backup_recovery_key_dialog_title),
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -942,7 +1165,10 @@ fun BackupSettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismissRecoveryKeyDialog) {
+                TextButton(
+                    onClick = onDismissRecoveryKeyDialog,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.backup_done))
                 }
             },
@@ -950,127 +1176,15 @@ fun BackupSettingsScreen(
     }
 
     if (state.showScheduleDialog) {
-        AlertDialog(
-            onDismissRequest = onDismissScheduleDialog,
-            title = { Text(stringResource(R.string.backup_schedule_dialog_title)) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.selectableGroup(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        ScheduleFrequency.entries.forEach { freq ->
-                            val isSelected = state.scheduleConfig.frequency == freq
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .selectable(
-                                            selected = isSelected,
-                                            role = Role.RadioButton,
-                                            onClick = {
-                                                onUpdateSchedule(freq, state.scheduleConfig.wifiOnlyForDriveMirror)
-                                            },
-                                        ).padding(horizontal = 12.dp, vertical = 10.dp)
-                                        .testTag("schedule_freq_${freq.name.lowercase(Locale.US)}"),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = freq.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color =
-                                        if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Only while charging",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Wait until the device is plugged in before running scheduled backups",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        PrivateSmsSwitch(
-                            checked = state.scheduleConfig.chargingOnly,
-                            onCheckedChange = onToggleChargingOnly,
-                            modifier = Modifier.testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
-                        )
-                    }
-
-                    if (state.isDriveSupportedInFlavor) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    text = stringResource(R.string.backup_schedule_wifi_only_title),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = stringResource(R.string.backup_schedule_wifi_only_subtitle),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            PrivateSmsSwitch(
-                                checked = state.scheduleConfig.wifiOnlyForDriveMirror,
-                                onCheckedChange = onToggleWifiOnlyForDriveMirror,
-                                modifier = Modifier.testTag("schedule_wifi_only_switch"),
-                            )
-                        }
-                    }
+        BackupScheduleDialog(
+            scheduleConfig = state.scheduleConfig,
+            isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
+            onDismiss = onDismissScheduleDialog,
+            onSaveSchedule = { frequency, chargingOnly, wifiOnly ->
+                if (chargingOnly != state.scheduleConfig.chargingOnly) {
+                    onToggleChargingOnly(chargingOnly)
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = onDismissScheduleDialog) {
-                    Text(stringResource(R.string.backup_close))
-                }
+                onUpdateSchedule(frequency, wifiOnly)
             },
         )
     }
@@ -1078,7 +1192,12 @@ fun BackupSettingsScreen(
     if (state.showRetentionDialog) {
         AlertDialog(
             onDismissRequest = onDismissRetentionDialog,
-            title = { Text(stringResource(R.string.backup_retention_dialog_title)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.backup_retention_dialog_title),
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
             text = {
                 Column(
                     modifier =
@@ -1128,7 +1247,10 @@ fun BackupSettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismissRetentionDialog) {
+                TextButton(
+                    onClick = onDismissRetentionDialog,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text(stringResource(R.string.backup_close))
                 }
             },
@@ -1139,7 +1261,12 @@ fun BackupSettingsScreen(
     if (pendingRestore != null) {
         AlertDialog(
             onDismissRequest = onCancelRestoreConflict,
-            title = { Text(stringResource(R.string.backup_restore_conflict_title)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.backup_restore_conflict_title),
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
@@ -1154,7 +1281,10 @@ fun BackupSettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = { onConfirmRestoreConflict(true) },
-                    modifier = Modifier.testTag("confirm_overwrite_restore_btn"),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_overwrite_restore_btn"),
                 ) {
                     Text(stringResource(R.string.backup_restore_conflict_overwrite))
                 }
@@ -1183,6 +1313,187 @@ fun BackupSettingsScreen(
             onConfirm = onConfirmPlaintextExport,
         )
     }
+}
+
+private fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean =
+    when (state.failedOperation) {
+        BackupRetryOperation.LocalBackup,
+        null,
+        -> state.safFolder?.hasPersistedReadWritePermission == true && !state.isBackingUp
+        BackupRetryOperation.DriveSync -> state.isDriveSupportedInFlavor && !state.isBackingUp
+        BackupRetryOperation.DriveRestorePicker -> state.isDriveSupportedInFlavor && !state.isLoadingDriveArchives
+        BackupRetryOperation.Restore -> !state.isRestoring
+        BackupRetryOperation.PlaintextExport -> !state.isExportingPlaintext && !state.isImportingXml
+        BackupRetryOperation.DriveDeleteAll,
+        is BackupRetryOperation.DriveDeleteArchive,
+        -> state.isDriveSupportedInFlavor && !state.isDeletingDriveBackups
+        BackupRetryOperation.XmlImport -> !state.isImportingXml && !state.isExportingPlaintext
+    }
+
+@Composable
+private fun BackupScheduleDialog(
+    scheduleConfig: BackupScheduleConfig,
+    isDriveSupportedInFlavor: Boolean,
+    onDismiss: () -> Unit,
+    onSaveSchedule: (ScheduleFrequency, Boolean, Boolean) -> Unit,
+) {
+    var draftFrequency by remember(scheduleConfig) { mutableStateOf(scheduleConfig.frequency) }
+    var draftChargingOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.chargingOnly) }
+    var draftWifiOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.wifiOnlyForDriveMirror) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.backup_schedule_dialog_title),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(
+                    modifier = Modifier.selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    ScheduleFrequency.entries.forEach { freq ->
+                        val isSelected = draftFrequency == freq
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { draftFrequency = freq },
+                                    ).padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("schedule_freq_${freq.name.lowercase(Locale.ROOT)}"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = freq.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .toggleable(
+                                value = draftChargingOnly,
+                                role = Role.Switch,
+                                onValueChange = { draftChargingOnly = it },
+                            ).padding(top = 4.dp)
+                            .testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.backup_schedule_charging_only_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.backup_schedule_charging_only_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    PrivateSmsSwitch(
+                        checked = draftChargingOnly,
+                        onCheckedChange = null,
+                    )
+                }
+
+                if (isDriveSupportedInFlavor) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .toggleable(
+                                    value = draftWifiOnly,
+                                    role = Role.Switch,
+                                    onValueChange = { draftWifiOnly = it },
+                                ).padding(top = 4.dp)
+                                .testTag("schedule_wifi_only_switch"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = stringResource(R.string.backup_schedule_wifi_only_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.backup_schedule_wifi_only_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        PrivateSmsSwitch(
+                            checked = draftWifiOnly,
+                            onCheckedChange = null,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSaveSchedule(draftFrequency, draftChargingOnly, draftWifiOnly) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("schedule_save_btn"),
+            ) {
+                Text(stringResource(R.string.backup_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("schedule_cancel_btn"),
+            ) {
+                Text(stringResource(R.string.backup_cancel))
+            }
+        },
+    )
 }
 
 @Composable
@@ -1361,10 +1672,12 @@ private fun PrimarySafBackupCard(
                 modifier = Modifier.testTag("saf_metadata_text"),
             )
 
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 PrivateSmsPrimaryButton(
                     onClick = onBackUpNow,
@@ -1373,7 +1686,6 @@ private fun PrimarySafBackupCard(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier =
                         Modifier
-                            .weight(1f)
                             .testTag("backup_now_btn"),
                 ) {
                     Icon(
@@ -1447,11 +1759,18 @@ private fun OptionalDriveSyncCard(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp),
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .toggleable(
+                            value = driveEnabled,
+                            enabled = state.isDriveSupportedInFlavor,
+                            role = Role.Switch,
+                            onValueChange = onToggleDriveSync,
+                        ).testTag("drive_sync_switch"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     SectionHeader(
                         title = stringResource(R.string.backup_drive_sync_title),
                         style = MaterialTheme.typography.titleMedium,
@@ -1466,7 +1785,7 @@ private fun OptionalDriveSyncCard(
 
                 PrivateSmsSwitch(
                     checked = driveEnabled,
-                    onCheckedChange = onToggleDriveSync,
+                    onCheckedChange = null,
                     enabled = state.isDriveSupportedInFlavor,
                     thumbContent =
                         if (driveEnabled) {
@@ -1481,7 +1800,6 @@ private fun OptionalDriveSyncCard(
                         } else {
                             null
                         },
-                    modifier = Modifier.testTag("drive_sync_switch"),
                 )
             }
 
@@ -1544,9 +1862,19 @@ private fun DriveScopeRadioRow(
             DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> "radio_drive_file_visible"
             DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> "radio_drive_appdata_hidden"
         }
+    val title =
+        when (mode) {
+            DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> stringResource(R.string.backup_drive_scope_visible_title)
+            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> stringResource(R.string.backup_drive_scope_hidden_title)
+        }
+    val subtitle =
+        when (mode) {
+            DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> stringResource(R.string.backup_drive_scope_visible_subtitle)
+            DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> stringResource(R.string.backup_drive_scope_hidden_subtitle)
+        }
     SelectableRadioRow(
-        title = mode.title,
-        subtitle = mode.subtitle,
+        title = title,
+        subtitle = subtitle,
         selected = selected,
         enabled = enabled,
         onClick = onClick,
@@ -1711,6 +2039,7 @@ private fun ScheduleAndEncryptionSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CredentialRecoveryNoticeBanner(
     message: String,
@@ -1723,9 +2052,10 @@ private fun CredentialRecoveryNoticeBanner(
         leadingIcon = Icons.Filled.Warning,
         modifier = Modifier.testTag("credential_recovery_notice_banner"),
         actionsContent = {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 TextButton(
                     onClick = onDismiss,
@@ -2053,7 +2383,7 @@ private fun RestoreUnlockCredentialInput(
                 modifier =
                     Modifier
                         .padding(horizontal = 4.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .semantics { liveRegion = LiveRegionMode.Assertive }
                         .testTag("unlock_error_text"),
             )
         }
@@ -2092,6 +2422,7 @@ private fun RestoreUnlockSavedKeyRow(
     isRestoring: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     Row(
         modifier =
             Modifier
@@ -2114,8 +2445,9 @@ private fun RestoreUnlockSavedKeyRow(
             enabled = !isRestoring,
             colors =
                 CheckboxDefaults.colors(
-                    checkedColor = MaterialTheme.colorScheme.primaryContainer,
-                    checkmarkColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    checkedColor = extendedColors.primaryAction.container,
+                    checkmarkColor = extendedColors.primaryAction.content,
+                    uncheckedColor = extendedColors.controlBorder,
                 ),
         )
         Text(
@@ -2140,7 +2472,7 @@ private fun RestoreUnlockActionButtons(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Button(
+        PrivateSmsPrimaryButton(
             onClick = {
                 if (useSavedDeviceKey) {
                     onUseSavedDeviceKey()
@@ -2157,11 +2489,6 @@ private fun RestoreUnlockActionButtons(
             },
             enabled = (useSavedDeviceKey || secretInput.isNotBlank()) && !isRestoring,
             shape = CircleShape,
-            colors =
-                ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
             modifier =
                 Modifier
@@ -2204,29 +2531,32 @@ private fun RestoreUnlockActionButtons(
     }
 }
 
-private fun evaluatePassphraseStrengthLabel(passphrase: String): String =
+@Composable
+private fun passphraseStrengthLabel(passphrase: String): String =
     when {
-        passphrase.isEmpty() -> "Minimum ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
+        passphrase.isEmpty() ->
+            stringResource(R.string.backup_passphrase_min_length, BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH)
         passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
-            "Strength: Too short (min ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} chars)"
-        passphrase.length < 12 -> "Strength: Fair"
+            stringResource(R.string.backup_passphrase_strength_short, BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH)
+        passphrase.length < 12 -> stringResource(R.string.backup_passphrase_strength_fair)
         passphrase.any { it.isDigit() } && passphrase.any { !it.isLetterOrDigit() } ->
-            "Strength: Strong"
-        else -> "Strength: Good"
+            stringResource(R.string.backup_passphrase_strength_strong)
+        else -> stringResource(R.string.backup_passphrase_strength_good)
     }
 
 private fun validateNewPassphrase(
     passphrase: String,
     confirmPassphrase: String,
+    shortErrorMessage: String,
+    mismatchErrorMessage: String,
 ): String? =
     when {
-        passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH ->
-            "Passphrase must be at least ${BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH} characters"
-        passphrase != confirmPassphrase -> "Passphrases do not match"
+        passphrase.length < BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH -> shortErrorMessage
+        passphrase != confirmPassphrase -> mismatchErrorMessage
         else -> null
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SetBackupPassphraseDialog(
     errorMessage: String?,
@@ -2239,7 +2569,10 @@ private fun SetBackupPassphraseDialog(
     var showPassphrase by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    val strengthLabel = remember(newPassphrase) { evaluatePassphraseStrengthLabel(newPassphrase) }
+    val strengthLabel = passphraseStrengthLabel(newPassphrase)
+    val shortErrorMessage =
+        stringResource(R.string.backup_passphrase_error_short, BackupSettingsViewModel.MIN_PASSPHRASE_LENGTH)
+    val mismatchErrorMessage = stringResource(R.string.backup_passphrase_error_mismatch)
     val passwordTransformation =
         if (showPassphrase) {
             VisualTransformation.None
@@ -2253,6 +2586,13 @@ private fun SetBackupPassphraseDialog(
     }
 
     val extendedColors = LocalPrivateSmsExtendedColors.current
+    val textFieldColors =
+        OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = extendedColors.controlBorder,
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+        )
     MySmsModalBottomSheet(
         onDismissRequest = clearAndDismiss,
         securePolicy = SecureFlagPolicy.SecureOn,
@@ -2298,6 +2638,7 @@ private fun SetBackupPassphraseDialog(
                         onToggle = { showPassphrase = !showPassphrase },
                     )
                 },
+                colors = textFieldColors,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -2313,6 +2654,7 @@ private fun SetBackupPassphraseDialog(
                 singleLine = true,
                 label = { Text(stringResource(R.string.backup_set_passphrase_confirm_label)) },
                 visualTransformation = passwordTransformation,
+                colors = textFieldColors,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -2323,7 +2665,10 @@ private fun SetBackupPassphraseDialog(
                 text = strengthLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = extendedColors.subtleText,
-                modifier = Modifier.testTag("passphrase_strength_label"),
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("passphrase_strength_label"),
             )
 
             val displayError = localError ?: errorMessage
@@ -2339,13 +2684,14 @@ private fun SetBackupPassphraseDialog(
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 PrivateSmsAccentTextButton(
                     onClick = clearAndDismiss,
@@ -2355,7 +2701,13 @@ private fun SetBackupPassphraseDialog(
                 }
                 PrivateSmsPrimaryButton(
                     onClick = {
-                        val validationError = validateNewPassphrase(newPassphrase, confirmPassphrase)
+                        val validationError =
+                            validateNewPassphrase(
+                                passphrase = newPassphrase,
+                                confirmPassphrase = confirmPassphrase,
+                                shortErrorMessage = shortErrorMessage,
+                                mismatchErrorMessage = mismatchErrorMessage,
+                            )
                         if (validationError != null) {
                             localError = validationError
                         } else {
@@ -2431,11 +2783,11 @@ private val BACKUP_STATUS_ERROR_TOKENS =
         "error",
         "unable",
         "could not",
-        "not configured",
+        "not set up",
         "mismatch",
         "expired",
         "revoked",
-        "no .psmsbak",
+        "no encrypted backups",
         "no web browser",
         "cancelled",
         "rejected",
@@ -2444,7 +2796,8 @@ private val BACKUP_STATUS_ERROR_TOKENS =
         "corrupt",
         "missing",
         "unavailable",
-        "authenticate",
+        "verify your identity",
+        "permission is required",
         "wrong",
         "incorrect",
         "timeout",
@@ -2455,6 +2808,7 @@ internal fun isBackupStatusErrorMessage(
     state: BackupSettingsUiState,
 ): Boolean {
     if (message.isBlank()) return false
+    if (state.failedOperation != null) return true
     val matchesKnownErrorField =
         message == state.passphraseError ||
             message == state.driveArchivePickerError ||
@@ -2463,6 +2817,17 @@ internal fun isBackupStatusErrorMessage(
     if (matchesKnownErrorField) return true
     val lower = message.lowercase(Locale.ROOT)
     return BACKUP_STATUS_ERROR_TOKENS.any { token -> lower.contains(token) }
+}
+
+internal fun shouldAutoScrollBackupStatusToTop(
+    statusMessage: String?,
+    recoveryAuthError: String?,
+    state: BackupSettingsUiState,
+): Boolean {
+    if (!recoveryAuthError.isNullOrBlank()) return true
+    if (statusMessage.isNullOrBlank()) return false
+    if (isBackupStatusErrorMessage(statusMessage, state)) return true
+    return !statusMessage.startsWith("Backup content updated:")
 }
 
 @Composable

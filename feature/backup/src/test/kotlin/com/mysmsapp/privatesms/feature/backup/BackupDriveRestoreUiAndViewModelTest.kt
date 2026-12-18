@@ -116,7 +116,7 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.onNodeWithTag("drive_restore_continue_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("drive_restore_local_instead_btn").assertIsDisplayed()
 
-        val pickerScreenshot = File("/tmp/backup_drive_restore_picker.png")
+        val pickerScreenshot = tempFolder.newFile("backup_drive_restore_picker.png")
         saveAllRootViewsScreenshot(pickerScreenshot)
         assertTrue("Drive restore picker screenshot must be non-empty", pickerScreenshot.length() > 1024)
 
@@ -222,6 +222,8 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("schedule_wifi_only_switch").assertIsOff()
+        composeRule.onNodeWithTag("schedule_save_btn").performClick()
+        composeRule.waitForIdle()
         assertEquals(false, repo.getScheduleConfig().wifiOnlyForDriveMirror)
         assertTrue(
             !formatBackupScheduleSummary(
@@ -263,7 +265,7 @@ class BackupDriveRestoreUiAndViewModelTest {
         composeRule.onNodeWithTag("restore_summary_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Restored 18 SMS, 4 MMS, 6 media attachments").assertIsDisplayed()
         composeRule.onNodeWithTag("restore_summary_warnings_box").assertIsDisplayed()
-        composeRule.onNodeWithText("1 attachment missing from blobs/ folder").assertIsDisplayed()
+        composeRule.onNodeWithText("1 attachment missing from the backup folder").assertIsDisplayed()
         composeRule.onNodeWithText("Partial MMS media restored").assertIsDisplayed()
     }
 

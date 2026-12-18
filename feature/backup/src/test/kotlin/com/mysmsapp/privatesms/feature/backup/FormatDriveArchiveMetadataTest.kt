@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 
 class FormatDriveArchiveMetadataTest {
     private val utc: ZoneId = ZoneId.of("UTC")
@@ -34,11 +35,11 @@ class FormatDriveArchiveMetadataTest {
 
         assertEquals(
             "Mar 5, 07:09 AM · 2.0 MB · Visible folder",
-            formatDriveArchiveMetadata(morningArchive, zoneId = utc),
+            formatDriveArchiveMetadata(morningArchive, zoneId = utc, locale = Locale.US),
         )
         assertEquals(
-            "Mar 5, 04:05 PM · 50.0 KB · Hidden appDataFolder",
-            formatDriveArchiveMetadata(afternoonArchive, zoneId = utc),
+            "Mar 5, 04:05 PM · 50.0 KB · Hidden app storage",
+            formatDriveArchiveMetadata(afternoonArchive, zoneId = utc, locale = Locale.US),
         )
     }
 
@@ -63,11 +64,11 @@ class FormatDriveArchiveMetadataTest {
 
         assertEquals(
             "Jan 1, 12:00 AM · 1.0 KB · Visible folder",
-            formatDriveArchiveMetadata(epochArchive, zoneId = utc),
+            formatDriveArchiveMetadata(epochArchive, zoneId = utc, locale = Locale.US),
         )
         assertEquals(
             "Dec 31, 11:00 PM · 1.0 KB · Visible folder",
-            formatDriveArchiveMetadata(negativeArchive, zoneId = utc),
+            formatDriveArchiveMetadata(negativeArchive, zoneId = utc, locale = Locale.US),
         )
     }
 
@@ -85,15 +86,15 @@ class FormatDriveArchiveMetadataTest {
 
         assertEquals(
             "Jan 1, 02:05 AM · Visible folder",
-            formatDriveArchiveMetadata(archive, zoneId = utc),
+            formatDriveArchiveMetadata(archive, zoneId = utc, locale = Locale.US),
         )
         assertEquals(
             "Dec 31, 09:05 PM · Visible folder",
-            formatDriveArchiveMetadata(archive, zoneId = newYork),
+            formatDriveArchiveMetadata(archive, zoneId = newYork, locale = Locale.US),
         )
         assertEquals(
             "Jan 1, 07:35 AM · Visible folder",
-            formatDriveArchiveMetadata(archive, zoneId = kolkata),
+            formatDriveArchiveMetadata(archive, zoneId = kolkata, locale = Locale.US),
         )
     }
 
@@ -110,7 +111,7 @@ class FormatDriveArchiveMetadataTest {
 
         assertEquals(
             "0.5 MB · Visible folder",
-            formatDriveArchiveMetadata(archive, zoneId = utc),
+            formatDriveArchiveMetadata(archive, zoneId = utc, locale = Locale.US),
         )
     }
 
@@ -126,8 +127,8 @@ class FormatDriveArchiveMetadataTest {
             )
 
         assertEquals(
-            "Nov 9, 05:00 AM · Hidden appDataFolder",
-            formatDriveArchiveMetadata(archive, zoneId = utc),
+            "Nov 9, 05:00 AM · Hidden app storage",
+            formatDriveArchiveMetadata(archive, zoneId = utc, locale = Locale.US),
         )
     }
 
@@ -150,7 +151,7 @@ class FormatDriveArchiveMetadataTest {
                 scopeMode = DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN,
             )
 
-        assertEquals("Visible folder", formatDriveArchiveMetadata(visibleArchive, zoneId = utc))
-        assertEquals("Hidden appDataFolder", formatDriveArchiveMetadata(hiddenArchive, zoneId = utc))
+        assertEquals("Visible folder", formatDriveArchiveMetadata(visibleArchive, zoneId = utc, locale = Locale.US))
+        assertEquals("Hidden app storage", formatDriveArchiveMetadata(hiddenArchive, zoneId = utc, locale = Locale.US))
     }
 }

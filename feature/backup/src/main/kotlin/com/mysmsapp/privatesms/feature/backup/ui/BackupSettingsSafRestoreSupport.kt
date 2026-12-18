@@ -25,7 +25,10 @@ internal fun formatRestoreCompletedStatus(
     if (summary.trashItemsRestored > 0) parts.add("${summary.trashItemsRestored} Trash")
     formatOrganizationCountsDetail(organizationCounts)?.let { parts.add(it) }
     if (summary.missingAttachments > 0) {
-        parts.add("Warning: ${summary.missingAttachments} media attachment(s) missing (copy blobs/ folder alongside .psmsbak)")
+        parts.add(
+            "Warning: ${summary.missingAttachments} media attachment(s) missing " +
+                "(make sure the attachments folder is copied alongside the backup file)",
+        )
     }
     if (summary.warnings.isNotEmpty()) {
         parts.add(summary.warnings.joinToString("; "))
