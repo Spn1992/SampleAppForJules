@@ -970,7 +970,7 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable(AppRoutes.INBOX) {
+                                composable(AppRoutes.INBOX) { inboxBackStackEntry ->
                                     val context = LocalContext.current
                                     val sortState by backgroundInboxSorter.sortingState.collectAsStateWithLifecycle()
                                     val threads by backgroundInboxSorter.threads.collectAsStateWithLifecycle()
@@ -1005,6 +1005,11 @@ class MainActivity : FragmentActivity() {
                                         inboxBannerActionLabel = null
                                         inboxBannerAction = null
                                     }
+
+                                    ConsumeComposeExitConfirmationEffect(
+                                        backStackEntry = inboxBackStackEntry,
+                                        onConfirmation = { confirmation -> showInboxStatus(message = confirmation) },
+                                    )
 
                                     fun openSettingsRoute() {
                                         navController.navigate(AppRoutes.SETTINGS) {
@@ -1900,13 +1905,22 @@ class MainActivity : FragmentActivity() {
                                         ComposeDestination.decodeAttachmentUris(
                                             backStackEntry.arguments?.getString(ComposeDestination.ARG_ATTACHMENT_URIS),
                                         )
+                                    val exitComposeWithConfirmation: (String) -> Unit = { confirmation ->
+                                        deliverComposeExitConfirmation(
+                                            navController = navController,
+                                            confirmationMessage = confirmation,
+                                        )
+                                        navController.popBackStack()
+                                    }
                                     ComposeRoute(
                                         viewModel = vm,
                                         initialRecipients = recipientsArg,
                                         initialBody = bodyArg,
                                         initialAttachmentUris = attachmentUrisArg,
                                         onBackClick = { navController.popBackStack() },
-                                        onMessageScheduled = { navController.popBackStack() },
+                                        onMessageSent = exitComposeWithConfirmation,
+                                        onMessageScheduled = exitComposeWithConfirmation,
+                                        onMessageSentWithConfirmation = exitComposeWithConfirmation,
                                     )
                                 }
 
