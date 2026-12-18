@@ -41,7 +41,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -116,10 +115,8 @@ class RemindersViewModel
 
         private val visibleRemindersFlow: Flow<List<ReminderWithSchedules>> =
             reminderDao
-                .observeAllRemindersWithSchedules()
-                .map { reminders ->
-                    reminders.filter { it.reminder.status != ReminderStatus.DISMISSED.name }
-                }.distinctUntilChanged()
+                .observeNonDismissedRemindersWithSchedules()
+                .distinctUntilChanged()
                 .catch { throwable ->
                     if (throwable is CancellationException) throw throwable
                     errorFlow.value =
@@ -132,13 +129,8 @@ class RemindersViewModel
 
         private val failingScheduledMessagesFlow: Flow<List<ScheduledMessageWithParts>> =
             ledgerDao
-                .observeAllWithParts()
-                .map { messages ->
-                    messages.filter {
-                        it.message.state == ScheduledMessageState.NEEDS_ATTENTION.name ||
-                            it.message.state == ScheduledMessageState.FAILED.name
-                    }
-                }.distinctUntilChanged()
+                .observeWithPartsByStates(ATTENTION_MESSAGE_STATES)
+                .distinctUntilChanged()
                 .catch { throwable ->
                     if (throwable is CancellationException) throw throwable
                     errorFlow.value =
@@ -222,7 +214,7 @@ class RemindersViewModel
                     canScheduleExactAlarms = headerState.canScheduleExactAlarms,
                     isDirectBootReady = true,
                     armedDirectBootCount = headerState.armedDirectBootCount,
-                    autoPayNotices = autoPayNotices,
+                    autoPayNotices = if (headerState.isFinanceLocked) emptyList() else autoPayNotices,
                     suggestedReminders = sections.suggestedReminders,
                     activeReminders = sections.activeReminders,
                     completedReminders = sections.completedReminders,
@@ -493,6 +485,11 @@ class RemindersViewModel
         companion object {
             const val DEFAULT_SNOOZE_DURATION_MILLIS = 3_600_000L
             const val MIN_SNOOZE_DURATION_MILLIS = 60_000L
+            private val ATTENTION_MESSAGE_STATES =
+                listOf(
+                    ScheduledMessageState.NEEDS_ATTENTION.name,
+                    ScheduledMessageState.FAILED.name,
+                )
         }
     }
 
