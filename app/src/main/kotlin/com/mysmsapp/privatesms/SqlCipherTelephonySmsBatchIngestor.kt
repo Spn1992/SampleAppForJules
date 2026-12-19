@@ -122,31 +122,23 @@ class SqlCipherTelephonySmsBatchIngestor(
     private suspend fun findPreviouslyFinancialSmsIds(smsIds: Set<String>): Set<String> {
         if (smsIds.isEmpty()) return emptySet()
         val previouslyFinancial = HashSet<String>()
+        val remainingIds = ArrayList<String>(smsIds.size)
         synchronized(dirtyFinancialSmsIdsLock) {
             for (smsId in smsIds) {
                 if (smsId in dirtyFinancialSmsIds) {
                     previouslyFinancial.add(smsId)
+                } else {
+                    remainingIds.add(smsId)
                 }
             }
         }
-        for (txn in offlinePassbookRepository.observeTransactions().first()) {
-            if (txn.sourceSmsId in smsIds) {
-                previouslyFinancial.add(txn.sourceSmsId)
-            }
-            val pairedId = txn.pairedSourceSmsId
-            if (pairedId != null && pairedId in smsIds) {
-                previouslyFinancial.add(pairedId)
-            }
-        }
-        for (reminder in offlinePassbookRepository.observeReminders().first()) {
-            if (reminder.sourceSmsId in smsIds) {
-                previouslyFinancial.add(reminder.sourceSmsId)
-            }
-        }
-        for (smsId in smsIds) {
-            if (smsId !in previouslyFinancial && offlinePassbookRepository.getSmsById(smsId)?.category == SmsCategory.TRANSACTIONS.name) {
-                previouslyFinancial.add(smsId)
-            }
+        if (remainingIds.isNotEmpty()) {
+            previouslyFinancial.addAll(
+                offlinePassbookRepository.findPreviouslyFinancialSmsIds(
+                    smsIds = remainingIds,
+                    financialCategory = SmsCategory.TRANSACTIONS.name,
+                ),
+            )
         }
         return previouslyFinancial
     }
@@ -190,7 +182,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         val dao = threadTriageStateDao ?: return
         val maxTimestampByKey = buildMaxTimestampByThreadKey(messages)
         if (maxTimestampByKey.isEmpty()) return
-        val existingByKey = dao.getAll().associateBy { it.threadKey }
+        val existingByKey = dao.getByThreadKeysMap(maxTimestampByKey.keys.toList())
         val toUnarchive =
             maxTimestampByKey.mapNotNull { (threadKey, latestMsgMs) ->
                 val existing = existingByKey[threadKey]

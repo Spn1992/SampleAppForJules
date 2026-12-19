@@ -381,6 +381,29 @@ interface PassbookDao {
         category: String,
     ): Int
 
+    @Query(
+        """
+        SELECT sourceSmsId, pairedSourceSmsId FROM financial_transactions
+        WHERE sourceSmsId IN (:smsIds)
+           OR pairedSourceSmsId IN (:smsIds)
+        """,
+    )
+    suspend fun getTransactionSourceSmsIdPairsBySmsIds(smsIds: List<String>): List<FinancialTransactionSmsIdPairProjection>
+
+    @Query("SELECT DISTINCT sourceSmsId FROM smart_reminders WHERE sourceSmsId IN (:smsIds)")
+    suspend fun getReminderSourceSmsIdsBySmsIds(smsIds: List<String>): List<String>
+
+    @Query(
+        """
+        SELECT smsId FROM sms_message_meta
+        WHERE smsId IN (:smsIds) AND category = :category
+        """,
+    )
+    suspend fun getSmsIdsByIdsAndCategory(
+        smsIds: List<String>,
+        category: String,
+    ): List<String>
+
     @Query("DELETE FROM smart_reminders WHERE sourceSmsId IN (:smsIds)")
     suspend fun deleteRemindersByDirectSourceSmsIds(smsIds: List<String>): Int
 
@@ -990,6 +1013,11 @@ data class QuarantineCandidateMessageProjection(
     val previewBody: String,
     val timestampEpochMillis: Long,
     val category: String,
+)
+
+data class FinancialTransactionSmsIdPairProjection(
+    val sourceSmsId: String,
+    val pairedSourceSmsId: String?,
 )
 
 @Dao
