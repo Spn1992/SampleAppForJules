@@ -271,9 +271,82 @@ class BoundedMessageSearchRepositoryTest {
             val delegateDao = db.boundedMessageQueryDao()
             val recordingDao =
                 object : BoundedMessageQueryDao by delegateDao {
+                    override suspend fun searchProviderBackedFtsPage(
+                        ftsQuery: String,
+                        minTimestampMillis: Long?,
+                        maxTimestampMillis: Long?,
+                        simSlot: Int?,
+                        hasFallbackSubIds: Boolean,
+                        fallbackSubIds: List<Int>,
+                        attachmentsOnly: Boolean,
+                        imagesOnly: Boolean,
+                        unreadOnly: Boolean,
+                        contactFilterPattern: String?,
+                        category: String?,
+                        starredOnly: Boolean,
+                        cursorTimestampMillis: Long?,
+                        cursorMessageMetaId: Long,
+                        limit: Int,
+                    ): List<MessageMetaEntity> {
+                        recordedFtsCalls += Triple(simSlot, hasFallbackSubIds, fallbackSubIds)
+                        return delegateDao.searchProviderBackedFtsPage(
+                            ftsQuery = ftsQuery,
+                            minTimestampMillis = minTimestampMillis,
+                            maxTimestampMillis = maxTimestampMillis,
+                            simSlot = simSlot,
+                            hasFallbackSubIds = hasFallbackSubIds,
+                            fallbackSubIds = fallbackSubIds,
+                            attachmentsOnly = attachmentsOnly,
+                            imagesOnly = imagesOnly,
+                            unreadOnly = unreadOnly,
+                            contactFilterPattern = contactFilterPattern,
+                            category = category,
+                            starredOnly = starredOnly,
+                            cursorTimestampMillis = cursorTimestampMillis,
+                            cursorMessageMetaId = cursorMessageMetaId,
+                            limit = limit,
+                        )
+                    }
+
+                    override suspend fun queryProviderBackedFilteredPage(
+                        minTimestampMillis: Long?,
+                        maxTimestampMillis: Long?,
+                        simSlot: Int?,
+                        hasFallbackSubIds: Boolean,
+                        fallbackSubIds: List<Int>,
+                        attachmentsOnly: Boolean,
+                        imagesOnly: Boolean,
+                        unreadOnly: Boolean,
+                        contactFilterPattern: String?,
+                        category: String?,
+                        starredOnly: Boolean,
+                        cursorTimestampMillis: Long?,
+                        cursorMessageMetaId: Long,
+                        limit: Int,
+                    ): List<MessageMetaEntity> {
+                        recordedFilteredCalls += Triple(simSlot, hasFallbackSubIds, fallbackSubIds)
+                        return delegateDao.queryProviderBackedFilteredPage(
+                            minTimestampMillis = minTimestampMillis,
+                            maxTimestampMillis = maxTimestampMillis,
+                            simSlot = simSlot,
+                            hasFallbackSubIds = hasFallbackSubIds,
+                            fallbackSubIds = fallbackSubIds,
+                            attachmentsOnly = attachmentsOnly,
+                            imagesOnly = imagesOnly,
+                            unreadOnly = unreadOnly,
+                            contactFilterPattern = contactFilterPattern,
+                            category = category,
+                            starredOnly = starredOnly,
+                            cursorTimestampMillis = cursorTimestampMillis,
+                            cursorMessageMetaId = cursorMessageMetaId,
+                            limit = limit,
+                        )
+                    }
+
                     override suspend fun searchProviderBackedFtsWithBodyPage(
                         ftsQuery: String,
                         minTimestampMillis: Long?,
+                        maxTimestampMillis: Long?,
                         simSlot: Int?,
                         hasFallbackSubIds: Boolean,
                         fallbackSubIds: List<Int>,
@@ -293,6 +366,7 @@ class BoundedMessageSearchRepositoryTest {
                         return delegateDao.searchProviderBackedFtsWithBodyPage(
                             ftsQuery = ftsQuery,
                             minTimestampMillis = minTimestampMillis,
+                            maxTimestampMillis = maxTimestampMillis,
                             simSlot = simSlot,
                             hasFallbackSubIds = hasFallbackSubIds,
                             fallbackSubIds = fallbackSubIds,
@@ -312,6 +386,7 @@ class BoundedMessageSearchRepositoryTest {
 
                     override suspend fun queryProviderBackedFilteredWithBodyPage(
                         minTimestampMillis: Long?,
+                        maxTimestampMillis: Long?,
                         simSlot: Int?,
                         hasFallbackSubIds: Boolean,
                         fallbackSubIds: List<Int>,
@@ -330,6 +405,7 @@ class BoundedMessageSearchRepositoryTest {
                         recordedFilteredCalls += Triple(simSlot, hasFallbackSubIds, fallbackSubIds)
                         return delegateDao.queryProviderBackedFilteredWithBodyPage(
                             minTimestampMillis = minTimestampMillis,
+                            maxTimestampMillis = maxTimestampMillis,
                             simSlot = simSlot,
                             hasFallbackSubIds = hasFallbackSubIds,
                             fallbackSubIds = fallbackSubIds,
@@ -598,6 +674,240 @@ class BoundedMessageSearchRepositoryTest {
                     pageSize = pageSize,
                 )
             assertEquals(listOf(1L), links.records.map { it.providerMessageId })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `historical custom end-date window behind 1000 newer messages executes 1 page query and routes metadata-only vs body`() =
+        runTest {
+            val base = 1_765_000_000_000L
+            // Seed 3 historical rows inside [base + 1_000, base + 3_000]
+            seedFullBodyMessage(providerId = 1L, timestampMillis = base + 1_000L, body = "Historical invoice Rs. 100")
+            seedFullBodyMessage(providerId = 2L, timestampMillis = base + 2_000L, body = "Historical delivery update")
+            seedFullBodyMessage(providerId = 3L, timestampMillis = base + 3_000L, body = "Historical link https://example.com")
+            // Seed 1,050 newer rows well above the historical end date
+            for (i in 1..1_050) {
+                seedFullBodyMessage(
+                    providerId = 1_000L + i,
+                    timestampMillis = base + 100_000L + i * 1_000L,
+                    body = "Newer invoice #$i Rs. ${i * 10}",
+                )
+            }
+
+            var ftsMetaCalls = 0
+            var filteredMetaCalls = 0
+            var ftsBodyCalls = 0
+            var filteredBodyCalls = 0
+            val delegateDao = db.boundedMessageQueryDao()
+            val countingDao =
+                object : BoundedMessageQueryDao by delegateDao {
+                    override suspend fun searchProviderBackedFtsPage(
+                        ftsQuery: String,
+                        minTimestampMillis: Long?,
+                        maxTimestampMillis: Long?,
+                        simSlot: Int?,
+                        hasFallbackSubIds: Boolean,
+                        fallbackSubIds: List<Int>,
+                        attachmentsOnly: Boolean,
+                        imagesOnly: Boolean,
+                        unreadOnly: Boolean,
+                        contactFilterPattern: String?,
+                        category: String?,
+                        starredOnly: Boolean,
+                        cursorTimestampMillis: Long?,
+                        cursorMessageMetaId: Long,
+                        limit: Int,
+                    ): List<MessageMetaEntity> {
+                        ftsMetaCalls++
+                        return delegateDao.searchProviderBackedFtsPage(
+                            ftsQuery,
+                            minTimestampMillis,
+                            maxTimestampMillis,
+                            simSlot,
+                            hasFallbackSubIds,
+                            fallbackSubIds,
+                            attachmentsOnly,
+                            imagesOnly,
+                            unreadOnly,
+                            contactFilterPattern,
+                            category,
+                            starredOnly,
+                            cursorTimestampMillis,
+                            cursorMessageMetaId,
+                            limit,
+                        )
+                    }
+
+                    override suspend fun queryProviderBackedFilteredPage(
+                        minTimestampMillis: Long?,
+                        maxTimestampMillis: Long?,
+                        simSlot: Int?,
+                        hasFallbackSubIds: Boolean,
+                        fallbackSubIds: List<Int>,
+                        attachmentsOnly: Boolean,
+                        imagesOnly: Boolean,
+                        unreadOnly: Boolean,
+                        contactFilterPattern: String?,
+                        category: String?,
+                        starredOnly: Boolean,
+                        cursorTimestampMillis: Long?,
+                        cursorMessageMetaId: Long,
+                        limit: Int,
+                    ): List<MessageMetaEntity> {
+                        filteredMetaCalls++
+                        return delegateDao.queryProviderBackedFilteredPage(
+                            minTimestampMillis,
+                            maxTimestampMillis,
+                            simSlot,
+                            hasFallbackSubIds,
+                            fallbackSubIds,
+                            attachmentsOnly,
+                            imagesOnly,
+                            unreadOnly,
+                            contactFilterPattern,
+                            category,
+                            starredOnly,
+                            cursorTimestampMillis,
+                            cursorMessageMetaId,
+                            limit,
+                        )
+                    }
+
+                    override suspend fun searchProviderBackedFtsWithBodyPage(
+                        ftsQuery: String,
+                        minTimestampMillis: Long?,
+                        maxTimestampMillis: Long?,
+                        simSlot: Int?,
+                        hasFallbackSubIds: Boolean,
+                        fallbackSubIds: List<Int>,
+                        attachmentsOnly: Boolean,
+                        imagesOnly: Boolean,
+                        unreadOnly: Boolean,
+                        contactFilterPattern: String?,
+                        amountOnly: Boolean,
+                        linksOnly: Boolean,
+                        category: String?,
+                        starredOnly: Boolean,
+                        cursorTimestampMillis: Long?,
+                        cursorMessageMetaId: Long,
+                        limit: Int,
+                    ): List<ProviderBackedSearchRow> {
+                        ftsBodyCalls++
+                        return delegateDao.searchProviderBackedFtsWithBodyPage(
+                            ftsQuery,
+                            minTimestampMillis,
+                            maxTimestampMillis,
+                            simSlot,
+                            hasFallbackSubIds,
+                            fallbackSubIds,
+                            attachmentsOnly,
+                            imagesOnly,
+                            unreadOnly,
+                            contactFilterPattern,
+                            amountOnly,
+                            linksOnly,
+                            category,
+                            starredOnly,
+                            cursorTimestampMillis,
+                            cursorMessageMetaId,
+                            limit,
+                        )
+                    }
+
+                    override suspend fun queryProviderBackedFilteredWithBodyPage(
+                        minTimestampMillis: Long?,
+                        maxTimestampMillis: Long?,
+                        simSlot: Int?,
+                        hasFallbackSubIds: Boolean,
+                        fallbackSubIds: List<Int>,
+                        attachmentsOnly: Boolean,
+                        imagesOnly: Boolean,
+                        unreadOnly: Boolean,
+                        contactFilterPattern: String?,
+                        amountOnly: Boolean,
+                        linksOnly: Boolean,
+                        category: String?,
+                        starredOnly: Boolean,
+                        cursorTimestampMillis: Long?,
+                        cursorMessageMetaId: Long,
+                        limit: Int,
+                    ): List<ProviderBackedSearchRow> {
+                        filteredBodyCalls++
+                        return delegateDao.queryProviderBackedFilteredWithBodyPage(
+                            minTimestampMillis,
+                            maxTimestampMillis,
+                            simSlot,
+                            hasFallbackSubIds,
+                            fallbackSubIds,
+                            attachmentsOnly,
+                            imagesOnly,
+                            unreadOnly,
+                            contactFilterPattern,
+                            amountOnly,
+                            linksOnly,
+                            category,
+                            starredOnly,
+                            cursorTimestampMillis,
+                            cursorMessageMetaId,
+                            limit,
+                        )
+                    }
+                }
+
+            val countingRepo =
+                MessageSearchRepository(
+                    dao = db.vaultTrashDao(),
+                    boundedQueryDao = countingDao,
+                    recentSearchQueryDao = db.recentSearchQueryDao(),
+                    classificationAuditDao = db.classificationAuditDao(),
+                    activeSimProvider = EmptyActiveSimProvider,
+                )
+
+            // 1. Standard filtered search with historical custom date range -> 1 metadata-only page call, 0 body calls
+            val historicalFiltered =
+                countingRepo.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters =
+                        SearchFilterCriteria(
+                            customStartMillis = base + 1_000L,
+                            customEndMillis = base + 3_000L,
+                        ),
+                    pageSize = 200,
+                )
+            assertEquals(listOf(3L, 2L, 1L), historicalFiltered.records.map { it.providerMessageId })
+            assertEquals(1, filteredMetaCalls)
+            assertEquals(0, filteredBodyCalls)
+
+            // 2. Standard FTS search with historical custom date range -> 1 metadata-only FTS page call, 0 body calls
+            val historicalFts =
+                countingRepo.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "Historical",
+                    filters =
+                        SearchFilterCriteria(
+                            customStartMillis = base + 1_000L,
+                            customEndMillis = base + 3_000L,
+                        ),
+                    pageSize = 200,
+                )
+            assertEquals(listOf(3L, 2L, 1L), historicalFts.records.map { it.providerMessageId })
+            assertEquals(1, ftsMetaCalls)
+            assertEquals(0, ftsBodyCalls)
+
+            // 3. Body-dependent search (amountOnly) -> routes to *WithBodyPage in 1 page call
+            val historicalAmount =
+                countingRepo.searchFilteredInboxMessagesWithMetadata(
+                    rawQuery = "",
+                    filters =
+                        SearchFilterCriteria(
+                            amountOnly = true,
+                            customStartMillis = base + 1_000L,
+                            customEndMillis = base + 3_000L,
+                        ),
+                    pageSize = 200,
+                )
+            assertEquals(listOf(1L), historicalAmount.records.map { it.providerMessageId })
+            assertEquals(1, filteredBodyCalls)
+            assertEquals(1, filteredMetaCalls)
         }
 
     @Suppress("LongParameterList")

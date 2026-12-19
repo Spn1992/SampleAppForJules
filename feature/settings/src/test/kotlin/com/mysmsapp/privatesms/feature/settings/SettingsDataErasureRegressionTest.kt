@@ -1,0 +1,337 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import android.content.Context
+import android.net.Uri
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.TelephonyDataErasureCleaner
+import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
+import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SettingsDataErasureRegressionTest {
+    private lateinit var context: Context
+    private lateinit var database: PrivateSmsDatabase
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        database =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun `eraseAllAppManagedData runs telephony cleaner and notifier before fallback direct boot index clear`() =
+        runTest {
+            val events = mutableListOf<String>()
+            val notifierListener: () -> Unit = { events += "erasure_notifier_listener" }
+            DatabaseDataErasureNotifier.registerListener(notifierListener)
+            try {
+                val controller =
+                    SettingsDataMaintenanceController(
+                        context = context,
+                        database = database,
+                        contactsResolver = NoOpRegressionContactsResolver(),
+                        scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                        customFolderDao = database.customFolderDao(),
+                        erasureHooks =
+                            SettingsErasureHooks(
+                                eraseTelephonyState = { events += "telephony_cleaner" },
+                                notifyAllAppDataErased = {
+                                    events += "notify_all_erased"
+                                    DatabaseDataErasureNotifier.notifyAllAppDataErased()
+                                },
+                                clearDirectBootIndexFallback = { events += "fallback_direct_boot_clear" },
+                            ),
+                    )
+
+                controller.eraseAllAppManagedData()
+
+                val telephonyIdx = events.indexOf("telephony_cleaner")
+                val notifierIdx = events.indexOf("notify_all_erased")
+                val listenerIdx = events.indexOf("erasure_notifier_listener")
+                val fallbackIdx = events.indexOf("fallback_direct_boot_clear")
+
+                assertTrue("Expected telephony cleaner to run", telephonyIdx >= 0)
+                assertTrue("Expected erasure notifier to run", notifierIdx >= 0)
+                assertTrue("Expected registered erasure listener to run", listenerIdx >= 0)
+                assertTrue("Expected fallback Direct Boot index clear to run", fallbackIdx >= 0)
+                assertTrue(
+                    "Telephony cleaner must run before fallback Direct Boot index clear (events=$events)",
+                    telephonyIdx < fallbackIdx,
+                )
+                assertTrue(
+                    "DatabaseDataErasureNotifier must run before fallback Direct Boot index clear (events=$events)",
+                    notifierIdx < fallbackIdx && listenerIdx < fallbackIdx,
+                )
+            } finally {
+                DatabaseDataErasureNotifier.unregisterListener(notifierListener)
+            }
+        }
+
+    @Test
+    fun `cold start eraseAllAppManagedData deletes lazy feature and telephony files on disk`() =
+        runTest {
+            val seeded = seedColdStartStores()
+            seeded.files.forEach { (label, file) ->
+                assertTrue("Expected $label to exist before erasure", file.exists())
+            }
+            assertTrue(seeded.stagingStore.exists(seeded.stagedSlotId))
+
+            // Cold-start controller without instantiating FileOfferBookmarkStore or SharedPreferencesPassbookLocalMetadataStore
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                )
+
+            controller.eraseAllAppManagedData()
+
+            seeded.files.forEach { (label, file) ->
+                assertFalse("$label must be deleted on cold start", file.exists())
+            }
+            assertFalse("Staged MMS PDU file must be deleted on cold start", seeded.stagingStore.exists(seeded.stagedSlotId))
+        }
+
+    private fun seedColdStartStores(): SeededColdStartStores {
+        val files =
+            linkedMapOf(
+                "passbook_local_metadata.xml" to
+                    seedSharedPrefsFile(
+                        SettingsDataMaintenanceController.PASSBOOK_LOCAL_METADATA_PREFS,
+                        "manual_cash_expenses",
+                        "[{\"id\":\"cash-1\"}]",
+                    ),
+                "privatesms_outbound_sms_trackers.xml" to
+                    seedSharedPrefsFile(
+                        SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
+                        "send_tracker_1",
+                        "{\"totalParts\":1}",
+                    ),
+                "mysms_reconciler_collection_watermarks.xml" to
+                    seedSharedPrefsFile(
+                        SettingsDataMaintenanceController.TELEPHONY_RECONCILER_WATERMARKS_PREFS,
+                        "last_sms_id",
+                        "42",
+                    ),
+                "mysms_telephony_sync_watermarks.xml" to
+                    seedSharedPrefsFile(
+                        SettingsDataMaintenanceController.TELEPHONY_SYNC_WATERMARKS_PREFS,
+                        "last_sms_id",
+                        "84",
+                    ),
+                "privatesms_mms_transfer_journal.xml" to
+                    seedSharedPrefsFile(
+                        SharedPreferencesMmsTransferJournal.PREFS_NAME,
+                        "transfer_1",
+                        "{\"slotId\":\"abc\"}",
+                    ),
+                "private_sms_offer_bookmarks.txt" to
+                    File(context.filesDir, SettingsDataMaintenanceController.OFFER_BOOKMARKS_FILE_NAME).apply {
+                        parentFile?.mkdirs()
+                        writeText("offer-1\noffer-2", Charsets.UTF_8)
+                    },
+                "private_sms_offer_bookmarks.txt.tmp" to
+                    File(context.filesDir, SettingsDataMaintenanceController.OFFER_BOOKMARKS_TEMP_FILE_NAME).apply {
+                        parentFile?.mkdirs()
+                        writeText("offer-1", Charsets.UTF_8)
+                    },
+            )
+        val stagingStore =
+            MmsPduStagingStore(
+                context = context,
+                uriResolver = { _, file -> Uri.fromFile(file) },
+                clockEpochMs = System::currentTimeMillis,
+            )
+        val stagedSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x01, 0x02, 0x03))
+        return SeededColdStartStores(
+            files = files,
+            stagingStore = stagingStore,
+            stagedSlotId = stagedSlot.slotId,
+        )
+    }
+
+    @Test
+    fun `failure in TelephonyDataErasureCleaner still runs remaining wipes and fallback direct boot clear`() =
+        runTest {
+            database.keywordSortingRuleDao().upsert(
+                KeywordSortingRuleEntity(
+                    ruleId = "kw-resilience",
+                    keyword = "statement",
+                    targetCategory = SmsCategory.TRANSACTIONS.name,
+                    customFolderName = null,
+                    matchMode = KeywordMatchMode.CONTAINS.name,
+                    isEnabled = true,
+                    createdAtEpochMs = 1_000L,
+                    updatedAtEpochMs = 1_000L,
+                ),
+            )
+            val passbookPrefsFile =
+                seedSharedPrefsFile(
+                    SettingsDataMaintenanceController.PASSBOOK_LOCAL_METADATA_PREFS,
+                    "note_1",
+                    "sensitive",
+                )
+            val offerBookmarksFile =
+                File(context.filesDir, SettingsDataMaintenanceController.OFFER_BOOKMARKS_FILE_NAME).apply {
+                    parentFile?.mkdirs()
+                    writeText("offer-resilience", Charsets.UTF_8)
+                }
+
+            var notifierInvoked = false
+            var fallbackDirectBootCleared = false
+            val recordingLogger = RecordingRegressionAppLogger()
+
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                    erasureHooks =
+                        SettingsErasureHooks(
+                            eraseTelephonyState = {
+                                throw IllegalStateException("simulated telephony failure for +919876543210")
+                            },
+                            notifyAllAppDataErased = { notifierInvoked = true },
+                            clearDirectBootIndexFallback = { fallbackDirectBootCleared = true },
+                            appLogger = recordingLogger,
+                        ),
+                )
+
+            val result = controller.eraseAllAppManagedData()
+
+            assertTrue(result.contains("Erased", ignoreCase = true))
+            assertTrue("Room tables must still be cleared", database.keywordSortingRuleDao().getAllSnapshot().isEmpty())
+            assertFalse("passbook_local_metadata.xml must still be deleted", passbookPrefsFile.exists())
+            assertFalse("private_sms_offer_bookmarks.txt must still be deleted", offerBookmarksFile.exists())
+            assertTrue("DatabaseDataErasureNotifier must still run", notifierInvoked)
+            assertTrue("Fallback Direct Boot index clear must still run", fallbackDirectBootCleared)
+            assertEquals(1, recordingLogger.warnings.size)
+            val warning = recordingLogger.warnings.single()
+            assertTrue(warning.contains("telephony_state"))
+            assertTrue(warning.contains("IllegalStateException"))
+            assertFalse("Exception message must not be logged raw", warning.contains("9876543210"))
+        }
+
+    @Test
+    fun `mirrored storage constants stay aligned with feature and telephony store names`() {
+        assertEquals("passbook_local_metadata", SettingsDataMaintenanceController.PASSBOOK_LOCAL_METADATA_PREFS)
+        assertEquals("private_sms_offer_bookmarks.txt", SettingsDataMaintenanceController.OFFER_BOOKMARKS_FILE_NAME)
+        assertEquals(
+            "private_sms_offer_bookmarks.txt.tmp",
+            SettingsDataMaintenanceController.OFFER_BOOKMARKS_TEMP_FILE_NAME,
+        )
+        assertEquals(
+            "mysms_reconciler_collection_watermarks",
+            SettingsDataMaintenanceController.TELEPHONY_RECONCILER_WATERMARKS_PREFS,
+        )
+        assertEquals(
+            "mysms_telephony_sync_watermarks",
+            SettingsDataMaintenanceController.TELEPHONY_SYNC_WATERMARKS_PREFS,
+        )
+        assertEquals(
+            "privatesms_outbound_sms_trackers",
+            SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
+        )
+        assertEquals(
+            "privatesms_mms_transfer_journal",
+            SharedPreferencesMmsTransferJournal.PREFS_NAME,
+        )
+        // Verify TelephonyDataErasureCleaner static fallback remains callable on cold start
+        val report = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
+        assertEquals(4, report.clearedPreferenceStores)
+    }
+
+    private fun seedSharedPrefsFile(
+        prefsName: String,
+        key: String,
+        value: String,
+    ): File {
+        context
+            .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            .edit()
+            .putString(key, value)
+            .commit()
+        val prefsFile = File(File(context.applicationInfo.dataDir, "shared_prefs"), "$prefsName.xml")
+        if (!prefsFile.exists()) {
+            prefsFile.parentFile?.mkdirs()
+            prefsFile.writeText("<map><string name=\"$key\">$value</string></map>", Charsets.UTF_8)
+        }
+        return prefsFile
+    }
+}
+
+private data class SeededColdStartStores(
+    val files: Map<String, File>,
+    val stagingStore: MmsPduStagingStore,
+    val stagedSlotId: String,
+)
+
+private class NoOpRegressionContactsResolver : ContactsResolver {
+    override fun hasReadContactsPermission(): Boolean = false
+
+    override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+    override fun searchContacts(
+        query: String,
+        limit: Int,
+    ): List<ContactSummary> = emptyList()
+
+    override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+}
+
+private class RecordingRegressionAppLogger : AppLogger {
+    val warnings = mutableListOf<String>()
+
+    override fun info(
+        tag: String,
+        event: String,
+    ) = Unit
+
+    override fun warn(
+        tag: String,
+        event: String,
+    ) {
+        warnings += "$tag:$event"
+    }
+
+    override fun error(
+        tag: String,
+        event: String,
+        throwableClass: String?,
+    ) = Unit
+}

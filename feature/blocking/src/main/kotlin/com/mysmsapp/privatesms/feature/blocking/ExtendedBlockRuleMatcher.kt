@@ -57,7 +57,7 @@ internal sealed interface CompiledExtendedRule {
 
     data class Wildcard(
         override val entity: BlockRuleEntity,
-        val regex: Regex,
+        val pattern: String,
         val matchDigitsFallback: Boolean,
     ) : CompiledExtendedRule
 
@@ -113,11 +113,11 @@ internal class CompiledExtendedBlockRules(
         compactUpper: String,
         digitsOnly: String,
     ): Boolean {
-        if (compactUpper.isNotEmpty() && rule.regex.matches(compactUpper)) return true
+        if (compactUpper.isNotEmpty() && ExtendedBlockRuleMatcher.matchesGlob(rule.pattern, compactUpper)) return true
         if (!rule.matchDigitsFallback || digitsOnly.isEmpty()) return false
-        if (rule.regex.matches(digitsOnly)) return true
+        if (ExtendedBlockRuleMatcher.matchesGlob(rule.pattern, digitsOnly)) return true
         return digitsOnly.length > NATIONAL_NUMBER_DIGITS &&
-            rule.regex.matches(digitsOnly.takeLast(NATIONAL_NUMBER_DIGITS))
+            ExtendedBlockRuleMatcher.matchesGlob(rule.pattern, digitsOnly.takeLast(NATIONAL_NUMBER_DIGITS))
     }
 
     private fun matchesInternationalPrefix(
@@ -149,6 +149,8 @@ internal object ExtendedBlockRuleMatcher {
     const val DEFAULT_LOCAL_CALLING_CODE = "+91"
     private const val NON_LOCAL_PREFIX = "NON_LOCAL:"
     private const val MIN_WILDCARD_LITERAL_CHARS = 2
+    private const val MAX_WILDCARD_PATTERN_LENGTH = 64
+    private const val MAX_WILDCARD_CHARS = 16
     private const val MAX_COUNTRY_CODE_DIGITS = 4
     private const val SEPARATOR_CHARS = "-()."
     private const val PHONE_FORMAT_CHARS = "+-()."
@@ -200,13 +202,13 @@ internal object ExtendedBlockRuleMatcher {
         val source = entity.normalizedPattern.ifBlank { entity.pattern }
         return when (kind) {
             BlockingRuleKind.WILDCARD -> {
-                val compact = compactForWildcard(source)
+                val compact = normalizeWildcardCompact(source)
                 if (!isValidWildcardCompact(compact)) return null
                 val hasLetters = compact.any { it.isLetter() }
                 val startsWithPlus = compact.startsWith("+")
                 CompiledExtendedRule.Wildcard(
                     entity = entity,
-                    regex = compileWildcardRegex(compact),
+                    pattern = compact,
                     matchDigitsFallback = !hasLetters && !startsWithPlus,
                 )
             }
@@ -266,7 +268,7 @@ internal object ExtendedBlockRuleMatcher {
                 messageRes = BlockingTextResource.Plain(R.string.blocking_error_rule_value_empty),
             )
         }
-        val compact = compactForWildcard(cleaned)
+        val compact = normalizeWildcardCompact(cleaned)
         if (!isValidWildcardCompact(compact)) {
             return ExtendedRuleValidationResult.Invalid(
                 message = "Include * or ? with at least 2 characters (e.g., +1800* or 98765????0).",
@@ -327,12 +329,33 @@ internal object ExtendedBlockRuleMatcher {
         )
     }
 
+    private fun normalizeWildcardCompact(value: String): String {
+        val compact = compactForWildcard(value)
+        if ('*' !in compact) return compact
+        val sb = StringBuilder(compact.length)
+        var previousWasStar = false
+        for (ch in compact) {
+            if (ch == '*') {
+                if (!previousWasStar) {
+                    sb.append(ch)
+                    previousWasStar = true
+                }
+            } else {
+                sb.append(ch)
+                previousWasStar = false
+            }
+        }
+        return sb.toString()
+    }
+
     private fun isValidWildcardCompact(compact: String): Boolean {
+        if (compact.length > MAX_WILDCARD_PATTERN_LENGTH) return false
         var wildcardCount = 0
         var literalCount = 0
         for (ch in compact) {
             if (ch == '*' || ch == '?') {
                 wildcardCount++
+                if (wildcardCount > MAX_WILDCARD_CHARS) return false
             } else {
                 literalCount++
             }
@@ -340,38 +363,43 @@ internal object ExtendedBlockRuleMatcher {
         return wildcardCount > 0 && literalCount >= MIN_WILDCARD_LITERAL_CHARS
     }
 
-    private fun compileWildcardRegex(compactPattern: String): Regex {
-        val sb = StringBuilder(compactPattern.length * 2 + 2)
-        sb.append('^')
-        val literalBuffer = StringBuilder()
-        for (ch in compactPattern) {
-            when (ch) {
-                '*' -> {
-                    flushLiteral(literalBuffer, sb)
-                    sb.append(".*")
+    internal fun matchesGlob(
+        pattern: String,
+        text: String,
+    ): Boolean {
+        var patternIndex = 0
+        var textIndex = 0
+        var starPatternIndex = -1
+        var starMatchTextIndex = 0
+
+        while (textIndex < text.length) {
+            when {
+                patternIndex < pattern.length &&
+                    (pattern[patternIndex] == '?' || pattern[patternIndex] == text[textIndex]) -> {
+                    patternIndex++
+                    textIndex++
                 }
 
-                '?' -> {
-                    flushLiteral(literalBuffer, sb)
-                    sb.append('.')
+                patternIndex < pattern.length && pattern[patternIndex] == '*' -> {
+                    starPatternIndex = patternIndex
+                    starMatchTextIndex = textIndex
+                    patternIndex++
                 }
 
-                else -> literalBuffer.append(ch)
+                starPatternIndex != -1 -> {
+                    patternIndex = starPatternIndex + 1
+                    starMatchTextIndex++
+                    textIndex = starMatchTextIndex
+                }
+
+                else -> return false
             }
         }
-        flushLiteral(literalBuffer, sb)
-        sb.append('$')
-        return Regex(sb.toString())
-    }
 
-    private fun flushLiteral(
-        literalBuffer: StringBuilder,
-        target: StringBuilder,
-    ) {
-        if (literalBuffer.isNotEmpty()) {
-            target.append(Regex.escape(literalBuffer.toString()))
-            literalBuffer.setLength(0)
+        while (patternIndex < pattern.length && pattern[patternIndex] == '*') {
+            patternIndex++
         }
+        return patternIndex == pattern.length
     }
 
     private fun normalizeCallingCode(raw: String): String? {

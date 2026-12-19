@@ -2,9 +2,11 @@
 
 package com.mysmsapp.privatesms.feature.offers
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChipDefaults
@@ -55,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +93,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -115,12 +120,17 @@ object OffersTestTags {
     const val EMPTY_STATE = "offers_empty_state"
     const val DETAIL_SHEET = "offers_detail_sheet"
     const val SHEET_BOOKMARK_BUTTON = "offer_sheet_bookmark"
+    const val SHEET_SHARE_BUTTON = "offer_sheet_share"
+    const val SHEET_REMIND_BUTTON = "offer_sheet_remind"
+    const val SHEET_REMINDER_ERROR = "offer_sheet_reminder_error"
 
     fun brandFilterChip(normalizedKey: String): String = "offers_brand_chip_$normalizedKey"
 
     fun categoryFilterChip(category: OfferCategory): String = "offers_category_chip_${category.name.lowercase(Locale.ROOT)}"
 
     fun bookmarkButton(offerId: String): String = "offer_bookmark_$offerId"
+
+    fun shareButton(offerId: String): String = "offer_share_$offerId"
 
     fun couponCard(offerId: String): String = "offer_card_$offerId"
 
@@ -137,6 +147,7 @@ fun OffersRoute(
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
     viewModel: OffersViewModel = hiltViewModel(),
     modifier: Modifier = Modifier,
+    onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -166,6 +177,7 @@ fun OffersRoute(
         onSelectCategory = viewModel::onSelectCategory,
         onToggleBookmark = viewModel::toggleBookmark,
         onClearFilters = viewModel::onClearFilters,
+        onScheduleExpiryReminder = onScheduleExpiryReminder,
     )
 }
 
@@ -191,23 +203,42 @@ fun OffersScreen(
     onSelectCategory: (OfferCategory?) -> Unit = {},
     onToggleBookmark: (String) -> Unit = {},
     onClearFilters: () -> Unit = { onQueryChange("") },
+    onShareOffer: ((OfferCardItem) -> Unit)? = null,
+    onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
+    nowEpochMillisProvider: () -> Long = { System.currentTimeMillis() },
 ) {
+    val context = LocalContext.current
     val resources = LocalResources.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var activeSnackbarJob by remember { mutableStateOf<Job?>(null) }
     var showBrandPickerSheet by remember { mutableStateOf(false) }
 
-    val triggerCopyWithConfirmation: (String) -> Unit = { code ->
-        onCopyCode(code)
+    val showTransientSnackbar: (String) -> Unit = { message ->
         activeSnackbarJob?.cancel()
         snackbarHostState.currentSnackbarData?.dismiss()
         activeSnackbarJob =
             scope.launch {
-                snackbarHostState.showSnackbar(
-                    message = resources.getString(R.string.offers_copied_snackbar, code),
-                )
+                snackbarHostState.showSnackbar(message = message)
             }
+    }
+
+    val triggerCopyWithConfirmation: (String) -> Unit = { code ->
+        onCopyCode(code)
+        showTransientSnackbar(resources.getString(R.string.offers_copied_snackbar, code))
+    }
+
+    val triggerShareOffer: (OfferCardItem) -> Unit = { offer ->
+        if (onShareOffer != null) {
+            onShareOffer(offer)
+        } else {
+            val resolvedExpiry = resolveOfferExpiryLabelForShare(resources, offer)
+            val chooserTitle = resources.getString(R.string.offers_share_chooser_title)
+            val launched = launchShareOfferChooser(context, offer, resolvedExpiry, chooserTitle)
+            if (!launched) {
+                showTransientSnackbar(resources.getString(R.string.offers_share_unavailable_snackbar))
+            }
+        }
     }
 
     OffersEventEffect(
@@ -310,6 +341,7 @@ fun OffersScreen(
                         onMarkAsUsed = onMarkAsUsed,
                         onMarkAsActive = onMarkAsActive,
                         onToggleBookmark = onToggleBookmark,
+                        onShareOffer = triggerShareOffer,
                         onOpenSourceSms = onOpenSourceSms,
                         modifier = Modifier.weight(1f),
                     )
@@ -320,28 +352,19 @@ fun OffersScreen(
 
     val selectedOffer = state.selectedOffer
     if (selectedOffer != null) {
-        OfferDetailSheet(
-            offer = selectedOffer,
-            onDismissSheet = { onSelectOffer(null) },
-            onCopyCode = { code -> triggerCopyWithConfirmation(code) },
-            onOpenSourceSms = {
-                onSelectOffer(null)
-                onOpenSourceSms(selectedOffer.sourceSmsId, selectedOffer.senderAddress)
-            },
-            onToggleUsed = {
-                if (selectedOffer.isUsed) {
-                    onMarkAsActive(selectedOffer.offerId)
-                } else {
-                    onMarkAsUsed(selectedOffer.offerId)
-                }
-                onSelectOffer(null)
-            },
-            onDismissOffer = {
-                val dismissedOfferId = selectedOffer.offerId
-                onSelectOffer(null)
-                onDismissOffer(dismissedOfferId)
-            },
-            onToggleBookmark = { onToggleBookmark(selectedOffer.offerId) },
+        OfferDetailSheetHost(
+            selectedOffer = selectedOffer,
+            onSelectOffer = onSelectOffer,
+            onCopyCode = triggerCopyWithConfirmation,
+            onOpenSourceSms = onOpenSourceSms,
+            onMarkAsActive = onMarkAsActive,
+            onMarkAsUsed = onMarkAsUsed,
+            onDismissOffer = onDismissOffer,
+            onToggleBookmark = onToggleBookmark,
+            onShareOffer = triggerShareOffer,
+            onScheduleExpiryReminder = onScheduleExpiryReminder,
+            nowEpochMillisProvider = nowEpochMillisProvider,
+            onShowSnackbar = showTransientSnackbar,
         )
     }
 
@@ -356,6 +379,97 @@ fun OffersScreen(
             onDismiss = { showBrandPickerSheet = false },
         )
     }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun OfferDetailSheetHost(
+    selectedOffer: OfferCardItem,
+    onSelectOffer: (String?) -> Unit,
+    onCopyCode: (String) -> Unit,
+    onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
+    onMarkAsActive: (String) -> Unit,
+    onMarkAsUsed: (String) -> Unit,
+    onDismissOffer: (String) -> Unit,
+    onToggleBookmark: (String) -> Unit,
+    onShareOffer: (OfferCardItem) -> Unit,
+    onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)?,
+    nowEpochMillisProvider: () -> Long,
+    onShowSnackbar: (String) -> Unit,
+) {
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    var isSchedulingReminder by remember { mutableStateOf(false) }
+    var reminderErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedOffer.offerId) {
+        reminderErrorMessage = null
+        isSchedulingReminder = false
+    }
+
+    val canScheduleReminder =
+        onScheduleExpiryReminder != null &&
+            OfferShareAndReminderHelper.canScheduleExpiryReminder(
+                offer = selectedOffer,
+                nowEpochMillis = nowEpochMillisProvider(),
+            )
+    OfferDetailSheet(
+        offer = selectedOffer,
+        onDismissSheet = { onSelectOffer(null) },
+        onCopyCode = onCopyCode,
+        onOpenSourceSms = {
+            onSelectOffer(null)
+            onOpenSourceSms(selectedOffer.sourceSmsId, selectedOffer.senderAddress)
+        },
+        onToggleUsed = {
+            if (selectedOffer.isUsed) {
+                onMarkAsActive(selectedOffer.offerId)
+            } else {
+                onMarkAsUsed(selectedOffer.offerId)
+            }
+            onSelectOffer(null)
+        },
+        onDismissOffer = {
+            val dismissedOfferId = selectedOffer.offerId
+            onSelectOffer(null)
+            onDismissOffer(dismissedOfferId)
+        },
+        onToggleBookmark = { onToggleBookmark(selectedOffer.offerId) },
+        onShareOffer = { onShareOffer(selectedOffer) },
+        canScheduleReminder = canScheduleReminder,
+        isSchedulingReminder = isSchedulingReminder,
+        reminderErrorMessage = reminderErrorMessage,
+        onRemindBeforeExpiry = {
+            val scheduler = onScheduleExpiryReminder ?: return@OfferDetailSheet
+            val request =
+                OfferShareAndReminderHelper.buildExpiryReminderRequest(
+                    offer = selectedOffer,
+                    nowEpochMillis = nowEpochMillisProvider(),
+                )
+            if (request == null) {
+                reminderErrorMessage = resources.getString(R.string.offers_reminder_schedule_error)
+                return@OfferDetailSheet
+            }
+            reminderErrorMessage = null
+            isSchedulingReminder = true
+            scope.launch {
+                val result = runCatching { scheduler(request) }
+                isSchedulingReminder = false
+                result
+                    .onSuccess {
+                        onShowSnackbar(
+                            resources.getString(
+                                R.string.offers_reminder_scheduled_snackbar,
+                                selectedOffer.merchantDisplayName,
+                            ),
+                        )
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        reminderErrorMessage = resources.getString(R.string.offers_reminder_schedule_error)
+                    }
+            }
+        },
+    )
 }
 
 @Composable
@@ -531,6 +645,7 @@ private fun OffersFilterRow(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun OffersContentGrid(
     state: OffersUiState,
     onSelectOffer: (String?) -> Unit,
@@ -538,6 +653,7 @@ private fun OffersContentGrid(
     onMarkAsUsed: (String) -> Unit,
     onMarkAsActive: (String) -> Unit,
     onToggleBookmark: (String) -> Unit,
+    onShareOffer: (OfferCardItem) -> Unit,
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -604,6 +720,7 @@ private fun OffersContentGrid(
                     }
                 },
                 onToggleBookmark = { onToggleBookmark(offer.offerId) },
+                onShareOffer = { onShareOffer(offer) },
                 onOpenSourceSms = { onOpenSourceSms(offer.sourceSmsId, offer.senderAddress) },
             )
         }
@@ -752,6 +869,7 @@ private fun ExpiringTonightBanner(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun CouponGridCard(
     offer: OfferCardItem,
     paletteIndex: Int,
@@ -759,6 +877,7 @@ private fun CouponGridCard(
     onCopyCode: (String) -> Unit,
     onToggleUsed: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onShareOffer: () -> Unit,
     onOpenSourceSms: () -> Unit,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
@@ -933,6 +1052,20 @@ private fun CouponGridCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                IconButton(
+                    onClick = onShareOffer,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(OffersTestTags.shareButton(offer.offerId)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = stringResource(R.string.offers_share_cd, offer.merchantDisplayName),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }
@@ -1014,4 +1147,43 @@ private fun copyCouponCodeToClipboard(
 ) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.offers_clipboard_label), code))
+}
+
+private fun resolveOfferExpiryLabelForShare(
+    resources: android.content.res.Resources,
+    offer: OfferCardItem,
+): String =
+    when (val display = offer.expiryDisplay) {
+        null -> offer.expiryLabel
+        OfferExpiryDisplay.NoExpiry -> resources.getString(R.string.offers_expiry_none)
+        OfferExpiryDisplay.Expired -> resources.getString(R.string.offers_expiry_expired)
+        OfferExpiryDisplay.ExpiresTonight -> resources.getString(R.string.offers_expiry_tonight)
+        is OfferExpiryDisplay.DaysLeft ->
+            resources.getQuantityString(R.plurals.offers_expiry_days_left, display.days, display.days)
+        is OfferExpiryDisplay.OnDate ->
+            resources.getString(R.string.offers_expiry_on_date, display.formattedDate)
+    }
+
+private fun launchShareOfferChooser(
+    context: Context,
+    offer: OfferCardItem,
+    resolvedExpiryLabel: String,
+    chooserTitle: String,
+): Boolean {
+    val chooserIntent =
+        OfferShareAndReminderHelper.createShareOfferIntent(
+            offer = offer,
+            resolvedExpiryLabel = resolvedExpiryLabel,
+            chooserTitle = chooserTitle,
+        )
+    if (context !is Activity) {
+        chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching {
+        context.startActivity(chooserIntent)
+        true
+    }.getOrElse { throwable ->
+        if (throwable is CancellationException) throw throwable
+        false
+    }
 }
