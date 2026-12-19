@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import android.os.Build
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -28,10 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.Locale
 import java.util.UUID
-import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Singleton
 
@@ -113,7 +110,7 @@ fun formatTransactionTags(tags: List<String>): String = tags.joinToString(", ")
 
 /**
  * Resolves the user-visible label for [account], preferring a non-blank custom nickname
- * and falling back cleanly to the original [FinancialAccountRef.displayName].
+ * and falling back cleanly to the formatted [FinancialAccountRef.displayName].
  */
 fun resolveAccountDisplayName(
     account: FinancialAccountRef,
@@ -122,7 +119,7 @@ fun resolveAccountDisplayName(
     accountNicknames[account.accountId]
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
-        ?: account.displayName
+        ?: formatAccountDisplayLabel(account)
 
 internal const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
 
@@ -537,9 +534,8 @@ class RoomPassbookLocalMetadataStore(
     }
 
     private suspend fun migrateAndHydrateLocked() {
-        val prefsFile = resolveSharedPrefsFile(appContext, legacyPrefsName)
-        val backupFile = File("${prefsFile.absolutePath}.bak")
-        val shouldInspect = prefsFile.exists() || backupFile.exists() || isRobolectricRuntime()
+        val shouldInspect =
+            LegacyPassbookPrefsCleaner.shouldInspectLegacySharedPreferences(appContext, legacyPrefsName)
         if (shouldInspect && migrationCompleted.compareAndSet(false, true)) {
             val migrationResult =
                 runCatching {
@@ -599,44 +595,6 @@ class RoomPassbookLocalMetadataStore(
         internal const val METADATA_KEY_ANNOTATIONS: String = "passbook_local_transaction_annotations_json"
         internal const val METADATA_KEY_HIDDEN_ACCOUNTS: String = "passbook_local_hidden_account_ids_json"
         internal const val METADATA_KEY_ACCOUNT_NICKNAMES: String = "passbook_local_account_nicknames_json"
-
-        private fun isRobolectricRuntime(): Boolean = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-
-        internal fun resolveSharedPrefsFile(
-            context: Context,
-            prefsName: String,
-        ): File {
-            val dataDir = context.applicationInfo?.dataDir
-            return if (!dataDir.isNullOrBlank()) {
-                File(File(dataDir, "shared_prefs"), "$prefsName.xml")
-            } else {
-                File(File(context.filesDir.parentFile, "shared_prefs"), "$prefsName.xml")
-            }
-        }
-
-        internal fun deleteLegacySharedPreferencesFile(
-            context: Context,
-            prefsName: String,
-        ) {
-            runCatching {
-                context
-                    .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-                    .edit()
-                    .clear()
-                    .commit()
-            }
-            runCatching {
-                context.deleteSharedPreferences(prefsName)
-            }
-            val xmlFile = resolveSharedPrefsFile(context, prefsName)
-            if (xmlFile.exists()) {
-                runCatching { xmlFile.delete() }
-            }
-            val backupFile = File("${xmlFile.absolutePath}.bak")
-            if (backupFile.exists()) {
-                runCatching { backupFile.delete() }
-            }
-        }
     }
 }
 
@@ -711,33 +669,11 @@ internal fun seedAnnotations(
     return merged
 }
 
-internal object PassbookLocalMetadataStoreRegistry {
-    private val lock = Any()
-    private val storesByAppContext = WeakHashMap<Context, PassbookLocalMetadataStore>()
-
-    fun register(
-        context: Context,
-        store: PassbookLocalMetadataStore,
-    ) {
-        val appContext = context.applicationContext
-        synchronized(lock) {
-            storesByAppContext[appContext] = store
-        }
-    }
-
-    fun getOrCreate(context: Context): PassbookLocalMetadataStore {
-        val appContext = context.applicationContext
-        return synchronized(lock) {
-            storesByAppContext.getOrPut(appContext) {
-                InMemoryPassbookLocalMetadataStore().also { fallback ->
-                    DatabaseDataErasureNotifier.registerListener {
-                        fallback.clearAll()
-                    }
-                }
-            }
-        }
-    }
-}
+internal object PassbookLocalMetadataStoreRegistry :
+    PassbookStoreRegistry<PassbookLocalMetadataStore>(
+        createFallback = { InMemoryPassbookLocalMetadataStore() },
+        onEraseFallback = { store -> store.clearAll() },
+    )
 
 @Module
 @InstallIn(SingletonComponent::class)

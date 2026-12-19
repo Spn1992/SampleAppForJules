@@ -254,6 +254,7 @@ open class PassbookLedgerEngine(
 
         var rowsReordered = false
         var lastTimestamp = sortedExisting.lastOrNull()?.occurredAtEpochMillis ?: 0L
+        val supersededAccountIds = HashSet<String>()
         for (sms in sortedNew) {
             if (sms.smsId in existingSourceIds) continue
             val extracted = extractWithCache(sms, alreadyGated) ?: continue
@@ -263,7 +264,7 @@ open class PassbookLedgerEngine(
             } else {
                 lastTimestamp = extracted.occurredAtEpochMillis
             }
-            if (reconcileExtractedTransaction(ledgerRows, index, extracted)) {
+            if (reconcileExtractedTransaction(ledgerRows, index, extracted, supersededAccountIds)) {
                 rowsReordered = true
             }
         }
@@ -277,12 +278,21 @@ open class PassbookLedgerEngine(
             ledgerRows.sortBy { it.occurredAtEpochMillis }
         }
         val overriddenRows = applyUserOverrides(ledgerRows, userOverrides)
+        val filteredPersistedAccounts =
+            if (persistedAccounts != null && supersededAccountIds.isNotEmpty()) {
+                val activeAccountIds = overriddenRows.mapTo(HashSet()) { it.accountId }
+                persistedAccounts.filterNot {
+                    it.accountId in supersededAccountIds && it.accountId !in activeAccountIds
+                }
+            } else {
+                persistedAccounts
+            }
         return buildMonthlySummary(
             rows = overriddenRows,
             referenceTimeEpochMillis = effectiveReferenceTime,
             monthLabelOverride = monthLabelOverride,
             rowTimeOrder = RowTimeOrder.ASCENDING,
-            persistedAccounts = persistedAccounts,
+            persistedAccounts = filteredPersistedAccounts,
         )
     }
 
@@ -545,6 +555,7 @@ open class PassbookLedgerEngine(
         ledgerRows: MutableList<FinancialTransaction>,
         index: LedgerReconciliationIndex,
         extracted: FinancialTransaction,
+        supersededAccountIds: MutableSet<String>? = null,
     ): Boolean {
         // 1. Deduplicate identical settled debits reported by both UPI app + Bank (same 12-digit RRN + amount)
         val duplicateIdx = index.findDuplicateDebitIndex(extracted)
@@ -552,6 +563,9 @@ open class PassbookLedgerEngine(
             val existing = ledgerRows[duplicateIdx]
             val merged = mergeDuplicateDebit(existing, extracted)
             ledgerRows[duplicateIdx] = merged
+            if (supersededAccountIds != null && existing.accountId != merged.accountId) {
+                supersededAccountIds.add(existing.accountId)
+            }
             return merged.occurredAtEpochMillis > existing.occurredAtEpochMillis &&
                 duplicateIdx < ledgerRows.lastIndex
         }
@@ -715,10 +729,18 @@ open class PassbookLedgerEngine(
         incoming: FinancialTransaction,
     ): FinancialTransaction {
         val preferIncomingBalance = incoming.reportedBalanceAfterPaise != null
+        val resolvedLast4 =
+            when {
+                preferIncomingBalance && incoming.last4 != IndianFinancialSmsExtractor.UNKNOWN_LAST4 -> incoming.last4
+                existing.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4 -> incoming.last4
+                else -> existing.last4
+            }
         return existing.copy(
             pairedSourceSmsId = existing.pairedSourceSmsId ?: incoming.sourceSmsId,
             institution = if (preferIncomingBalance) incoming.institution else existing.institution,
             accountId = if (preferIncomingBalance) incoming.accountId else existing.accountId,
+            accountKind = if (preferIncomingBalance) incoming.accountKind else existing.accountKind,
+            last4 = resolvedLast4,
             reportedBalanceAfterPaise = incoming.reportedBalanceAfterPaise ?: existing.reportedBalanceAfterPaise,
             availableLimitAfterPaise = incoming.availableLimitAfterPaise ?: existing.availableLimitAfterPaise,
             occurredAtEpochMillis = maxOf(existing.occurredAtEpochMillis, incoming.occurredAtEpochMillis),
@@ -844,7 +866,7 @@ open class PassbookLedgerEngine(
                 FinancialAccountRef(
                     accountId = accountId,
                     institution = latest.institution,
-                    displayName = "${latest.institution} ··${latest.last4}",
+                    displayName = formatAccountDisplayName(latest.institution, latest.last4),
                     accountKind = latest.accountKind,
                     last4 = latest.last4,
                     reportedBalancePaise = latestWithBalance?.reportedBalanceAfterPaise,
@@ -937,7 +959,7 @@ open class PassbookLedgerEngine(
             sourceSmsId = txn.sourceSmsId,
             linkedTransactionId = txn.id,
             title = "${txn.merchantDisplayName} AutoPay",
-            provider = "${txn.institution} ··${txn.last4}",
+            provider = formatAccountDisplayName(txn.institution, txn.last4),
             amountPaise = txn.amountPaise,
             dueAtEpochMillis = txn.scheduledDebitEpochMillis ?: txn.occurredAtEpochMillis,
             umnOrMandateRef = txn.umnOrMandateRef,
@@ -945,6 +967,16 @@ open class PassbookLedgerEngine(
             state = reminderState,
         )
     }
+
+    private fun formatAccountDisplayName(
+        institution: String,
+        last4: String,
+    ): String =
+        if (last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+            institution
+        } else {
+            "$institution ··$last4"
+        }
 
     private fun buildSpendChartBuckets(
         autoPayPaise: Long,

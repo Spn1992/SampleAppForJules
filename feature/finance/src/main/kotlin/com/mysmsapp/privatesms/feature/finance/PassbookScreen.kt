@@ -35,9 +35,9 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Fingerprint
@@ -109,6 +109,7 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1138,7 +1139,7 @@ private fun NetSpendMonthHeaderRow(
                             .testTag("passbook_prev_month_btn"),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.ChevronLeft,
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                         contentDescription = stringResource(R.string.passbook_prev_month_cd),
                     )
                 }
@@ -1151,7 +1152,7 @@ private fun NetSpendMonthHeaderRow(
                             .testTag("passbook_next_month_btn"),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                         contentDescription = stringResource(R.string.passbook_next_month_cd),
                     )
                 }
@@ -1379,8 +1380,14 @@ private fun UpcomingAutoPayBanner(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        val accountText =
+                            if (notice.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                                shortBank
+                            } else {
+                                "$shortBank ··${notice.last4}"
+                            }
                         Text(
-                            text = "${notice.merchantDisplayName} · $shortBank ··${notice.last4}",
+                            text = "${notice.merchantDisplayName} · $accountText",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
@@ -1674,7 +1681,13 @@ private fun TransactionDetailOverlay(
                                 PassbookDateFormatters.formatDayMonth(transaction.occurredAtEpochMillis),
                             )} · ${InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise)}"
                         } else {
-                            "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(
+                            val accountLabel =
+                                if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                                    transaction.institution
+                                } else {
+                                    "${transaction.institution} ··${transaction.last4}"
+                                }
+                            "$accountLabel · ${InrCurrencyFormatter.formatRupeesFromPaise(
                                 transaction.amountPaise,
                             )}"
                         }
