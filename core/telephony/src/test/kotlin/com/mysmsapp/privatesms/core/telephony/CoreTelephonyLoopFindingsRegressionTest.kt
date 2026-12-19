@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
@@ -393,17 +394,24 @@ class CoreTelephonyLoopFindingsRegressionTest {
 
                     override fun isSavedContact(phoneNumber: String): Boolean = false
                 }
+            val sorter = NoOpInboxSorter()
             val hooks =
                 DefaultMmsTransferLifecycleHooks(
                     notificationDispatcher = recordingDispatcher,
-                    backgroundInboxSorter = NoOpInboxSorter(),
-                    telephonySyncReconciler = reconciler,
-                    contactsResolver = unknownContactsResolver,
-                    preferenceReader = TelephonyMetadataPreferenceReader(context = context, appMetadataDao = db.appMetadataDao()),
-                    passbookDao = db.passbookDao(),
-                    threadTriageStateDao = db.threadTriageStateDao(),
-                    trustedSenderDao = db.trustedSenderDao(),
-                    isUserUnlocked = { true },
+                    backgroundInboxSorter = sorter,
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = null,
+                            notificationDispatcher = recordingDispatcher,
+                            backgroundInboxSorter = sorter,
+                            telephonySyncReconciler = reconciler,
+                            contactsResolver = unknownContactsResolver,
+                            preferenceReader = TelephonyMetadataPreferenceReader(context = context, appMetadataDao = db.appMetadataDao()),
+                            passbookDao = db.passbookDao(),
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                            trustedSenderDao = db.trustedSenderDao(),
+                            isUserUnlocked = { true },
+                        ),
                 )
 
             hooks.onInboundMmsDownloadFailedSuspend(

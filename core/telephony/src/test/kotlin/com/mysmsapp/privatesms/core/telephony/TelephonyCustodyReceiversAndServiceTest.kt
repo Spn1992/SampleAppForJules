@@ -39,6 +39,7 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
@@ -349,9 +350,13 @@ class TelephonyCustodyReceiversAndServiceTest {
                     context = context,
                     smsTransportGateway = recordingTransport,
                     mobileDataChecker = mobileDataChecker,
-                    notificationDispatcher = notifications,
-                    backgroundInboxSorter = sorter,
-                    notificationPrivacyFilter = defaultPrivacyFilter,
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = context,
+                            notificationDispatcher = notifications,
+                            backgroundInboxSorter = sorter,
+                            notificationPrivacyFilter = defaultPrivacyFilter,
+                        ),
                 )
             val receiver =
                 WapPushDeliverReceiver(
@@ -935,9 +940,13 @@ class TelephonyCustodyReceiversAndServiceTest {
                     context = context,
                     smsTransportGateway = AndroidSmsTransportGateway(context),
                     mobileDataChecker = SystemMobileDataAvailabilityChecker(context),
-                    notificationDispatcher = recordingDispatcher,
-                    backgroundInboxSorter = sorter,
-                    notificationPrivacyFilter = filter,
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = context,
+                            notificationDispatcher = recordingDispatcher,
+                            backgroundInboxSorter = sorter,
+                            notificationPrivacyFilter = filter,
+                        ),
                 ).persistAndDownloadInboundMms(mmsBytes, subId = 1, receivedAtEpochMs = 1_730_000_005_000L)
             }
 

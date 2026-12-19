@@ -377,7 +377,10 @@ class AndroidMmsProviderPersistenceAdapter
             supersededNotificationMmsId: Long?,
         ): Long {
             requireInboundCustodyAuthorized()
-            val threadId = resolveOrFallbackThreadId(resolveInboundGroupParticipants(pdu))
+            val threadId =
+                resolveOrFallbackThreadId(
+                    resolveInboundMmsGroupParticipants(pdu = pdu, activeSimProvider = activeSimProvider),
+                )
 
             val carrierSentAt =
                 if (pdu.dateEpochSeconds > 0L) {
@@ -413,31 +416,6 @@ class AndroidMmsProviderPersistenceAdapter
                 runCatching { resolver.delete(notifUri, null, null) }
             }
             return mmsId
-        }
-
-        private fun resolveInboundGroupParticipants(pdu: RetrieveConfPdu): Set<String> {
-            val rawParticipants =
-                buildList {
-                    listOfNotNull(pdu.from)
-                        .plus(pdu.to)
-                        .plus(pdu.cc)
-                        .forEach { addr ->
-                            addr.address
-                                .trim()
-                                .takeIf { it.isNotEmpty() && !it.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true) }
-                                ?.let(::add)
-                        }
-                }
-            val selfNumbers =
-                if (activeSimProvider.hasReadPhoneStatePermission()) {
-                    activeSimProvider.getActiveSimPhoneNumbers()
-                } else {
-                    emptySet()
-                }
-            return ActiveSimProvider
-                .filterOutSelfNumbers(rawParticipants, selfNumbers)
-                .ifEmpty { rawParticipants.distinct() }
-                .toSet()
         }
 
         private fun buildRetrievedMmsContentValues(
@@ -783,3 +761,40 @@ class AndroidMmsProviderPersistenceAdapter
             fun isConfirmedDelivered(record: PersistedMmsRecord): Boolean = record.deliveryStatus == MmsDeliveryStatus.RETRIEVED.wireOctet
         }
     }
+
+internal fun resolveActiveSimSelfNumbers(activeSimProvider: ActiveSimProvider): Set<String> =
+    runCatching {
+        if (activeSimProvider.hasReadPhoneStatePermission()) {
+            activeSimProvider.getActiveSimPhoneNumbers()
+        } else {
+            emptySet()
+        }
+    }.getOrDefault(emptySet())
+
+internal fun resolveInboundMmsGroupParticipants(
+    pdu: RetrieveConfPdu,
+    activeSimProvider: ActiveSimProvider,
+): Set<String> {
+    val rawParticipants =
+        buildList {
+            listOfNotNull(pdu.from)
+                .plus(pdu.to)
+                .plus(pdu.cc)
+                .forEach { addr ->
+                    addr.address
+                        .trim()
+                        .takeIf {
+                            it.isNotEmpty() &&
+                                !it.equals(
+                                    AndroidMmsProviderPersistenceAdapter.INSERT_ADDRESS_TOKEN_SENTINEL,
+                                    ignoreCase = true,
+                                )
+                        }?.let(::add)
+                }
+        }
+    val selfNumbers = resolveActiveSimSelfNumbers(activeSimProvider)
+    return ActiveSimProvider
+        .filterOutSelfNumbers(rawParticipants, selfNumbers)
+        .ifEmpty { rawParticipants.distinct() }
+        .toSet()
+}

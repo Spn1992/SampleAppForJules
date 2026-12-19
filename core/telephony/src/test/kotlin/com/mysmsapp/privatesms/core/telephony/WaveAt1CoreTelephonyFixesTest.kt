@@ -38,6 +38,7 @@ import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
@@ -385,34 +386,47 @@ class WaveAt1CoreTelephonyFixesTest {
                 object : MobileDataAvailabilityChecker {
                     override fun isMobileDataAvailable(): Boolean = false
                 },
-            notificationDispatcher = dispatcher,
-            backgroundInboxSorter = WaveAt1NoOpInboxSorter(),
-            notificationPrivacyFilter = privacyFilter,
-            contactsResolver = WaveAt1EmptyPermissionGrantedContactsResolver(),
-            passbookDao = database.passbookDao(),
-            threadTriageStateDao = database.threadTriageStateDao(),
-            scopedMoveRuleDao = database.scopedMoveRuleDao(),
-            keywordSortingRuleDao = database.keywordSortingRuleDao(),
-            trustedSenderDao = database.trustedSenderDao(),
+            postPersistenceCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = WaveAt1NoOpInboxSorter(),
+                    notificationPrivacyFilter = privacyFilter,
+                    contactsResolver = WaveAt1EmptyPermissionGrantedContactsResolver(),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    keywordSortingRuleDao = database.keywordSortingRuleDao(),
+                    trustedSenderDao = database.trustedSenderDao(),
+                ),
         )
 
     private fun buildMmsTransferHooks(
         dispatcher: WaveAt1RecordingDispatcher,
         privacyFilter: MessageNotificationPrivacyFilter,
         preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
-    ): DefaultMmsTransferLifecycleHooks =
-        DefaultMmsTransferLifecycleHooks(
+    ): DefaultMmsTransferLifecycleHooks {
+        val sorter = WaveAt1NoOpInboxSorter()
+        return DefaultMmsTransferLifecycleHooks(
             notificationDispatcher = dispatcher,
-            backgroundInboxSorter = WaveAt1NoOpInboxSorter(),
-            notificationPrivacyFilter = privacyFilter,
-            contactsResolver = WaveAt1EmptyPermissionGrantedContactsResolver(),
-            preferenceReader = preferenceReader,
-            passbookDao = database.passbookDao(),
-            threadTriageStateDao = database.threadTriageStateDao(),
-            scopedMoveRuleDao = database.scopedMoveRuleDao(),
-            keywordSortingRuleDao = database.keywordSortingRuleDao(),
-            trustedSenderDao = database.trustedSenderDao(),
+            backgroundInboxSorter = sorter,
+            postPersistenceCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    contactsResolver = WaveAt1EmptyPermissionGrantedContactsResolver(),
+                    preferenceReader = preferenceReader,
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    keywordSortingRuleDao = database.keywordSortingRuleDao(),
+                    trustedSenderDao = database.trustedSenderDao(),
+                    isUserUnlocked = { true },
+                ),
         )
+    }
 }
 
 private suspend fun seedPromoRules(
