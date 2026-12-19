@@ -22,6 +22,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenu
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -168,13 +169,14 @@ class WaveAl3ComposeParityTest {
 
         composeRule.setContent {
             MySmsTheme {
-                ComposeAttachPickerMenu(
+                AttachmentPickerMenu(
                     expanded = true,
                     onDismissRequest = {},
                     onAttachVisualMediaClick = { mediaClicks++ },
                     onAttachContactClick = { contactClicks++ },
                     onAttachDocumentClick = { fileClicks++ },
                     onFallbackAttachClick = {},
+                    testTags = ComposeAttachPickerMenuTestTags,
                 )
             }
         }
@@ -201,13 +203,14 @@ class WaveAl3ComposeParityTest {
 
         composeRule.setContent {
             MySmsTheme {
-                ComposeAttachPickerMenu(
+                AttachmentPickerMenu(
                     expanded = true,
                     onDismissRequest = {},
                     onAttachVisualMediaClick = {},
                     onAttachContactClick = null,
                     onAttachDocumentClick = { fileClicks++ },
                     onFallbackAttachClick = {},
+                    testTags = ComposeAttachPickerMenuTestTags,
                 )
             }
         }

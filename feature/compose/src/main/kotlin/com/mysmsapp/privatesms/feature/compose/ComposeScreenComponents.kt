@@ -21,11 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ContactPage
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenu
+import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenuTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
@@ -63,6 +60,13 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
+
+internal val ComposeAttachPickerMenuTestTags =
+    AttachmentPickerMenuTestTags(
+        media = ComposeTestTags.ATTACH_MENU_MEDIA,
+        contact = ComposeTestTags.ATTACH_MENU_CONTACT,
+        files = ComposeTestTags.ATTACH_MENU_FILES,
+    )
 
 @Composable
 internal fun ComposeControlsAndCounterRow(
@@ -82,6 +86,7 @@ internal fun ComposeControlsAndCounterRow(
         remember(uiState.availableSims) {
             uiState.availableSims.map { SimSelectorOption(it.subscriptionId, it.chipLabel) }
         }
+    val simChipColors = rememberComposeSimChipColors(uiState)
     val combinedBodyWithSignature =
         remember(uiState.body, uiState.activeSignature) {
             SmsSignatureResolver.applySignatureToBody(
@@ -113,8 +118,8 @@ internal fun ComposeControlsAndCounterRow(
                 onSelectSim = onSelectSim,
                 onRequestSimPermissionRationale = onRequestSimPermissionRationale,
                 chipTestTag = ComposeTestTags.SIM_CHIP,
-                borderColor = MaterialTheme.colorScheme.outline,
-                contentColor = MaterialTheme.colorScheme.primary,
+                borderColor = simChipColors.borderColor,
+                contentColor = simChipColors.contentColor,
                 labelStyle = MaterialTheme.typography.labelMedium,
             )
 
@@ -152,13 +157,14 @@ internal fun ComposeControlsAndCounterRow(
                 }
 
                 if (hasSplitPickers) {
-                    ComposeAttachPickerMenu(
+                    AttachmentPickerMenu(
                         expanded = attachMenuExpanded,
                         onDismissRequest = { attachMenuExpanded = false },
                         onFallbackAttachClick = onAttachClick,
                         onAttachVisualMediaClick = onAttachVisualMediaClick,
                         onAttachContactClick = onAttachContactClick,
                         onAttachDocumentClick = onAttachDocumentClick,
+                        testTags = ComposeAttachPickerMenuTestTags,
                     )
                 }
             }
@@ -347,83 +353,6 @@ internal fun ComposeSignatureSection(
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun ComposeAttachPickerMenu(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    onFallbackAttachClick: () -> Unit,
-    onAttachVisualMediaClick: (() -> Unit)?,
-    onAttachContactClick: (() -> Unit)?,
-    onAttachDocumentClick: (() -> Unit)?,
-) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismissRequest,
-    ) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.compose_attach_menu_media)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.PhotoLibrary,
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onDismissRequest()
-                (onAttachVisualMediaClick ?: onFallbackAttachClick).invoke()
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ComposeTestTags.ATTACH_MENU_MEDIA),
-        )
-        if (onAttachContactClick != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.compose_attach_menu_contact)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.ContactPage,
-                        contentDescription = null,
-                    )
-                },
-                onClick = {
-                    onDismissRequest()
-                    onAttachContactClick()
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(ComposeTestTags.ATTACH_MENU_CONTACT),
-            )
-        }
-        DropdownMenuItem(
-            text = {
-                Text(
-                    if (onAttachContactClick != null) {
-                        stringResource(R.string.compose_attach_menu_files)
-                    } else {
-                        stringResource(R.string.compose_attach_menu_files_fallback)
-                    },
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Description,
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onDismissRequest()
-                (onAttachDocumentClick ?: onFallbackAttachClick).invoke()
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(ComposeTestTags.ATTACH_MENU_FILES),
-        )
     }
 }
 
