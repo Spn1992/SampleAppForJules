@@ -4,11 +4,15 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.net.Uri
+import android.provider.Settings
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.nio.charset.StandardCharsets
@@ -16,6 +20,20 @@ import java.security.MessageDigest
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Result of evaluating timed snooze metadata (`chat_snooze:*`) for a conversation.
+ */
+enum class ChatSnoozeStatus {
+    /** No timed snooze metadata exists for the conversation. */
+    NONE,
+
+    /** A timed snooze window is currently active (`snoozeUntil > nowMillis`). */
+    ACTIVE,
+
+    /** A timed snooze window had expired (`snoozeUntil <= nowMillis`) and was cleaned up. */
+    EXPIRED_AND_CLEARED,
+}
 
 /**
  * Manages PII-free dynamic Android [NotificationChannel]s for conversations with custom
@@ -27,6 +45,7 @@ import javax.inject.Singleton
  * numbers, even while Whole-App Lock is active.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class PerThreadNotificationChannelManager
     @Inject
     constructor(
@@ -34,6 +53,39 @@ class PerThreadNotificationChannelManager
     ) {
         fun ensureChannelForPreference(preference: ConversationNotificationPreferenceEntity): String =
             ensurePerThreadChannel(context = context, preference = preference)
+
+        @Suppress("LongParameterList")
+        fun ensureChannelForConversation(
+            threadId: Long?,
+            sender: String?,
+            alertLevel: ConversationAlertLevel = ConversationAlertLevel.DEFAULT,
+            soundUri: String? = null,
+            vibrationEnabled: Boolean? = null,
+            bypassDnd: Boolean = false,
+        ): String =
+            Companion.ensureChannelForConversation(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+                alertLevel = alertLevel,
+                soundUri = soundUri,
+                vibrationEnabled = vibrationEnabled,
+                bypassDnd = bypassDnd,
+            )
+
+        fun buildChannelSettingsIntent(
+            threadId: Long?,
+            sender: String?,
+            alertLevel: ConversationAlertLevel = ConversationAlertLevel.DEFAULT,
+            preference: ConversationNotificationPreferenceEntity? = null,
+        ): Intent =
+            Companion.buildChannelSettingsIntent(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+                alertLevel = alertLevel,
+                preference = preference,
+            )
 
         fun deleteChannelForThreadKey(threadKey: String) {
             deletePerThreadChannel(context = context, threadKey = threadKey)
@@ -45,8 +97,11 @@ class PerThreadNotificationChannelManager
 
         fun deleteAllPerThreadChannels(): Int = Companion.deleteAllPerThreadChannels(context = context)
 
+        @Suppress("TooManyFunctions")
         companion object {
             const val CHANNEL_PREFIX: String = "thread_custom_"
+            const val CHAT_SNOOZE_METADATA_PREFIX: String = "chat_snooze:"
+            const val CHAT_NOTIF_MODE_METADATA_PREFIX: String = "chat_notif_mode:"
             private const val HASH_HEX_LENGTH: Int = 16
 
             fun isPerThreadChannelId(channelId: String?): Boolean = !channelId.isNullOrBlank() && channelId.startsWith(CHANNEL_PREFIX)
@@ -64,6 +119,27 @@ class PerThreadNotificationChannelManager
                         }
                     }
                 return "$CHANNEL_PREFIX$hex"
+            }
+
+            /**
+             * Returns the canonical thread key for a conversation (`"thread:<id>"` when [threadId]
+             * is positive, otherwise `"sender:<normalized>"` or `"sender:<lower>"`).
+             */
+            fun canonicalThreadKey(
+                threadId: Long?,
+                sender: String?,
+            ): String? {
+                if (threadId != null && threadId > 0L) {
+                    return "thread:$threadId"
+                }
+                val trimmedSender = sender.orEmpty().trim()
+                if (trimmedSender.isEmpty()) return null
+                val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+                return if (normalized.isNotEmpty()) {
+                    "sender:$normalized"
+                } else {
+                    "sender:${trimmedSender.lowercase(Locale.ROOT)}"
+                }
             }
 
             /**
@@ -91,6 +167,86 @@ class PerThreadNotificationChannelManager
             }
 
             /**
+             * Returns candidate `app_metadata` keys for timed chat snooze (`chat_snooze:*`),
+             * covering both `feature/inbox` (`thread_<id>`, `<normalized>`) and canonical
+             * (`thread:<id>`, `sender:<normalized>`, `sender:<lower>`) key formats.
+             */
+            fun candidateSnoozeMetadataKeys(
+                threadId: Long?,
+                sender: String?,
+            ): List<String> {
+                val keys = LinkedHashSet<String>(6)
+                if (threadId != null && threadId > 0L) {
+                    keys.add("${CHAT_SNOOZE_METADATA_PREFIX}thread_$threadId")
+                    keys.add("${CHAT_SNOOZE_METADATA_PREFIX}thread:$threadId")
+                }
+                val trimmedSender = sender.orEmpty().trim()
+                if (trimmedSender.isNotEmpty()) {
+                    val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+                    val lower = trimmedSender.lowercase(Locale.ROOT)
+                    if (normalized.isNotEmpty()) {
+                        keys.add("$CHAT_SNOOZE_METADATA_PREFIX$normalized")
+                        keys.add("${CHAT_SNOOZE_METADATA_PREFIX}sender:$normalized")
+                    }
+                    keys.add("$CHAT_SNOOZE_METADATA_PREFIX$lower")
+                    keys.add("${CHAT_SNOOZE_METADATA_PREFIX}sender:$lower")
+                }
+                return keys.toList()
+            }
+
+            /**
+             * Returns candidate `(metadataKey, canonicalThreadKey)` pairs for `chat_notif_mode:*`
+             * lookup in priority order.
+             */
+            fun candidateNotificationModeMetadataKeys(
+                threadId: Long?,
+                sender: String?,
+            ): List<Pair<String, String>> {
+                val pairs = LinkedHashMap<String, String>(4)
+                for (threadKey in candidateThreadKeys(threadId = threadId, sender = sender)) {
+                    pairs["$CHAT_NOTIF_MODE_METADATA_PREFIX$threadKey"] = threadKey
+                }
+                if (threadId != null && threadId > 0L) {
+                    pairs["${CHAT_NOTIF_MODE_METADATA_PREFIX}thread_$threadId"] = "thread:$threadId"
+                }
+                return pairs.entries.map { it.key to it.value }
+            }
+
+            /**
+             * Parses persisted per-chat alert level strings from either
+             * `ConversationNotificationPreferenceEntity` (`HIGH_PRIORITY`, `SILENT`, `MUTED`,
+             * `DEFAULT`) or `chat_notif_mode:` metadata (`PRIORITY`, `SILENT`, `DEFAULT`).
+             */
+            fun parseAlertLevel(raw: String?): ConversationAlertLevel =
+                when (raw?.trim()?.uppercase(Locale.ROOT)) {
+                    "PRIORITY",
+                    ConversationAlertLevel.HIGH_PRIORITY.name,
+                    -> ConversationAlertLevel.HIGH_PRIORITY
+                    ConversationAlertLevel.SILENT.name -> ConversationAlertLevel.SILENT
+                    ConversationAlertLevel.MUTED.name -> ConversationAlertLevel.MUTED
+                    else -> ConversationAlertLevel.DEFAULT
+                }
+
+            fun resolveEffectiveAlertLevel(preference: ConversationNotificationPreferenceEntity): ConversationAlertLevel =
+                if (preference.isMuted) {
+                    ConversationAlertLevel.MUTED
+                } else {
+                    parseAlertLevel(preference.alertLevel)
+                }
+
+            fun hasEffectiveCustomChannelOverrides(preference: ConversationNotificationPreferenceEntity): Boolean {
+                val alertLevel = resolveEffectiveAlertLevel(preference)
+                return alertLevel != ConversationAlertLevel.MUTED &&
+                    (
+                        alertLevel != ConversationAlertLevel.DEFAULT ||
+                            preference.soundUri != null ||
+                            preference.vibrationEnabled != null ||
+                            preference.bypassDnd ||
+                            !preference.customChannelId.isNullOrBlank()
+                    )
+            }
+
+            /**
              * Resolves the highest-priority [ConversationNotificationPreferenceEntity] for a
              * conversation in a single batched database query.
              */
@@ -105,6 +261,328 @@ class PerThreadNotificationChannelManager
                 return keys.firstNotNullOfOrNull { key -> matchesByKey[key] }
             }
 
+            /**
+             * Resolves the effective per-chat notification preference by combining
+             * [ConversationNotificationPreferenceDao] with `chat_notif_mode:` entries in
+             * [AppMetadataDao] (supporting `PRIORITY` / `HIGH_PRIORITY` / `SILENT` / `DEFAULT`).
+             */
+            suspend fun resolveEffectivePreferenceForConversation(
+                preferenceDao: ConversationNotificationPreferenceDao?,
+                appMetadataDao: AppMetadataDao?,
+                threadId: Long?,
+                sender: String?,
+            ): ConversationNotificationPreferenceEntity? {
+                val dbPref =
+                    preferenceDao?.let { dao ->
+                        runCatching {
+                            resolvePreferenceForConversation(dao = dao, threadId = threadId, sender = sender)
+                        }.getOrNull()
+                    }
+                val metadataMatch =
+                    appMetadataDao?.let { dao ->
+                        runCatching {
+                            candidateNotificationModeMetadataKeys(threadId = threadId, sender = sender)
+                                .firstNotNullOfOrNull { (metadataKey, canonicalKey) ->
+                                    dao.getByKey(metadataKey)?.let { entity -> canonicalKey to entity }
+                                }
+                        }.getOrNull()
+                    } ?: return dbPref
+                return mergePreferenceWithMetadata(
+                    dbPref = dbPref,
+                    metadataThreadKey = metadataMatch.first,
+                    metadataValue = metadataMatch.second.metadataValue,
+                    metadataUpdatedAt = metadataMatch.second.updatedAtEpochMillis,
+                )
+            }
+
+            private fun mergePreferenceWithMetadata(
+                dbPref: ConversationNotificationPreferenceEntity?,
+                metadataThreadKey: String,
+                metadataValue: String,
+                metadataUpdatedAt: Long,
+            ): ConversationNotificationPreferenceEntity? {
+                val metadataAlertLevel = parseAlertLevel(metadataValue)
+                if (dbPref == null) {
+                    if (metadataAlertLevel == ConversationAlertLevel.DEFAULT) return null
+                    return ConversationNotificationPreferenceEntity(
+                        threadKey = metadataThreadKey,
+                        alertLevel = metadataAlertLevel.name,
+                        isMuted = metadataAlertLevel == ConversationAlertLevel.MUTED,
+                        updatedAtEpochMillis = metadataUpdatedAt,
+                    )
+                }
+                val dbAlertLevel = resolveEffectiveAlertLevel(dbPref)
+                if (dbAlertLevel == ConversationAlertLevel.MUTED) return dbPref
+                val shouldApplyMetadataLevel =
+                    if (dbAlertLevel == ConversationAlertLevel.DEFAULT) {
+                        metadataAlertLevel != ConversationAlertLevel.DEFAULT &&
+                            (dbPref.updatedAtEpochMillis == 0L || metadataUpdatedAt >= dbPref.updatedAtEpochMillis)
+                    } else {
+                        metadataUpdatedAt > dbPref.updatedAtEpochMillis
+                    }
+                return if (shouldApplyMetadataLevel) {
+                    dbPref.copy(
+                        alertLevel = metadataAlertLevel.name,
+                        isMuted = metadataAlertLevel == ConversationAlertLevel.MUTED,
+                        updatedAtEpochMillis = metadataUpdatedAt,
+                    )
+                } else {
+                    dbPref
+                }
+            }
+
+            /**
+             * Evaluates timed snooze metadata (`chat_snooze:*`) for a conversation against
+             * [nowMillis].
+             *
+             * - If any matching snooze window is still active (`snoozeUntil > nowMillis`), returns
+             *   [ChatSnoozeStatus.ACTIVE].
+             * - If all matching snooze windows have expired (`snoozeUntil <= nowMillis`), deletes
+             *   the expired snooze metadata keys and clears any snooze-leaked `isMuted` state in
+             *   [threadTriageStateDao] and [conversationNotificationPreferenceDao], returning
+             *   [ChatSnoozeStatus.EXPIRED_AND_CLEARED].
+             * - Otherwise returns [ChatSnoozeStatus.NONE].
+             */
+            @Suppress("CyclomaticComplexMethod", "LongParameterList", "ReturnCount")
+            suspend fun reconcileChatSnoozeState(
+                appMetadataDao: AppMetadataDao?,
+                threadTriageStateDao: ThreadTriageStateDao?,
+                conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
+                threadId: Long?,
+                sender: String?,
+                nowMillis: Long = System.currentTimeMillis(),
+            ): ChatSnoozeStatus {
+                val metadataDao = appMetadataDao ?: return ChatSnoozeStatus.NONE
+                val snoozeKeys = candidateSnoozeMetadataKeys(threadId = threadId, sender = sender)
+                if (snoozeKeys.isEmpty()) return ChatSnoozeStatus.NONE
+
+                var hasActiveSnooze = false
+                val expiredKeys = mutableListOf<String>()
+                for (key in snoozeKeys) {
+                    val storedUntil =
+                        runCatching {
+                            metadataDao
+                                .getByKey(key)
+                                ?.metadataValue
+                                ?.trim()
+                                ?.toLongOrNull()
+                        }.getOrNull() ?: continue
+                    if (storedUntil > nowMillis) {
+                        hasActiveSnooze = true
+                    } else {
+                        expiredKeys.add(key)
+                    }
+                }
+                if (hasActiveSnooze) {
+                    return ChatSnoozeStatus.ACTIVE
+                }
+                if (expiredKeys.isEmpty()) {
+                    return ChatSnoozeStatus.NONE
+                }
+
+                for (expiredKey in expiredKeys) {
+                    runCatching { metadataDao.deleteByKey(expiredKey) }
+                }
+                clearLeakedSnoozeMuteState(
+                    threadTriageStateDao = threadTriageStateDao,
+                    conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+                    threadId = threadId,
+                    sender = sender,
+                    nowMillis = nowMillis,
+                )
+                return ChatSnoozeStatus.EXPIRED_AND_CLEARED
+            }
+
+            private suspend fun clearLeakedSnoozeMuteState(
+                threadTriageStateDao: ThreadTriageStateDao?,
+                conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
+                threadId: Long?,
+                sender: String?,
+                nowMillis: Long,
+            ) {
+                val candidateKeys = candidateThreadKeys(threadId = threadId, sender = sender)
+                if (threadTriageStateDao != null) {
+                    clearLeakedTriageMuteState(
+                        threadTriageStateDao = threadTriageStateDao,
+                        candidateKeys = candidateKeys,
+                        sender = sender,
+                        nowMillis = nowMillis,
+                    )
+                }
+                if (conversationNotificationPreferenceDao != null && candidateKeys.isNotEmpty()) {
+                    clearLeakedPreferenceMuteState(
+                        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+                        candidateKeys = candidateKeys,
+                        nowMillis = nowMillis,
+                    )
+                }
+            }
+
+            private suspend fun clearLeakedTriageMuteState(
+                threadTriageStateDao: ThreadTriageStateDao,
+                candidateKeys: List<String>,
+                sender: String?,
+                nowMillis: Long,
+            ) {
+                val clearedKeys = HashSet<String>()
+                for (key in candidateKeys) {
+                    val existing = runCatching { threadTriageStateDao.getByThreadKey(key) }.getOrNull()
+                    if (existing != null && existing.isMuted) {
+                        runCatching {
+                            threadTriageStateDao.upsert(existing.copy(isMuted = false, updatedAtMillis = nowMillis))
+                        }
+                        clearedKeys.add(existing.threadKey)
+                    }
+                }
+                val trimmedSender = sender.orEmpty().trim()
+                if (trimmedSender.isEmpty()) return
+                val lowerSender = trimmedSender.lowercase(Locale.ROOT)
+                val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+                val mutedRows = runCatching { threadTriageStateDao.getMutedStates() }.getOrDefault(emptyList())
+                for (row in mutedRows) {
+                    if (row.threadKey in clearedKeys) continue
+                    if (matchesSenderTriageKey(row.threadKey, lowerSender, normalizedSender)) {
+                        runCatching {
+                            threadTriageStateDao.upsert(row.copy(isMuted = false, updatedAtMillis = nowMillis))
+                        }
+                    }
+                }
+            }
+
+            private suspend fun clearLeakedPreferenceMuteState(
+                conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+                candidateKeys: List<String>,
+                nowMillis: Long,
+            ) {
+                val prefs =
+                    runCatching { conversationNotificationPreferenceDao.getByThreadKeys(candidateKeys) }
+                        .getOrDefault(emptyList())
+                for (pref in prefs) {
+                    if (resolveEffectiveAlertLevel(pref) != ConversationAlertLevel.MUTED && !pref.isMuted) continue
+                    val updatedAlertLevel =
+                        if (parseAlertLevel(pref.alertLevel) == ConversationAlertLevel.MUTED) {
+                            ConversationAlertLevel.DEFAULT.name
+                        } else {
+                            pref.alertLevel
+                        }
+                    runCatching {
+                        conversationNotificationPreferenceDao.upsert(
+                            pref.copy(
+                                isMuted = false,
+                                alertLevel = updatedAlertLevel,
+                                updatedAtEpochMillis = nowMillis,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            private fun matchesSenderTriageKey(
+                rawThreadKey: String,
+                lowerSender: String,
+                normalizedSender: String,
+            ): Boolean {
+                val rawKey = rawThreadKey.trim()
+                if (rawKey.startsWith("thread:", ignoreCase = true)) return false
+                val candidateSender =
+                    if (rawKey.startsWith("sender:", ignoreCase = true)) {
+                        rawKey.substring("sender:".length).trim()
+                    } else {
+                        rawKey
+                    }
+                if (candidateSender.isEmpty()) return false
+                if (candidateSender.equals(lowerSender, ignoreCase = true)) return true
+                if (normalizedSender.isEmpty()) return false
+                val normalizedCandidate = SenderAddressNormalizer.DEFAULT.normalize(candidateSender)
+                return normalizedCandidate.isNotEmpty() && normalizedCandidate == normalizedSender
+            }
+
+            /**
+             * Ensures an isolated, PII-free per-thread [NotificationChannel] (`thread_custom_<16 hex>`)
+             * exists for the given conversation and returns its channel ID.
+             *
+             * Falls back to [NotificationChannelRouter.CHANNEL_PERSONAL] only when neither a valid
+             * [threadId] nor a non-blank [sender] is provided.
+             */
+            @Suppress("LongParameterList")
+            fun ensureChannelForConversation(
+                context: Context,
+                threadId: Long?,
+                sender: String?,
+                alertLevel: ConversationAlertLevel = ConversationAlertLevel.DEFAULT,
+                soundUri: String? = null,
+                vibrationEnabled: Boolean? = null,
+                bypassDnd: Boolean = false,
+            ): String {
+                val threadKey =
+                    canonicalThreadKey(threadId = threadId, sender = sender)
+                        ?: return NotificationChannelRouter.CHANNEL_PERSONAL
+                val preference =
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = threadKey,
+                        alertLevel = alertLevel.name,
+                        isMuted = alertLevel == ConversationAlertLevel.MUTED,
+                        soundUri = soundUri,
+                        vibrationEnabled = vibrationEnabled,
+                        bypassDnd = bypassDnd,
+                        customChannelId = channelIdForThreadKey(threadKey),
+                    )
+                return ensurePerThreadChannel(context = context, preference = preference)
+            }
+
+            /**
+             * Returns the existing isolated per-thread channel ID (`thread_custom_<16 hex>`) if one
+             * is already registered in [NotificationManager] for this conversation, or `null`
+             * otherwise.
+             */
+            fun findExistingPerThreadChannelId(
+                context: Context,
+                threadId: Long?,
+                sender: String?,
+            ): String? {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+                val keys = candidateThreadKeys(threadId = threadId, sender = sender)
+                for (key in keys) {
+                    val candidateId = channelIdForThreadKey(key)
+                    val existing = runCatching { manager.getNotificationChannel(candidateId) }.getOrNull()
+                    if (existing != null) {
+                        return candidateId
+                    }
+                }
+                return null
+            }
+
+            /**
+             * Ensures an isolated, PII-free `thread_custom_<16 hex>` channel exists for the
+             * conversation and builds a [Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS] intent
+             * targeting that isolated channel so editing one chat's sound/vibration never alters
+             * other conversations on the shared `messages_personal` channel.
+             */
+            fun buildChannelSettingsIntent(
+                context: Context,
+                threadId: Long?,
+                sender: String?,
+                alertLevel: ConversationAlertLevel = ConversationAlertLevel.DEFAULT,
+                preference: ConversationNotificationPreferenceEntity? = null,
+            ): Intent {
+                val channelId =
+                    if (preference != null) {
+                        ensurePerThreadChannel(context = context, preference = preference)
+                    } else {
+                        ensureChannelForConversation(
+                            context = context,
+                            threadId = threadId,
+                            sender = sender,
+                            alertLevel = alertLevel,
+                        )
+                    }
+                return Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+
             fun ensurePerThreadChannel(
                 context: Context,
                 preference: ConversationNotificationPreferenceEntity,
@@ -115,7 +593,7 @@ class PerThreadNotificationChannelManager
                         ?: channelIdForThreadKey(preference.threadKey)
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return channelId
 
-                val alertLevel = preference.resolvedAlertLevel()
+                val alertLevel = resolveEffectiveAlertLevel(preference)
                 val importance =
                     when (alertLevel) {
                         ConversationAlertLevel.MUTED -> NotificationManager.IMPORTANCE_NONE

@@ -2,8 +2,10 @@ package com.mysmsapp.privatesms.core.notifications
 
 import android.content.ContentUris
 import android.net.Uri
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
@@ -32,14 +34,33 @@ data class NotificationPayloadCandidate(
  * notifications and lock-screen previews.
  */
 @Singleton
+@Suppress("LongParameterList")
 class MessageNotificationPrivacyFilter private constructor(
     private val dao: VaultTrashDao,
     private val threadTriageStateDao: ThreadTriageStateDao?,
     private val blockRuleMatcher: BlockRuleMatcher?,
     private val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
+    private val appMetadataDao: AppMetadataDao? = null,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
+    constructor(
+        dao: VaultTrashDao,
+        threadTriageStateDao: ThreadTriageStateDao,
+        blockRuleMatcher: BlockRuleMatcher,
+        conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+        appMetadataDao: AppMetadataDao,
+    ) : this(
+        dao = dao,
+        threadTriageStateDao = threadTriageStateDao,
+        blockRuleMatcher = blockRuleMatcher,
+        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+        appMetadataDao = appMetadataDao,
+        clockMillis = System::currentTimeMillis,
+        internalMarker = 0,
+    )
+
     constructor(
         dao: VaultTrashDao,
         threadTriageStateDao: ThreadTriageStateDao,
@@ -50,6 +71,26 @@ class MessageNotificationPrivacyFilter private constructor(
         threadTriageStateDao = threadTriageStateDao,
         blockRuleMatcher = blockRuleMatcher,
         conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+        appMetadataDao = null,
+        clockMillis = System::currentTimeMillis,
+        internalMarker = 0,
+    )
+
+    @Suppress("LongParameterList")
+    constructor(
+        dao: VaultTrashDao,
+        threadTriageStateDao: ThreadTriageStateDao?,
+        blockRuleMatcher: BlockRuleMatcher?,
+        conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
+        appMetadataDao: AppMetadataDao?,
+        clockMillis: () -> Long = System::currentTimeMillis,
+    ) : this(
+        dao = dao,
+        threadTriageStateDao = threadTriageStateDao,
+        blockRuleMatcher = blockRuleMatcher,
+        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+        appMetadataDao = appMetadataDao,
+        clockMillis = clockMillis,
         internalMarker = 0,
     )
 
@@ -62,6 +103,8 @@ class MessageNotificationPrivacyFilter private constructor(
         threadTriageStateDao = threadTriageStateDao,
         blockRuleMatcher = blockRuleMatcher,
         conversationNotificationPreferenceDao = null,
+        appMetadataDao = null,
+        clockMillis = System::currentTimeMillis,
         internalMarker = 0,
     )
 
@@ -70,6 +113,8 @@ class MessageNotificationPrivacyFilter private constructor(
         threadTriageStateDao = null,
         blockRuleMatcher = null,
         conversationNotificationPreferenceDao = null,
+        appMetadataDao = null,
+        clockMillis = System::currentTimeMillis,
         internalMarker = 0,
     )
 
@@ -82,6 +127,8 @@ class MessageNotificationPrivacyFilter private constructor(
         threadTriageStateDao = threadTriageStateDao,
         blockRuleMatcher = blockRuleDao?.let(::BlockRuleMatcher),
         conversationNotificationPreferenceDao = null,
+        appMetadataDao = null,
+        clockMillis = System::currentTimeMillis,
         internalMarker = 0,
     )
 
@@ -162,7 +209,7 @@ class MessageNotificationPrivacyFilter private constructor(
         return true
     }
 
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     suspend fun filterEligibleNotifications(candidates: List<NotificationPayloadCandidate>): List<NotificationPayloadCandidate> {
         if (candidates.isEmpty()) return emptyList()
         val vaultedThreadIds = dao.getAllVaultedThreads().map { it.threadId }.toSet()
@@ -177,6 +224,23 @@ class MessageNotificationPrivacyFilter private constructor(
             dao
                 .getMessageMetasByIds(preFiltered.map { it.messageMetaId })
                 .associateBy { it.messageMetaId }
+
+        val nowMillis = clockMillis()
+        val snoozeStatuses =
+            if (appMetadataDao != null) {
+                preFiltered.map { candidate ->
+                    PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+                        appMetadataDao = appMetadataDao,
+                        threadTriageStateDao = threadTriageStateDao,
+                        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+                        threadId = candidate.threadId,
+                        sender = candidate.senderDisplay,
+                        nowMillis = nowMillis,
+                    )
+                }
+            } else {
+                List(preFiltered.size) { ChatSnoozeStatus.NONE }
+            }
 
         val candidateKeysByItem =
             preFiltered.map { candidate ->
@@ -201,6 +265,9 @@ class MessageNotificationPrivacyFilter private constructor(
         var cachedMutedSenderRows: List<ThreadTriageStateEntity>? = null
 
         return preFiltered.filterIndexed { index, candidate ->
+            if (snoozeStatuses[index] == ChatSnoozeStatus.ACTIVE) {
+                return@filterIndexed false
+            }
             if (persistedById[candidate.messageMetaId]?.storageState != MessageStorageState.PROVIDER_BACKED) {
                 return@filterIndexed false
             }
@@ -226,6 +293,7 @@ class MessageNotificationPrivacyFilter private constructor(
         }
     }
 
+    @Suppress("ReturnCount")
     private suspend fun isThreadOrSenderMuted(
         threadId: Long?,
         senderAddress: String?,
@@ -237,8 +305,33 @@ class MessageNotificationPrivacyFilter private constructor(
             )
         if (candidateKeys.isEmpty()) return false
 
+        val snoozeStatus =
+            PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+                appMetadataDao = appMetadataDao,
+                threadTriageStateDao = threadTriageStateDao,
+                conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+                threadId = threadId,
+                sender = senderAddress,
+                nowMillis = clockMillis(),
+            )
+        if (snoozeStatus == ChatSnoozeStatus.ACTIVE) {
+            return true
+        }
+
         val prefDao = conversationNotificationPreferenceDao
         if (prefDao != null && prefDao.getByThreadKeys(candidateKeys).any { it.isEffectivelyMuted() }) {
+            return true
+        }
+
+        val metadataMode =
+            appMetadataDao?.let { metadataDao ->
+                PerThreadNotificationChannelManager
+                    .candidateNotificationModeMetadataKeys(threadId = threadId, sender = senderAddress)
+                    .firstNotNullOfOrNull { (metadataKey, _) ->
+                        runCatching { metadataDao.getByKey(metadataKey)?.metadataValue }.getOrNull()
+                    }
+            }
+        if (PerThreadNotificationChannelManager.parseAlertLevel(metadataMode) == ConversationAlertLevel.MUTED) {
             return true
         }
 

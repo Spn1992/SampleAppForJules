@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceD
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -34,6 +35,7 @@ import javax.inject.Singleton
  * 3. Detect phishing/scam flags (`ClassificationAuditDao`).
  */
 @Singleton
+@Suppress("LongParameterList")
 class NotificationRoutingStores private constructor(
     private val appMetadataDaoProvider: (() -> AppMetadataDao?)?,
     private val scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)?,
@@ -41,6 +43,7 @@ class NotificationRoutingStores private constructor(
     private val classificationAuditDaoProvider: (() -> ClassificationAuditDao?)?,
     private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)? = null,
     private val conversationNotificationPreferenceDaoProvider: (() -> ConversationNotificationPreferenceDao?)? = null,
+    private val threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)? = null,
 ) {
     @Inject
     @Suppress("LongParameterList")
@@ -51,6 +54,7 @@ class NotificationRoutingStores private constructor(
         classificationAuditDao: Lazy<ClassificationAuditDao>,
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
         conversationNotificationPreferenceDao: Lazy<ConversationNotificationPreferenceDao>,
+        threadTriageStateDao: Lazy<ThreadTriageStateDao>,
     ) : this(
         appMetadataDaoProvider = { appMetadataDao.get() },
         scopedMoveRuleDaoProvider = { scopedMoveRuleDao.get() },
@@ -58,6 +62,7 @@ class NotificationRoutingStores private constructor(
         classificationAuditDaoProvider = { classificationAuditDao.get() },
         keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
         conversationNotificationPreferenceDaoProvider = { conversationNotificationPreferenceDao.get() },
+        threadTriageStateDaoProvider = { threadTriageStateDao.get() },
     )
 
     @Suppress("LongParameterList")
@@ -68,6 +73,7 @@ class NotificationRoutingStores private constructor(
         classificationAuditDao: ClassificationAuditDao? = null,
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
         conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
+        threadTriageStateDao: ThreadTriageStateDao? = null,
     ) : this(
         appMetadataDaoProvider = appMetadataDao?.let { dao -> { dao } },
         scopedMoveRuleDaoProvider = scopedMoveRuleDao?.let { dao -> { dao } },
@@ -75,6 +81,7 @@ class NotificationRoutingStores private constructor(
         classificationAuditDaoProvider = classificationAuditDao?.let { dao -> { dao } },
         keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
         conversationNotificationPreferenceDaoProvider = conversationNotificationPreferenceDao?.let { dao -> { dao } },
+        threadTriageStateDaoProvider = threadTriageStateDao?.let { dao -> { dao } },
     )
 
     internal fun appMetadataDaoOrNull(): AppMetadataDao? = appMetadataDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
@@ -92,6 +99,9 @@ class NotificationRoutingStores private constructor(
 
     internal fun conversationNotificationPreferenceDaoOrNull(): ConversationNotificationPreferenceDao? =
         conversationNotificationPreferenceDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
+
+    internal fun threadTriageStateDaoOrNull(): ThreadTriageStateDao? =
+        threadTriageStateDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
 }
 
 internal data class ResolvedNotificationRouting(
