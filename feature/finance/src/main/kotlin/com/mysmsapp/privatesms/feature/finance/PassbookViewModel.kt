@@ -30,8 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,6 +38,7 @@ import kotlinx.coroutines.withContext
 import java.io.OutputStream
 import java.time.YearMonth
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
@@ -113,7 +113,11 @@ class PassbookDerivedCache {
         val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem>,
         val topMerchantSpends: List<PassbookTopMerchantSpendItem>,
         val spendTrendComparison: PassbookSpendTrendComparison,
+        val recurringBillsSummary: PassbookRecurringBillsSummary,
     )
+
+    internal val monthMetadataComputeCount = AtomicInteger(0)
+    internal val categoryCacheRebuildCount = AtomicInteger(0)
 
     @Volatile
     private var cachedMonthSummary: MonthlyPassbookSummary? = null
@@ -140,6 +144,7 @@ class PassbookDerivedCache {
         if (cachedMonthSummary === summary) {
             cachedMonthMetadata?.let { return it }
         }
+        monthMetadataComputeCount.incrementAndGet()
         val selectedYearMonth =
             summary.monthLabel
                 .takeIf { it.isNotBlank() }
@@ -183,6 +188,7 @@ class PassbookDerivedCache {
             if (isSameInput && current!!.manualCategories == manualCategories) {
                 current
             } else {
+                categoryCacheRebuildCount.incrementAndGet()
                 CategoryCacheEntry(
                     summary = summary,
                     overrides = categoryOverrides,
@@ -335,6 +341,13 @@ class PassbookDerivedCache {
                         selectedYearMonth = meta.selectedYearMonth,
                         selectedAccountId = state.selectedAccountId,
                     ),
+                recurringBillsSummary =
+                    PassbookAnalyticsCalculator.computeRecurringBillsSummary(
+                        summary = state.summary,
+                        monthBounds = monthBounds,
+                        selectedAccountId = state.selectedAccountId,
+                        categorizer = { txn -> categorize(state.summary, state.categoryOverrides, manualCategories, txn) },
+                    ),
             )
         cachedAnalytics = computed
         return computed
@@ -440,6 +453,7 @@ data class PassbookUiState(
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     val hiddenAccountIds: Set<String> = emptySet(),
     val hiddenAccounts: List<FinancialAccountRef> = emptyList(),
+    val accountNicknames: Map<String, String> = emptyMap(),
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
@@ -507,6 +521,9 @@ data class PassbookUiState(
 
     val spendTrendComparison: PassbookSpendTrendComparison
         get() = derivedCache.analytics(this).spendTrendComparison
+
+    val recurringBillsSummary: PassbookRecurringBillsSummary
+        get() = derivedCache.analytics(this).recurringBillsSummary
 
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedTransactionId?.let { targetId ->
@@ -591,32 +608,64 @@ class PassbookViewModel(
         localMetadataStore = localMetadataStore,
     )
 
-    private data class ComputedLedgerUpdate(
-        val baseSummary: MonthlyPassbookSummary,
-        val adjustedSummary: MonthlyPassbookSummary,
-        val hiddenAccounts: List<FinancialAccountRef>,
-        val manualExpenses: List<ManualCashExpense>,
-        val hiddenAccountIds: Set<String>,
-        val referenceTimeMillis: Long,
-        val overrides: Map<String, UserTransactionOverride>,
+    private data class LedgerTimeConfig(
+        val pinnedReferenceTimeMillis: Long? = null,
+        val monthLabelOverride: String? = null,
     )
 
-    private val pinnedReferenceTimeFlow = MutableStateFlow(initialReferenceTimeMillis)
-    private val monthLabelOverrideFlow = MutableStateFlow<String?>(null)
+    private data class BaseLedgerState(
+        val generation: Long,
+        val summary: MonthlyPassbookSummary,
+        val referenceTimeMillis: Long,
+        val monthLabelOverride: String?,
+        val overrides: Map<String, UserTransactionOverride>,
+        val isHydrated: Boolean,
+    )
+
+    private data class LocalSummaryAdjustments(
+        val manualExpenses: List<ManualCashExpense>,
+        val hiddenAccountIds: Set<String>,
+    )
+
+    private data class AdjustedLedgerProjection(
+        val base: BaseLedgerState,
+        val local: LocalSummaryAdjustments,
+        val summary: MonthlyPassbookSummary,
+        val hiddenAccounts: List<FinancialAccountRef>,
+    )
+
+    internal var localAdjustmentRunner: (
+        MonthlyPassbookSummary,
+        List<ManualCashExpense>,
+        Set<String>,
+        Long,
+        String?,
+    ) -> Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> = ::applyLocalAdjustmentsToSummary
+
+    private val timeConfigFlow = MutableStateFlow(LedgerTimeConfig(pinnedReferenceTimeMillis = initialReferenceTimeMillis))
 
     @Volatile
     private var latestPersistedSnapshot: PersistedLedgerSnapshot? = null
 
-    @Volatile
-    private var latestBaseSummary: MonthlyPassbookSummary = PassbookUiState.empty().summary
     private val baseSummaryGeneration = AtomicLong(0L)
+    private val initialEmptyBaseSummary = PassbookUiState.empty().summary
+    private val initialEffectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
+    private val baseSummaryFlow =
+        MutableStateFlow(
+            BaseLedgerState(
+                generation = 0L,
+                summary = initialEmptyBaseSummary,
+                referenceTimeMillis = initialEffectiveRefTime,
+                monthLabelOverride = null,
+                overrides = emptyMap(),
+                isHydrated = repository == null,
+            ),
+        )
+
+    @Volatile
+    private var lastAppliedAdjustmentKey: Pair<Long, LocalSummaryAdjustments>? = null
+
     private var ledgerLoadJob: Job? = null
-
-    private fun recordBaseSummary(summary: MonthlyPassbookSummary) {
-        latestBaseSummary = summary
-        baseSummaryGeneration.incrementAndGet()
-    }
-
     private var sourceSmsLookupJob: Job? = null
     private var allMessagesLoadJob: Job? = null
 
@@ -628,10 +677,9 @@ class PassbookViewModel(
                 val initialLockEnabled = financeAuthSessionManager.isFinanceLockEnabled.value || initialHasReadError
                 val initialLocked =
                     !initialHydrated || (initialLockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value)
-                val effectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
                 val baseEmpty =
                     PassbookUiState.empty(
-                        referenceTimeMillis = effectiveRefTime,
+                        referenceTimeMillis = initialEffectiveRefTime,
                         isFinanceLockEnabled = initialLockEnabled,
                         isFinanceLocked = initialLocked,
                         isLoading = repository != null,
@@ -639,13 +687,15 @@ class PassbookViewModel(
                 val initialManualExpenses = localMetadataStore.manualCashExpenses.value
                 val initialHiddenAccountIds = localMetadataStore.hiddenAccountIds.value
                 val (mergedSummary, hiddenAccounts) =
-                    applyLocalAdjustmentsToSummary(
-                        baseSummary = baseEmpty.summary,
-                        manualExpenses = initialManualExpenses,
-                        hiddenAccountIds = initialHiddenAccountIds,
-                        referenceTimeMillis = effectiveRefTime,
-                        monthLabelOverride = null,
+                    localAdjustmentRunner(
+                        baseEmpty.summary,
+                        initialManualExpenses,
+                        initialHiddenAccountIds,
+                        initialEffectiveRefTime,
+                        null,
                     )
+                lastAppliedAdjustmentKey =
+                    0L to LocalSummaryAdjustments(initialManualExpenses, initialHiddenAccountIds)
                 baseEmpty.copy(
                     summary = mergedSummary,
                     categoryOverrides = categoryOverrideStore.overrides.value,
@@ -654,12 +704,22 @@ class PassbookViewModel(
                     transactionAnnotations = localMetadataStore.annotations.value,
                     hiddenAccountIds = initialHiddenAccountIds,
                     hiddenAccounts = hiddenAccounts,
+                    accountNicknames = localMetadataStore.accountNicknames.value,
                 )
             },
         )
     val uiState: StateFlow<PassbookUiState> = _uiState.asStateFlow()
 
     init {
+        observeAuthState()
+        observeAuxiliaryStores()
+        observeLocalSummaryAdjustments()
+        if (repository != null) {
+            startObservingLedger()
+        }
+    }
+
+    private fun observeAuthState() {
         viewModelScope.launch {
             combine(
                 financeAuthSessionManager.isAuthStateHydrated,
@@ -686,68 +746,23 @@ class PassbookViewModel(
                 }
             }
         }
+    }
 
+    private fun observeAuxiliaryStores() {
         viewModelScope.launch {
             categoryOverrideStore.overrides.collect { overrides ->
                 _uiState.update { current ->
-                    if (current.categoryOverrides == overrides) {
-                        current
-                    } else {
-                        current.copy(categoryOverrides = overrides)
-                    }
+                    if (current.categoryOverrides == overrides) current else current.copy(categoryOverrides = overrides)
                 }
             }
         }
-
         viewModelScope.launch {
             budgetStore.budgets.collect { budgets ->
                 _uiState.update { current ->
-                    if (current.budgetConfigs == budgets) {
-                        current
-                    } else {
-                        current.copy(budgetConfigs = budgets)
-                    }
+                    if (current.budgetConfigs == budgets) current else current.copy(budgetConfigs = budgets)
                 }
             }
         }
-
-        viewModelScope.launch {
-            combine(
-                localMetadataStore.manualCashExpenses,
-                localMetadataStore.hiddenAccountIds,
-            ) { expenses, hiddenIds ->
-                expenses to hiddenIds
-            }.drop(1)
-                .map { (expenses, hiddenIds) ->
-                    val generation = baseSummaryGeneration.get()
-                    val current = _uiState.value
-                    val (mergedSummary, hiddenAccounts) =
-                        applyLocalAdjustmentsToSummary(
-                            baseSummary = latestBaseSummary,
-                            manualExpenses = expenses,
-                            hiddenAccountIds = hiddenIds,
-                            referenceTimeMillis = current.referenceTimeMillis,
-                            monthLabelOverride = monthLabelOverrideFlow.value,
-                        )
-                    LocalMetadataProjection(
-                        baseSummaryGeneration = generation,
-                        manualExpenses = expenses,
-                        hiddenAccountIds = hiddenIds,
-                        hiddenAccounts = hiddenAccounts,
-                        summary = mergedSummary,
-                    )
-                }.flowOn(defaultDispatcher)
-                .collectLatest { projection ->
-                    _uiState.update { current ->
-                        if (baseSummaryGeneration.get() != projection.baseSummaryGeneration) {
-                            current
-                        } else {
-                            applyLocalMetadataProjection(current, projection)
-                        }
-                    }
-                }
-        }
-
         viewModelScope.launch {
             localMetadataStore.annotations.collect { annotations ->
                 _uiState.update { current ->
@@ -759,40 +774,96 @@ class PassbookViewModel(
                 }
             }
         }
-
-        if (repository != null) {
-            startObservingLedger()
+        viewModelScope.launch {
+            localMetadataStore.accountNicknames.collect { nicknames ->
+                _uiState.update { current ->
+                    if (current.accountNicknames == nicknames) current else current.copy(accountNicknames = nicknames)
+                }
+            }
         }
     }
 
-    private fun applyLocalMetadataProjection(
-        current: PassbookUiState,
-        projection: LocalMetadataProjection,
-    ): PassbookUiState {
-        val nextSelectedAccountId =
-            current.selectedAccountId?.takeIf { it !in projection.hiddenAccountIds }
-        val unchanged =
-            current.manualCashExpenses == projection.manualExpenses &&
-                current.hiddenAccountIds == projection.hiddenAccountIds &&
-                current.summary == projection.summary
-        if (unchanged && current.hiddenAccounts == projection.hiddenAccounts && current.selectedAccountId == nextSelectedAccountId) {
-            return current
+    private fun observeLocalSummaryAdjustments() {
+        viewModelScope.launch(defaultDispatcher) {
+            val localAdjustmentsFlow =
+                combine(
+                    localMetadataStore.manualCashExpenses,
+                    localMetadataStore.hiddenAccountIds,
+                ) { manualExpenses, hiddenAccountIds ->
+                    LocalSummaryAdjustments(manualExpenses, hiddenAccountIds)
+                }.distinctUntilChanged()
+
+            combine(baseSummaryFlow, localAdjustmentsFlow) { base, local ->
+                base to local
+            }.collectLatest { (base, local) ->
+                val applied = lastAppliedAdjustmentKey
+                val key = base.generation to local
+                if (applied != null && (base.generation < applied.first || applied == key)) {
+                    return@collectLatest
+                }
+                val (adjustedSummary, hiddenAccounts) =
+                    localAdjustmentRunner(
+                        base.summary,
+                        local.manualExpenses,
+                        local.hiddenAccountIds,
+                        base.referenceTimeMillis,
+                        base.monthLabelOverride,
+                    )
+                applyAdjustedLedgerProjection(
+                    AdjustedLedgerProjection(
+                        base = base,
+                        local = local,
+                        summary = adjustedSummary,
+                        hiddenAccounts = hiddenAccounts,
+                    ),
+                )
+            }
         }
-        return current.copy(
-            manualCashExpenses = projection.manualExpenses,
-            hiddenAccountIds = projection.hiddenAccountIds,
-            hiddenAccounts = projection.hiddenAccounts,
-            selectedAccountId = nextSelectedAccountId,
-            summary = projection.summary,
-        )
     }
 
-    private fun startObservingLedger() {
+    private fun applyAdjustedLedgerProjection(projection: AdjustedLedgerProjection) {
+        val applied = lastAppliedAdjustmentKey
+        val nextKey = projection.base.generation to projection.local
+        if (applied != null && (projection.base.generation < applied.first || applied == nextKey)) {
+            return
+        }
+        lastAppliedAdjustmentKey = nextKey
+        _uiState.update { current ->
+            val nextSelectedAccountId =
+                current.selectedAccountId?.takeIf { selectedId ->
+                    selectedId !in projection.local.hiddenAccountIds &&
+                        (!projection.base.isHydrated || projection.summary.accounts.any { it.accountId == selectedId })
+                }
+            val nextSelectedTransactionId =
+                current.selectedTransactionId?.takeIf { txnId ->
+                    !isManualCashTransactionId(txnId) || projection.summary.allTransactions.any { it.id == txnId }
+                }
+            current.copy(
+                summary = projection.summary,
+                manualCashExpenses = projection.local.manualExpenses,
+                hiddenAccountIds = projection.local.hiddenAccountIds,
+                hiddenAccounts = projection.hiddenAccounts,
+                selectedAccountId = nextSelectedAccountId,
+                selectedTransactionId = nextSelectedTransactionId,
+                referenceTimeMillis =
+                    if (projection.base.isHydrated) projection.base.referenceTimeMillis else current.referenceTimeMillis,
+                userOverrides =
+                    if (projection.base.isHydrated) projection.base.overrides else current.userOverrides,
+                isLoading = if (projection.base.isHydrated) false else current.isLoading,
+                loadErrorMessage = if (projection.base.isHydrated) null else current.loadErrorMessage,
+                loadErrorMessageRes = if (projection.base.isHydrated) null else current.loadErrorMessageRes,
+            )
+        }
+    }
+
+    private fun startObservingLedger(showLoading: Boolean = true) {
         val repo = repository ?: return
         ledgerLoadJob?.cancel()
-        _uiState.update { it.copy(isLoading = true, loadErrorMessage = null, loadErrorMessageRes = null) }
+        if (showLoading) {
+            _uiState.update { it.copy(isLoading = true, loadErrorMessage = null, loadErrorMessageRes = null) }
+        }
         ledgerLoadJob =
-            viewModelScope.launch {
+            viewModelScope.launch(defaultDispatcher) {
                 val persistedFlow =
                     combine(
                         repo.observeTransactions(),
@@ -802,72 +873,42 @@ class PassbookViewModel(
                     ) { transactions, accounts, reminders, overrides ->
                         PersistedLedgerSnapshot(transactions, accounts, reminders, overrides)
                     }
-                val timeConfigFlow =
-                    combine(pinnedReferenceTimeFlow, monthLabelOverrideFlow) { pinnedRefTime, monthOverride ->
-                        pinnedRefTime to monthOverride
+                combine(persistedFlow, timeConfigFlow) { persisted, timeConfig ->
+                    val startedGeneration = baseSummaryGeneration.get()
+                    startedGeneration to computeBaseLedgerState(persisted = persisted, timeConfig = timeConfig)
+                }.catch { err ->
+                    if (err is CancellationException) throw err
+                    _uiState.update { current ->
+                        current.copy(
+                            isLoading = false,
+                            loadErrorMessage = LOAD_ERROR_MESSAGE,
+                            loadErrorMessageRes = R.string.passbook_error_load,
+                        )
                     }
-                val localAdjustmentsFlow =
-                    combine(
-                        localMetadataStore.manualCashExpenses,
-                        localMetadataStore.hiddenAccountIds,
-                    ) { manualExpenses, hiddenAccountIds ->
-                        manualExpenses to hiddenAccountIds
-                    }
-                combine(persistedFlow, timeConfigFlow, localAdjustmentsFlow) { persisted, (pinnedRefTime, monthOverride), local ->
-                    computeLedgerUpdate(
-                        persisted = persisted,
-                        pinnedRefTime = pinnedRefTime,
-                        monthOverride = monthOverride,
-                        manualExpenses = local.first,
-                        hiddenAccountIds = local.second,
-                    )
-                }.flowOn(defaultDispatcher)
-                    .catch { err ->
-                        if (err is CancellationException) throw err
-                        _uiState.update { current ->
-                            current.copy(
-                                isLoading = false,
-                                loadErrorMessage = LOAD_ERROR_MESSAGE,
-                                loadErrorMessageRes = R.string.passbook_error_load,
-                            )
+                }.collectLatest { (startedGeneration, baseState) ->
+                    if (startedGeneration == baseSummaryGeneration.get()) {
+                        val currentBase = baseSummaryFlow.value
+                        val isEquivalent =
+                            currentBase.isHydrated &&
+                                currentBase.summary == baseState.summary &&
+                                currentBase.referenceTimeMillis == baseState.referenceTimeMillis &&
+                                currentBase.monthLabelOverride == baseState.monthLabelOverride &&
+                                currentBase.overrides == baseState.overrides
+                        if (!isEquivalent) {
+                            baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
                         }
-                    }.collectLatest(::applyLedgerUpdate)
+                    }
+                }
             }
     }
 
-    private fun applyLedgerUpdate(update: ComputedLedgerUpdate) {
-        recordBaseSummary(update.baseSummary)
-        _uiState.update { current ->
-            val stillValidAccountId =
-                current.selectedAccountId?.takeIf { selectedId ->
-                    selectedId !in update.hiddenAccountIds &&
-                        update.adjustedSummary.accounts.any { it.accountId == selectedId }
-                }
-            current.copy(
-                summary = update.adjustedSummary,
-                manualCashExpenses = update.manualExpenses,
-                hiddenAccountIds = update.hiddenAccountIds,
-                hiddenAccounts = update.hiddenAccounts,
-                selectedAccountId = stillValidAccountId,
-                referenceTimeMillis = update.referenceTimeMillis,
-                userOverrides = update.overrides,
-                isLoading = false,
-                loadErrorMessage = null,
-                loadErrorMessageRes = null,
-            )
-        }
-    }
-
-    private fun computeLedgerUpdate(
+    private fun computeBaseLedgerState(
         persisted: PersistedLedgerSnapshot,
-        pinnedRefTime: Long?,
-        monthOverride: String?,
-        manualExpenses: List<ManualCashExpense>,
-        hiddenAccountIds: Set<String>,
-    ): ComputedLedgerUpdate {
+        timeConfig: LedgerTimeConfig,
+    ): BaseLedgerState {
         latestPersistedSnapshot = persisted
         val effectiveRefTime =
-            pinnedRefTime
+            timeConfig.pinnedReferenceTimeMillis
                 ?: persisted.transactions.maxOfOrNull { it.occurredAtEpochMillis }
                 ?: System.currentTimeMillis()
         val summary =
@@ -877,24 +918,15 @@ class PassbookViewModel(
                 reminders = persisted.reminders,
                 userOverrides = persisted.overrides,
                 referenceTimeEpochMillis = effectiveRefTime,
-                monthLabelOverride = monthOverride,
+                monthLabelOverride = timeConfig.monthLabelOverride,
             )
-        val (adjustedSummary, hiddenAccounts) =
-            applyLocalAdjustmentsToSummary(
-                baseSummary = summary,
-                manualExpenses = manualExpenses,
-                hiddenAccountIds = hiddenAccountIds,
-                referenceTimeMillis = effectiveRefTime,
-                monthLabelOverride = monthOverride,
-            )
-        return ComputedLedgerUpdate(
-            baseSummary = summary,
-            adjustedSummary = adjustedSummary,
-            hiddenAccounts = hiddenAccounts,
-            manualExpenses = manualExpenses,
-            hiddenAccountIds = hiddenAccountIds,
+        return BaseLedgerState(
+            generation = 0L,
+            summary = summary,
             referenceTimeMillis = effectiveRefTime,
+            monthLabelOverride = timeConfig.monthLabelOverride,
             overrides = persisted.overrides,
+            isHydrated = true,
         )
     }
 
@@ -970,7 +1002,6 @@ class PassbookViewModel(
                     current.copy(categoryOverrides = latestOverrides)
                 }
             }
-            syncLocalMetadataState()
             return
         }
         categoryOverrideStore.setCategoryOverride(transactionId, category)
@@ -991,13 +1022,11 @@ class PassbookViewModel(
     fun upsertManualCashExpense(expense: ManualCashExpense) {
         categoryOverrideStore.setCategoryOverride(expense.id, null)
         localMetadataStore.upsertManualCashExpense(expense)
-        syncLocalMetadataState()
     }
 
     fun deleteManualCashExpense(expenseId: String) {
         categoryOverrideStore.setCategoryOverride(expenseId, null)
         localMetadataStore.deleteManualCashExpense(expenseId)
-        syncLocalMetadataState(deletedManualId = expenseId)
     }
 
     fun setTransactionAnnotation(
@@ -1006,7 +1035,6 @@ class PassbookViewModel(
         tags: List<String>,
     ) {
         localMetadataStore.setAnnotation(transactionId = transactionId, note = note, tags = tags)
-        syncLocalMetadataState()
     }
 
     fun setAccountHidden(
@@ -1014,53 +1042,17 @@ class PassbookViewModel(
         hidden: Boolean,
     ) {
         localMetadataStore.setAccountHidden(accountId = accountId, hidden = hidden)
-        syncLocalMetadataState()
     }
 
     fun restoreAllHiddenAccounts() {
         localMetadataStore.restoreAllHiddenAccounts()
-        syncLocalMetadataState()
     }
 
-    private fun syncLocalMetadataState(deletedManualId: String? = null) {
-        val latestExpenses = localMetadataStore.manualCashExpenses.value
-        val latestAnnotations = localMetadataStore.annotations.value
-        val latestHiddenIds = localMetadataStore.hiddenAccountIds.value
-        val latestOverrides = categoryOverrideStore.overrides.value
-        viewModelScope.launch(defaultDispatcher) {
-            val generation = baseSummaryGeneration.get()
-            val snapshot = _uiState.value
-            val (mergedSummary, hiddenAccounts) =
-                applyLocalAdjustmentsToSummary(
-                    baseSummary = latestBaseSummary,
-                    manualExpenses = latestExpenses,
-                    hiddenAccountIds = latestHiddenIds,
-                    referenceTimeMillis = snapshot.referenceTimeMillis,
-                    monthLabelOverride = monthLabelOverrideFlow.value,
-                )
-            _uiState.update { current ->
-                if (baseSummaryGeneration.get() != generation) {
-                    current
-                } else {
-                    current.copy(
-                        summary = mergedSummary,
-                        categoryOverrides = latestOverrides,
-                        manualCashExpenses = latestExpenses,
-                        transactionAnnotations = latestAnnotations,
-                        hiddenAccountIds = latestHiddenIds,
-                        hiddenAccounts = hiddenAccounts,
-                        selectedAccountId =
-                            current.selectedAccountId?.takeIf { it !in latestHiddenIds },
-                        selectedTransactionId =
-                            if (deletedManualId != null && current.selectedTransactionId == deletedManualId) {
-                                null
-                            } else {
-                                current.selectedTransactionId
-                            },
-                    )
-                }
-            }
-        }
+    fun setAccountNickname(
+        accountId: String,
+        nickname: String,
+    ) {
+        localMetadataStore.setAccountNickname(accountId = accountId, nickname = nickname)
     }
 
     fun clearActivityFilters() {
@@ -1204,10 +1196,13 @@ class PassbookViewModel(
 
     fun setReferenceTime(
         epochMillis: Long,
-        monthLabelOverride: String? = monthLabelOverrideFlow.value,
+        monthLabelOverride: String? = timeConfigFlow.value.monthLabelOverride,
     ) {
-        pinnedReferenceTimeFlow.value = epochMillis
-        monthLabelOverrideFlow.value = monthLabelOverride
+        timeConfigFlow.value =
+            LedgerTimeConfig(
+                pinnedReferenceTimeMillis = epochMillis,
+                monthLabelOverride = monthLabelOverride,
+            )
         if (repository == null) {
             viewModelScope.launch(defaultDispatcher) {
                 val current = _uiState.value
@@ -1218,37 +1213,29 @@ class PassbookViewModel(
                         referenceTimeEpochMillis = epochMillis,
                         monthLabelOverride = monthLabelOverride,
                     )
-                recordBaseSummary(recomputed)
-                val latestExpenses = localMetadataStore.manualCashExpenses.value
-                val latestHiddenIds = localMetadataStore.hiddenAccountIds.value
-                val (mergedSummary, hiddenAccounts) =
-                    applyLocalAdjustmentsToSummary(
-                        baseSummary = recomputed,
-                        manualExpenses = latestExpenses,
-                        hiddenAccountIds = latestHiddenIds,
+                baseSummaryFlow.value =
+                    BaseLedgerState(
+                        generation = baseSummaryGeneration.incrementAndGet(),
+                        summary = recomputed,
                         referenceTimeMillis = epochMillis,
                         monthLabelOverride = monthLabelOverride,
+                        overrides = current.userOverrides,
+                        isHydrated = true,
                     )
-                _uiState.update { state ->
-                    state.copy(
-                        referenceTimeMillis = epochMillis,
-                        summary = mergedSummary,
-                        manualCashExpenses = latestExpenses,
-                        hiddenAccountIds = latestHiddenIds,
-                        hiddenAccounts = hiddenAccounts,
-                    )
-                }
             }
         }
     }
 
     suspend fun ingestMessages(
         messages: List<PassbookSmsRecord>,
-        referenceTimeMillis: Long = pinnedReferenceTimeFlow.value ?: System.currentTimeMillis(),
-        monthLabelOverride: String? = monthLabelOverrideFlow.value,
+        referenceTimeMillis: Long = timeConfigFlow.value.pinnedReferenceTimeMillis ?: System.currentTimeMillis(),
+        monthLabelOverride: String? = timeConfigFlow.value.monthLabelOverride,
     ) {
-        pinnedReferenceTimeFlow.value = referenceTimeMillis
-        monthLabelOverrideFlow.value = monthLabelOverride
+        val nextTimeConfig =
+            LedgerTimeConfig(
+                pinnedReferenceTimeMillis = referenceTimeMillis,
+                monthLabelOverride = monthLabelOverride,
+            )
         val overrides = _uiState.value.userOverrides
         val summary =
             withContext(defaultDispatcher) {
@@ -1260,6 +1247,9 @@ class PassbookViewModel(
                 )
             }
         repository?.let { repo ->
+            // Cancel any in-flight pre-ingest Room queries so stale empty snapshots cannot
+            // race ahead of or overwrite the freshly persisted ledger after ingestMessages returns.
+            ledgerLoadJob?.cancel()
             withContext(ioDispatcher) {
                 repo.persistComputedLedger(
                     messages = messages,
@@ -1276,24 +1266,70 @@ class PassbookViewModel(
                     overrides = overrides,
                 )
         }
-        recordBaseSummary(summary)
-        val latestExpenses = localMetadataStore.manualCashExpenses.value
-        val latestHiddenIds = localMetadataStore.hiddenAccountIds.value
+        timeConfigFlow.value = nextTimeConfig
+        publishBaseSummaryWithLocalAdjustments(
+            baseSummary = summary,
+            referenceTimeMillis = referenceTimeMillis,
+            monthLabelOverride = monthLabelOverride,
+            overrides = overrides,
+            ingestedMessages = messages,
+        )
+        if (repository != null) {
+            startObservingLedger(showLoading = false)
+        }
+    }
+
+    private suspend fun publishBaseSummaryWithLocalAdjustments(
+        baseSummary: MonthlyPassbookSummary,
+        referenceTimeMillis: Long,
+        monthLabelOverride: String?,
+        overrides: Map<String, UserTransactionOverride>,
+        ingestedMessages: List<PassbookSmsRecord>? = null,
+    ) {
+        val nextGeneration = baseSummaryGeneration.incrementAndGet()
+        val nextBase =
+            BaseLedgerState(
+                generation = nextGeneration,
+                summary = baseSummary,
+                referenceTimeMillis = referenceTimeMillis,
+                monthLabelOverride = monthLabelOverride,
+                overrides = overrides,
+                isHydrated = true,
+            )
+        val local =
+            LocalSummaryAdjustments(
+                manualExpenses = localMetadataStore.manualCashExpenses.value,
+                hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
+            )
         val (mergedSummary, hiddenAccounts) =
             withContext(defaultDispatcher) {
-                applyLocalAdjustmentsToSummary(summary, latestExpenses, latestHiddenIds, referenceTimeMillis, monthLabelOverride)
+                localAdjustmentRunner(
+                    baseSummary,
+                    local.manualExpenses,
+                    local.hiddenAccountIds,
+                    referenceTimeMillis,
+                    monthLabelOverride,
+                )
             }
+        lastAppliedAdjustmentKey = nextGeneration to local
+        baseSummaryFlow.value = nextBase
         _uiState.update { current ->
             current.copy(
-                messages = if (repository == null || current.highlightedSmsId != null) messages else current.messages,
+                messages =
+                    if (ingestedMessages != null && (repository == null || current.highlightedSmsId != null)) {
+                        ingestedMessages
+                    } else {
+                        current.messages
+                    },
                 summary = mergedSummary,
-                manualCashExpenses = latestExpenses,
-                hiddenAccountIds = latestHiddenIds,
+                manualCashExpenses = local.manualExpenses,
+                hiddenAccountIds = local.hiddenAccountIds,
                 hiddenAccounts = hiddenAccounts,
                 referenceTimeMillis = referenceTimeMillis,
                 userOverrides = overrides,
-                isLoading = false,
-                loadErrorMessage = null,
+                isLoading = if (ingestedMessages != null) false else current.isLoading,
+                loadErrorMessage = if (ingestedMessages != null) null else current.loadErrorMessage,
+                loadErrorMessageRes = if (ingestedMessages != null) null else current.loadErrorMessageRes,
             )
         }
     }
@@ -1446,10 +1482,9 @@ class PassbookViewModel(
                 current = current,
                 nextOverrides = nextOverrides,
                 now = now,
-                monthLabelOverride = monthLabelOverrideFlow.value,
+                monthLabelOverride = timeConfigFlow.value.monthLabelOverride,
             )
         val nextBaseSummary = overrideResult.summary
-        recordBaseSummary(nextBaseSummary)
         if (repo != null) {
             latestPersistedSnapshot =
                 PersistedLedgerSnapshot(
@@ -1459,25 +1494,12 @@ class PassbookViewModel(
                     overrides = nextOverrides,
                 )
         }
-        val latestExpenses = localMetadataStore.manualCashExpenses.value
-        val latestHiddenIds = localMetadataStore.hiddenAccountIds.value
-        val (mergedSummary, hiddenAccounts) =
-            applyLocalAdjustmentsToSummary(
-                baseSummary = nextBaseSummary,
-                manualExpenses = latestExpenses,
-                hiddenAccountIds = latestHiddenIds,
-                referenceTimeMillis = current.referenceTimeMillis,
-                monthLabelOverride = monthLabelOverrideFlow.value,
-            )
-        _uiState.update { state ->
-            state.copy(
-                userOverrides = nextOverrides,
-                summary = mergedSummary,
-                manualCashExpenses = latestExpenses,
-                hiddenAccountIds = latestHiddenIds,
-                hiddenAccounts = hiddenAccounts,
-            )
-        }
+        publishBaseSummaryWithLocalAdjustments(
+            baseSummary = nextBaseSummary,
+            referenceTimeMillis = current.referenceTimeMillis,
+            monthLabelOverride = timeConfigFlow.value.monthLabelOverride,
+            overrides = nextOverrides,
+        )
         persistSmsOverrideIfNeeded(repo, transactionId, newState, newMerchantName, now, overrideResult, nextBaseSummary)
     }
 
@@ -1508,14 +1530,6 @@ class PassbookViewModel(
         const val LOAD_ERROR_MESSAGE = "Could not load passbook transactions. Tap Retry to try again."
     }
 }
-
-private data class LocalMetadataProjection(
-    val baseSummaryGeneration: Long,
-    val manualExpenses: List<ManualCashExpense>,
-    val hiddenAccountIds: Set<String>,
-    val hiddenAccounts: List<FinancialAccountRef>,
-    val summary: MonthlyPassbookSummary,
-)
 
 private data class PersistedLedgerSnapshot(
     val transactions: List<FinancialTransaction>,
