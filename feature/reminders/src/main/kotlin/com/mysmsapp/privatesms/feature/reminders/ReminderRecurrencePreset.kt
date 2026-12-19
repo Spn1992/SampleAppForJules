@@ -72,6 +72,20 @@ enum class ReminderRecurrencePreset(
             }
         }
 
+        /**
+         * Returns a localized string resource ID for the recurrence badge, `null` for non-repeating
+         * reminders, or `R.string.reminder_repeat_custom` for unknown/custom rules.
+         */
+        @StringRes
+        fun formatLabelRes(rule: String?): Int? {
+            val normalized = normalizeRule(rule) ?: return null
+            return when (val preset = fromRecurrenceRule(normalized)) {
+                NONE -> null
+                DAILY, WEEKLY, MONTHLY, YEARLY -> preset.labelRes
+                null -> R.string.reminder_repeat_custom
+            }
+        }
+
         private fun parseRruleParts(rule: String): Map<String, String>? {
             val result = LinkedHashMap<String, String>()
             val tokens = rule.split(';')

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.reminders
 
 import android.content.Intent
+import android.content.res.Resources
 import android.net.Uri
 import android.provider.CalendarContract
 import androidx.annotation.StringRes
@@ -196,7 +197,9 @@ object SmartAssistActionHelper {
         return Intent(Intent.ACTION_VIEW, Uri.parse(url))
     }
 
+    @Suppress("LongParameterList")
     fun formatShareBillText(
+        resources: Resources,
         title: String,
         providerName: String?,
         amountPaise: Long?,
@@ -207,39 +210,43 @@ object SmartAssistActionHelper {
         val amountText = amountPaise?.let { InrCurrencyFormatter.formatRupeesFromPaise(it) }
         val dueDateText = ScheduleTimeFormatter.formatDateTime(dueEpochMillis)
         return buildString {
-            append("Bill Reminder: ")
-            append(title)
-            if (!biller.equals(title, ignoreCase = true)) {
-                append(" ($biller)")
-            }
+            val header =
+                if (!biller.equals(title, ignoreCase = true)) {
+                    resources.getString(R.string.reminders_share_bill_header_with_biller, title, biller)
+                } else {
+                    resources.getString(R.string.reminders_share_bill_header, title)
+                }
+            append(header)
             amountText?.let {
-                append("\nAmount: ")
-                append(it)
+                append('\n')
+                append(resources.getString(R.string.reminders_share_bill_amount_line, it))
             }
-            append("\nDue: ")
-            append(dueDateText)
+            append('\n')
+            append(resources.getString(R.string.reminders_share_bill_due_line, dueDateText))
             referenceCode?.takeIf { it.isNotBlank() }?.let {
-                append("\nRef: ")
-                append(it)
+                append('\n')
+                append(resources.getString(R.string.reminders_share_bill_ref_line, it))
             }
         }
     }
 
+    @Suppress("LongParameterList")
     fun createShareBillIntent(
+        resources: Resources,
         title: String,
         providerName: String?,
         amountPaise: Long?,
         dueEpochMillis: Long,
         referenceCode: String? = null,
     ): Intent {
-        val shareText = formatShareBillText(title, providerName, amountPaise, dueEpochMillis, referenceCode)
+        val shareText = formatShareBillText(resources, title, providerName, amountPaise, dueEpochMillis, referenceCode)
         val sendIntent =
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_SUBJECT, title)
                 putExtra(Intent.EXTRA_TEXT, shareText)
             }
-        return Intent.createChooser(sendIntent, "Share Bill")
+        return Intent.createChooser(sendIntent, resources.getString(R.string.reminders_share_bill_action))
     }
 
     fun createAddToCalendarIntent(

@@ -1,11 +1,14 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.CalendarContract
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.Train
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.ReminderType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,27 +88,34 @@ class SmartAssistActionHelperTest {
 
     @Test
     fun `creates plain-text Share Bill chooser intent with biller, amount, and due date`() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
         val shareText =
             SmartAssistActionHelper.formatShareBillText(
+                resources = resources,
                 title = "BESCOM Electricity Bill",
                 providerName = "BESCOM",
                 amountPaise = 184_000L,
                 dueEpochMillis = 1_765_942_200_000L,
                 referenceCode = "CA 123456789",
             )
-        assertTrue(shareText.contains("BESCOM Electricity Bill"))
+        assertTrue(shareText.contains("Bill Reminder: BESCOM Electricity Bill (BESCOM)"))
         assertTrue(shareText.contains("₹1,840"))
         assertTrue(shareText.contains("Due:"))
-        assertTrue(shareText.contains("CA 123456789"))
+        assertTrue(shareText.contains("Ref: CA 123456789"))
 
         val chooserIntent =
             SmartAssistActionHelper.createShareBillIntent(
+                resources = resources,
                 title = "BESCOM Electricity Bill",
                 providerName = "BESCOM",
                 amountPaise = 184_000L,
                 dueEpochMillis = 1_765_942_200_000L,
             )
         assertEquals(Intent.ACTION_CHOOSER, chooserIntent.action)
+        assertEquals(
+            resources.getString(R.string.reminders_share_bill_action),
+            chooserIntent.getCharSequenceExtra(Intent.EXTRA_TITLE),
+        )
     }
 
     @Test
@@ -211,6 +221,18 @@ class SmartAssistActionHelperTest {
                 eventEpochMillis = 0L,
             )
         assertEquals(Icons.Outlined.Train, reminderIconFor(trainCard))
+
+        val billCard =
+            ReminderCardUiModel(
+                reminderId = "bill",
+                reminderType = ReminderType.BILL,
+                title = "BESCOM Electricity Bill",
+                subtitle = "",
+                scheduleSummary = "",
+                providerName = "BESCOM",
+                eventEpochMillis = 0L,
+            )
+        assertEquals(Icons.AutoMirrored.Outlined.ReceiptLong, reminderIconFor(billCard))
     }
 
     @Test
