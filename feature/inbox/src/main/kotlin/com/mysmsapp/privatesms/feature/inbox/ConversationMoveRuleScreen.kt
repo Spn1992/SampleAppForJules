@@ -2254,7 +2254,8 @@ fun ConversationMoveRuleScreen(
             InboxScheduleSendModalSheet(
                 selectedPreset = state.selectedSchedulePreset,
                 customScheduledEpochMillis = state.customScheduledEpochMillis,
-                simAndPartSummary = "${state.selectedSimChipLabel} · ${segmentMetrics.formatSummary(includeRemaining = true)}",
+                simAndPartSummary =
+                    "${state.selectedSimChipLabel} · ${segmentMetrics.formatUserSummary(includeRemaining = true)}",
                 canScheduleExactAlarms = state.canScheduleExactAlarms,
                 validationError = state.scheduleValidationError,
                 onSelectPreset = onSelectSchedulePreset,
@@ -5015,7 +5016,7 @@ private fun rememberReplyBarStatus(
             effectiveMmsBudget != null ->
                 effectiveMmsBudget.formatBudgetLabel()
             else ->
-                segmentMetrics.formatSummary(includeRemaining = true)
+                segmentMetrics.formatUserSummary(includeRemaining = true)
         }
     val (statusColor, statusFontWeight) =
         resolveReplyBarStatusStyle(

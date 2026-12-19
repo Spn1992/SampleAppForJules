@@ -175,7 +175,7 @@ class ConversationMessageActionsAndOtpTest {
             "Draft saved · " +
                 SmsSegmentCounter
                     .calculate("Thanks, please check my statement")
-                    .formatSummary(includeRemaining = true)
+                    .formatUserSummary(includeRemaining = true)
         composeRule.onNodeWithText(expectedDraftStatus).assertIsDisplayed()
     }
 
