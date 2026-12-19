@@ -229,7 +229,10 @@ class NotificationActionReceiver(
             ACTION_DELETE_MESSAGE -> handleDeleteMessage(context, intent)
             NotificationActionContract.ACTION_BLOCK_SENDER -> handleBlockSender(context, intent)
             NotificationActionContract.ACTION_SNOOZE_REMINDER -> handleSnoozeReminder(context, intent)
-            NotificationActionContract.ACTION_MARK_REMINDER_DONE -> handleMarkReminderDone(context, intent)
+            NotificationActionContract.ACTION_MARK_REMINDER_DONE,
+            NotificationActionContract.ACTION_MARK_BILL_PAID,
+            -> handleMarkReminderDone(context, intent)
+            NotificationActionContract.ACTION_PAY_BILL -> handlePayBill(context, intent)
             NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS -> handleRetryScheduledSms(context, intent)
         }
     }
@@ -666,36 +669,22 @@ class NotificationActionReceiver(
     ) {
         val reminderId = intent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID)?.trim().orEmpty()
         val scheduleId =
-            intent
-                .getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
-        val pendingResult = goAsync()
-
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    val coordinator =
-                        directBootScheduleCoordinatorOverride
-                            ?: NotificationActionDependencyResolver.resolve(context).directBootScheduleCoordinator
-                    if (reminderId.isNotEmpty() && coordinator != null) {
-                        runCatching {
-                            coordinator.snoozeReminder(
-                                reminderId = reminderId,
-                                snoozeDurationMillis = DEFAULT_REMINDER_SNOOZE_MILLIS,
-                                scheduleId = scheduleId,
-                            )
-                        }.onFailure { if (it is CancellationException) throw it }
-                    }
-                    if (notificationId > 0) {
-                        runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
-                    }
-                } finally {
-                    pendingResult?.finish()
-                }
+            intent.getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID)?.trim()?.takeIf { it.isNotEmpty() }
+        val snoozeDurationMillis = resolveValidatedSnoozeDurationMillis(intent)
+        launchUnlockedNotificationAction(context, intent) {
+            val coordinator =
+                directBootScheduleCoordinatorOverride
+                    ?: NotificationActionDependencyResolver.resolve(context).directBootScheduleCoordinator
+            if (reminderId.isNotEmpty() && coordinator != null) {
+                runCatching {
+                    coordinator.snoozeReminder(
+                        reminderId = reminderId,
+                        snoozeDurationMillis = snoozeDurationMillis,
+                        scheduleId = scheduleId,
+                    )
+                }.onFailure { if (it is CancellationException) throw it }
             }
+        }
     }
 
     private fun handleMarkReminderDone(
@@ -703,26 +692,23 @@ class NotificationActionReceiver(
         intent: Intent,
     ) {
         val reminderId = intent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID)?.trim().orEmpty()
-        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
-        val pendingResult = goAsync()
-
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    val coordinator =
-                        directBootScheduleCoordinatorOverride
-                            ?: NotificationActionDependencyResolver.resolve(context).directBootScheduleCoordinator
-                    if (reminderId.isNotEmpty() && coordinator != null) {
-                        runCatching { coordinator.markReminderCompleted(reminderId = reminderId) }
-                    }
-                    if (notificationId > 0) {
-                        runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
-                    }
-                } finally {
-                    pendingResult?.finish()
-                }
+        launchUnlockedNotificationAction(context, intent) {
+            val coordinator =
+                directBootScheduleCoordinatorOverride
+                    ?: NotificationActionDependencyResolver.resolve(context).directBootScheduleCoordinator
+            if (reminderId.isNotEmpty() && coordinator != null) {
+                runCatching { coordinator.markReminderCompleted(reminderId = reminderId) }
             }
+        }
+    }
+
+    private fun handlePayBill(
+        context: Context,
+        intent: Intent,
+    ) {
+        launchUnlockedNotificationAction(context, intent) {
+            launchSafeBillPaymentIntent(context)
+        }
     }
 
     private fun handleRetryScheduledSms(
@@ -730,19 +716,28 @@ class NotificationActionReceiver(
         intent: Intent,
     ) {
         val scheduleUuid = intent.getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID)?.trim().orEmpty()
+        launchUnlockedNotificationAction(context, intent) {
+            val radioDispatcher =
+                scheduledSmsRadioDispatcherOverride
+                    ?: NotificationActionDependencyResolver.resolve(context).scheduledSmsRadioDispatcher
+            if (scheduleUuid.isNotEmpty() && radioDispatcher != null) {
+                runCatching { radioDispatcher.retryFailedParts(scheduleUuid = scheduleUuid) }
+            }
+        }
+    }
+
+    private fun launchUnlockedNotificationAction(
+        context: Context,
+        intent: Intent,
+        action: suspend () -> Unit,
+    ) {
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         val pendingResult = goAsync()
-
         lastAsyncJob =
             receiverScope.launch {
                 try {
                     if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    val radioDispatcher =
-                        scheduledSmsRadioDispatcherOverride
-                            ?: NotificationActionDependencyResolver.resolve(context).scheduledSmsRadioDispatcher
-                    if (scheduleUuid.isNotEmpty() && radioDispatcher != null) {
-                        runCatching { radioDispatcher.retryFailedParts(scheduleUuid = scheduleUuid) }
-                    }
+                    action()
                     if (notificationId > 0) {
                         runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
                     }
@@ -805,5 +800,38 @@ class NotificationActionReceiver(
         const val ACTION_DELETE_MESSAGE = "com.mysmsapp.privatesms.action.NOTIFICATION_DELETE"
         const val EXTRA_IS_GROUP_THREAD = "com.mysmsapp.privatesms.extra.NOTIFICATION_IS_GROUP_THREAD"
         private val SENDER_NORMALIZE_REGEX = Regex("[\\s-]+")
+    }
+}
+
+private fun resolveValidatedSnoozeDurationMillis(intent: Intent): Long {
+    val requestedDurationMillis =
+        intent.getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L)
+    return if (
+        requestedDurationMillis in
+        NotificationActionContract.MIN_REMINDER_SNOOZE_MILLIS..NotificationActionContract.MAX_REMINDER_SNOOZE_MILLIS
+    ) {
+        requestedDurationMillis
+    } else {
+        NotificationActionReceiver.DEFAULT_REMINDER_SNOOZE_MILLIS
+    }
+}
+
+private fun launchSafeBillPaymentIntent(context: Context) {
+    val upiIntent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(NotificationActionContract.BILL_PAY_UPI_URI)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+    val launchedUpi =
+        if (runCatching { context.packageManager.resolveActivity(upiIntent, 0) }.getOrNull() != null) {
+            runCatching { context.startActivity(upiIntent) }.isSuccess
+        } else {
+            false
+        }
+    if (!launchedUpi) {
+        val fallbackIntent =
+            Intent(Intent.ACTION_VIEW, Uri.parse(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL)).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+        runCatching { context.startActivity(fallbackIntent) }
     }
 }

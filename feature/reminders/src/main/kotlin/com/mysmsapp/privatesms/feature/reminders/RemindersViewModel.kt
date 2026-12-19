@@ -97,6 +97,12 @@ class RemindersViewModel
             val completedReminders: List<ReminderCardUiModel>,
         )
 
+        private data class StagedSnooze(
+            val reminderId: String,
+            val snoozeDurationMillis: Long,
+            val previewSnoozedUntilMillis: Long,
+        )
+
         private data class RemindersHeaderState(
             val canScheduleExactAlarms: Boolean,
             val armedDirectBootCount: Int,
@@ -109,6 +115,7 @@ class RemindersViewModel
         private val attentionSmsStreamRetryTrigger = MutableStateFlow(0)
         private val autoPayStreamRetryTrigger = MutableStateFlow(0)
         private val pendingCompletionIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+        private val pendingSnoozeFlow = MutableStateFlow<Map<String, StagedSnooze>>(emptyMap())
         private val contactsRefreshTrigger = MutableStateFlow(0)
 
         private val errorAndLoadStateFlow: Flow<ErrorAndLoadState> =
@@ -205,7 +212,8 @@ class RemindersViewModel
                 visibleRemindersFlow,
                 coordinator.canScheduleExactAlarms,
                 pendingCompletionIdsFlow,
-            ) { reminders, canScheduleExactAlarms, pendingCompletionIds ->
+                pendingSnoozeFlow,
+            ) { reminders, canScheduleExactAlarms, pendingCompletionIds, pendingSnoozes ->
                 MappedReminderSections(
                     suggestedReminders =
                         reminders
@@ -216,7 +224,15 @@ class RemindersViewModel
                             .filter {
                                 it.reminder.status == ReminderStatus.ACTIVE.name &&
                                     it.reminder.reminderId !in pendingCompletionIds
-                            }.map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = false) },
+                            }.map { bundle ->
+                                mapReminderCard(
+                                    bundle = bundle,
+                                    canScheduleExactAlarms = canScheduleExactAlarms,
+                                    isSuggested = false,
+                                    stagedSnoozePreviewMillis =
+                                        pendingSnoozes[bundle.reminder.reminderId]?.previewSnoozedUntilMillis,
+                                )
+                            },
                     completedReminders =
                         reminders
                             .filter { it.reminder.status == ReminderStatus.COMPLETED.name }
@@ -354,12 +370,14 @@ class RemindersViewModel
 
         fun onMarkReminderCompleted(reminderId: String) {
             pendingCompletionIdsFlow.update { it - reminderId }
+            pendingSnoozeFlow.update { it - reminderId }
             runMutation(R.string.reminders_error_complete) {
                 coordinator.markReminderCompleted(reminderId)
             }
         }
 
         fun onStageReminderCompletion(reminderId: String) {
+            pendingSnoozeFlow.update { it - reminderId }
             val previousIds = pendingCompletionIdsFlow.getAndUpdate { setOf(reminderId) } - reminderId
             if (previousIds.isNotEmpty()) {
                 commitReminderCompletions(previousIds)
@@ -400,12 +418,69 @@ class RemindersViewModel
             }
         }
 
-        override fun onCleared() {
-            val toCommit = pendingCompletionIdsFlow.getAndUpdate { emptySet() }
+        fun onStageReminderSnooze(
+            reminderId: String,
+            snoozeDurationMillis: Long = DEFAULT_SNOOZE_DURATION_MILLIS,
+            nowEpochMillis: Long = System.currentTimeMillis(),
+        ) {
+            val effectiveDuration = snoozeDurationMillis.coerceAtLeast(MIN_SNOOZE_DURATION_MILLIS)
+            val staged =
+                StagedSnooze(
+                    reminderId = reminderId,
+                    snoozeDurationMillis = effectiveDuration,
+                    previewSnoozedUntilMillis = nowEpochMillis + effectiveDuration,
+                )
+            val previous = pendingSnoozeFlow.getAndUpdate { mapOf(reminderId to staged) } - reminderId
+            if (previous.isNotEmpty()) {
+                commitStagedSnoozes(previous.values)
+            }
+        }
+
+        fun onCancelStagedReminderSnooze(reminderId: String) {
+            pendingSnoozeFlow.update { it - reminderId }
+        }
+
+        fun onCommitStagedReminderSnooze(reminderId: String) {
+            var toCommit: StagedSnooze? = null
+            pendingSnoozeFlow.update { current ->
+                val staged = current[reminderId]
+                if (staged != null) {
+                    toCommit = staged
+                    current - reminderId
+                } else {
+                    current
+                }
+            }
+            toCommit?.let { commitStagedSnoozes(listOf(it)) }
+        }
+
+        fun flushStagedSnoozes() {
+            val toCommit = pendingSnoozeFlow.getAndUpdate { emptyMap() }
             if (toCommit.isNotEmpty()) {
+                commitStagedSnoozes(toCommit.values)
+            }
+        }
+
+        private fun commitStagedSnoozes(stagedSnoozes: Collection<StagedSnooze>) {
+            runMutation(R.string.reminders_error_snooze) {
+                stagedSnoozes.forEach { staged ->
+                    coordinator.snoozeReminder(staged.reminderId, staged.snoozeDurationMillis)
+                }
+            }
+        }
+
+        override fun onCleared() {
+            val completionsToCommit = pendingCompletionIdsFlow.getAndUpdate { emptySet() }
+            val snoozesToCommit = pendingSnoozeFlow.getAndUpdate { emptyMap() }.values
+            if (completionsToCommit.isNotEmpty() || snoozesToCommit.isNotEmpty()) {
                 CoroutineScope(SupervisorJob() + dispatcherProvider.io).launch {
-                    toCommit.forEach { id ->
+                    completionsToCommit.forEach { id ->
                         runCatching { coordinator.markReminderCompleted(id) }
+                    }
+                    snoozesToCommit.forEach { staged ->
+                        runCatching {
+                            coordinator.snoozeReminder(staged.reminderId, staged.snoozeDurationMillis)
+                        }
                     }
                 }
             }
@@ -419,6 +494,7 @@ class RemindersViewModel
         }
 
         fun onDismissReminder(reminderId: String) {
+            pendingSnoozeFlow.update { it - reminderId }
             runMutation(R.string.reminders_error_dismiss) {
                 coordinator.dismissReminder(reminderId)
             }
@@ -453,6 +529,7 @@ class RemindersViewModel
         }
 
         fun onDeleteReminder(reminderId: String) {
+            pendingSnoozeFlow.update { it - reminderId }
             runMutation(R.string.reminders_error_delete) {
                 coordinator.dismissReminder(reminderId)
                 withContext(dispatcherProvider.io) {
@@ -465,26 +542,9 @@ class RemindersViewModel
             reminderId: String,
             snoozeDurationMillis: Long = DEFAULT_SNOOZE_DURATION_MILLIS,
         ) {
+            pendingSnoozeFlow.update { it - reminderId }
             runMutation(R.string.reminders_error_snooze) {
                 coordinator.snoozeReminder(reminderId, snoozeDurationMillis)
-            }
-        }
-
-        fun onUndoSnooze(
-            reminderId: String,
-            title: String,
-            reminderType: ReminderType,
-            priorTriggerEpochMillis: Long,
-        ) {
-            val trimmedTitle = title.trim()
-            if (trimmedTitle.isEmpty()) return
-            runMutation(R.string.reminders_error_undo_snooze) {
-                coordinator.updateReminder(
-                    reminderId = reminderId,
-                    title = trimmedTitle,
-                    reminderType = reminderType,
-                    eventEpochMillis = priorTriggerEpochMillis,
-                )
             }
         }
 
@@ -498,6 +558,7 @@ class RemindersViewModel
         ) {
             val trimmedTitle = title.trim()
             if (trimmedTitle.isEmpty()) return
+            pendingSnoozeFlow.update { it - reminderId }
             val normalizedRecurrenceRule = ReminderRecurrencePreset.normalizeRule(recurrenceRule)
             runMutation(R.string.reminders_error_update) {
                 val existingBundle =
@@ -730,6 +791,7 @@ private fun mapReminderCard(
     bundle: ReminderWithSchedules,
     canScheduleExactAlarms: Boolean,
     isSuggested: Boolean,
+    stagedSnoozePreviewMillis: Long? = null,
 ): ReminderCardUiModel {
     val reminder = bundle.reminder
     val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
@@ -738,16 +800,19 @@ private fun mapReminderCard(
             .filter { it.firedAtEpochMillis == null }
             .ifEmpty { bundle.schedules }
     val primarySchedule = candidateSchedules.minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
-    val hydrated = bundle.schedules.any { it.firedInDirectBoot }
-    val triggerTime = primarySchedule?.snoozedUntilMillis ?: primarySchedule?.triggerEpochMillis ?: reminder.eventEpochMillis
+    val hydrated = stagedSnoozePreviewMillis == null && bundle.schedules.any { it.firedInDirectBoot }
+    val triggerTime =
+        stagedSnoozePreviewMillis
+            ?: primarySchedule?.snoozedUntilMillis
+            ?: primarySchedule?.triggerEpochMillis
+            ?: reminder.eventEpochMillis
     val modeRes =
-        when {
-            isSuggested -> R.string.reminders_mode_confirm_alert
-            hydrated -> R.string.reminders_mode_locked_alert
-            !canScheduleExactAlarms || primarySchedule?.exactAlarmGranted == false ->
-                R.string.reminders_mode_approximate
-            else -> R.string.reminders_mode_exact
-        }
+        resolveReminderModeRes(
+            isSuggested = isSuggested,
+            hydrated = hydrated,
+            canScheduleExactAlarms = canScheduleExactAlarms,
+            exactAlarmGranted = primarySchedule?.exactAlarmGranted,
+        )
     val formattedTriggerTime = TelephonyTimeFormatters.formatDateTime(triggerTime)
     val (subtitle, subtitleDisplay) =
         buildReminderSubtitleWithDisplay(
@@ -786,6 +851,19 @@ private fun mapReminderCard(
             ),
     )
 }
+
+private fun resolveReminderModeRes(
+    isSuggested: Boolean,
+    hydrated: Boolean,
+    canScheduleExactAlarms: Boolean,
+    exactAlarmGranted: Boolean?,
+): Int =
+    when {
+        isSuggested -> R.string.reminders_mode_confirm_alert
+        hydrated -> R.string.reminders_mode_locked_alert
+        !canScheduleExactAlarms || exactAlarmGranted == false -> R.string.reminders_mode_approximate
+        else -> R.string.reminders_mode_exact
+    }
 
 private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCardUiModel {
     val reminder = bundle.reminder

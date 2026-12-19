@@ -336,6 +336,7 @@ fun RemindersRoute(
     DisposableEffect(viewModel) {
         onDispose {
             viewModel.flushStagedCompletions()
+            viewModel.flushStagedSnoozes()
         }
     }
 
@@ -356,14 +357,11 @@ fun RemindersRoute(
         onSnoozeReminderWithDuration = { reminderId, durationMillis ->
             viewModel.onSnoozeReminder(reminderId, durationMillis)
         },
-        onUndoSnoozeClick = { item, priorTriggerMillis ->
-            viewModel.onUndoSnooze(
-                reminderId = item.reminderId,
-                title = item.title,
-                reminderType = item.reminderType,
-                priorTriggerEpochMillis = priorTriggerMillis,
-            )
+        onStageReminderSnoozeClick = { reminderId, durationMillis ->
+            viewModel.onStageReminderSnooze(reminderId, durationMillis)
         },
+        onCancelStagedReminderSnoozeClick = viewModel::onCancelStagedReminderSnooze,
+        onCommitStagedReminderSnoozeClick = viewModel::onCommitStagedReminderSnooze,
         onEditReminderClick = { id, title, type, triggerMillis ->
             viewModel.onEditReminder(id, title, type, triggerMillis)
         },
@@ -468,7 +466,9 @@ fun RemindersScreen(
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     modifier: Modifier = Modifier,
     onSnoozeReminderWithDuration: ((String, Long) -> Unit)? = null,
-    onUndoSnoozeClick: ((ReminderCardUiModel, Long) -> Unit)? = null,
+    onStageReminderSnoozeClick: ((String, Long) -> Unit)? = null,
+    onCancelStagedReminderSnoozeClick: ((String) -> Unit)? = null,
+    onCommitStagedReminderSnoozeClick: ((String) -> Unit)? = null,
     onUnlockFinanceClick: (() -> Unit)? = null,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onReopenReminderClick: (String) -> Unit = {},
@@ -1006,8 +1006,10 @@ fun RemindersScreen(
                 reminderTitle = target.title,
                 onDismiss = { snoozingReminderId = null },
                 onSelectSnooze = { durationMillis, summaryLabel ->
-                    val priorTrigger = target.triggerEpochMillis.takeIf { it > 0L } ?: target.eventEpochMillis
-                    if (onSnoozeReminderWithDuration != null) {
+                    val useStagedSnooze = onStageReminderSnoozeClick != null
+                    if (useStagedSnooze) {
+                        onStageReminderSnoozeClick(target.reminderId, durationMillis)
+                    } else if (onSnoozeReminderWithDuration != null) {
                         onSnoozeReminderWithDuration(target.reminderId, durationMillis)
                     } else {
                         onSnoozeReminderClick(target.reminderId)
@@ -1017,14 +1019,17 @@ fun RemindersScreen(
                         val result =
                             snackbarHostState.showSnackbar(
                                 message = resources.getString(R.string.reminders_snoozed_snackbar, target.title, summaryLabel),
-                                actionLabel = undoActionLabel,
+                                actionLabel = if (useStagedSnooze) undoActionLabel else null,
                                 duration = SnackbarDuration.Long,
                             )
-                        if (result == SnackbarResult.ActionPerformed && priorTrigger > 0L) {
-                            if (onUndoSnoozeClick != null) {
-                                onUndoSnoozeClick(target, priorTrigger)
-                            } else {
-                                onEditReminderClick(target.reminderId, target.title, target.reminderType, priorTrigger)
+                        if (useStagedSnooze) {
+                            when (result) {
+                                SnackbarResult.ActionPerformed -> {
+                                    onCancelStagedReminderSnoozeClick?.invoke(target.reminderId)
+                                }
+                                SnackbarResult.Dismissed -> {
+                                    onCommitStagedReminderSnoozeClick?.invoke(target.reminderId)
+                                }
                             }
                         }
                     }

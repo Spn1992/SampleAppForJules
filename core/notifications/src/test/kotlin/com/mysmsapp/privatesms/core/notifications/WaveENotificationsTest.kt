@@ -173,32 +173,37 @@ class WaveENotificationsTest {
     }
 
     @Test
-    fun `ScheduleNotificationHelper attaches Reminders deep link with Snooze and Mark done actions`() {
+    fun `ScheduleNotificationHelper attaches Reminders deep link with bill-specific actions and flexible snooze extra`() {
         val helper = ScheduleNotificationHelper(context)
+        val customSnoozeMillis = 30L * 60_000L
         helper.postHydratedReminderAlert(
             scheduleId = UUID.randomUUID().toString(),
             reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
             title = "Pay electricity bill",
             subtitle = "Due tomorrow",
             reminderId = "rem-123",
+            snoozeDurationMillis = customSnoozeMillis,
         )
 
         val manager = context.getSystemService(NotificationManager::class.java)!!
-        val reminderNotif =
+        val billNotif =
             shadowOf(manager)
                 .allNotifications
                 .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay electricity bill" }
-        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, reminderNotif.visibility)
-        val reminderContent = shadowOf(reminderNotif.contentIntent)
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, billNotif.visibility)
+        val reminderContent = shadowOf(billNotif.contentIntent)
         assertTrue((reminderContent.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
         assertEquals(
             NotificationActionContract.DESTINATION_REMINDERS,
             reminderContent.savedIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
         )
-        val snoozeAction = reminderNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
-        val doneAction = reminderNotif.actions.firstOrNull { it.title?.toString() == "Mark done" }
+        assertEquals(3, billNotif.actions.size)
+        val snoozeAction = billNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
+        val markPaidAction = billNotif.actions.firstOrNull { it.title?.toString() == "Mark as paid" }
+        val payBillAction = billNotif.actions.firstOrNull { it.title?.toString() == "Pay bill" }
         assertNotNull(snoozeAction)
-        assertNotNull(doneAction)
+        assertNotNull(markPaidAction)
+        assertNotNull(payBillAction)
         assertEquals(
             NotificationActionContract.ACTION_SNOOZE_REMINDER,
             shadowOf(snoozeAction!!.actionIntent).savedIntent.action,
@@ -208,8 +213,51 @@ class WaveENotificationsTest {
             shadowOf(snoozeAction.actionIntent).savedIntent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID),
         )
         assertEquals(
+            customSnoozeMillis,
+            shadowOf(snoozeAction.actionIntent)
+                .savedIntent
+                .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+        )
+        assertEquals(
             NotificationActionContract.ACTION_MARK_REMINDER_DONE,
-            shadowOf(doneAction!!.actionIntent).savedIntent.action,
+            shadowOf(markPaidAction!!.actionIntent).savedIntent.action,
+        )
+        val payBillIntent = shadowOf(payBillAction!!.actionIntent).savedIntent
+        assertEquals(Intent.ACTION_VIEW, payBillIntent.action)
+        assertTrue(
+            payBillIntent.dataString == NotificationActionContract.BILL_PAY_UPI_URI ||
+                payBillIntent.dataString == NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL,
+        )
+    }
+
+    @Test
+    fun `ScheduleNotificationHelper uses Mark done and default snooze for non-bill reminders`() {
+        val helper = ScheduleNotificationHelper(context)
+        helper.postHydratedReminderAlert(
+            scheduleId = UUID.randomUUID().toString(),
+            reminderType = com.mysmsapp.privatesms.core.model.ReminderType.TRAVEL,
+            title = "Flight to BLR",
+            subtitle = "Boarding at 7 AM",
+            reminderId = "rem-456",
+            snoozeDurationMillis = -5L,
+        )
+
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val travelNotif =
+            shadowOf(manager)
+                .allNotifications
+                .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Flight to BLR" }
+        assertEquals(2, travelNotif.actions.size)
+        val travelSnooze = travelNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
+        val travelDone = travelNotif.actions.firstOrNull { it.title?.toString() == "Mark done" }
+        assertNotNull(travelSnooze)
+        assertNotNull(travelDone)
+        assertNull(travelNotif.actions.firstOrNull { it.title?.toString() == "Pay bill" })
+        assertEquals(
+            NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
+            shadowOf(travelSnooze!!.actionIntent)
+                .savedIntent
+                .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
         )
     }
 

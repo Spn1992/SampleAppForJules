@@ -466,6 +466,184 @@ class RecurringReminderSchedulingTest {
             assertNull(afterClear.recurrenceRule)
         }
 
+    @Test
+    fun `calculator supports multi-month monthly intervals with month-end clamping and rejects invalid intervals`() {
+        val utc = ZoneId.of("UTC")
+
+        // Normalization
+        assertEquals("FREQ=MONTHLY;INTERVAL=2", ReminderRecurrenceCalculator.normalizeSupportedRule("freq=monthly;interval=2"))
+        assertEquals("FREQ=MONTHLY;INTERVAL=3", ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=3"))
+        assertEquals("FREQ=MONTHLY;INTERVAL=6", ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=6"))
+        assertEquals("FREQ=MONTHLY;INTERVAL=1", ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY"))
+        assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=0"))
+        assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=-3"))
+        assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=abc"))
+        assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=MONTHLY;INTERVAL=999"))
+        assertNull(ReminderRecurrenceCalculator.normalizeSupportedRule("FREQ=WEEKLY;INTERVAL=2"))
+
+        // Jan 31 + 2 months -> Mar 31
+        val jan31 = ZonedDateTime.of(2026, 1, 31, 9, 0, 0, 0, utc).toInstant().toEpochMilli()
+        assertEquals(
+            ZonedDateTime.of(2026, 3, 31, 9, 0, 0, 0, utc).toInstant().toEpochMilli(),
+            ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                baseEpochMillis = jan31,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_BIMONTHLY,
+                nowEpochMillis = jan31 + 1_000L,
+                zoneId = utc,
+            ),
+        )
+
+        // Jan 31 + 3 months -> Apr 30 (clamped)
+        assertEquals(
+            ZonedDateTime.of(2026, 4, 30, 9, 0, 0, 0, utc).toInstant().toEpochMilli(),
+            ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                baseEpochMillis = jan31,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_QUARTERLY,
+                nowEpochMillis = jan31 + 1_000L,
+                zoneId = utc,
+            ),
+        )
+
+        // Jan 31 + 6 months -> Jul 31
+        assertEquals(
+            ZonedDateTime.of(2026, 7, 31, 9, 0, 0, 0, utc).toInstant().toEpochMilli(),
+            ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                baseEpochMillis = jan31,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_SEMIANNUALLY,
+                nowEpochMillis = jan31 + 1_000L,
+                zoneId = utc,
+            ),
+        )
+
+        // Overdue bi-monthly catch-up: Jan 31 completed Apr 15 -> May 31
+        val apr15 = ZonedDateTime.of(2026, 4, 15, 12, 0, 0, 0, utc).toInstant().toEpochMilli()
+        assertEquals(
+            ZonedDateTime.of(2026, 5, 31, 9, 0, 0, 0, utc).toInstant().toEpochMilli(),
+            ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                baseEpochMillis = jan31,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_BIMONTHLY,
+                nowEpochMillis = apr15,
+                zoneId = utc,
+            ),
+        )
+    }
+
+    @Test
+    fun `NotificationActionReceiver honors explicit snooze duration extra and validates bounds`() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val coordinator = createCoordinator(dispatcher, zoneId = ZoneId.of("UTC"))
+            val now = System.currentTimeMillis()
+            val reminderId = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+            coordinator.scheduleReminder(
+                reminderId = reminderId,
+                reminderType = ReminderType.BILL,
+                title = "Quarterly Insurance",
+                eventEpochMillis = now + 2L * 3_600_000L,
+                triggerEpochMillis = now + 2L * 3_600_000L,
+                nowEpochMillis = now,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_QUARTERLY,
+            )
+
+            val receiver = createNotificationActionReceiver(dispatcher, coordinator)
+            val fifteenMinMillis = 15L * 60_000L
+            val beforeCustom = System.currentTimeMillis()
+            val customSnoozedUntil = sendSnoozeAndReadUntil(receiver, reminderId, fifteenMinMillis)
+            assertTrue(
+                customSnoozedUntil in
+                    (beforeCustom + fifteenMinMillis - 1_000L)..(System.currentTimeMillis() + fifteenMinMillis + 1_000L),
+            )
+
+            val beforeFallback = System.currentTimeMillis()
+            val fallbackSnoozedUntil = sendSnoozeAndReadUntil(receiver, reminderId, -100L)
+            assertTrue(
+                fallbackSnoozedUntil >= beforeFallback + NotificationActionReceiver.DEFAULT_REMINDER_SNOOZE_MILLIS - 1_000L,
+            )
+        }
+
+    private suspend fun sendSnoozeAndReadUntil(
+        receiver: NotificationActionReceiver,
+        reminderId: String,
+        durationMillis: Long,
+    ): Long {
+        receiver.onReceive(
+            context,
+            Intent(NotificationActionContract.ACTION_SNOOZE_REMINDER).apply {
+                putExtra(NotificationActionContract.EXTRA_REMINDER_ID, reminderId)
+                putExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, durationMillis)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 77)
+            },
+        )
+        receiver.lastAsyncJob?.join()
+        return database
+            .reminderScheduleDao()
+            .getReminderWithSchedules(reminderId)!!
+            .schedules
+            .single()
+            .snoozedUntilMillis!!
+    }
+
+    @Test
+    fun `NotificationActionReceiver handles bill paid and pay bill actions`() =
+        runTest {
+            val utc = ZoneId.of("UTC")
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val coordinator = createCoordinator(dispatcher, zoneId = utc)
+            val now = System.currentTimeMillis()
+            val reminderId = "eeeeeeee-ffff-4fff-8fff-ffffffffffff"
+            val initialEvent = now + 2L * 3_600_000L
+
+            coordinator.scheduleReminder(
+                reminderId = reminderId,
+                reminderType = ReminderType.BILL,
+                title = "Quarterly Insurance",
+                eventEpochMillis = initialEvent,
+                triggerEpochMillis = initialEvent,
+                nowEpochMillis = now,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_QUARTERLY,
+            )
+
+            val receiver = createNotificationActionReceiver(dispatcher, coordinator)
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_MARK_BILL_PAID).apply {
+                    putExtra(NotificationActionContract.EXTRA_REMINDER_ID, reminderId)
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 77)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+            val afterPaid = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!
+            assertEquals(ReminderStatus.ACTIVE.name, afterPaid.reminder.status)
+            assertEquals(ReminderRecurrenceCalculator.RULE_QUARTERLY, afterPaid.reminder.recurrenceRule)
+            assertTrue(afterPaid.reminder.eventEpochMillis > initialEvent)
+
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_PAY_BILL).apply {
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 77)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+            val startedIntent = shadowOf(context as Application).nextStartedActivity
+            assertNotNull(startedIntent)
+            assertEquals(Intent.ACTION_VIEW, startedIntent.action)
+            assertTrue(
+                startedIntent.dataString == NotificationActionContract.BILL_PAY_UPI_URI ||
+                    startedIntent.dataString == NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL,
+            )
+        }
+
+    private fun createNotificationActionReceiver(
+        dispatcher: CoroutineDispatcher,
+        coordinator: DirectBootScheduleCoordinator,
+    ): NotificationActionReceiver =
+        NotificationActionReceiver(
+            vaultAuthSessionManagerOverride = VaultAuthSessionManager(KeystoreVaultPinStore(context)),
+            asyncDispatcher = dispatcher,
+            directBootScheduleCoordinatorOverride = coordinator,
+            userUnlockedOverride = { true },
+        )
+
     private fun createCoordinator(
         ioDispatcher: CoroutineDispatcher,
         zoneId: ZoneId,

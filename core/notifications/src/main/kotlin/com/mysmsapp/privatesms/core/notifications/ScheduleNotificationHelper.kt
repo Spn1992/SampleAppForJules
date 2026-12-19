@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
@@ -148,13 +149,14 @@ class ScheduleNotificationHelper private constructor(
      * details once `ACTION_USER_UNLOCKED` makes SQLCipher storage available, while preserving
      * a redacted `publicVersion` for lock-screen privacy.
      */
-    @Suppress("LongMethod")
+    @Suppress("LongMethod", "LongParameterList")
     fun postHydratedReminderAlert(
         scheduleId: String,
         reminderType: ReminderType,
         title: String,
         subtitle: String,
         reminderId: String? = null,
+        snoozeDurationMillis: Long = NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
     ): Boolean {
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return false
@@ -202,6 +204,7 @@ class ScheduleNotificationHelper private constructor(
                         destination = NotificationActionContract.DESTINATION_REMINDERS,
                     )?.let { setContentIntent(it) }
                     if (!isLocked && effectiveReminderId.isNotBlank()) {
+                        val effectiveSnoozeDurationMillis = resolveSnoozeDurationMillis(snoozeDurationMillis)
                         addAction(
                             buildBroadcastAction(
                                 action = NotificationActionContract.ACTION_SNOOZE_REMINDER,
@@ -211,12 +214,19 @@ class ScheduleNotificationHelper private constructor(
                                 salt = ACTION_SALT_SNOOZE_REMINDER,
                                 scheduleId = scheduleId,
                                 reminderId = effectiveReminderId,
+                                snoozeDurationMillis = effectiveSnoozeDurationMillis,
                             ),
                         )
+                        val completionLabel =
+                            if (reminderType == ReminderType.BILL) {
+                                context.getString(R.string.notification_action_mark_paid)
+                            } else {
+                                context.getString(R.string.notification_action_mark_done)
+                            }
                         addAction(
                             buildBroadcastAction(
                                 action = NotificationActionContract.ACTION_MARK_REMINDER_DONE,
-                                label = context.getString(R.string.notification_action_mark_done),
+                                label = completionLabel,
                                 iconRes = android.R.drawable.ic_menu_agenda,
                                 notificationId = notificationId,
                                 salt = ACTION_SALT_MARK_REMINDER_DONE,
@@ -224,6 +234,9 @@ class ScheduleNotificationHelper private constructor(
                                 reminderId = effectiveReminderId,
                             ),
                         )
+                        if (reminderType == ReminderType.BILL) {
+                            addAction(buildPayBillAction(notificationId = notificationId))
+                        }
                     }
                 }.build()
 
@@ -328,6 +341,45 @@ class ScheduleNotificationHelper private constructor(
         )
     }
 
+    private fun resolveSnoozeDurationMillis(requestedDurationMillis: Long): Long =
+        if (
+            requestedDurationMillis in
+            NotificationActionContract.MIN_REMINDER_SNOOZE_MILLIS..NotificationActionContract.MAX_REMINDER_SNOOZE_MILLIS
+        ) {
+            requestedDurationMillis
+        } else {
+            NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS
+        }
+
+    private fun buildPayBillAction(notificationId: Int): NotificationCompat.Action {
+        val upiIntent =
+            Intent(Intent.ACTION_VIEW, Uri.parse(NotificationActionContract.BILL_PAY_UPI_URI)).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+        val payIntent =
+            if (runCatching { context.packageManager.resolveActivity(upiIntent, 0) }.getOrNull() != null) {
+                upiIntent
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL)).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            }
+        val pendingIntent =
+            PendingIntent.getActivity(
+                context,
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_PAY_BILL),
+                payIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_menu_send,
+                context.getString(R.string.notification_action_pay_bill),
+                pendingIntent,
+            ).setShowsUserInterface(true)
+            .build()
+    }
+
     @Suppress("LongParameterList")
     private fun buildBroadcastAction(
         action: String,
@@ -337,6 +389,7 @@ class ScheduleNotificationHelper private constructor(
         salt: Int,
         scheduleId: String,
         reminderId: String? = null,
+        snoozeDurationMillis: Long? = null,
     ): NotificationCompat.Action {
         val intent =
             Intent(action).apply {
@@ -347,6 +400,9 @@ class ScheduleNotificationHelper private constructor(
                     )
                 if (!reminderId.isNullOrBlank()) {
                     putExtra(NotificationActionContract.EXTRA_REMINDER_ID, reminderId)
+                }
+                if (snoozeDurationMillis != null) {
+                    putExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, snoozeDurationMillis)
                 }
                 putExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID, scheduleId)
                 putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
@@ -372,5 +428,6 @@ class ScheduleNotificationHelper private constructor(
         private const val ACTION_SALT_SNOOZE_REMINDER = 11
         private const val ACTION_SALT_MARK_REMINDER_DONE = 12
         private const val ACTION_SALT_RETRY_SCHEDULED_SMS = 13
+        private const val ACTION_SALT_PAY_BILL = 14
     }
 }
