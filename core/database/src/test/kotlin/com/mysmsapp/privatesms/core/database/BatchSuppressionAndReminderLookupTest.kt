@@ -9,7 +9,6 @@ import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -126,8 +125,7 @@ class BatchSuppressionAndReminderLookupTest {
             val storedOfferSourceIds =
                 database
                     .extractedOfferDao()
-                    .observeAllOffers()
-                    .first()
+                    .getAllOffersSnapshot()
                     .map { it.sourceSmsId }
                     .toSet()
             assertEquals(setOf("sms:804"), storedOfferSourceIds)
@@ -183,8 +181,7 @@ class BatchSuppressionAndReminderLookupTest {
                 listOf("sms:812"),
                 database
                     .extractedOfferDao()
-                    .observeAllOffers()
-                    .first()
+                    .getAllOffersSnapshot()
                     .map { it.sourceSmsId },
             )
         }
