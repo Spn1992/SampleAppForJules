@@ -247,7 +247,7 @@ internal fun MmsPhotoViewerDialog(
             }
 
             MmsPhotoViewerTopBar(
-                title = activePart.filename ?: "Photo",
+                title = activePart.filename ?: stringResource(R.string.inbox_photo_viewer_default_title),
                 pageCounterLabel = MmsPhotoViewerHelpers.formatPageCounter(pagerState.currentPage, parts.size),
                 onDismiss = onDismiss,
                 onShareClick = { onShareClick(activePart) },
@@ -907,7 +907,7 @@ internal suspend fun launchMmsMediaWithFileProvider(
 ): String? {
     val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(part.contentType)
     if (normalizedMime !in MmsPduStagingStore.ALLOWED_EXTERNAL_MEDIA_MIME_TYPES) {
-        return UNSUPPORTED_EXTERNAL_MEDIA_ERROR
+        return context.getString(R.string.inbox_media_error_unsupported_type)
     }
     if (action == MmsMediaAction.SAVE) {
         return when (val result = saveMmsMediaToDevice(context, part)) {
@@ -924,11 +924,11 @@ internal suspend fun launchMmsMediaWithFileProvider(
                 slot
             }
         } catch (_: IOException) {
-            return "Unable to open this attachment. The file may no longer be available."
+            return context.getString(R.string.inbox_media_error_file_unavailable)
         } catch (_: SecurityException) {
-            return "Unable to access this attachment right now."
+            return context.getString(R.string.inbox_media_error_access_denied)
         } catch (_: IllegalArgumentException) {
-            return "Unable to open this attachment."
+            return context.getString(R.string.inbox_media_error_open_generic)
         }
 
     val intent = buildMmsMediaLaunchIntent(context, part, exported.contentUri, normalizedMime, action)
@@ -938,12 +938,15 @@ internal suspend fun launchMmsMediaWithFileProvider(
             null
         } catch (_: ActivityNotFoundException) {
             if (action == MmsMediaAction.SHARE) {
-                "No installed app can share this photo."
+                context.getString(R.string.inbox_media_error_no_share_app)
             } else {
-                "No installed app can open this ${friendlyMediaTypeLabel(normalizedMime)} attachment."
+                context.getString(
+                    R.string.inbox_media_error_no_viewer_app_format,
+                    friendlyMediaTypeLabel(normalizedMime, context),
+                )
             }
         } catch (_: SecurityException) {
-            "Unable to open this attachment in an external app."
+            context.getString(R.string.inbox_media_error_external_app_denied)
         }
     }
 }
@@ -985,14 +988,23 @@ internal fun buildMmsMediaLaunchIntent(
         }
     }
 
-internal fun friendlyMediaTypeLabel(normalizedMimeType: String): String =
+internal fun friendlyMediaTypeLabel(
+    normalizedMimeType: String,
+    context: Context? = null,
+): String =
     when {
-        normalizedMimeType.startsWith("video/") -> "video"
-        normalizedMimeType == "text/x-vcard" || normalizedMimeType == "text/vcard" -> "contact card"
-        normalizedMimeType == "application/pdf" -> "PDF"
-        normalizedMimeType.startsWith("audio/") -> "audio"
-        normalizedMimeType.startsWith("image/") -> "photo"
-        else -> "file"
+        normalizedMimeType.startsWith("video/") ->
+            context?.getString(R.string.inbox_media_type_video) ?: "video"
+        normalizedMimeType == "text/x-vcard" || normalizedMimeType == "text/vcard" ->
+            context?.getString(R.string.inbox_media_type_contact_card) ?: "contact card"
+        normalizedMimeType == "application/pdf" ->
+            context?.getString(R.string.inbox_media_type_pdf) ?: "PDF"
+        normalizedMimeType.startsWith("audio/") ->
+            context?.getString(R.string.inbox_media_type_audio) ?: "audio"
+        normalizedMimeType.startsWith("image/") ->
+            context?.getString(R.string.inbox_media_type_photo) ?: "photo"
+        else ->
+            context?.getString(R.string.inbox_media_type_file) ?: "file"
     }
 
 private val ZOOM_IN_KEYS = setOf(Key.Plus, Key.Equals, Key.NumPadAdd)
@@ -1005,8 +1017,6 @@ private val PAN_KEY_DELTAS =
         Key.DirectionLeft to (1f to 0f),
         Key.DirectionRight to (-1f to 0f),
     )
-private const val UNSUPPORTED_EXTERNAL_MEDIA_ERROR =
-    "For your security, this attachment type cannot be opened in an external app."
 private const val MAX_LIGHTBOX_DIMENSION_PX = 2048
 private const val MIN_PAN_STEP_PX = 48f
 private const val PAN_STEP_FRACTION = 0.15f

@@ -9,6 +9,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.telephony.SubscriptionManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -930,7 +931,7 @@ fun ConversationMoveRuleScreen(
             val until = computeChatSnoozeUntilEpochMillis(preset)
             localSnoozedUntilEpochMillis = until
             val formatted = formatScheduleTargetTime(until)
-            reportActionFeedback("Notifications snoozed until $formatted")
+            reportActionFeedback(resources.getString(R.string.inbox_feedback_snoozed_format, formatted))
         }
     }
     val handleClearChatSnooze: () -> Unit = {
@@ -951,7 +952,7 @@ fun ConversationMoveRuleScreen(
         } else {
             val targetTime = computeRemindMeEpochMillis(preset)
             val formatted = formatScheduleTargetTime(targetTime)
-            reportActionFeedback("Reminder set for $formatted")
+            reportActionFeedback(resources.getString(R.string.inbox_feedback_reminder_set_format, formatted))
         }
     }
     val handleConfirmEmptySpam: () -> Unit = {
@@ -1277,7 +1278,12 @@ fun ConversationMoveRuleScreen(
                             val result =
                                 snackbarHostState.showSnackbar(
                                     message = trashMovedSnackbarText,
-                                    actionLabel = if (onUndoDeleteMessage != null) "Undo" else null,
+                                    actionLabel =
+                                        if (onUndoDeleteMessage != null) {
+                                            resources.getString(R.string.inbox_action_undo)
+                                        } else {
+                                            null
+                                        },
                                     duration = TRASH_UNDO_SNACKBAR_DURATION,
                                 )
                             if (result == SnackbarResult.ActionPerformed) {
@@ -1585,6 +1591,23 @@ fun ConversationMoveRuleScreen(
         }
     }
     val currentOnChatFontScaleChanged by rememberUpdatedState(onChatFontScaleChanged)
+    val isInlineMessageActionBarVisible =
+        state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null
+
+    BackHandler(
+        enabled =
+            effectiveMultiSelectActive ||
+                isInlineMessageActionBarVisible ||
+                effectiveSearchOpen ||
+                showTextSizeControlBar,
+    ) {
+        when {
+            effectiveMultiSelectActive -> handleClearSelection()
+            isInlineMessageActionBarVisible -> onDismissSheet()
+            effectiveSearchOpen -> handleCloseThreadSearch()
+            showTextSizeControlBar -> showTextSizeControlBar = false
+        }
+    }
 
     Box(
         modifier =
@@ -3305,13 +3328,13 @@ private fun ConversationTopBarContactAvatar(
 private fun resolveTopBarTitleClick(
     isGroupMmsThread: Boolean,
     canOpenOrAddContact: Boolean,
-    contactActionLabel: String,
+    actionLabel: String,
     onOpenGroupParticipants: () -> Unit,
     onOpenOrAddContact: () -> Unit,
 ): Pair<(() -> Unit)?, String?> =
     when {
-        isGroupMmsThread -> onOpenGroupParticipants to "View group participants"
-        canOpenOrAddContact -> onOpenOrAddContact to contactActionLabel
+        isGroupMmsThread -> onOpenGroupParticipants to actionLabel
+        canOpenOrAddContact -> onOpenOrAddContact to actionLabel
         else -> null to null
     }
 
@@ -3360,7 +3383,13 @@ private fun ConversationTopBar(
     val context = LocalContext.current
     var overflowExpanded by remember { mutableStateOf(false) }
     val avatarInitials = remember(displayTitle) { extractSenderInitials(displayTitle) }
-    val contactActionLabel = if (isSavedContact) "View contact" else "Add to contacts"
+    val groupParticipantsActionLabel = stringResource(R.string.inbox_view_group_participants_action)
+    val contactActionLabel =
+        if (isSavedContact) {
+            stringResource(R.string.inbox_top_bar_view_contact)
+        } else {
+            stringResource(R.string.inbox_top_bar_add_to_contacts)
+        }
     val contactBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = contactPhotoUri) {
         value =
             if (contactPhotoUri.isNullOrBlank() || isGroupMmsThread) {
@@ -3376,7 +3405,7 @@ private fun ConversationTopBar(
         resolveTopBarTitleClick(
             isGroupMmsThread = isGroupMmsThread,
             canOpenOrAddContact = canOpenOrAddContact,
-            contactActionLabel = contactActionLabel,
+            actionLabel = if (isGroupMmsThread) groupParticipantsActionLabel else contactActionLabel,
             onOpenGroupParticipants = onOpenGroupParticipants,
             onOpenOrAddContact = onOpenOrAddContact,
         )
@@ -3569,7 +3598,7 @@ fun PromotionalPhishingWarningBanner(
         message = banner.description,
         severity = AccessibleStatusBannerSeverity.SecurityAlert,
         leadingIcon = Icons.Outlined.WarningAmber,
-        leadingIconContentDescription = "Phishing warning",
+        leadingIconContentDescription = stringResource(R.string.inbox_phishing_warning_cd),
         actionsContent =
             if (hasActions) {
                 {
@@ -4137,7 +4166,7 @@ private fun MmsPartsBlock(
                     ) {
                         SampledLocalImageThumbnail(
                             uriString = part.partUri.toString(),
-                            contentDescription = part.filename ?: "MMS photo",
+                            contentDescription = part.filename ?: stringResource(R.string.inbox_photo_viewer_default_cd),
                             maxDimensionPx = 640,
                             placeholderIconSize = 28.dp,
                             modifier = Modifier.fillMaxSize(),
@@ -4238,17 +4267,18 @@ private fun MmsVideoPosterTile(
                 ).testTag("mms_video_part_${part.partId}"),
     ) {
         val poster = videoMeta.thumbnail
+        val videoAttachmentCd = part.filename ?: stringResource(R.string.inbox_gallery_video_attachment_cd)
         if (poster != null) {
             Image(
                 bitmap = poster,
-                contentDescription = part.filename ?: "Video attachment",
+                contentDescription = videoAttachmentCd,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             Icon(
                 imageVector = Icons.Outlined.Videocam,
-                contentDescription = part.filename ?: "Video attachment",
+                contentDescription = videoAttachmentCd,
                 tint = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant,
                 modifier =
                     Modifier
@@ -4319,7 +4349,7 @@ private fun MmsVideoPosterTile(
                     .padding(8.dp),
         ) {
             Text(
-                text = videoMeta.durationLabel ?: "Video",
+                text = videoMeta.durationLabel ?: stringResource(R.string.inbox_media_video_label),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.inverseOnSurface,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -4409,7 +4439,12 @@ private fun MmsAudioPlayerPill(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause audio" else "Play audio",
+                            contentDescription =
+                                if (isPlaying) {
+                                    stringResource(R.string.inbox_media_pause_audio_cd)
+                                } else {
+                                    stringResource(R.string.inbox_media_play_audio_cd)
+                                },
                             tint = if (isOutbound) outboundAttachment.container else colors.onPrimaryContainer,
                             modifier = Modifier.size(20.dp),
                         )
@@ -4422,14 +4457,14 @@ private fun MmsAudioPlayerPill(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = part.filename ?: "Voice note",
+                    text = part.filename ?: stringResource(R.string.inbox_media_voice_note_fallback),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                     color = pillFg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = durationLabel ?: "Audio clip",
+                    text = durationLabel ?: stringResource(R.string.inbox_media_audio_clip_fallback),
                     style = MaterialTheme.typography.labelSmall,
                     color = subFg,
                     maxLines = 1,
@@ -4526,7 +4561,7 @@ private fun MmsVCardAttachmentCard(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = contactDisplayName ?: part.filename ?: "Contact card",
+                    text = contactDisplayName ?: part.filename ?: stringResource(R.string.inbox_media_contact_card_cd),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                     color = cardFg,
                     maxLines = 1,
@@ -4536,8 +4571,8 @@ private fun MmsVCardAttachmentCard(
                     text =
                         part.filename
                             ?.takeIf { contactDisplayName != null && it != contactDisplayName }
-                            ?.let { "Contact card · $it" }
-                            ?: "Contact card · vCard",
+                            ?.let { stringResource(R.string.inbox_media_contact_card_named_subtitle, it) }
+                            ?: stringResource(R.string.inbox_media_contact_card_default_subtitle),
                     style = MaterialTheme.typography.labelSmall,
                     color = subFg,
                     maxLines = 1,
@@ -4642,12 +4677,14 @@ private fun formatMediaDuration(durationMs: Long): String {
     return String.format(Locale.getDefault(), "%d:%02d", minutes, seconds)
 }
 
+@Composable
 private fun attachmentFileIconAndLabel(part: ThreadMmsPart): Pair<ImageVector, String> =
     when {
-        part.isAudio -> Icons.Outlined.AudioFile to "Audio attachment"
-        part.isVideo -> Icons.Outlined.Videocam to "Video attachment"
-        part.isVCard -> Icons.Outlined.ContactPage to "Contact card"
-        part.contentType.equals("application/pdf", ignoreCase = true) -> Icons.Outlined.Description to "PDF document"
+        part.isAudio -> Icons.Outlined.AudioFile to stringResource(R.string.inbox_media_audio_attachment_label)
+        part.isVideo -> Icons.Outlined.Videocam to stringResource(R.string.inbox_gallery_video_attachment_cd)
+        part.isVCard -> Icons.Outlined.ContactPage to stringResource(R.string.inbox_media_contact_card_cd)
+        part.contentType.equals("application/pdf", ignoreCase = true) ->
+            Icons.Outlined.Description to stringResource(R.string.inbox_media_pdf_document_label)
         else -> Icons.Outlined.Description to part.contentType
     }
 
@@ -4690,7 +4727,7 @@ private fun MmsAttachmentFileChip(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
-                        contentDescription = typeLabel,
+                        contentDescription = null,
                         tint = if (isOutbound) outboundAttachment.content else colors.primary,
                         modifier = Modifier.size(20.dp),
                     )
@@ -4732,7 +4769,7 @@ private fun MmsAttachmentFileChip(
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                contentDescription = stringResource(R.string.inbox_media_open_attachment_cd),
+                contentDescription = null,
                 tint = subFg,
                 modifier = Modifier.size(20.dp),
             )
@@ -5062,9 +5099,13 @@ private fun rememberReplyBarStatus(
     val baseStatusText =
         when {
             isGroupMmsThread && effectiveMmsBudget != null ->
-                "Group MMS · $groupTotalPeopleCount people · ${effectiveMmsBudget.formatBudgetLabel()}"
+                stringResource(
+                    R.string.inbox_reply_group_mms_status_with_budget,
+                    groupTotalPeopleCount,
+                    effectiveMmsBudget.formatBudgetLabel(),
+                )
             isGroupMmsThread ->
-                "Group MMS · $groupTotalPeopleCount people"
+                stringResource(R.string.inbox_reply_group_mms_status, groupTotalPeopleCount)
             effectiveMmsBudget != null ->
                 effectiveMmsBudget.formatBudgetLabel()
             else ->
@@ -5077,7 +5118,12 @@ private fun rememberReplyBarStatus(
             segmentWarningLevel = segmentWarningLevel,
             isNearSegmentBoundary = isNearSegmentBoundary,
         )
-    val statusText = if (isDraftSaved && draft.isNotBlank()) "Draft saved · $baseStatusText" else baseStatusText
+    val statusText =
+        if (isDraftSaved && draft.isNotBlank()) {
+            stringResource(R.string.inbox_reply_draft_saved_status_format, baseStatusText)
+        } else {
+            baseStatusText
+        }
     return ReplyBarStatusDisplay(
         text = statusText,
         color = statusColor,
