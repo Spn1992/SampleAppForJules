@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -243,7 +242,7 @@ fun AllMessagesScreen(
 
         if (!persistenceNotice.isNullOrBlank()) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                 border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
@@ -281,7 +280,7 @@ fun AllMessagesScreen(
 
         if (ordered.isEmpty()) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
@@ -447,7 +446,7 @@ private fun AllMessagesListCard(
             )
         }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color =
             if (isActive) {
                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
@@ -499,7 +498,7 @@ private fun AllMessagesListCard(
                     )
                     if (isHighlighted) {
                         Surface(
-                            shape = RoundedCornerShape(50),
+                            shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary,
                         ) {
                             Text(

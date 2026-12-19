@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -120,7 +119,7 @@ internal fun ConversationThreadSearchTopBar(
                     clearButtonContentDescription = stringResource(R.string.inbox_thread_search_clear_cd),
                     clearButtonTestTag = "conversation_thread_search_clear",
                     onClear = { onQueryChange("") },
-                    shape = RoundedCornerShape(24.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     colors =
                         OutlinedTextFieldDefaults.colors(
                             focusedTextColor = colors.onSurface,

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -159,7 +158,7 @@ fun DefaultSmsRoleBanner(
                     .fillMaxWidth()
                     .semantics { liveRegion = LiveRegionMode.Polite }
                     .testTag("role_banner_not_default"),
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             color = extended.secondaryFixed.copy(alpha = 0.45f),
             border = BorderStroke(1.dp, extended.controlBorder),
         ) {
@@ -201,7 +200,7 @@ fun DefaultSmsRoleBanner(
                 ) {
                     PrivateSmsPrimaryButton(
                         onClick = onRequestDefaultSmsRole,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                     ) {
                         Text(text = stringResource(R.string.role_banner_set_default_cta))
                     }
@@ -235,7 +234,7 @@ fun DefaultSmsRoleBanner(
                     .fillMaxWidth()
                     .semantics { liveRegion = LiveRegionMode.Polite }
                     .testTag("role_banner_offboarding_guard"),
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             color = extended.secondaryFixed.copy(alpha = 0.35f),
             border = BorderStroke(1.dp, extended.controlBorder),
         ) {

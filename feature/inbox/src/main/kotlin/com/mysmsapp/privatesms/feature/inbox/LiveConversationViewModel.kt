@@ -4527,11 +4527,7 @@ class LiveConversationViewModel(
                 threadId = threadIdOpt,
                 sender = address,
             )
-        val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
-        val triageMuted =
-            threadTriageStateDao?.let { dao ->
-                candidateKeys.any { key -> dao.getByThreadKey(key)?.isMuted == true }
-            } == true
+        val (triageMuted, triageArchived) = loadTriageFlags(threadId = threadId, address = address)
         val mode =
             effectivePref?.let { pref ->
                 ChatNotificationMode.fromAlertLevel(
@@ -4557,13 +4553,26 @@ class LiveConversationViewModel(
             threadId = threadId,
             address = address,
             canonicalKey = canonicalKey,
-            candidateKeys = candidateKeys,
             activeSnoozeUntil = activeSnoozeUntil,
             effectivePref = effectivePref,
             triageMuted = triageMuted,
+            triageArchived = triageArchived,
             mode = mode,
             themeColor = themeColor,
         )
+    }
+
+    private suspend fun loadTriageFlags(
+        threadId: Long,
+        address: String,
+    ): Pair<Boolean, Boolean> {
+        val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
+        val triageStates =
+            threadTriageStateDao
+                ?.let { dao ->
+                    candidateKeys.mapNotNull { key -> dao.getByThreadKey(key) }
+                }.orEmpty()
+        return triageStates.any { it.isMuted } to triageStates.any { it.isArchived }
     }
 
     @Suppress("LongParameterList")
@@ -4571,18 +4580,14 @@ class LiveConversationViewModel(
         threadId: Long,
         address: String,
         canonicalKey: String,
-        candidateKeys: List<String>,
         activeSnoozeUntil: Long?,
         effectivePref: com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity?,
         triageMuted: Boolean,
+        triageArchived: Boolean,
         mode: ChatNotificationMode,
         themeColor: ChatThemeColor,
     ): RestoredChatSettings {
         val nudgeThreadKey = resolveCanonicalNotificationThreadKey(threadId, address)
-        val triageArchived =
-            threadTriageStateDao?.let { dao ->
-                candidateKeys.any { key -> dao.getByThreadKey(key)?.isArchived == true }
-            } == true
         return RestoredChatSettings(
             snoozedUntilEpochMillis = activeSnoozeUntil,
             isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMuted() == true) || triageMuted,

@@ -74,7 +74,6 @@
     </plurals>
     <string name="inbox_multiselect_copy_cd">Copy selected messages</string>
     <string name="inbox_multiselect_forward_cd">Forward selected messages</string>
-    <string name="inbox_menu_export_chat">Export chat</string>
     <string name="inbox_menu_chat_theme">Change chat color</string>
     <string name="inbox_chat_theme_sheet_title">Chat color</string>
     <string name="inbox_chat_theme_sheet_subtitle">Choose a bubble color for this conversation on your device.</string>

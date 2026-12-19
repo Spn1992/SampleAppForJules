@@ -1,9 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -11,7 +8,6 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
-import android.os.PersistableBundle
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -166,6 +162,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -189,6 +186,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
@@ -1285,6 +1283,10 @@ fun ConversationMoveRuleScreen(
         }
     }
 
+    val clipboardLabelLink = stringResource(R.string.inbox_clipboard_label_link)
+    val clipboardLabelSms = stringResource(R.string.inbox_clipboard_label_sms)
+    val clipboardLabelPhone = stringResource(R.string.inbox_clipboard_label_phone)
+
     pendingUrlSafetyAssessment?.let { assessment ->
         UrlSafetyConfirmationDialog(
             assessment = assessment,
@@ -1296,7 +1298,7 @@ fun ConversationMoveRuleScreen(
                 pendingUrlSafetyAssessment = null
                 copyTextToClipboard(
                     context = context,
-                    label = "Link",
+                    label = clipboardLabelLink,
                     text = assessment.normalizedUrl,
                     isSensitive = false,
                 )
@@ -1368,7 +1370,12 @@ fun ConversationMoveRuleScreen(
             val containsOtp = selectedMessages.any { MessageLabel.OTP in it.decision.labels }
             copyTextToClipboard(
                 context = context,
-                label = if (containsOtp) "Verification code" else "SMS message",
+                label =
+                    if (containsOtp) {
+                        SensitiveClipboardCopier.OTP_CLIP_LABEL
+                    } else {
+                        clipboardLabelSms
+                    },
                 text = combinedText,
                 isSensitive = containsOtp,
             )
@@ -1931,7 +1938,7 @@ fun ConversationMoveRuleScreen(
                                     onCopyOtp = { otpCode ->
                                         copyTextToClipboard(
                                             context = context,
-                                            label = "Verification code",
+                                            label = SensitiveClipboardCopier.OTP_CLIP_LABEL,
                                             text = otpCode,
                                             isSensitive = true,
                                         )
@@ -2008,7 +2015,12 @@ fun ConversationMoveRuleScreen(
                         val isOtp = MessageLabel.OTP in selectedItem.decision.labels
                         copyTextToClipboard(
                             context = context,
-                            label = if (isOtp) "Verification code" else "SMS message",
+                            label =
+                                if (isOtp) {
+                                    SensitiveClipboardCopier.OTP_CLIP_LABEL
+                                } else {
+                                    clipboardLabelSms
+                                },
                             text = selectedItem.sms.body,
                             isSensitive = isOtp,
                         )
@@ -2283,7 +2295,7 @@ fun ConversationMoveRuleScreen(
                         else -> {
                             copyTextToClipboard(
                                 context = context,
-                                label = "Phone number",
+                                label = clipboardLabelPhone,
                                 text = trimmedAddress,
                                 isSensitive = false,
                             )
@@ -3191,7 +3203,7 @@ private fun ConversationTopBar(
                                 modifier =
                                     Modifier
                                         .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(MaterialTheme.shapes.extraSmall)
                                         .clickable(
                                             role = Role.Button,
                                             onClickLabel = stringResource(R.string.inbox_view_group_participants_action),
@@ -3555,7 +3567,7 @@ private fun GroupOverlappingAvatarBadge(
             modifier
                 .heightIn(min = 48.dp)
                 .widthIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = stringResource(R.string.inbox_view_group_participants_action),
@@ -4009,7 +4021,7 @@ private fun MmsPartsBlock(
                             Modifier
                                 .fillMaxWidth()
                                 .height(172.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .clickable(
                                     role = Role.Button,
                                     onClickLabel = stringResource(R.string.inbox_media_view_photo_action),
@@ -4101,7 +4113,7 @@ private fun MmsVideoPosterTile(
             Modifier
                 .fillMaxWidth()
                 .height(160.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .background(if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow)
                 .border(
                     width = 1.dp,
@@ -4111,7 +4123,7 @@ private fun MmsVideoPosterTile(
                         } else {
                             LocalPrivateSmsExtendedColors.current.controlBorder
                         },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                 ).clickable(
                     role = Role.Button,
                     onClickLabel = stringResource(R.string.inbox_media_play_video_action),
@@ -4378,7 +4390,7 @@ private fun MmsVCardAttachmentCard(
     Surface(
         onClick = onClick,
         color = cardBg,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, if (isOutbound) extended.outboundAttachmentBorder else extended.controlBorder),
         modifier =
             Modifier
@@ -4550,7 +4562,7 @@ private fun MmsAttachmentFileChip(
     Surface(
         onClick = onClick,
         color = chipBg,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, if (isOutbound) extended.outboundAttachmentBorder else extended.controlBorder),
         modifier =
             Modifier
@@ -4565,7 +4577,7 @@ private fun MmsAttachmentFileChip(
         ) {
             Surface(
                 color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
-                shape = RoundedCornerShape(8.dp),
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier.size(36.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -4788,7 +4800,7 @@ private fun MessageActionBar(
     ) {
         Surface(
             color = colors.surfaceContainerLowest,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             modifier =
                 Modifier
@@ -4806,7 +4818,7 @@ private fun MessageActionBar(
             ) {
                 MessageActionButton(
                     icon = Icons.Outlined.ContentCopy,
-                    label = "Copy",
+                    label = stringResource(R.string.inbox_action_bar_copy),
                     tint = colors.onSurfaceVariant,
                     testTag = "message_action_copy",
                     onClick = onCopyClick,
@@ -4814,7 +4826,7 @@ private fun MessageActionBar(
                 )
                 MessageActionButton(
                     icon = Icons.AutoMirrored.Outlined.Forward,
-                    label = "Forward",
+                    label = stringResource(R.string.inbox_action_bar_forward),
                     tint = colors.onSurfaceVariant,
                     testTag = "message_action_forward",
                     onClick = onForwardClick,
@@ -4822,7 +4834,7 @@ private fun MessageActionBar(
                 )
                 MessageActionButton(
                     icon = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    label = "Star",
+                    label = stringResource(R.string.inbox_action_bar_star),
                     tint = if (isStarred) LocalPrivateSmsExtendedColors.current.starAccent else colors.onSurfaceVariant,
                     testTag = "message_action_star",
                     onClick = onStarClick,
@@ -4830,7 +4842,7 @@ private fun MessageActionBar(
                 )
                 MessageActionButton(
                     icon = Icons.Outlined.Delete,
-                    label = "Delete",
+                    label = stringResource(R.string.inbox_action_bar_delete),
                     tint = colors.onSurfaceVariant,
                     testTag = "message_action_delete",
                     onClick = onDeleteClick,
@@ -4838,7 +4850,7 @@ private fun MessageActionBar(
                 )
                 MessageActionButton(
                     icon = Icons.AutoMirrored.Outlined.DriveFileMove,
-                    label = "Move to",
+                    label = stringResource(R.string.inbox_action_bar_move_to),
                     tint = colors.onSurfaceVariant,
                     testTag = "message_action_move_to",
                     onClick = onMoveToClick,
@@ -4847,7 +4859,7 @@ private fun MessageActionBar(
                 if (onInfoClick != null) {
                     MessageActionButton(
                         icon = Icons.Outlined.Info,
-                        label = "Info",
+                        label = stringResource(R.string.inbox_action_bar_info),
                         tint = colors.onSurfaceVariant,
                         testTag = "message_action_info",
                         onClick = onInfoClick,
@@ -4872,7 +4884,7 @@ private fun MessageActionButton(
         modifier =
             modifier
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(vertical = 6.dp, horizontal = 2.dp)
                 .testTag(testTag),
@@ -5192,7 +5204,7 @@ private fun ConversationReplyBar(
 
     Surface(
         color = colors.surfaceContainerLowest,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = MaterialTheme.shapes.extraLarge.topOnly(),
         shadowElevation = 6.dp,
         modifier =
             Modifier
@@ -5321,7 +5333,7 @@ private fun ConversationReplyBar(
                             )
                         },
                         maxLines = 4,
-                        shape = RoundedCornerShape(24.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
                         trailingIcon = {
                             IconButton(
                                 onClick = handleVoiceTypingClick,
@@ -5868,7 +5880,7 @@ private fun CustomFolderExistingOptionsList(
             val isSelected = folder.equals(selectedFolderName, ignoreCase = true)
             Surface(
                 color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 border = BorderStroke(1.dp, if (isSelected) colors.primary else controlBorder),
                 modifier =
                     Modifier
@@ -5947,7 +5959,7 @@ private fun CustomFolderPickerOverlay(
         ) {
             Surface(
                 color = colors.surfaceContainerLowest,
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 shadowElevation = 12.dp,
                 modifier =
                     Modifier
@@ -6013,7 +6025,7 @@ private fun CustomFolderPickerOverlay(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                         modifier =
                             Modifier
@@ -6103,7 +6115,7 @@ fun MoveMessageBottomSheetContent(
         // Compact Soft-Slate "Why is this here?" Info Card
         Surface(
             color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             modifier =
                 Modifier
@@ -6190,7 +6202,7 @@ fun MoveMessageBottomSheetContent(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             ScopedRuleRadioCard(
-                title = "Only similar messages from $senderDisplay",
+                title = stringResource(R.string.inbox_move_rule_scope_similar_title, senderDisplay),
                 subtitle = similarSubtitle,
                 isSelected = selectedScope == RuleScope.SIMILAR_MESSAGES,
                 testTag = "radio_card_similar",
@@ -6198,8 +6210,8 @@ fun MoveMessageBottomSheetContent(
             )
 
             ScopedRuleRadioCard(
-                title = "All non-OTP messages from $senderDisplay",
-                subtitle = "Moves promos & general updates. Protects OTPs and debit alerts.",
+                title = stringResource(R.string.inbox_move_rule_scope_all_non_otp_title, senderDisplay),
+                subtitle = stringResource(R.string.inbox_move_rule_scope_all_non_otp_subtitle),
                 isSelected = selectedScope == RuleScope.ALL_NON_OTP,
                 testTag = "radio_card_all_non_otp",
                 onClick = { onSelectScope(RuleScope.ALL_NON_OTP) },
@@ -6313,7 +6325,7 @@ private fun ScopedRuleRadioCard(
 
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         border = border,
         modifier =
             Modifier
@@ -6442,7 +6454,7 @@ fun WhyIsThisHereSheetContent(
         // 3. Passbook Ledger Gate Status
         Surface(
             color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -6537,7 +6549,7 @@ private fun WhySignalDetailRow(
     val colors = MaterialTheme.colorScheme
     Surface(
         color = colors.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             Modifier
@@ -6567,33 +6579,35 @@ private fun WhySignalDetailRow(
     }
 }
 
+@Composable
 private fun buildSimilarSubtitle(labels: Set<MessageLabel>): String =
     if (labels.contains(MessageLabel.LOAN) && labels.contains(MessageLabel.OFFER)) {
-        "Matches Loan & Offer templates. Keeps OTPs, debits & balance alerts in Transactions."
+        stringResource(R.string.inbox_move_rule_similar_loan_offer_subtitle)
     } else if (labels.isNotEmpty()) {
         val labelSummary = labels.take(2).joinToString(" & ") { it.displayName }
-        "Matches $labelSummary templates. Keeps OTPs, debits & balance alerts in Transactions."
+        stringResource(R.string.inbox_move_rule_similar_labeled_subtitle, labelSummary)
     } else {
-        "Matches similar message templates. Keeps OTPs, debits & balance alerts in Transactions."
+        stringResource(R.string.inbox_move_rule_similar_generic_subtitle)
     }
 
 internal fun extractOtpCodeForBubble(body: String): String? = DeterministicOtpExtractor.extractOtpCode(body)
+
+private const val DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS = 60
 
 internal fun copyTextToClipboard(
     context: Context,
     label: String,
     text: String,
     isSensitive: Boolean,
+    autoClearDelaySeconds: Int = if (isSensitive) DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS else 0,
 ) {
-    val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return
-    val clip = ClipData.newPlainText(label, text)
-    if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        clip.description.extras =
-            PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-            }
-    }
-    clipboardManager.setPrimaryClip(clip)
+    SensitiveClipboardCopier.copyText(
+        context = context,
+        label = label,
+        text = text,
+        isSensitive = isSensitive,
+        autoClearDelaySeconds = autoClearDelaySeconds.coerceAtLeast(0),
+    )
 }
 
 private fun Long.toLocalDateOrNull(): LocalDate? =

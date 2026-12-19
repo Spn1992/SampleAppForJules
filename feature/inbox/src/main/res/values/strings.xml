@@ -1,7 +1,7 @@
 <resources>
     <string name="role_banner_inactive_title">Default SMS role paused</string>
-    <string name="role_banner_inactive_body">SMS/MMS reading and sending are paused until you set this app as your default SMS handler.</string>
-    <string name="role_banner_inactive_with_hidden_body">SMS sync is paused. %1$d encrypted Vault/Recycle Bin messages remain locked inside this app.</string>
+    <string name="role_banner_inactive_body">Sending and receiving messages are paused until you set this app as your default messaging app.</string>
+    <string name="role_banner_inactive_with_hidden_body">Message updates are paused. %1$d protected Vault and Trash messages remain safely locked inside this app.</string>
     <string name="role_banner_set_default_cta">Set as default SMS</string>
     <string name="role_banner_review_hidden_cta">Restore hidden chats</string>
     <string name="role_banner_switch_guard_title">Restore hidden messages before switching default SMS app</string>
@@ -34,9 +34,6 @@
     <string name="inbox_url_safety_cancel">Cancel</string>
     <string name="inbox_date_today">Today</string>
     <string name="inbox_date_yesterday">Yesterday</string>
-    <string name="inbox_attach_menu_media">Photos &amp; videos</string>
-    <string name="inbox_attach_menu_contact">Contact</string>
-    <string name="inbox_attach_menu_files">Audio &amp; files</string>
     <string name="inbox_attach_contact_vcard_error">Could not attach the selected contact card.</string>
     <string name="inbox_attach_contact_permission_denied">Allow Contacts access to attach a contact card.</string>
     <string name="inbox_smart_replies_cd">Suggested replies</string>
@@ -54,7 +51,6 @@
     <string name="inbox_gallery_empty_files">No files shared in this conversation yet.</string>
     <string name="inbox_gallery_show_in_chat">Show in chat</string>
     <string name="inbox_simple_characters_label">Simple characters</string>
-    <string name="inbox_attach_menu_audio_contact">Audio &amp; contact card</string>
     <string name="inbox_delete_messages_title">Delete message?</string>
     <string name="inbox_delete_messages_body">This message will be moved to Trash.</string>
     <string name="inbox_delete_messages_confirm">Delete</string>
@@ -137,20 +133,16 @@
     <string name="inbox_move_sheet_apply_future">Apply to future messages from %1$s</string>
     <string name="inbox_move_sheet_move_to">Move to %1$s</string>
     <string name="inbox_move_sheet_just_this_message">Just this message</string>
-    <string name="inbox_why_trai_header_label">TRAI Header Signal</string>
-    <string name="inbox_why_trai_parsed_suffix">Parsed suffix: %1$s</string>
-    <string name="inbox_why_winning_scoped_rule">Winning Scoped User Rule</string>
-    <string name="inbox_why_winning_content_intent">Winning Content Intent / Anchor</string>
-    <string name="inbox_why_rule_id_version">Rule ID: %1$s • Pack v%2$s</string>
-    <string name="inbox_why_passbook_gate_title">Passbook &amp; Alert Gate</string>
+    <string name="inbox_why_trai_header_label">Sender ID Category</string>
+    <string name="inbox_why_trai_parsed_suffix">Sender tag: %1$s</string>
+    <string name="inbox_why_winning_scoped_rule">Your Custom Rule</string>
+    <string name="inbox_why_winning_content_intent">Matched Message Pattern</string>
+    <string name="inbox_why_rule_id_version">Rule %1$s · Version %2$s</string>
+    <string name="inbox_why_passbook_gate_title">Passbook &amp; Notifications</string>
     <string name="inbox_why_passbook_gate_body">Placed in %1$s • %2$s</string>
     <string name="inbox_why_edit_rule_cta">Edit rule</string>
     <string name="inbox_why_set_or_edit_rule_cta">Set or edit rule</string>
-    <string name="inbox_why_remove_scoped_rule_cta">Remove scoped rule</string>
-    <string name="inbox_schedule_picker_ok">OK</string>
-    <string name="inbox_schedule_time_picker_title">Select time</string>
-    <string name="inbox_schedule_pick_date_cta">Pick date</string>
-    <string name="inbox_schedule_pick_time_cta">Pick time</string>
+    <string name="inbox_why_remove_scoped_rule_cta">Remove custom rule</string>
     <string name="inbox_schedule_future_time_error">Choose a future date and time</string>
     <string name="inbox_schedule_unavailable">Message scheduling isn\'t available right now.</string>
     <string name="inbox_schedule_failed">Couldn\'t schedule this message. Please try again.</string>
@@ -229,4 +221,19 @@
     <string name="inbox_photo_viewer_pan_up_cd">Pan up</string>
     <string name="inbox_photo_viewer_pan_down_cd">Pan down</string>
     <string name="inbox_photo_viewer_pan_right_cd">Pan right</string>
+    <string name="inbox_clipboard_label_link">Link</string>
+    <string name="inbox_clipboard_label_sms">SMS message</string>
+    <string name="inbox_clipboard_label_phone">Phone number</string>
+    <string name="inbox_action_bar_copy">Copy</string>
+    <string name="inbox_action_bar_forward">Forward</string>
+    <string name="inbox_action_bar_star">Star</string>
+    <string name="inbox_action_bar_delete">Delete</string>
+    <string name="inbox_action_bar_move_to">Move to</string>
+    <string name="inbox_action_bar_info">Info</string>
+    <string name="inbox_move_rule_scope_similar_title">Only similar messages from %1$s</string>
+    <string name="inbox_move_rule_scope_all_non_otp_title">All non-OTP messages from %1$s</string>
+    <string name="inbox_move_rule_scope_all_non_otp_subtitle">Moves promos &amp; general updates. Protects OTPs and debit alerts.</string>
+    <string name="inbox_move_rule_similar_loan_offer_subtitle">Matches Loan &amp; Offer templates. Keeps OTPs, debits &amp; balance alerts in Transactions.</string>
+    <string name="inbox_move_rule_similar_labeled_subtitle">Matches %1$s templates. Keeps OTPs, debits &amp; balance alerts in Transactions.</string>
+    <string name="inbox_move_rule_similar_generic_subtitle">Matches similar message templates. Keeps OTPs, debits &amp; balance alerts in Transactions.</string>
 </resources>

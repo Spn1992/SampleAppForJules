@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Star
@@ -625,14 +624,14 @@ private fun ThreadGalleryMediaTile(
             if (item.isVideo) R.string.inbox_gallery_open_video_action else R.string.inbox_gallery_open_photo_action,
         )
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainerHigh,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = openMediaLabel,
@@ -742,7 +741,7 @@ private fun ThreadGalleryLinksTab(
             key = { index, item -> "${item.messageId}:${item.normalizedUrl}:$index" },
         ) { index, item ->
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
@@ -842,7 +841,7 @@ private fun ThreadGalleryFilesTab(
             key = { index, item -> "${item.messageId}:${item.part.partUri}:$index" },
         ) { index, item ->
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                 modifier =
@@ -931,7 +930,7 @@ private fun ThreadGalleryStarredTab(
             key = { index, item -> "${item.messageId}:$index" },
         ) { index, item ->
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, extended.controlBorder),
                 modifier =

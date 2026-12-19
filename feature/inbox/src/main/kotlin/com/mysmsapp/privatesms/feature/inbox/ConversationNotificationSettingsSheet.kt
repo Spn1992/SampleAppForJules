@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.inbox
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -18,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -104,26 +102,19 @@ internal fun buildSystemNotificationSettingsIntent(
     notificationMode: ChatNotificationMode = ChatNotificationMode.DEFAULT,
     channelId: String? = null,
 ): Intent =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        if (channelId != null) {
-            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            PerThreadNotificationChannelManager.buildChannelSettingsIntent(
-                context = context,
-                threadId = threadId,
-                sender = senderAddress,
-                alertLevel = notificationMode.toAlertLevel(),
-            )
-        }
-    } else {
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+    if (channelId != null) {
+        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+    } else {
+        PerThreadNotificationChannelManager.buildChannelSettingsIntent(
+            context = context,
+            threadId = threadId,
+            sender = senderAddress,
+            alertLevel = notificationMode.toAlertLevel(),
+        )
     }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -178,7 +169,7 @@ internal fun ChatNotificationSettingsSheet(
             )
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, extended.controlBorder),
                 modifier =
@@ -327,7 +318,7 @@ private fun NotificationModeOptionRow(
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = if (selected) colors.secondaryContainer else colors.surfaceContainerLow,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) colors.primary else controlBorder),
         modifier =
@@ -392,7 +383,7 @@ private fun NotificationActionLinkRow(
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainerLow,
         border = BorderStroke(1.dp, controlBorder),
         modifier =
