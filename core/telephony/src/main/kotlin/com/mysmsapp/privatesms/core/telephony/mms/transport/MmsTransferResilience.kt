@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
@@ -200,6 +201,7 @@ data class InboundMmsCompletedEvent(
     val subject: String?,
     val textSnippet: String?,
     val receivedAtEpochMs: Long,
+    val isGroupThread: Boolean = false,
 )
 
 data class InboundMmsDeferredEvent(
@@ -210,6 +212,7 @@ data class InboundMmsDeferredEvent(
     val senderAddress: String?,
     val subject: String?,
     val receivedAtEpochMs: Long,
+    val isGroupThread: Boolean = false,
 )
 
 data class InboundMmsDownloadFailedEvent(
@@ -221,6 +224,7 @@ data class InboundMmsDownloadFailedEvent(
     val subject: String?,
     val error: MmsUiErrorState,
     val occurredAtEpochMs: Long,
+    val isGroupThread: Boolean = false,
 )
 
 data class OutboundMmsFailedEvent(
@@ -342,6 +346,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                 subId = event.subscriptionId,
                 threadId = event.threadId,
                 receivedAtEpochMs = event.receivedAtEpochMs,
+                isGroupThread = event.isGroupThread,
             ),
         )
     }
@@ -363,6 +368,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                 subId = event.subscriptionId,
                 threadId = event.threadId,
                 receivedAtEpochMs = event.receivedAtEpochMs,
+                isGroupThread = event.isGroupThread,
             ),
         )
     }
@@ -384,6 +390,7 @@ class DefaultMmsTransferLifecycleHooks private constructor(
                 subId = event.subscriptionId,
                 threadId = event.threadId,
                 receivedAtEpochMs = event.occurredAtEpochMs,
+                isGroupThread = event.isGroupThread,
             ),
         )
     }
@@ -564,15 +571,23 @@ internal object MmsTransferHookDispatcher {
             retrieveConf.parts
                 .firstOrNull { it.contentType.equals("text/plain", ignoreCase = true) }
                 ?.decodeTextPayload()
+        val sender = retrieveConf.from?.address ?: persistedRow?.senderAddress
+        val pduRecipients =
+            buildList {
+                retrieveConf.to.forEach { add(it.address) }
+                retrieveConf.cc.forEach { add(it.address) }
+            }
+        val recipients = pduRecipients.ifEmpty { persistedRow?.recipientAddresses.orEmpty() }
         return InboundMmsCompletedEvent(
             mmsId = persistedMmsId,
             mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, persistedMmsId),
             subscriptionId = subscriptionId,
             threadId = persistedRow?.threadId?.takeIf { it > 0L },
-            senderAddress = retrieveConf.from?.address ?: persistedRow?.senderAddress,
+            senderAddress = sender,
             subject = retrieveConf.subject?.text ?: persistedRow?.subject,
             textSnippet = textPreview,
             receivedAtEpochMs = receivedAtEpochMs,
+            isGroupThread = isGroupMmsParticipantSet(senderAddress = sender, recipientAddresses = recipients),
         )
     }
 
@@ -589,14 +604,20 @@ internal object MmsTransferHookDispatcher {
             } else {
                 null
             }
+        val sender = notificationInd.from?.address ?: persistedRow?.senderAddress
         return InboundMmsDeferredEvent(
             mmsId = notificationMmsId,
             mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, notificationMmsId.coerceAtLeast(0L)),
             subscriptionId = subscriptionId,
             threadId = persistedRow?.threadId?.takeIf { it > 0L },
-            senderAddress = notificationInd.from?.address ?: persistedRow?.senderAddress,
+            senderAddress = sender,
             subject = notificationInd.subject?.text ?: persistedRow?.subject,
             receivedAtEpochMs = receivedAtEpochMs,
+            isGroupThread =
+                isGroupMmsParticipantSet(
+                    senderAddress = sender,
+                    recipientAddresses = persistedRow?.recipientAddresses.orEmpty(),
+                ),
         )
     }
 
@@ -625,6 +646,41 @@ internal object MmsTransferHookDispatcher {
             subject = resolvedRow?.subject,
             error = error,
             occurredAtEpochMs = occurredAtEpochMs,
+            isGroupThread =
+                isGroupMmsParticipantSet(
+                    senderAddress = resolvedRow?.senderAddress,
+                    recipientAddresses = resolvedRow?.recipientAddresses.orEmpty(),
+                ),
         )
     }
 }
+
+internal fun isGroupMmsParticipantSet(
+    senderAddress: String?,
+    recipientAddresses: Collection<String>,
+    selfNumbers: Collection<String> = emptyList(),
+): Boolean {
+    val cleanedRecipients =
+        recipientAddresses
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true) }
+    if (cleanedRecipients.isEmpty()) return false
+    if (selfNumbers.isNotEmpty()) {
+        val allParticipants =
+            buildList(cleanedRecipients.size + 1) {
+                senderAddress
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && !it.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true) }
+                    ?.let(::add)
+                addAll(cleanedRecipients)
+            }
+        return ActiveSimProvider.filterOutSelfNumbers(allParticipants, selfNumbers).size > 1
+    }
+    val distinctRecipientKeys =
+        cleanedRecipients
+            .mapTo(HashSet(cleanedRecipients.size)) { ActiveSimProvider.normalizePhoneKey(it) }
+            .filter { it.isNotEmpty() }
+    return distinctRecipientKeys.size > 1
+}
+
+private const val INSERT_ADDRESS_TOKEN_SENTINEL = "insert-address-token"

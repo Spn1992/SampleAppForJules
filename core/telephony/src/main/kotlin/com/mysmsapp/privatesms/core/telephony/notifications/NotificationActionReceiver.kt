@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.AndroidTelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -39,6 +40,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.internal.GeneratedComponentManagerHolder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +79,8 @@ interface NotificationActionEntryPoint {
     fun backgroundInboxSorter(): BackgroundInboxSorter
 
     fun preferenceReader(): TelephonyMetadataPreferenceReader
+
+    fun activeSimProvider(): ActiveSimProvider
 }
 
 private data class ResolvedNotificationActionDependencies(
@@ -93,6 +97,7 @@ private data class ResolvedNotificationActionDependencies(
     val scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
     val backgroundInboxSorter: BackgroundInboxSorter? = null,
     val preferenceReader: TelephonyMetadataPreferenceReader? = null,
+    val activeSimProvider: ActiveSimProvider? = null,
 )
 
 private object NotificationActionDependencyResolver {
@@ -144,6 +149,7 @@ private object NotificationActionDependencyResolver {
                 scheduledSmsRadioDispatcher = ep.scheduledSmsRadioDispatcher(),
                 backgroundInboxSorter = ep.backgroundInboxSorter(),
                 preferenceReader = ep.preferenceReader(),
+                activeSimProvider = ep.activeSimProvider(),
             )
         }
         val fallback = TelephonyReceiverFallbackFactory.create(appContext)
@@ -194,6 +200,7 @@ class NotificationActionReceiver(
     private val userUnlockedOverride: (() -> Boolean)? = null,
     private val clipboardClearSchedulerOverride: ClipboardClearScheduler? = null,
     private val preferenceReaderOverride: TelephonyMetadataPreferenceReader? = null,
+    private val activeSimProviderOverride: ActiveSimProvider? = null,
 ) : BroadcastReceiver() {
     constructor() : this(
         outboundSmsHandlerOverride = null,
@@ -219,6 +226,7 @@ class NotificationActionReceiver(
             NotificationActionContract.ACTION_MARK_AS_READ -> handleMarkAsRead(context, intent)
             NotificationActionContract.ACTION_COPY_OTP -> handleCopyOtp(context, intent)
             NotificationActionContract.ACTION_COPY_AND_DELETE_OTP -> handleCopyAndDeleteOtp(context, intent)
+            ACTION_DELETE_MESSAGE -> handleDeleteMessage(context, intent)
             NotificationActionContract.ACTION_BLOCK_SENDER -> handleBlockSender(context, intent)
             NotificationActionContract.ACTION_SNOOZE_REMINDER -> handleSnoozeReminder(context, intent)
             NotificationActionContract.ACTION_MARK_REMINDER_DONE -> handleMarkReminderDone(context, intent)
@@ -255,6 +263,7 @@ class NotificationActionReceiver(
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
+        val isGroupThreadExtra = intent.getBooleanExtra(EXTRA_IS_GROUP_THREAD, false)
         val subId =
             intent.getIntExtra(
                 NotificationActionContract.EXTRA_SUB_ID,
@@ -266,7 +275,7 @@ class NotificationActionReceiver(
             receiverScope.launch {
                 try {
                     if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    if (replyText.isEmpty() || sender.isEmpty()) {
+                    if (isGroupThreadExtra || replyText.isEmpty() || sender.isEmpty()) {
                         if (notificationId > 0) {
                             val dispatcher =
                                 notificationDispatcherOverride
@@ -288,6 +297,14 @@ class NotificationActionReceiver(
                     val outboundHandler = outboundSmsHandlerOverride ?: resolved!!.outboundSmsHandler
                     val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
                     val contactsResolver = contactsResolverOverride ?: resolved!!.contactsResolver
+                    val threadRepo = threadRepositoryOverride ?: resolved?.threadRepository
+                    val activeSimProvider = activeSimProviderOverride ?: resolved?.activeSimProvider
+                    if (threadId > 0L && threadRepo != null && isGroupMmsThread(threadRepo, threadId, activeSimProvider)) {
+                        if (notificationId > 0) {
+                            dispatcher.cancelThreadNotification(notificationId)
+                        }
+                        return@launch
+                    }
                     val result =
                         outboundHandler.sendAndPersistSms(
                             recipients = listOf(sender),
@@ -479,6 +496,91 @@ class NotificationActionReceiver(
             }
     }
 
+    private suspend fun isGroupMmsThread(
+        threadRepo: TelephonyThreadRepository,
+        threadId: Long,
+        activeSimProvider: ActiveSimProvider?,
+    ): Boolean {
+        val participants =
+            runCatching { threadRepo.loadThreadParticipants(threadId) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
+        if (participants.size <= 1) return false
+        val selfNumbers =
+            runCatching { activeSimProvider?.getActiveSimPhoneNumbers().orEmpty() }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptySet())
+        return ActiveSimProvider.filterOutSelfNumbers(participants, selfNumbers).size > 1
+    }
+
+    private fun handleDeleteMessage(
+        context: Context,
+        intent: Intent,
+    ) {
+        val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
+        val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
+        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
+        val messageUriString = intent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI)?.trim()
+        val pendingResult = goAsync()
+
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
+                    executeDeleteMessage(
+                        context = context,
+                        threadId = threadId,
+                        sender = sender,
+                        notificationId = notificationId,
+                        messageUriString = messageUriString,
+                    )
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
+    }
+
+    private fun hasAllDeleteOverrides(): Boolean =
+        threadRepositoryOverride != null &&
+            notificationDispatcherOverride != null &&
+            vaultTrashDaoOverride != null &&
+            vaultTrashStateMachineOverride != null
+
+    private suspend fun executeDeleteMessage(
+        context: Context,
+        threadId: Long,
+        sender: String,
+        notificationId: Int,
+        messageUriString: String?,
+    ) {
+        val resolved = if (hasAllDeleteOverrides()) null else NotificationActionDependencyResolver.resolve(context)
+        val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
+        val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+        val vaultDao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao
+        val stateMachine = vaultTrashStateMachineOverride ?: resolved?.vaultTrashStateMachine
+        val reconciler = telephonySyncReconcilerOverride ?: resolved?.telephonySyncReconciler
+        val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
+
+        if (!messageUriString.isNullOrBlank() && vaultDao != null && stateMachine != null) {
+            moveMessageUriToTrash(
+                messageUriString = messageUriString,
+                vaultDao = vaultDao,
+                stateMachine = stateMachine,
+                reconciler = reconciler,
+            )
+        }
+        runCatching {
+            threadRepo.markThreadAsRead(
+                threadId = threadId,
+                fallbackAddress = sender.ifBlank { null },
+            )
+        }.onFailure { if (it is CancellationException) throw it }
+        if (notificationId > 0) {
+            dispatcher.cancelThreadNotification(notificationId)
+        }
+        inboxSorter?.requestDebouncedRefreshIfAuthorized()
+    }
+
     private suspend fun moveMessageUriToTrash(
         messageUriString: String,
         vaultDao: VaultTrashDao,
@@ -531,7 +633,7 @@ class NotificationActionReceiver(
                     val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
 
                     if (sender.isNotEmpty() && blockDao != null) {
-                        val normalized = sender.replace(Regex("[\\s-]+"), "").uppercase(Locale.ROOT)
+                        val normalized = sender.replace(SENDER_NORMALIZE_REGEX, "").uppercase(Locale.ROOT)
                         val now = System.currentTimeMillis()
                         val existing =
                             blockDao
@@ -563,6 +665,11 @@ class NotificationActionReceiver(
         intent: Intent,
     ) {
         val reminderId = intent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID)?.trim().orEmpty()
+        val scheduleId =
+            intent
+                .getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         val pendingResult = goAsync()
 
@@ -578,8 +685,9 @@ class NotificationActionReceiver(
                             coordinator.snoozeReminder(
                                 reminderId = reminderId,
                                 snoozeDurationMillis = DEFAULT_REMINDER_SNOOZE_MILLIS,
+                                scheduleId = scheduleId,
                             )
-                        }
+                        }.onFailure { if (it is CancellationException) throw it }
                     }
                     if (notificationId > 0) {
                         runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
@@ -694,5 +802,8 @@ class NotificationActionReceiver(
 
     companion object {
         const val DEFAULT_REMINDER_SNOOZE_MILLIS = 60L * 60L * 1000L
+        const val ACTION_DELETE_MESSAGE = "com.mysmsapp.privatesms.action.NOTIFICATION_DELETE"
+        const val EXTRA_IS_GROUP_THREAD = "com.mysmsapp.privatesms.extra.NOTIFICATION_IS_GROUP_THREAD"
+        private val SENDER_NORMALIZE_REGEX = Regex("[\\s-]+")
     }
 }
