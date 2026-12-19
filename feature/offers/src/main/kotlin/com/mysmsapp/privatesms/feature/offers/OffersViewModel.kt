@@ -93,6 +93,7 @@ data class OfferCardItem(
     val category: OfferCategory = OfferCategory.OTHER,
     val isBookmarked: Boolean = false,
     val expiryDisplay: OfferExpiryDisplay? = null,
+    val dealUrl: String? = null,
 )
 
 data class OffersUiState(
@@ -243,6 +244,9 @@ class OffersViewModel
         @Volatile
         private var latestStatusByOfferId: Map<String, String> = emptyMap()
 
+        @Volatile
+        private var isStreamFailed: Boolean = false
+
         val events: Flow<OffersUiEvent> = eventsChannel.receiveAsFlow()
 
         private val clockRefreshTickerFlow: Flow<Long> =
@@ -260,12 +264,14 @@ class OffersViewModel
         private val offersStreamFlow: Flow<OffersStreamState> =
             loadRetryTrigger.flatMapLatest {
                 flow {
+                    isStreamFailed = false
                     emit(OffersStreamState.Loading)
                     emitAll(
                         extractedOfferDao
                             .observeVisibleOffers(nowMillis = clockMillis())
                             .distinctUntilChanged()
                             .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
+                                isStreamFailed = false
                                 latestStatusByOfferId =
                                     withContext(computationDispatcher) {
                                         entities.associate { it.offerId to it.status }
@@ -278,6 +284,7 @@ class OffersViewModel
                     )
                 }.catch { throwable ->
                     if (throwable is CancellationException) throw throwable
+                    isStreamFailed = true
                     errorFlow.value = OffersErrorState.LoadFailure(message = LOAD_ERROR_MESSAGE)
                     emit(OffersStreamState.Failed)
                 }
@@ -516,6 +523,7 @@ class OffersViewModel
             when (val currentError = errorFlow.value) {
                 is OffersErrorState.LoadFailure -> {
                     errorFlow.value = null
+                    isStreamFailed = false
                     loadRetryTrigger.value += 1
                 }
 
@@ -529,7 +537,12 @@ class OffersViewModel
                     )
                 }
 
-                null -> Unit
+                null -> {
+                    if (isStreamFailed) {
+                        isStreamFailed = false
+                        loadRetryTrigger.value += 1
+                    }
+                }
             }
         }
 

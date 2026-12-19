@@ -1809,6 +1809,141 @@ class PrivateSmsDatabaseMigrationTest {
             }
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_17_18 adds deal_url to extracted_offers without losing existing v17 rows`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v17DbName = "migration_v17_to_v18_test.db"
+            context.deleteDatabase(v17DbName)
+            val dbFile = context.getDatabasePath(v17DbName)
+            dbFile.parentFile?.mkdirs()
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v17DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(17) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                    DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                    DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                    DatabaseMigrations.MIGRATION_9_10.migrate(db)
+                                    DatabaseMigrations.MIGRATION_10_11.migrate(db)
+                                    DatabaseMigrations.MIGRATION_11_12.migrate(db)
+                                    DatabaseMigrations.MIGRATION_12_13.migrate(db)
+                                    DatabaseMigrations.MIGRATION_13_14.migrate(db)
+                                    DatabaseMigrations.MIGRATION_14_15.migrate(db)
+                                    DatabaseMigrations.MIGRATION_15_16.migrate(db)
+                                    DatabaseMigrations.MIGRATION_16_17.migrate(db)
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `sms_message_meta` (
+                                            `smsId`, `senderAddress`, `previewBody`, `timestampEpochMillis`,
+                                            `simSlot`, `category`, `createdAt`, `updatedAt`
+                                        ) VALUES (
+                                            'sms-v17-offer-1', 'VM-SWIGGY-P', 'Use SWIGGY150 at https://swiggy.com/deals',
+                                            1771000000000, 0, 'PROMOTIONS', 1771000000000, 1771000000000
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `extracted_offers` (
+                                            `offer_id`, `source_sms_id`, `sender_address`, `merchant_normalized`,
+                                            `merchant_display_name`, `coupon_code`, `discount_summary`,
+                                            `expiry_epoch_millis`, `confidence`, `status`, `source_body_preview`,
+                                            `received_at_epoch_millis`, `created_at_epoch_millis`,
+                                            `updated_at_epoch_millis`, `category`, `is_saved`, `saved_at_epoch_millis`
+                                        ) VALUES (
+                                            'offer-v17-1', 'sms-v17-offer-1', 'VM-SWIGGY-P', 'swiggy',
+                                            'Swiggy', 'SWIGGY150', 'Flat Rs.150 off',
+                                            NULL, 0.95, 'ACTIVE', 'Use SWIGGY150 at https://swiggy.com/deals',
+                                            1771000000000, 1771000000000, 1771000000000, 'FOOD', 0, NULL
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v17DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val preserved = migratedDb.extractedOfferDao().getById("offer-v17-1")
+                assertNotNull(preserved)
+                assertEquals("Swiggy", preserved!!.merchantDisplayName)
+                assertEquals("SWIGGY150", preserved.couponCode)
+                assertEquals(null, preserved.dealUrl)
+
+                migratedDb.passbookDao().upsertSmsMessages(
+                    listOf(
+                        SmsMessageMetaEntity(
+                            smsId = "sms-v18-offer-2",
+                            senderAddress = "AD-MYNTRA-P",
+                            previewBody = "20% off on Myntra",
+                            timestampEpochMillis = 1_771_100_000_000L,
+                            simSlot = 0,
+                            category = "PROMOTIONS",
+                            createdAt = 1_771_100_000_000L,
+                            updatedAt = 1_771_100_000_000L,
+                        ),
+                    ),
+                )
+                migratedDb.extractedOfferDao().upsertAll(
+                    listOf(
+                        ExtractedOfferEntity(
+                            offerId = "offer-v18-2",
+                            sourceSmsId = "sms-v18-offer-2",
+                            senderAddress = "AD-MYNTRA-P",
+                            merchantNormalized = "myntra",
+                            merchantDisplayName = "Myntra",
+                            couponCode = "MYNTRA20",
+                            discountSummary = "20% off",
+                            expiryEpochMillis = null,
+                            confidence = 0.96f,
+                            status = ExtractedOfferStatus.ACTIVE,
+                            sourceBodyPreview = "20% off on Myntra",
+                            receivedAtEpochMillis = 1_771_100_000_000L,
+                            createdAtEpochMillis = 1_771_100_000_000L,
+                            updatedAtEpochMillis = 1_771_100_000_000L,
+                            dealUrl = "https://www.myntra.com/deals/sale",
+                        ),
+                    ),
+                )
+                val inserted = migratedDb.extractedOfferDao().getById("offer-v18-2")
+                assertNotNull(inserted)
+                assertEquals("https://www.myntra.com/deals/sale", inserted!!.dealUrl)
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v17DbName)
+            }
+        }
+
     private fun assertWaveAr1MessageMetaQueryPlans(sqliteDb: SupportSQLiteDatabase) {
         val providerQueries =
             listOf(
