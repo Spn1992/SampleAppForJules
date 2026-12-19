@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,6 +33,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -42,7 +46,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
 import java.io.BufferedWriter
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.io.OutputStreamWriter
@@ -62,6 +65,11 @@ enum class ChatExportFormat(
     CSV("CSV", "csv", "text/csv"),
     JSON("JSON", "json", "application/json"),
     PDF("PDF", "pdf", "application/pdf"),
+}
+
+enum class ChatExportScope {
+    FULL_CONVERSATION,
+    LOADED_ONLY,
 }
 
 data class CreateExportDocumentRequest(
@@ -300,14 +308,14 @@ object PerChatExporter {
                     ""
                 }
             writer.write(
-                listOf(
+                CsvSanitizer.escapeCsvRow(
                     message.timestampEpochMs.toString(),
-                    PerChatExportFormatters.escapeCsvField(isoTs),
-                    PerChatExportFormatters.escapeCsvField(message.direction),
-                    PerChatExportFormatters.escapeCsvField(message.sender),
-                    PerChatExportFormatters.escapeCsvField(message.category),
-                    PerChatExportFormatters.escapeCsvField(safeBody),
-                ).joinToString(","),
+                    isoTs,
+                    message.direction,
+                    message.sender,
+                    message.category,
+                    safeBody,
+                ),
             )
             writer.write("\n")
         }
@@ -364,7 +372,8 @@ object PerChatExporter {
     }
 
     /**
-     * Streams a valid multi-page PDF 1.4 document with Helvetica Type1 text and zero external deps.
+     * Streams a valid multi-page PDF 1.4 document with Helvetica Type1 text in a single pass
+     * directly to a byte-counting [BufferedOutputStream] without buffering the full document.
      */
     private suspend fun streamPdf(
         conversationTitle: String,
@@ -373,11 +382,26 @@ object PerChatExporter {
         zoneId: ZoneId,
         exportedAtEpochMs: Long,
     ): ChatExportResult {
-        val lines = ArrayList<String>(messages.size * 2 + 5)
-        lines += "Conversation: $conversationTitle"
-        lines += "Exported: ${PerChatExportFormatters.formatTimestamp(exportedAtEpochMs, zoneId)} | Messages: ${messages.size}"
-        lines += "Note: One-time passwords (OTPs) are redacted for security."
-        lines += "----------------------------------------------------------------"
+        val pdfWriter = StreamingPdfWriter(BufferedOutputStream(outputStream))
+        pdfWriter.writeHeaderAndFont()
+
+        val pageBuffer = ArrayList<String>(PDF_LINES_PER_PAGE)
+
+        suspend fun appendWrappedLine(line: String) {
+            pageBuffer += line
+            if (pageBuffer.size >= PDF_LINES_PER_PAGE) {
+                currentCoroutineContext().ensureActive()
+                pdfWriter.writePage(pageBuffer)
+                pageBuffer.clear()
+            }
+        }
+
+        appendWrappedLine("Conversation: $conversationTitle")
+        appendWrappedLine(
+            "Exported: ${PerChatExportFormatters.formatTimestamp(exportedAtEpochMs, zoneId)} | Messages: ${messages.size}",
+        )
+        appendWrappedLine("Note: One-time passwords (OTPs) are redacted for security.")
+        appendWrappedLine("----------------------------------------------------------------")
 
         var redactedCount = 0
         for (message in messages) {
@@ -386,67 +410,127 @@ object PerChatExporter {
             if (didRedact) redactedCount += 1
             val ts = PerChatExportFormatters.formatTimestamp(message.timestampEpochMs, zoneId)
             val entryText = "[$ts] ${message.sender}: $safeBody"
-            lines += PerChatExportFormatters.wrapPdfLines(entryText, maxCharsPerLine = 84)
+            for (wrappedLine in PerChatExportFormatters.wrapPdfLines(entryText, maxCharsPerLine = PDF_MAX_CHARS_PER_LINE)) {
+                appendWrappedLine(wrappedLine)
+            }
         }
 
-        val linesPerPage = 48
-        val pages = if (lines.isEmpty()) listOf(listOf("")) else lines.chunked(linesPerPage)
-        val buffered = BufferedOutputStream(outputStream)
-        val raw = ByteArrayOutputStream()
-        val offsets = ArrayList<Int>()
-
-        fun writeAscii(text: String) {
-            raw.write(text.toByteArray(StandardCharsets.US_ASCII))
+        if (pageBuffer.isNotEmpty() || pdfWriter.pageCount == 0) {
+            currentCoroutineContext().ensureActive()
+            pdfWriter.writePage(pageBuffer.ifEmpty { listOf("") })
+            pageBuffer.clear()
         }
 
+        pdfWriter.finishAndFlush()
+        return ChatExportResult(messages.size, redactedCount, ChatExportFormat.PDF)
+    }
+}
+
+private const val PDF_LINES_PER_PAGE = 48
+private const val PDF_MAX_CHARS_PER_LINE = 84
+
+private class CountingOutputStream(
+    private val delegate: OutputStream,
+) : OutputStream() {
+    var bytesWritten: Long = 0L
+        private set
+
+    override fun write(b: Int) {
+        delegate.write(b)
+        bytesWritten += 1L
+    }
+
+    override fun write(b: ByteArray) {
+        delegate.write(b)
+        bytesWritten += b.size.toLong()
+    }
+
+    override fun write(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ) {
+        delegate.write(b, off, len)
+        bytesWritten += len.toLong()
+    }
+
+    override fun flush() {
+        delegate.flush()
+    }
+}
+
+/**
+ * Single-pass PDF 1.4 writer that streams Page/Content objects directly to a byte-counting
+ * [BufferedOutputStream] and emits `/Pages` (obj 2), `/Catalog` (obj 1), `xref`, and `trailer`
+ * at the end without holding the full document in memory.
+ */
+private class StreamingPdfWriter(
+    bufferedOutput: BufferedOutputStream,
+) {
+    private val countingOut = CountingOutputStream(bufferedOutput)
+    private val pageObjIds = ArrayList<Int>()
+    private val pageAndContentOffsets = ArrayList<Long>()
+    private var fontObjOffset: Long = 0L
+    private var pagesObjOffset: Long = 0L
+    private var catalogObjOffset: Long = 0L
+
+    val pageCount: Int
+        get() = pageObjIds.size
+
+    fun writeHeaderAndFont() {
         writeAscii("%PDF-1.4\n")
-        // Object 1: Catalog, Object 2: Pages, Object 3: Font (Helvetica)
-        // Page objects start at 4: for each page i -> pageObj = 4 + i*2, contentObj = 5 + i*2
-        val pageObjIds = pages.indices.map { 4 + it * 2 }
+        // Object 1: Catalog (emitted at end), Object 2: Pages (emitted at end), Object 3: Font
+        fontObjOffset = countingOut.bytesWritten
+        writeAscii("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+    }
 
-        // Obj 1: Catalog
-        offsets += raw.size()
+    fun writePage(pageLines: List<String>) {
+        val pageObjId = 4 + pageObjIds.size * 2
+        val contentObjId = pageObjId + 1
+        pageObjIds += pageObjId
+
+        val contentBytes = PerChatExportFormatters.buildPdfPageContentStream(pageLines).toByteArray(StandardCharsets.US_ASCII)
+
+        pageAndContentOffsets += countingOut.bytesWritten
+        writeAscii(
+            "$pageObjId 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " +
+                "/Resources << /Font << /F1 3 0 R >> >> /Contents $contentObjId 0 R >>\nendobj\n",
+        )
+
+        pageAndContentOffsets += countingOut.bytesWritten
+        writeAscii("$contentObjId 0 obj\n<< /Length ${contentBytes.size} >>\nstream\n")
+        countingOut.write(contentBytes)
+        writeAscii("\nendstream\nendobj\n")
+    }
+
+    fun finishAndFlush() {
+        pagesObjOffset = countingOut.bytesWritten
+        val kids = pageObjIds.joinToString(" ") { "$it 0 R" }
+        writeAscii("2 0 obj\n<< /Type /Pages /Kids [$kids] /Count ${pageObjIds.size} >>\nendobj\n")
+
+        catalogObjOffset = countingOut.bytesWritten
         writeAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
 
-        // Obj 2: Pages
-        offsets += raw.size()
-        val kids = pageObjIds.joinToString(" ") { "$it 0 R" }
-        writeAscii("2 0 obj\n<< /Type /Pages /Kids [$kids] /Count ${pages.size} >>\nendobj\n")
-
-        // Obj 3: Font
-        offsets += raw.size()
-        writeAscii("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
-
-        pages.forEachIndexed { pageIndex, pageLines ->
-            currentCoroutineContext().ensureActive()
-            val pageObjId = 4 + pageIndex * 2
-            val contentObjId = pageObjId + 1
-            val contentStream = PerChatExportFormatters.buildPdfPageContentStream(pageLines)
-            val contentBytes = contentStream.toByteArray(StandardCharsets.US_ASCII)
-
-            offsets += raw.size()
-            writeAscii(
-                "$pageObjId 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " +
-                    "/Resources << /Font << /F1 3 0 R >> >> /Contents $contentObjId 0 R >>\nendobj\n",
-            )
-
-            offsets += raw.size()
-            writeAscii("$contentObjId 0 obj\n<< /Length ${contentBytes.size} >>\nstream\n")
-            raw.write(contentBytes)
-            writeAscii("\nendstream\nendobj\n")
-        }
-
-        val xrefOffset = raw.size()
-        writeAscii("xref\n0 ${offsets.size + 1}\n")
+        val totalObjects = 3 + pageAndContentOffsets.size
+        val xrefOffset = countingOut.bytesWritten
+        writeAscii("xref\n0 ${totalObjects + 1}\n")
         writeAscii("0000000000 65535 f \n")
-        for (offset in offsets) {
-            writeAscii(String.format(Locale.US, "%010d 00000 n \n", offset))
+        writeXrefEntry(catalogObjOffset)
+        writeXrefEntry(pagesObjOffset)
+        writeXrefEntry(fontObjOffset)
+        for (offset in pageAndContentOffsets) {
+            writeXrefEntry(offset)
         }
-        writeAscii("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xrefOffset\n%%EOF\n")
+        writeAscii("trailer\n<< /Size ${totalObjects + 1} /Root 1 0 R >>\nstartxref\n$xrefOffset\n%%EOF\n")
+        countingOut.flush()
+    }
 
-        buffered.write(raw.toByteArray())
-        buffered.flush()
-        return ChatExportResult(messages.size, redactedCount, ChatExportFormat.PDF)
+    private fun writeXrefEntry(offset: Long) {
+        writeAscii(String.format(Locale.US, "%010d 00000 n \n", offset))
+    }
+
+    private fun writeAscii(text: String) {
+        countingOut.write(text.toByteArray(StandardCharsets.US_ASCII))
     }
 }
 
@@ -504,11 +588,6 @@ private object PerChatExportFormatters {
         return Instant.ofEpochMilli(epochMs).atZone(zoneId).format(EXPORT_TIMESTAMP_FORMATTER)
     }
 
-    fun escapeCsvField(value: String): String {
-        val escaped = value.replace("\"", "\"\"")
-        return "\"$escaped\""
-    }
-
     fun escapeJsonString(value: String): String =
         buildString(value.length + 8) {
             for (ch in value) {
@@ -531,12 +610,17 @@ private object PerChatExportFormatters {
         }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun ChatExportFormatDialog(
     conversationTitle: String,
     messageCount: Int,
     onSelectFormat: (ChatExportFormat) -> Unit,
     onDismiss: () -> Unit,
+    hasMoreOlderMessages: Boolean = false,
+    selectedScope: ChatExportScope =
+        if (hasMoreOlderMessages) ChatExportScope.FULL_CONVERSATION else ChatExportScope.LOADED_ONLY,
+    onSelectScope: (ChatExportScope) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
@@ -572,6 +656,7 @@ internal fun ChatExportFormatDialog(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -583,11 +668,15 @@ internal fun ChatExportFormatDialog(
             )
             Text(
                 text =
-                    pluralStringResource(
-                        R.plurals.inbox_export_dialog_subtitle,
-                        messageCount,
-                        messageCount,
-                    ),
+                    if (hasMoreOlderMessages) {
+                        stringResource(R.string.inbox_export_dialog_subtitle_full_history)
+                    } else {
+                        pluralStringResource(
+                            R.plurals.inbox_export_dialog_subtitle,
+                            messageCount,
+                            messageCount,
+                        )
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
@@ -596,6 +685,23 @@ internal fun ChatExportFormatDialog(
                     text = conversationTitle,
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.primary,
+                )
+            }
+
+            if (hasMoreOlderMessages) {
+                ChatExportScopeOptionRow(
+                    title = stringResource(R.string.inbox_export_scope_full_title),
+                    subtitle = stringResource(R.string.inbox_export_scope_full_subtitle),
+                    selected = selectedScope == ChatExportScope.FULL_CONVERSATION,
+                    testTag = "export_scope_full",
+                    onClick = { onSelectScope(ChatExportScope.FULL_CONVERSATION) },
+                )
+                ChatExportScopeOptionRow(
+                    title = stringResource(R.string.inbox_export_scope_loaded_title, messageCount),
+                    subtitle = stringResource(R.string.inbox_export_scope_loaded_subtitle),
+                    selected = selectedScope == ChatExportScope.LOADED_ONLY,
+                    testTag = "export_scope_loaded",
+                    onClick = { onSelectScope(ChatExportScope.LOADED_ONLY) },
                 )
             }
 
@@ -645,6 +751,52 @@ internal fun ChatExportFormatDialog(
                 ) {
                     Text(stringResource(R.string.inbox_export_cancel_cta))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatExportScopeOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) colors.secondaryContainer else colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (selected) colors.primary else extended.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clickable(role = Role.RadioButton, onClick = onClick)
+                .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
             }
         }
     }

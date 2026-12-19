@@ -20,7 +20,6 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
@@ -159,13 +158,13 @@ class InboxReplyExtrasFollowupTest {
             }
         }
 
-        composeRule.onNodeWithTag("conversation_reply_input").performTextInput("Hello")
-        composeRule.onNodeWithTag("conversation_voice_typing_button").performClick()
+        composeRule.onNodeWithTag("conversation_voice_typing_button").assertIsDisplayed().performClick()
 
         composeRule
             .onNodeWithTag("conversation_reply_input")
-            .assertTextContains("Hello see you soon", substring = true)
-        assertEquals("Hello see you soon", reportedDrafts.last())
+            .assertTextContains("see you soon", substring = true)
+        assertEquals("see you soon", reportedDrafts.last())
+        composeRule.onNodeWithTag("conversation_voice_typing_button").assertDoesNotExist()
     }
 
     @Test

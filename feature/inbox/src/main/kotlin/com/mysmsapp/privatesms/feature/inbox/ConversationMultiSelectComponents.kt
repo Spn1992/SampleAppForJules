@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.filled.Close
@@ -21,8 +19,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,8 +39,6 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
-import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 /**
@@ -288,7 +282,6 @@ internal fun ConversationBatchDeleteDialog(
     onConfirmDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val titleText =
         if (selectedCount == 1) {
             stringResource(R.string.inbox_batch_delete_title_single)
@@ -296,59 +289,18 @@ internal fun ConversationBatchDeleteDialog(
             stringResource(R.string.inbox_batch_delete_title_plural_format, selectedCount)
         }
 
-    MySmsModalDialog(
-        onDismissRequest = onDismiss,
-        testTag = "conversation_batch_delete_dialog",
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = titleText,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.inbox_batch_delete_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("batch_delete_cancel_btn"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_batch_delete_cancel))
-                }
-                Button(
-                    onClick = onConfirmDelete,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = colors.error,
-                            contentColor = colors.onError,
-                        ),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("batch_delete_confirm_btn"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_batch_delete_confirm))
-                }
-            }
-        }
-    }
+    InboxConfirmationDialog(
+        title = titleText,
+        body = stringResource(R.string.inbox_batch_delete_body),
+        confirmLabel = stringResource(R.string.inbox_batch_delete_confirm),
+        cancelLabel = stringResource(R.string.inbox_batch_delete_cancel),
+        dialogTestTag = "conversation_batch_delete_dialog",
+        cancelTestTag = "batch_delete_cancel_btn",
+        confirmTestTag = "batch_delete_confirm_btn",
+        isDestructive = true,
+        onConfirm = onConfirmDelete,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable
@@ -398,53 +350,16 @@ internal fun ConversationVaultLockConfirmDialog(
     onConfirmLock: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    MySmsModalDialog(
-        onDismissRequest = onDismiss,
-        testTag = "conversation_vault_lock_dialog",
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.inbox_vault_lock_confirm_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.inbox_vault_lock_confirm_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("vault_lock_cancel_btn"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_vault_lock_cancel_cta))
-                }
-                Button(
-                    onClick = onConfirmLock,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("vault_lock_confirm_btn"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_vault_lock_confirm_cta))
-                }
-            }
-        }
-    }
+    InboxConfirmationDialog(
+        title = stringResource(R.string.inbox_vault_lock_confirm_title),
+        body = stringResource(R.string.inbox_vault_lock_confirm_body),
+        confirmLabel = stringResource(R.string.inbox_vault_lock_confirm_cta),
+        cancelLabel = stringResource(R.string.inbox_vault_lock_cancel_cta),
+        dialogTestTag = "conversation_vault_lock_dialog",
+        cancelTestTag = "vault_lock_cancel_btn",
+        confirmTestTag = "vault_lock_confirm_btn",
+        isDestructive = false,
+        onConfirm = onConfirmLock,
+        onDismiss = onDismiss,
+    )
 }

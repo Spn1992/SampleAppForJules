@@ -67,6 +67,11 @@
         <item quantity="one">Choose a format for 1 message. OTP codes are automatically redacted.</item>
         <item quantity="other">Choose a format for %1$d messages. OTP codes are automatically redacted.</item>
     </plurals>
+    <string name="inbox_export_dialog_subtitle_full_history">Choose export scope and format. OTP codes are automatically redacted.</string>
+    <string name="inbox_export_scope_full_title">Full conversation</string>
+    <string name="inbox_export_scope_full_subtitle">Include older unloaded messages in this thread</string>
+    <string name="inbox_export_scope_loaded_title">Loaded messages only (%1$d)</string>
+    <string name="inbox_export_scope_loaded_subtitle">Export only the messages currently shown on screen</string>
     <string name="inbox_export_format_txt_title">Plain text (TXT)</string>
     <string name="inbox_export_format_txt_subtitle">Readable transcript with timestamps</string>
     <string name="inbox_export_format_csv_title">Spreadsheet (CSV)</string>
@@ -79,6 +84,10 @@
     <plurals name="inbox_export_success_feedback">
         <item quantity="one">Exported 1 message as %2$s (OTP codes redacted)</item>
         <item quantity="other">Exported %1$d messages as %2$s (OTP codes redacted)</item>
+    </plurals>
+    <plurals name="inbox_export_success_loaded_feedback">
+        <item quantity="one">Exported 1 loaded message as %2$s (OTP codes redacted)</item>
+        <item quantity="other">Exported %1$d loaded messages as %2$s (OTP codes redacted)</item>
     </plurals>
     <string name="inbox_export_failed_feedback">Couldn\'t export conversation. Please try again.</string>
     <string name="inbox_export_empty_feedback">No messages to export in this conversation.</string>

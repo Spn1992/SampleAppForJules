@@ -110,6 +110,7 @@
     <string name="inbox_reply_label">Reply</string>
     <string name="inbox_reply_placeholder">Write a reply</string>
     <string name="inbox_schedule_sms_cd">Schedule SMS</string>
+    <string name="inbox_schedule_chip_label">Schedule</string>
     <string name="inbox_message_actions_title">Message actions</string>
     <string name="inbox_message_actions_otp_label">OTP %1$s</string>
     <string name="inbox_message_actions_copy_otp">Copy OTP</string>
