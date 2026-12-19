@@ -51,6 +51,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Embedded conversation bubble activity (Android 10+ Bubbles) -->
+        <activity
+            android:name=".BubbleConversationActivity"
+            android:allowEmbedded="true"
+            android:documentLaunchMode="always"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Required Default SMS Handler Activity (SPEC.md Section 4.1) -->
         <activity
             android:name=".ComposeSmsEntryActivity"

@@ -9,6 +9,7 @@ data class NotificationChannelSpec(
     val displayName: String = channelId,
     @StringRes val displayNameResId: Int? = null,
     @StringRes val descriptionResId: Int? = null,
+    val allowBubbles: Boolean = false,
 )
 
 object NotificationChannelsContract {
@@ -21,6 +22,7 @@ object NotificationChannelsContract {
                 displayName = "Personal Messages",
                 displayNameResId = R.string.notification_channel_personal_name,
                 descriptionResId = R.string.notification_channel_personal_description,
+                allowBubbles = true,
             ),
             NotificationChannelSpec(
                 channelId = "messages_transactions",

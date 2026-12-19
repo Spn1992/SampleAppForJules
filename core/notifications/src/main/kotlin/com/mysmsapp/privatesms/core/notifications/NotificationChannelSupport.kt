@@ -39,6 +39,9 @@ internal object NotificationChannelSupport {
                         } else {
                             Notification.VISIBILITY_PUBLIC
                         }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        setAllowBubbles(spec.allowBubbles)
+                    }
                 }
             manager.createNotificationChannel(channel)
         }

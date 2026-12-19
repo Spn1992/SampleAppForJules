@@ -321,7 +321,7 @@ class NotificationActionReceiver(
                                         ?.trim()
                                         ?.takeIf { it.isNotEmpty() }
                                 }.getOrNull()
-                            dispatcher.appendInlineReply(
+                            dispatcher.appendInlineReplySuspend(
                                 notificationId = notificationId,
                                 sender = sender,
                                 replyText = replyText,

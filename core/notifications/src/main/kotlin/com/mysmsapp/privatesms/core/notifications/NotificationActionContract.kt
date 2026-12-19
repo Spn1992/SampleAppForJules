@@ -13,6 +13,8 @@ object NotificationActionContract {
 
     const val ACTION_RECEIVER_CLASS_NAME =
         "com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver"
+    const val BUBBLE_ACTIVITY_CLASS_NAME =
+        "com.mysmsapp.privatesms.BubbleConversationActivity"
 
     const val ACTION_REPLY = "com.mysmsapp.privatesms.action.NOTIFICATION_REPLY"
     const val ACTION_MARK_AS_READ = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_AS_READ"
