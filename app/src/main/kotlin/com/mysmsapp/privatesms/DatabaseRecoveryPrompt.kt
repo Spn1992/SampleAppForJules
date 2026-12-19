@@ -14,14 +14,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,7 +37,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -47,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseResetResult
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
@@ -133,7 +132,7 @@ fun DatabaseRecoveryOverlay(
                     val plainLanguageReason = stringResource(recoveryState.reason.toPlainLanguageReasonResId())
                     val resettingDescription = stringResource(R.string.database_recovery_resetting_cd)
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier =
                             Modifier
@@ -188,7 +187,7 @@ fun DatabaseRecoveryOverlay(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -239,14 +238,10 @@ fun DatabaseRecoveryOverlay(
                             ),
                     ) {
                         if (isResetting) {
-                            CircularProgressIndicator(
-                                modifier =
-                                    Modifier
-                                        .size(18.dp)
-                                        .semantics {
-                                            contentDescription = resettingDescription
-                                            liveRegion = LiveRegionMode.Polite
-                                        },
+                            AccessibleProgressIndicator(
+                                contentDescription = resettingDescription,
+                                variant = AccessibleProgressIndicatorVariant.Circular,
+                                modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onError,
                             )
@@ -277,7 +272,7 @@ fun DatabaseRecoveryOverlay(
                             removedCount,
                         )
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.primaryContainer,
                         modifier =
                             Modifier
@@ -361,7 +356,11 @@ fun DatabaseRecoveryOverlay(
                                 }
                             isResetting = false
                             if (result is DatabaseResetResult.Failed) {
-                                resetErrorMessage = result.message.ifBlank { resetFailedFallback }
+                                resetErrorMessage =
+                                    sanitizeDatabaseResetErrorMessage(
+                                        rawMessage = result.message,
+                                        fallback = resetFailedFallback,
+                                    )
                             }
                         }
                     },
@@ -396,3 +395,32 @@ private fun DatabaseKeyFailureReason.toPlainLanguageReasonResId(): Int =
         DatabaseKeyFailureReason.KEYSTORE_ERROR -> R.string.database_recovery_reason_keystore_error
         DatabaseKeyFailureReason.IO_ERROR -> R.string.database_recovery_reason_io_error
     }
+
+private val TECHNICAL_ERROR_PATTERNS =
+    listOf(
+        "exception",
+        "keystore",
+        "sqlcipher",
+        "sqlite",
+        "aead",
+        ".db",
+        "privatesms_encrypted",
+        "failed to delete unreadable database file",
+        "java.",
+        "javax.",
+        "android.",
+    )
+
+internal fun sanitizeDatabaseResetErrorMessage(
+    rawMessage: String,
+    fallback: String,
+): String {
+    val trimmed = rawMessage.trim()
+    if (trimmed.isEmpty()) return fallback
+    val normalized = trimmed.lowercase()
+    return if (TECHNICAL_ERROR_PATTERNS.any { pattern -> normalized.contains(pattern) }) {
+        fallback
+    } else {
+        trimmed
+    }
+}

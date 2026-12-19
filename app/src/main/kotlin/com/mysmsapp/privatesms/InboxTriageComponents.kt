@@ -26,7 +26,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
@@ -494,13 +493,13 @@ internal fun InboxMoveToBottomSheet(
                             Modifier
                                 .widthIn(min = 88.dp)
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .selectable(
                                     selected = isSelected,
                                     role = Role.RadioButton,
                                     onClick = { selectedCategory = category },
                                 ).testTag(InboxTestTags.moveToCategoryOption(category)),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color =
                             if (isSelected) {
                                 MaterialTheme.colorScheme.primaryContainer
@@ -627,13 +626,13 @@ private fun MoveToScopeOptionCard(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .selectable(
                     selected = selected,
                     role = Role.RadioButton,
                     onClick = onClick,
                 ),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color =
             if (selected) {
                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
@@ -919,14 +918,14 @@ internal fun InboxArchivedChatsEntry(
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, extended.controlBorder),
         modifier =
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = stringResource(R.string.inbox_archived_entry_cd, archivedCount),
