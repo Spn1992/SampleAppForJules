@@ -101,7 +101,7 @@ class WaveAm2OnboardingBackupRestoreTest {
 
             vm.onSkipNotificationsClicked()
             assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
-            assertEquals("Optional · Restore", vm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_optional_restore), vm.uiState.value.stepLabel)
             assertFalse(store.isOnboardingCompletedSync())
             assertEquals(0, sorter.startSortCount)
 
