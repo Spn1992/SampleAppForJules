@@ -33,6 +33,8 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
+import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.feature.finance.PassbookScreen
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import kotlinx.coroutines.CoroutineScope
