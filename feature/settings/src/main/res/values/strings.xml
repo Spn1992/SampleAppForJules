@@ -430,8 +430,8 @@
     <string name="settings_db_encryption_body">Your local encrypted database uses a 256-bit key protected by your device\'s secure hardware so biometric changes never lock you out. You can rotate the protection key or re-key your encrypted database on demand.</string>
     <string name="settings_db_encryption_rotate_cta">Rotate protection key</string>
     <string name="settings_db_encryption_rotating_cta">Rotating protection key…</string>
-    <string name="settings_db_encryption_rekey_cta">Re-key encrypted database</string>
-    <string name="settings_db_encryption_rekeying_cta">Re-keying encrypted database…</string>
+    <string name="settings_db_encryption_rekey_cta">Refresh encryption key</string>
+    <string name="settings_db_encryption_rekeying_cta">Refreshing encryption key…</string>
 
     <string name="settings_otp_clipboard_title">OTP clipboard auto-clear</string>
     <string name="settings_otp_clipboard_body">Optionally clear copied OTP verification codes from the Android clipboard after a delay. Copied OTPs are always marked sensitive on Android 13+ and never auto-copied without your tap.</string>
