@@ -436,6 +436,13 @@ class ScheduledSmsRadioDispatcher(
             val dao = ledgerDaoProvider.get()
             val existingBundle = dao.getWithParts(canonicalUuid)
             val existing = existingBundle?.message
+            val hasImmutable = hasImmutableParts(existingBundle?.orderedParts.orEmpty())
+            val effectiveBodyText =
+                if (!hasImmutable && preferenceReader.isSmsSimpleCharactersEnabledSuspend()) {
+                    SmsSimpleCharacterTransliterator.transliterate(bodyText)
+                } else {
+                    bodyText
+                }
             val existingSentPartsByIndex =
                 existingBundle
                     ?.orderedParts
@@ -446,7 +453,7 @@ class ScheduledSmsRadioDispatcher(
             val parts =
                 buildScheduledParts(
                     canonicalUuid = canonicalUuid,
-                    bodyText = bodyText,
+                    bodyText = effectiveBodyText,
                     existingSentPartsByIndex = existingSentPartsByIndex,
                     nowEpochMillis = nowEpochMillis,
                 )
@@ -464,7 +471,7 @@ class ScheduledSmsRadioDispatcher(
                     conversationId = conversationId,
                     recipientAddress = recipientAddress,
                     recipientDisplayName = recipientDisplayName,
-                    bodyText = bodyText,
+                    bodyText = effectiveBodyText,
                     subId = subId,
                     simLabel = simLabel,
                     scheduledForEpochMillis = scheduledForEpochMillis,
@@ -614,11 +621,7 @@ class ScheduledSmsRadioDispatcher(
                 val resolvedSubId = if (updateSubId) subId else existing.message.subId
                 val resolvedSimLabel = if (updateSubId) simLabel else (simLabel ?: existing.message.simLabel)
 
-                val hasImmutableParts =
-                    existing.orderedParts.any { part ->
-                        part.state == ScheduledMessagePartState.SENT.name ||
-                            part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
-                    }
+                val hasImmutableParts = hasImmutableParts(existing.orderedParts)
 
                 val updatedMessage: ScheduledMessageEntity
                 val updatedParts: List<ScheduledMessagePartEntity>
@@ -650,7 +653,13 @@ class ScheduledSmsRadioDispatcher(
                         }
                     dao.insertScheduledMessageWithParts(updatedMessage, updatedParts)
                 } else {
-                    val resolvedBody = bodyText?.takeIf { it.isNotBlank() } ?: existing.message.bodyText
+                    val rawBody = bodyText?.takeIf { it.isNotBlank() } ?: existing.message.bodyText
+                    val resolvedBody =
+                        if (preferenceReader.isSmsSimpleCharactersEnabledSuspend()) {
+                            SmsSimpleCharacterTransliterator.transliterate(rawBody)
+                        } else {
+                            rawBody
+                        }
                     val slices = SmsSegmentSplitter.split(resolvedBody)
                     updatedMessage =
                         existing.message.copy(
@@ -726,12 +735,12 @@ class ScheduledSmsRadioDispatcher(
         nowEpochMillis: Long,
     ): Boolean {
         val dao = ledgerDaoProvider.get()
-        val current = dao.getWithParts(canonicalUuid) ?: return false
+        var current = dao.getWithParts(canonicalUuid) ?: return false
         if (current.message.state != ScheduledMessageState.SCHEDULED.name) {
             return false
         }
 
-        val queuedParts =
+        var queuedParts =
             current.orderedParts.filter {
                 it.state == ScheduledMessagePartState.QUEUED.name
             }
@@ -764,14 +773,23 @@ class ScheduledSmsRadioDispatcher(
         }
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
-        val transliterateSimpleChars = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
+        val rematerialized =
+            rematerializeTransliteratedMessageIfNeeded(
+                dao = dao,
+                canonicalUuid = canonicalUuid,
+                current = current,
+                nowEpochMillis = nowEpochMillis,
+            )
+        if (rematerialized != null) {
+            current = rematerialized
+            queuedParts = rematerialized.orderedParts
+        }
         val outboxUri =
             prepareDueOutboxRow(
                 canonicalUuid = canonicalUuid,
                 message = current.message,
                 nowEpochMillis = nowEpochMillis,
                 requestDeliveryReport = requestDeliveryReport,
-                transliterateSimpleChars = transliterateSimpleChars,
             )
 
         // Persist SENDING + DISPATCHED_TO_RADIO on disk BEFORE invoking SmsManager
@@ -795,15 +813,7 @@ class ScheduledSmsRadioDispatcher(
         coordinatorProvider.get().updateArmedDirectBootCount(remainingCount)
         providerStore.refreshInboxIfAuthorized()
 
-        val partTexts =
-            queuedParts.map { part ->
-                val rawPartText = current.slicePartText(part)
-                if (transliterateSimpleChars) {
-                    SmsSimpleCharacterTransliterator.transliterate(rawPartText)
-                } else {
-                    rawPartText
-                }
-            }
+        val partTexts = queuedParts.map { part -> current.slicePartText(part) }
         val sentIntents =
             queuedParts.map { part ->
                 SmsSegmentSentIntentFactory.createSentPendingIntent(
@@ -915,14 +925,12 @@ class ScheduledSmsRadioDispatcher(
         }
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
-        val transliterateSimpleChars = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
         val outboxUri =
             prepareDueOutboxRow(
                 canonicalUuid = canonicalUuid,
                 message = current.message,
                 nowEpochMillis = nowEpochMillis,
                 requestDeliveryReport = requestDeliveryReport,
-                transliterateSimpleChars = transliterateSimpleChars,
             )
 
         // Persist SENDING + DISPATCHED_TO_RADIO strictly for FAILED part indices before radio call
@@ -959,18 +967,12 @@ class ScheduledSmsRadioDispatcher(
                 } else {
                     null
                 }
-            val rawRetryText = current.slicePartText(part)
-            val effectiveRetryText =
-                if (transliterateSimpleChars) {
-                    SmsSimpleCharacterTransliterator.transliterate(rawRetryText)
-                } else {
-                    rawRetryText
-                }
+            val retryText = current.slicePartText(part)
             try {
                 smsRadioTransport.sendSinglePart(
                     subId = current.message.subId,
                     recipientAddress = current.message.recipientAddress,
-                    text = effectiveRetryText,
+                    text = retryText,
                     sentIntent = sentIntent,
                     deliveryIntent = deliveryIntent,
                 )
@@ -1140,20 +1142,57 @@ class ScheduledSmsRadioDispatcher(
             aggregate
         }
 
+    private fun hasImmutableParts(parts: List<ScheduledMessagePartEntity>): Boolean =
+        parts.any { part ->
+            part.state == ScheduledMessagePartState.SENT.name ||
+                part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
+        }
+
+    private suspend fun rematerializeTransliteratedMessageIfNeeded(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        current: ScheduledMessageWithParts,
+        nowEpochMillis: Long,
+    ): ScheduledMessageWithParts? {
+        if (hasImmutableParts(current.orderedParts) || !preferenceReader.isSmsSimpleCharactersEnabledSuspend()) {
+            return null
+        }
+        val transliteratedBody = SmsSimpleCharacterTransliterator.transliterate(current.message.bodyText)
+        if (transliteratedBody == current.message.bodyText) {
+            return null
+        }
+        val slices = SmsSegmentSplitter.split(transliteratedBody)
+        val updatedMessage =
+            current.message.copy(
+                bodyText = transliteratedBody,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        val updatedParts =
+            slices.map { slice ->
+                ScheduledMessagePartEntity(
+                    scheduleUuid = canonicalUuid,
+                    partIndex = slice.partIndex,
+                    totalParts = slice.totalParts,
+                    charStartOffset = slice.charStartOffset,
+                    charEndOffset = slice.charEndOffset,
+                    state = ScheduledMessagePartState.QUEUED.name,
+                    requestCode = PendingIntentRequestCodes.forSmsSegment(canonicalUuid, slice.partIndex),
+                    attemptCount = 0,
+                    createdAtEpochMillis = nowEpochMillis,
+                    updatedAtEpochMillis = nowEpochMillis,
+                )
+            }
+        dao.replaceScheduledMessageWithParts(updatedMessage, updatedParts)
+        return ScheduledMessageWithParts(message = updatedMessage, parts = updatedParts)
+    }
+
     private suspend fun prepareDueOutboxRow(
         canonicalUuid: String,
         message: ScheduledMessageEntity,
         nowEpochMillis: Long,
         requestDeliveryReport: Boolean,
-        transliterateSimpleChars: Boolean = false,
     ): Uri? {
         val effectiveSubId = message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        val effectiveBody =
-            if (transliterateSimpleChars) {
-                SmsSimpleCharacterTransliterator.transliterate(message.bodyText)
-            } else {
-                message.bodyText
-            }
         val outboxUri =
             message.providerMessageUri
                 ?.let { existingUri ->
@@ -1168,7 +1207,7 @@ class ScheduledSmsRadioDispatcher(
                 }
                 ?: providerStore.insertOutboxRow(
                     recipient = message.recipientAddress,
-                    body = effectiveBody,
+                    body = message.bodyText,
                     subId = effectiveSubId,
                     timestampEpochMs = nowEpochMillis,
                     requestDeliveryReport = requestDeliveryReport,
