@@ -47,6 +47,12 @@ internal fun formatOrganizationCountsDetail(counts: RestoredOrganizationCounts?)
     if (counts.settingsRestored > 0) orgParts.add("${counts.settingsRestored} settings")
     val passbookOverrides = counts.passbookTransactionOverridesRestored + counts.passbookCategoryOverridesRestored
     if (passbookOverrides > 0) orgParts.add("$passbookOverrides passbook overrides")
+    if (counts.passbookManualCashExpensesRestored > 0) {
+        orgParts.add("${counts.passbookManualCashExpensesRestored} cash expenses")
+    }
+    if (counts.passbookTransactionAnnotationsRestored > 0) {
+        orgParts.add("${counts.passbookTransactionAnnotationsRestored} transaction notes")
+    }
     return orgParts.takeIf { it.isNotEmpty() }?.joinToString(", ")
 }
 

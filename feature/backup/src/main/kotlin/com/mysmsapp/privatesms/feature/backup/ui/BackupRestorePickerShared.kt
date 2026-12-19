@@ -1,14 +1,10 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -53,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mysmsapp.privatesms.core.common.ClipboardClearScheduler
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -60,6 +57,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.feature.backup.R
 import java.time.Instant
 import java.time.ZoneId
@@ -92,22 +90,33 @@ internal data class BackupRestorePickerCopy(
     val secondaryActionLabel: String,
 )
 
+internal const val RECOVERY_KEY_CLIPBOARD_AUTO_CLEAR_SECONDS = 60
+
 internal fun copySensitiveTextToClipboard(
     context: Context,
     label: String,
     text: String,
-): Boolean {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-    val clip = ClipData.newPlainText(label, text)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        clip.description.extras =
-            PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-            }
+    autoClearDelaySeconds: Int = RECOVERY_KEY_CLIPBOARD_AUTO_CLEAR_SECONDS,
+    clearScheduler: ClipboardClearScheduler? = null,
+): Boolean =
+    if (clearScheduler != null) {
+        SensitiveClipboardCopier.copyText(
+            context = context,
+            label = label,
+            text = text,
+            isSensitive = true,
+            autoClearDelaySeconds = autoClearDelaySeconds,
+            clearScheduler = clearScheduler,
+        )
+    } else {
+        SensitiveClipboardCopier.copyText(
+            context = context,
+            label = label,
+            text = text,
+            isSensitive = true,
+            autoClearDelaySeconds = autoClearDelaySeconds,
+        )
     }
-    clipboard.setPrimaryClip(clip)
-    return true
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,7 +136,7 @@ internal fun BackupRestorePickerSheetShell(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = tags.modalTag,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = MaterialTheme.shapes.extraLarge.topOnly(),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -384,13 +393,13 @@ internal fun BackupRestoreArchiveRow(
 
     Surface(
         color = containerColor,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
         modifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .selectable(
                     selected = selected,
                     role = Role.RadioButton,
@@ -415,9 +424,10 @@ internal fun BackupRestoreArchiveRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = archiveName,
@@ -427,7 +437,6 @@ internal fun BackupRestoreArchiveRow(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (isLatest) {
                         Surface(

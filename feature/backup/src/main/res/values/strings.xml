@@ -37,7 +37,7 @@
     <string name="backup_recovery_key_dialog_body">Write down or print this 256-bit recovery key and store it separately from your backups. Either your passphrase or this key can decrypt .psmsbak archives on a new phone.</string>
     <string name="backup_recovery_key_copy">Copy key</string>
     <string name="backup_recovery_key_copied">Copied</string>
-    <string name="backup_recovery_key_copied_feedback">Recovery key copied to clipboard</string>
+    <string name="backup_recovery_key_copied_feedback">Recovery key copied · clears in 60s</string>
     <string name="backup_recovery_key_clipboard_label">Backup recovery key</string>
     <string name="backup_done">Done</string>
     <string name="backup_save">Save</string>

@@ -168,6 +168,29 @@ data class PassbookMonthlyBudgetBackupRecord(
 )
 
 @Serializable
+data class PassbookManualCashExpenseBackupRecord(
+    val id: String,
+    val merchantName: String,
+    val amountPaise: Long,
+    val category: String? = null,
+    val occurredAtEpochMillis: Long,
+    val note: String = "",
+    val tags: List<String> = emptyList(),
+    val updatedAtEpochMillis: Long = occurredAtEpochMillis,
+    val state: String = "POSTED_EXPENSE",
+)
+
+@Serializable
+data class PassbookTransactionAnnotationBackupRecord(
+    val transactionId: String,
+    val note: String = "",
+    val tags: List<String> = emptyList(),
+    val updatedAtEpochMillis: Long = 0L,
+    val sourceMessageFingerprint: String? = null,
+    val protocol: String? = null,
+)
+
+@Serializable
 data class SavedOfferBookmarkBackupRecord(
     val offerId: String,
     val sourceSmsId: String,
@@ -249,6 +272,8 @@ data class RestoredOrganizationCounts(
     val passbookCategoryOverridesRestored: Int = 0,
     val trustedSendersRestored: Int = 0,
     val passbookMonthlyBudgetsRestored: Int = 0,
+    val passbookManualCashExpensesRestored: Int = 0,
+    val passbookTransactionAnnotationsRestored: Int = 0,
     val savedOfferBookmarksRestored: Int = 0,
 ) {
     val totalItems: Int
@@ -266,6 +291,8 @@ data class RestoredOrganizationCounts(
                 passbookCategoryOverridesRestored +
                 trustedSendersRestored +
                 passbookMonthlyBudgetsRestored +
+                passbookManualCashExpensesRestored +
+                passbookTransactionAnnotationsRestored +
                 savedOfferBookmarksRestored
 }
 

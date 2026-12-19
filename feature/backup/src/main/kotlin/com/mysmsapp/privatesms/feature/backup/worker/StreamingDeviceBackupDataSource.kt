@@ -38,7 +38,10 @@ import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookLocalMetadataBackupCodec
+import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsPartBackupRecord
@@ -378,6 +381,26 @@ internal class StreamingDeviceBackupDataSource(
                     updatedAtEpochMillis = entity.updatedAtEpochMillis,
                 )
             }
+        }.asSequence()
+
+    override fun passbookManualCashExpenses(): Sequence<PassbookManualCashExpenseBackupRecord> =
+        runBlocking {
+            val raw =
+                database
+                    .appMetadataDao()
+                    .getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES)
+                    ?.metadataValue
+            PassbookLocalMetadataBackupCodec.decodeManualCashExpenses(raw)
+        }.asSequence()
+
+    override fun passbookTransactionAnnotations(): Sequence<PassbookTransactionAnnotationBackupRecord> =
+        runBlocking {
+            val raw =
+                database
+                    .appMetadataDao()
+                    .getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS)
+                    ?.metadataValue
+            PassbookLocalMetadataBackupCodec.decodeTransactionAnnotations(raw)
         }.asSequence()
 
     override fun savedOfferBookmarks(): Sequence<SavedOfferBookmarkBackupRecord> =

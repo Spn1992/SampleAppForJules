@@ -33,9 +33,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -123,6 +121,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
@@ -1034,7 +1033,7 @@ fun BackupSettingsScreen(
                     OutlinedButton(
                         onClick = onRequestDeleteAllDriveBackups,
                         enabled = !state.isDeletingDriveBackups && !state.isBackingUp,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                         colors =
                             ButtonDefaults.outlinedButtonColors(
@@ -1171,20 +1170,18 @@ fun BackupSettingsScreen(
                     )
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                     ) {
-                        SelectionContainer {
-                            Text(
-                                text = state.printableRecoveryKey,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp)
-                                        .testTag("recovery_key_value"),
-                            )
-                        }
+                        Text(
+                            text = state.printableRecoveryKey,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp)
+                                    .testTag("recovery_key_value"),
+                        )
                     }
                     if (recoveryKeyCopied) {
                         Text(
@@ -1264,7 +1261,7 @@ fun BackupSettingsScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .selectable(
                                         selected = isSelected,
                                         role = Role.RadioButton,
@@ -1403,7 +1400,7 @@ private fun BackupScheduleDialog(
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .selectable(
                                         selected = isSelected,
                                         role = Role.RadioButton,
@@ -1443,7 +1440,7 @@ private fun BackupScheduleDialog(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(MaterialTheme.shapes.small)
                             .toggleable(
                                 value = draftChargingOnly,
                                 role = Role.Switch,
@@ -1479,7 +1476,7 @@ private fun BackupScheduleDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(MaterialTheme.shapes.small)
                                 .toggleable(
                                     value = draftWifiOnly,
                                     role = Role.Switch,
@@ -1585,7 +1582,7 @@ private fun PrimarySafBackupCard(
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -1681,7 +1678,7 @@ private fun PrimarySafBackupCard(
             // Folder Path Box
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(8.dp),
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -1725,7 +1722,7 @@ private fun PrimarySafBackupCard(
                 PrivateSmsPrimaryButton(
                     onClick = onBackUpNow,
                     enabled = isSafActive && !state.isBackingUp,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier =
                         Modifier
@@ -1750,7 +1747,7 @@ private fun PrimarySafBackupCard(
 
                 OutlinedButton(
                     onClick = onChangeSafFolder,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, extendedColors.controlBorder),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
@@ -1788,7 +1785,7 @@ private fun OptionalDriveSyncCard(
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -1803,7 +1800,7 @@ private fun OptionalDriveSyncCard(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(MaterialTheme.shapes.small)
                         .toggleable(
                             value = driveEnabled,
                             enabled = state.isDriveSupportedInFlavor,
@@ -1947,7 +1944,7 @@ private fun ScheduleAndEncryptionSection(
 
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column {
@@ -1988,7 +1985,7 @@ private fun ScheduleAndEncryptionSection(
         Button(
             onClick = onClickRestoreFile,
             enabled = !state.isRestoring,
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             colors =
                 ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -2022,7 +2019,7 @@ private fun ScheduleAndEncryptionSection(
         OutlinedButton(
             onClick = onClickRestoreFolder,
             enabled = !state.isRestoring,
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             border = BorderStroke(1.dp, extendedColors.controlBorder),
             modifier =
                 Modifier
@@ -2046,7 +2043,7 @@ private fun ScheduleAndEncryptionSection(
             OutlinedButton(
                 onClick = onClickRestoreDrive,
                 enabled = !state.isRestoring,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 border = BorderStroke(1.dp, extendedColors.controlBorder),
                 modifier =
                     Modifier
@@ -2165,7 +2162,7 @@ private fun RestoreUnlockBottomSheet(
         allowScrimDismiss = !isRestoring,
         securePolicy = SecureFlagPolicy.SecureOn,
         testTag = "restore_unlock_modal",
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = MaterialTheme.shapes.extraLarge.topOnly(),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -2236,7 +2233,7 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
 
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(10.dp),
+            shape = MaterialTheme.shapes.small,
             modifier = Modifier.fillMaxWidth(),
         ) {
             FlowRow(
@@ -2338,7 +2335,7 @@ private fun RestoreUnlockCredentialInput(
             enabled = enabled,
             singleLine = true,
             isError = errorText != null,
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             label = {
                 Text(
                     text =
@@ -2472,7 +2469,7 @@ private fun RestoreUnlockSavedKeyRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(MaterialTheme.shapes.small)
                 .toggleable(
                     value = useSavedDeviceKey,
                     enabled = !isRestoring,
@@ -2641,7 +2638,7 @@ private fun SetBackupPassphraseDialog(
         onDismissRequest = clearAndDismiss,
         securePolicy = SecureFlagPolicy.SecureOn,
         testTag = "set_passphrase_dialog",
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = MaterialTheme.shapes.extraLarge.topOnly(),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
