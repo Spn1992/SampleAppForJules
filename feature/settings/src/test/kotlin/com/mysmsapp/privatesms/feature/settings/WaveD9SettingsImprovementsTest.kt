@@ -9,7 +9,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
@@ -126,21 +125,27 @@ class WaveD9SettingsImprovementsTest {
             }
         }
 
-        // Multi-word non-contiguous query matches Appearance card
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performScrollTo().performTextInput("dark theme")
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).performScrollTo().assertIsDisplayed()
+        // Multi-word non-contiguous query matches Appearance result and navigates to card
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("dark theme")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("appearance")).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertIsDisplayed()
         composeRule.onNodeWithTag(SettingsWaveD9TestTags.BATTERY_EXEMPTION_CARD).assertDoesNotExist()
 
-        // Multi-word query matches Battery Exemption card
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON).performClick()
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("battery reminders")
-        composeRule.onNodeWithTag(SettingsWaveD9TestTags.BATTERY_EXEMPTION_CARD).performScrollTo().assertIsDisplayed()
+        // Return to Hub and search for Battery Exemption card
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("battery reminders")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("battery_exemption")).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.scrollToSettingsTag(SettingsWaveD9TestTags.BATTERY_EXEMPTION_CARD).assertIsDisplayed()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertDoesNotExist()
 
-        // Multi-word query matches Quick Replies card
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON).performClick()
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("quick replies")
-        composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_CARD).performScrollTo().assertIsDisplayed()
+        // Return to Hub and search for Quick Replies dedicated sub-screen
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("quick replies")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("quick_replies")).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.scrollToSettingsTag(SettingsWaveD9TestTags.QUICK_REPLIES_CARD).assertIsDisplayed()
         composeRule.onNodeWithTag(SettingsWaveD9TestTags.BATTERY_EXEMPTION_CARD).assertDoesNotExist()
     }
 

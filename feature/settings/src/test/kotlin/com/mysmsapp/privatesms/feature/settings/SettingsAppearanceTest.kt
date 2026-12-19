@@ -93,9 +93,10 @@ class SettingsAppearanceTest {
                 }
             }
             composeRule.waitForIdle()
+            composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
 
             // Verify card and initial Dark state
-            composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertIsDisplayed()
+            composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertIsDisplayed()
             composeRule
                 .onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.DARK))
                 .assertIsDisplayed()

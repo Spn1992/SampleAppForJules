@@ -41,10 +41,12 @@ import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class VaultSettingsDestination {
     HUB,
@@ -188,6 +190,7 @@ fun VaultAndRecycleBinStatefulRoute(
         canBootstrapInitialPin = canBootstrapInitialPin,
         feedback = feedback,
         strings = strings,
+        dao = dao,
         stateMachine = stateMachine,
         authSessionManager = authSessionManager,
         roleController = roleController,
@@ -444,7 +447,7 @@ private fun assembleVaultObservedData(
     )
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
 private fun VaultDestinationContent(
     destination: VaultSettingsDestination,
@@ -453,6 +456,7 @@ private fun VaultDestinationContent(
     canBootstrapInitialPin: Boolean,
     feedback: VaultRouteFeedbackCoordinator,
     strings: VaultRouteStrings,
+    dao: VaultTrashDao,
     stateMachine: VaultTrashStateMachine,
     authSessionManager: VaultAuthSessionManager,
     roleController: DefaultSmsRoleController,
@@ -471,6 +475,19 @@ private fun VaultDestinationContent(
     onRequestEncryptedSafBackup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var vaultArchivedSearchText by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    LaunchedEffect(destination, authUi.isVaultUnlocked, observedData.vaultEntities) {
+        if (destination != VaultSettingsDestination.PRIVATE_VAULT || !authUi.isVaultUnlocked) {
+            vaultArchivedSearchText = emptyMap()
+        } else {
+            val domainItems = observedData.vaultEntities.map { it.toDomainModel() }
+            vaultArchivedSearchText =
+                withContext(Dispatchers.IO) {
+                    loadArchivedVaultSearchableText(dao = dao, items = domainItems)
+                }
+        }
+    }
+
     when (destination) {
         VaultSettingsDestination.HUB -> {
             val activeBanner = feedback.statusBanner
@@ -535,6 +552,49 @@ private fun VaultDestinationContent(
                         }
                     }
                 },
+                onUnvaultMessagesToInbox = { ids ->
+                    authSessionManager.onVaultUserInteraction()
+                    if (ids.isNotEmpty() && authSessionManager.isUnlocked.value) {
+                        scope.launch {
+                            val restored = stateMachine.unvaultToInbox(ids)
+                            val count = restored.size
+                            val message =
+                                context.resources.getQuantityString(
+                                    R.plurals.private_vault_unvaulted_batch_status,
+                                    count,
+                                    count,
+                                )
+                            feedback.showTransientFeedback(message)
+                        }
+                    }
+                },
+                onMoveVaultMessagesToTrash = { ids ->
+                    authSessionManager.onVaultUserInteraction()
+                    if (ids.isNotEmpty() && authSessionManager.isUnlocked.value) {
+                        scope.launch {
+                            val moved = stateMachine.moveToTrash(ids)
+                            val count = moved.size
+                            val message =
+                                context.resources.getQuantityString(
+                                    R.plurals.private_vault_trashed_batch_status,
+                                    count,
+                                    count,
+                                )
+                            feedback.showTransientFeedback(message)
+                        }
+                    }
+                },
+                archivedSearchableTextById = if (authUi.isVaultUnlocked) vaultArchivedSearchText else emptyMap(),
+                onLoadReaderContent = { item ->
+                    if (!authSessionManager.isUnlocked.value) {
+                        null
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            loadArchivedVaultMessageContent(dao = dao, item = item)
+                        }
+                    }
+                },
+                onUserInteraction = { authSessionManager.onVaultUserInteraction() },
                 isPinConfigured = authUi.isPinConfigured,
                 hasPinStorageReadError = authUi.hasPinStorageReadError,
                 canBootstrapInitialPin = canBootstrapInitialPin,
@@ -584,6 +644,127 @@ private fun VaultDestinationContent(
                         feedback.showTransientFeedback(strings.restoredToVaultMsg)
                     }
                 },
+                onRestoreMessagesToInbox = { ids, allowVaultToCleartext ->
+                    authSessionManager.onVaultUserInteraction()
+                    if (ids.isNotEmpty()) {
+                        val unlocked = authSessionManager.isUnlocked.value
+                        val targetsById = observedData.trashEntities.associateBy { it.messageMetaId }
+                        val safeIds =
+                            if (unlocked) {
+                                ids
+                            } else {
+                                ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                            }
+                        val hasVaultOrigin =
+                            safeIds.any { targetsById[it]?.originBeforeTrash == MessageStorageState.VAULT_OWNED }
+                        if (safeIds.isEmpty()) {
+                            feedback.showAuthFeedback(strings.blockedOffboardingMsg)
+                            onLaunchBiometric()
+                        } else if (hasVaultOrigin && (!unlocked || !allowVaultToCleartext)) {
+                            feedback.showAuthFeedback(strings.blockedOffboardingMsg)
+                            if (!unlocked) onLaunchBiometric()
+                        } else {
+                            scope.launch {
+                                val restored =
+                                    stateMachine.restoreFromTrash(
+                                        messageMetaIds = safeIds,
+                                        destinationOverride = MessageStorageState.PROVIDER_BACKED,
+                                        allowVaultToCleartext = hasVaultOrigin && unlocked && allowVaultToCleartext,
+                                    )
+                                val count = restored.size
+                                val message =
+                                    context.resources.getQuantityString(
+                                        R.plurals.recycle_bin_restored_inbox_batch_status,
+                                        count,
+                                        count,
+                                    )
+                                feedback.showTransientFeedback(message)
+                            }
+                        }
+                    }
+                },
+                onRestoreMessagesToVault = { ids ->
+                    authSessionManager.onVaultUserInteraction()
+                    if (ids.isNotEmpty()) {
+                        val unlocked = authSessionManager.isUnlocked.value
+                        val targetsById = observedData.trashEntities.associateBy { it.messageMetaId }
+                        val safeIds =
+                            if (unlocked) {
+                                ids
+                            } else {
+                                ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                            }
+                        if (safeIds.isNotEmpty()) {
+                            scope.launch {
+                                val restored =
+                                    stateMachine.restoreFromTrash(
+                                        messageMetaIds = safeIds,
+                                        destinationOverride = MessageStorageState.VAULT_OWNED,
+                                    )
+                                val count = restored.size
+                                val message =
+                                    context.resources.getQuantityString(
+                                        R.plurals.recycle_bin_restored_vault_batch_status,
+                                        count,
+                                        count,
+                                    )
+                                feedback.showTransientFeedback(message)
+                            }
+                        }
+                    }
+                },
+                onRestoreAllVisible = { ids ->
+                    authSessionManager.onVaultUserInteraction()
+                    if (ids.isNotEmpty()) {
+                        val unlocked = authSessionManager.isUnlocked.value
+                        val targetsById = observedData.trashEntities.associateBy { it.messageMetaId }
+                        val safeIds =
+                            if (unlocked) {
+                                ids
+                            } else {
+                                ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                            }
+                        if (safeIds.isNotEmpty()) {
+                            scope.launch {
+                                val restored = stateMachine.restoreFromTrash(messageMetaIds = safeIds)
+                                val count = restored.size
+                                val message =
+                                    context.resources.getQuantityString(
+                                        R.plurals.recycle_bin_restored_all_batch_status,
+                                        count,
+                                        count,
+                                    )
+                                feedback.showTransientFeedback(message)
+                            }
+                        }
+                    }
+                },
+                onDeleteMessagesForever = { ids ->
+                    authSessionManager.onVaultUserInteraction()
+                    if (ids.isNotEmpty()) {
+                        val unlocked = authSessionManager.isUnlocked.value
+                        val targetsById = observedData.trashEntities.associateBy { it.messageMetaId }
+                        val safeIds =
+                            if (unlocked) {
+                                ids
+                            } else {
+                                ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                            }
+                        if (safeIds.isNotEmpty()) {
+                            scope.launch {
+                                val purged = stateMachine.emptyRecycleBin(specificMessageIds = safeIds)
+                                val message =
+                                    context.resources.getQuantityString(
+                                        R.plurals.bin_status_purged_items,
+                                        purged,
+                                        purged,
+                                    )
+                                feedback.showTransientFeedback(message)
+                            }
+                        }
+                    }
+                },
+                onUserInteraction = { authSessionManager.onVaultUserInteraction() },
                 onEmptyBinClick = { onEmptyRecycleBinRequest(VaultSettingsDestination.RECYCLE_BIN) },
                 isVaultUnlocked = authUi.isVaultUnlocked,
                 lockedVaultTrashCount = observedData.lockedVaultTrashCount,

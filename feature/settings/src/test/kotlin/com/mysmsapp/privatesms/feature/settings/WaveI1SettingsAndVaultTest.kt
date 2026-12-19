@@ -101,19 +101,18 @@ class WaveI1SettingsAndVaultTest {
             }
         }
 
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+
         composeRule
-            .onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.SYSTEM))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.themeOption(ThemePreference.SYSTEM))
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
         composeRule
-            .onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.LIGHT))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.themeOption(ThemePreference.LIGHT))
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
         composeRule
-            .onNodeWithTag(SettingsTestTags.themeOption(ThemePreference.DARK))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.themeOption(ThemePreference.DARK))
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()

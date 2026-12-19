@@ -5,7 +5,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -222,29 +221,29 @@ class WaveAr6SettingsFixesTest {
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_STATUS_ANNOUNCEMENT).assertIsDisplayed()
 
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
         composeRule
-            .onNodeWithTag(SettingsTestTags.chatFontSizeOption(ChatFontSizeOption.LARGE))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.chatFontSizeOption(ChatFontSizeOption.LARGE))
             .performClick()
         assertEquals(ChatFontSizeOption.LARGE, selectedFontSize)
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.leftSwipeUiOption(SwipeActionUiOption.PIN))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.leftSwipeUiOption(SwipeActionUiOption.PIN))
             .performClick()
         assertEquals(SwipeActionUiOption.PIN, selectedLeftSwipe)
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH)
-            .performScrollTo()
-            .performClick()
-        assertEquals(true, hidePreviewsToggled)
-
-        composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SIMPLE_CHARACTERS_SWITCH)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SIMPLE_CHARACTERS_SWITCH)
             .performClick()
         assertEquals(true, simpleCharactersToggled)
+
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD).assertDoesNotExist()
+        composeRule
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH)
+            .performClick()
+        assertEquals(true, hidePreviewsToggled)
     }
 
     private fun createSettingsViewModel(

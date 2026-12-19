@@ -224,6 +224,7 @@ internal fun SettingsContactsCard(
 internal fun SettingsHelpAndSupportCard(
     onShareDiagnosticsClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showShareDiagnosticsButton: Boolean = false,
 ) {
     var showTroubleshootingDialog by remember { mutableStateOf(false) }
 
@@ -273,19 +274,21 @@ internal fun SettingsHelpAndSupportCard(
                 )
             }
 
-            OutlinedButton(
-                onClick = onShareDiagnosticsClick,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_HELP_SHARE_DIAGNOSTICS_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_help_share_diagnostics_cta),
-                    style = MaterialTheme.typography.labelLarge,
-                )
+            if (showShareDiagnosticsButton) {
+                OutlinedButton(
+                    onClick = onShareDiagnosticsClick,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_HELP_SHARE_DIAGNOSTICS_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_help_share_diagnostics_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }

@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,8 +38,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -243,6 +249,8 @@ fun DefaultSmsOffboardingScreen(
  * and requiring biometric/PIN unlock (`SPEC.md` Section 4.15), matching the approved Stitch design
  * (`eaecdb59cc4e4a50ae9c8183eddf5b25`).
  */
+@OptIn(ExperimentalFoundationApi::class)
+@Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
 @Composable
 fun PrivateVaultManagementScreen(
     isUnlocked: Boolean,
@@ -267,10 +275,71 @@ fun PrivateVaultManagementScreen(
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
     snackbarHostState: SnackbarHostState? = null,
+    onUnvaultMessagesToInbox: (List<Long>) -> Unit = { ids -> ids.forEach(onUnvaultMessageToInbox) },
+    onMoveVaultMessagesToTrash: (List<Long>) -> Unit = { ids -> ids.forEach(onMoveVaultMessageToTrash) },
+    archivedSearchableTextById: Map<Long, String> = emptyMap(),
+    onLoadReaderContent: (suspend (MessageMetaRecord) -> VaultArchivedMessageContent?)? = null,
+    onUserInteraction: () -> Unit = {},
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
     val extended = LocalPrivateSmsExtendedColors.current
+
+    var searchQuery by remember { mutableStateOf("") }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var readerTargetItem by remember { mutableStateOf<MessageMetaRecord?>(null) }
+    var readerContent by remember { mutableStateOf<VaultArchivedMessageContent?>(null) }
+    var isReaderLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isUnlocked) {
+        if (!isUnlocked) {
+            searchQuery = ""
+            isSelectionMode = false
+            selectedIds = emptySet()
+            readerTargetItem = null
+            readerContent = null
+            isReaderLoading = false
+        }
+    }
+
+    LaunchedEffect(vaultMessages) {
+        val validIds = vaultMessages.map { it.messageMetaId }.toSet()
+        selectedIds = selectedIds.intersect(validIds)
+        if (readerTargetItem != null && readerTargetItem?.messageMetaId !in validIds) {
+            readerTargetItem = null
+            readerContent = null
+            isReaderLoading = false
+        }
+    }
+
+    LaunchedEffect(readerTargetItem?.messageMetaId, isUnlocked) {
+        val target = readerTargetItem
+        if (!isUnlocked || target == null) {
+            readerContent = null
+            isReaderLoading = false
+            return@LaunchedEffect
+        }
+        val loader = onLoadReaderContent
+        if (loader == null) {
+            readerContent = null
+            isReaderLoading = false
+        } else {
+            isReaderLoading = true
+            readerContent = loader(target)
+            isReaderLoading = false
+        }
+    }
+
+    val filteredMessages =
+        remember(vaultMessages, archivedSearchableTextById, searchQuery) {
+            filterPrivateVaultMessages(
+                messages = vaultMessages,
+                archivedSearchableTextById = archivedSearchableTextById,
+                query = searchQuery,
+            )
+        }
+    val canShowSelectAction = isUnlocked && !showPinSheet && !isLoading && vaultMessages.isNotEmpty() && !isSelectionMode
 
     Scaffold(
         modifier =
@@ -287,6 +356,28 @@ fun PrivateVaultManagementScreen(
             VaultTopBar(
                 title = stringResource(R.string.private_vault_title),
                 onNavigateBack = onNavigateBack,
+                trailingAction =
+                    if (canShowSelectAction) {
+                        {
+                            TextButton(
+                                onClick = {
+                                    onUserInteraction()
+                                    isSelectionMode = true
+                                },
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("private_vault_select_btn"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.private_vault_select_cta),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
             )
         },
     ) { innerPadding ->
@@ -372,6 +463,51 @@ fun PrivateVaultManagementScreen(
                         }
                     }
                 }
+                if (vaultMessages.isNotEmpty() || searchQuery.isNotEmpty()) {
+                    item(key = "private_vault_search_bar") {
+                        PrivateVaultSearchBar(
+                            searchQuery = searchQuery,
+                            onSearchQueryChange = { updated ->
+                                onUserInteraction()
+                                searchQuery = updated
+                            },
+                        )
+                    }
+                }
+                if (isSelectionMode) {
+                    item(key = "private_vault_selection_bar") {
+                        PrivateVaultSelectionBar(
+                            selectedCount = selectedIds.size,
+                            onSelectAll = {
+                                onUserInteraction()
+                                selectedIds = filteredMessages.map { it.messageMetaId }.toSet()
+                            },
+                            onClearSelection = {
+                                onUserInteraction()
+                                selectedIds = emptySet()
+                                isSelectionMode = false
+                            },
+                            onUnvaultSelected = {
+                                val ids = selectedIds.toList()
+                                if (ids.isNotEmpty()) {
+                                    onUserInteraction()
+                                    onUnvaultMessagesToInbox(ids)
+                                    selectedIds = emptySet()
+                                    isSelectionMode = false
+                                }
+                            },
+                            onMoveSelectedToTrash = {
+                                val ids = selectedIds.toList()
+                                if (ids.isNotEmpty()) {
+                                    onUserInteraction()
+                                    onMoveVaultMessagesToTrash(ids)
+                                    selectedIds = emptySet()
+                                    isSelectionMode = false
+                                }
+                            },
+                        )
+                    }
+                }
                 if (vaultMessages.isEmpty()) {
                     item(key = "vault_empty_state") {
                         Surface(
@@ -401,25 +537,84 @@ fun PrivateVaultManagementScreen(
                             }
                         }
                     }
+                } else if (filteredMessages.isEmpty()) {
+                    item(key = "private_vault_no_results") {
+                        PrivateVaultNoResultsCard(
+                            onClearSearch = {
+                                onUserInteraction()
+                                searchQuery = ""
+                            },
+                        )
+                    }
                 }
-                items(vaultMessages, key = { it.messageMetaId }) { item ->
+                items(filteredMessages, key = { it.messageMetaId }) { item ->
+                    val isSelected = item.messageMetaId in selectedIds
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = extended.surfaceLowest,
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                extended.surfaceLowest
+                            },
                         border = BorderStroke(1.dp, extended.cardBorder),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .testTag("vault_item_${item.messageMetaId}"),
+                                .combinedClickable(
+                                    onClick = {
+                                        onUserInteraction()
+                                        if (isSelectionMode) {
+                                            selectedIds =
+                                                if (isSelected) {
+                                                    selectedIds - item.messageMetaId
+                                                } else {
+                                                    selectedIds + item.messageMetaId
+                                                }
+                                        } else {
+                                            readerTargetItem = item
+                                        }
+                                    },
+                                    onLongClick = {
+                                        onUserInteraction()
+                                        isSelectionMode = true
+                                        selectedIds = selectedIds + item.messageMetaId
+                                    },
+                                ).testTag("vault_item_${item.messageMetaId}"),
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = item.displayTitle,
-                                style = MaterialTheme.typography.headlineSmall,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (isSelectionMode) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { checked ->
+                                            onUserInteraction()
+                                            selectedIds =
+                                                if (checked) {
+                                                    selectedIds + item.messageMetaId
+                                                } else {
+                                                    selectedIds - item.messageMetaId
+                                                }
+                                        },
+                                        modifier =
+                                            Modifier
+                                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                .testTag("vault_select_checkbox_${item.messageMetaId}"),
+                                    )
+                                }
+                                Text(
+                                    text = item.displayTitle,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                             Text(
                                 text =
                                     stringResource(
@@ -430,30 +625,32 @@ fun PrivateVaultManagementScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OutlinedButton(
-                                    onClick = { onUnvaultMessageToInbox(item.messageMetaId) },
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("unvault_btn_${item.messageMetaId}"),
+                            if (!isSelectionMode) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(text = stringResource(R.string.vault_detail_unvault_cta))
-                                }
-                                TextButton(
-                                    onClick = { onMoveVaultMessageToTrash(item.messageMetaId) },
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("trash_vault_btn_${item.messageMetaId}"),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.vault_detail_trash_cta),
-                                        color = MaterialTheme.colorScheme.secondary,
-                                    )
+                                    OutlinedButton(
+                                        onClick = { onUnvaultMessageToInbox(item.messageMetaId) },
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("unvault_btn_${item.messageMetaId}"),
+                                    ) {
+                                        Text(text = stringResource(R.string.vault_detail_unvault_cta))
+                                    }
+                                    TextButton(
+                                        onClick = { onMoveVaultMessageToTrash(item.messageMetaId) },
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("trash_vault_btn_${item.messageMetaId}"),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.vault_detail_trash_cta),
+                                            color = MaterialTheme.colorScheme.secondary,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -461,6 +658,32 @@ fun PrivateVaultManagementScreen(
                 }
             }
         }
+    }
+
+    val openReaderItem = readerTargetItem
+    if (isUnlocked && openReaderItem != null) {
+        PrivateVaultMessageReaderSheet(
+            item = openReaderItem,
+            content = readerContent,
+            isLoading = isReaderLoading,
+            onDismiss = {
+                onUserInteraction()
+                readerTargetItem = null
+                readerContent = null
+            },
+            onUnvault = {
+                onUserInteraction()
+                onUnvaultMessageToInbox(openReaderItem.messageMetaId)
+                readerTargetItem = null
+                readerContent = null
+            },
+            onMoveToTrash = {
+                onUserInteraction()
+                onMoveVaultMessageToTrash(openReaderItem.messageMetaId)
+                readerTargetItem = null
+                readerContent = null
+            },
+        )
     }
 }
 
@@ -632,7 +855,8 @@ private fun shouldShowLockedVaultPinSheet(
  * trashed messages behind a locked summary card while Vault is locked (matching Stitch mockup
  * `28a9a9a62b844cd19e8e3637d507f017`), and allowing restoration of visible items.
  */
-@Suppress("CyclomaticComplexMethod")
+@OptIn(ExperimentalFoundationApi::class)
+@Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
 @Composable
 fun RecycleBinReviewScreen(
     trashedMessages: List<MessageMetaRecord>,
@@ -658,6 +882,11 @@ fun RecycleBinReviewScreen(
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
     snackbarHostState: SnackbarHostState? = null,
+    onRestoreMessagesToInbox: (List<Long>, Boolean) -> Unit = { ids, _ -> ids.forEach(onRestoreToInbox) },
+    onRestoreMessagesToVault: (List<Long>) -> Unit = { ids -> ids.forEach(onRestoreToVault) },
+    onRestoreAllVisible: (List<Long>) -> Unit = { ids -> ids.forEach(onRestoreToInbox) },
+    onDeleteMessagesForever: (List<Long>) -> Unit = {},
+    onUserInteraction: () -> Unit = {},
 ) {
     // Always enforce FLAG_SECURE on Recycle Bin so trashed metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
@@ -679,6 +908,49 @@ fun RecycleBinReviewScreen(
         }
     val hasAnyTrash = !isLoading && (visibleMessages.isNotEmpty() || hiddenVaultCount > 0)
 
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(RecycleBinFilter.ALL) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var pendingDeleteForeverIds by remember { mutableStateOf<List<Long>?>(null) }
+    var showRestoreAllConfirm by remember { mutableStateOf(false) }
+    var pendingCleartextRestoreIds by remember { mutableStateOf<List<Long>?>(null) }
+
+    LaunchedEffect(isVaultUnlocked) {
+        if (!isVaultUnlocked) {
+            searchQuery = ""
+            selectedFilter = RecycleBinFilter.ALL
+            val nonVaultIds =
+                trashedMessages
+                    .filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                    .map { it.messageMetaId }
+                    .toSet()
+            selectedIds = selectedIds.intersect(nonVaultIds)
+            if (selectedIds.isEmpty()) {
+                isSelectionMode = false
+            }
+            pendingCleartextRestoreIds = null
+            pendingDeleteForeverIds =
+                pendingDeleteForeverIds?.filter { it in nonVaultIds }?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    LaunchedEffect(visibleMessages) {
+        val visibleIdSet = visibleMessages.map { it.messageMetaId }.toSet()
+        selectedIds = selectedIds.intersect(visibleIdSet)
+    }
+
+    val filteredMessages =
+        remember(visibleMessages, searchQuery, selectedFilter, isVaultUnlocked) {
+            filterRecycleBinMessages(
+                messages = visibleMessages,
+                query = searchQuery,
+                filter = selectedFilter,
+                isVaultUnlocked = isVaultUnlocked,
+            )
+        }
+    val visibleById = remember(visibleMessages) { visibleMessages.associateBy { it.messageMetaId } }
+
     Scaffold(
         modifier =
             modifier
@@ -697,18 +969,55 @@ fun RecycleBinReviewScreen(
                 trailingAction =
                     if (hasAnyTrash) {
                         {
-                            TextButton(
-                                onClick = onEmptyBinClick,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("bin_review_empty_all_btn"),
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalArrangement = Arrangement.Center,
                             ) {
-                                Text(
-                                    text = stringResource(R.string.bin_detail_empty_action),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                                if (visibleMessages.isNotEmpty() && !isSelectionMode) {
+                                    TextButton(
+                                        onClick = {
+                                            onUserInteraction()
+                                            isSelectionMode = true
+                                        },
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("recycle_bin_select_btn"),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.recycle_bin_select_cta),
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            onUserInteraction()
+                                            showRestoreAllConfirm = true
+                                        },
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("recycle_bin_restore_all_btn"),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.recycle_bin_restore_all_cta),
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = onEmptyBinClick,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("bin_review_empty_all_btn"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.bin_detail_empty_action),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -735,7 +1044,7 @@ fun RecycleBinReviewScreen(
                         .fillMaxSize()
                         .padding(innerPadding)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (hiddenVaultCount > 0 && !isVaultUnlocked) {
                     Surface(
@@ -853,28 +1162,101 @@ fun RecycleBinReviewScreen(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 } else {
-                    if (visibleMessages.isNotEmpty()) {
-                        Text(
-                            text =
-                                pluralStringResource(
-                                    R.plurals.bin_standard_section_header,
-                                    visibleMessages.size,
-                                    visibleMessages.size,
-                                ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 4.dp)
-                                    .semantics { heading() }
-                                    .testTag("recycle_bin_standard_section_header"),
-                        )
-                    }
-
                     LazyColumn(
-                        modifier = Modifier.weight(1f),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .testTag("recycle_bin_list"),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (visibleMessages.isNotEmpty() || searchQuery.isNotEmpty() || selectedFilter != RecycleBinFilter.ALL) {
+                            item(key = "recycle_bin_search_and_filters") {
+                                RecycleBinSearchAndFilterBar(
+                                    searchQuery = searchQuery,
+                                    onSearchQueryChange = { updated ->
+                                        onUserInteraction()
+                                        searchQuery = updated
+                                    },
+                                    selectedFilter = selectedFilter,
+                                    onSelectFilter = { filter ->
+                                        onUserInteraction()
+                                        selectedFilter = filter
+                                    },
+                                    isVaultUnlocked = isVaultUnlocked,
+                                )
+                            }
+                        }
+
+                        if (isSelectionMode) {
+                            item(key = "recycle_bin_selection_bar") {
+                                RecycleBinSelectionBar(
+                                    selectedCount = selectedIds.size,
+                                    onSelectAllVisible = {
+                                        onUserInteraction()
+                                        selectedIds = filteredMessages.map { it.messageMetaId }.toSet()
+                                    },
+                                    onClearSelection = {
+                                        onUserInteraction()
+                                        selectedIds = emptySet()
+                                        isSelectionMode = false
+                                    },
+                                    onRestoreSelectedToInbox = {
+                                        val ids = selectedIds.toList()
+                                        if (ids.isNotEmpty()) {
+                                            onUserInteraction()
+                                            val hasVaultOrigin =
+                                                ids.any { id ->
+                                                    visibleById[id]?.originBeforeTrash == MessageStorageState.VAULT_OWNED
+                                                }
+                                            if (hasVaultOrigin) {
+                                                pendingCleartextRestoreIds = ids
+                                            } else {
+                                                onRestoreMessagesToInbox(ids, false)
+                                                selectedIds = emptySet()
+                                                isSelectionMode = false
+                                            }
+                                        }
+                                    },
+                                    onRestoreSelectedToVault = {
+                                        val ids = selectedIds.toList()
+                                        if (ids.isNotEmpty()) {
+                                            onUserInteraction()
+                                            onRestoreMessagesToVault(ids)
+                                            selectedIds = emptySet()
+                                            isSelectionMode = false
+                                        }
+                                    },
+                                    onDeleteSelectedForever = {
+                                        val ids = selectedIds.toList()
+                                        if (ids.isNotEmpty()) {
+                                            onUserInteraction()
+                                            pendingDeleteForeverIds = ids
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        if (visibleMessages.isNotEmpty()) {
+                            item(key = "recycle_bin_standard_section_header") {
+                                Text(
+                                    text =
+                                        pluralStringResource(
+                                            R.plurals.bin_standard_section_header,
+                                            filteredMessages.size,
+                                            filteredMessages.size,
+                                        ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier =
+                                        Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .semantics { heading() }
+                                            .testTag("recycle_bin_standard_section_header"),
+                                )
+                            }
+                        }
+
                         if (visibleMessages.isEmpty() && hiddenVaultCount == 0) {
                             item(key = "recycle_bin_empty_state") {
                                 Surface(
@@ -904,42 +1286,99 @@ fun RecycleBinReviewScreen(
                                     }
                                 }
                             }
+                        } else if (visibleMessages.isNotEmpty() && filteredMessages.isEmpty()) {
+                            item(key = "recycle_bin_no_results") {
+                                RecycleBinNoResultsCard(
+                                    onResetFilters = {
+                                        onUserInteraction()
+                                        searchQuery = ""
+                                        selectedFilter = RecycleBinFilter.ALL
+                                    },
+                                )
+                            }
                         }
-                        items(visibleMessages, key = { it.messageMetaId }) { item ->
+                        items(filteredMessages, key = { it.messageMetaId }) { item ->
+                            val isSelected = item.messageMetaId in selectedIds
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
-                                color = extended.surfaceLowest,
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                                    } else {
+                                        extended.surfaceLowest
+                                    },
                                 border = BorderStroke(1.dp, extended.cardBorder),
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .testTag("trash_item_${item.messageMetaId}"),
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    onUserInteraction()
+                                                    selectedIds =
+                                                        if (isSelected) {
+                                                            selectedIds - item.messageMetaId
+                                                        } else {
+                                                            selectedIds + item.messageMetaId
+                                                        }
+                                                }
+                                            },
+                                            onLongClick = {
+                                                onUserInteraction()
+                                                isSelectionMode = true
+                                                selectedIds = selectedIds + item.messageMetaId
+                                            },
+                                        ).testTag("trash_item_${item.messageMetaId}"),
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    FlowRow(
+                                    Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Text(
-                                            text = item.displayTitle,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        val remainingDays = item.remainingDaysUntilPurge(nowMillis)
-                                        Text(
-                                            text =
-                                                pluralStringResource(
-                                                    R.plurals.bin_detail_days_left,
-                                                    remainingDays,
-                                                    remainingDays,
-                                                ),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                        )
+                                        if (isSelectionMode) {
+                                            Checkbox(
+                                                checked = isSelected,
+                                                onCheckedChange = { checked ->
+                                                    onUserInteraction()
+                                                    selectedIds =
+                                                        if (checked) {
+                                                            selectedIds + item.messageMetaId
+                                                        } else {
+                                                            selectedIds - item.messageMetaId
+                                                        }
+                                                },
+                                                modifier =
+                                                    Modifier
+                                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                        .testTag("trash_select_checkbox_${item.messageMetaId}"),
+                                            )
+                                        }
+                                        FlowRow(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = item.displayTitle,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            val remainingDays = item.remainingDaysUntilPurge(nowMillis)
+                                            Text(
+                                                text =
+                                                    pluralStringResource(
+                                                        R.plurals.bin_detail_days_left,
+                                                        remainingDays,
+                                                        remainingDays,
+                                                    ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                            )
+                                        }
                                     }
                                     Text(
                                         text =
@@ -951,38 +1390,64 @@ fun RecycleBinReviewScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { onRestoreToInbox(item.messageMetaId) },
-                                            shape = CircleShape,
-                                            border = BorderStroke(1.dp, extended.controlBorder),
-                                            modifier =
-                                                Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("restore_inbox_btn_${item.messageMetaId}"),
+                                    if (!isSelectionMode) {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Text(
-                                                text = stringResource(R.string.bin_detail_restore_inbox_cta),
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = { onRestoreToVault(item.messageMetaId) },
-                                            shape = CircleShape,
-                                            modifier =
-                                                Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("restore_vault_btn_${item.messageMetaId}"),
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.bin_detail_restore_vault_cta),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.secondary,
-                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (item.originBeforeTrash == MessageStorageState.VAULT_OWNED && isVaultUnlocked) {
+                                                        onUserInteraction()
+                                                        pendingCleartextRestoreIds = listOf(item.messageMetaId)
+                                                    } else {
+                                                        onRestoreToInbox(item.messageMetaId)
+                                                    }
+                                                },
+                                                shape = CircleShape,
+                                                border = BorderStroke(1.dp, extended.controlBorder),
+                                                modifier =
+                                                    Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("restore_inbox_btn_${item.messageMetaId}"),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.bin_detail_restore_inbox_cta),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { onRestoreToVault(item.messageMetaId) },
+                                                shape = CircleShape,
+                                                modifier =
+                                                    Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("restore_vault_btn_${item.messageMetaId}"),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.bin_detail_restore_vault_cta),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.secondary,
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    onUserInteraction()
+                                                    pendingDeleteForeverIds = listOf(item.messageMetaId)
+                                                },
+                                                shape = CircleShape,
+                                                modifier =
+                                                    Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("delete_forever_btn_${item.messageMetaId}"),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.recycle_bin_delete_forever_cta),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -992,5 +1457,54 @@ fun RecycleBinReviewScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteForeverIds?.let { targetIds ->
+        RecycleBinDeleteForeverConfirmDialog(
+            itemCount = targetIds.size,
+            onConfirm = {
+                pendingDeleteForeverIds = null
+                onUserInteraction()
+                onDeleteMessagesForever(targetIds)
+                selectedIds = selectedIds - targetIds.toSet()
+                if (selectedIds.isEmpty()) {
+                    isSelectionMode = false
+                }
+            },
+            onDismiss = { pendingDeleteForeverIds = null },
+        )
+    }
+
+    if (showRestoreAllConfirm && visibleMessages.isNotEmpty()) {
+        val visibleIds = visibleMessages.map { it.messageMetaId }
+        RecycleBinRestoreAllConfirmDialog(
+            itemCount = visibleIds.size,
+            onConfirm = {
+                showRestoreAllConfirm = false
+                onUserInteraction()
+                onRestoreAllVisible(visibleIds)
+            },
+            onDismiss = { showRestoreAllConfirm = false },
+        )
+    }
+
+    pendingCleartextRestoreIds?.let { targetIds ->
+        val vaultCount =
+            targetIds.count { id ->
+                visibleById[id]?.originBeforeTrash == MessageStorageState.VAULT_OWNED
+            }
+        RecycleBinCleartextRestoreConfirmDialog(
+            vaultOriginCount = maxOf(1, vaultCount),
+            onConfirm = {
+                pendingCleartextRestoreIds = null
+                onUserInteraction()
+                onRestoreMessagesToInbox(targetIds, true)
+                selectedIds = selectedIds - targetIds.toSet()
+                if (selectedIds.isEmpty()) {
+                    isSelectionMode = false
+                }
+            },
+            onDismiss = { pendingCleartextRestoreIds = null },
+        )
     }
 }
