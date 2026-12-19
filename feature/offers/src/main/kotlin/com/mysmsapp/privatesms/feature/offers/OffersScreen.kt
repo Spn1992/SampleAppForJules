@@ -526,7 +526,11 @@ private fun OfferDetailSheetHost(
 }
 
 @Composable
-private fun OffersTopBar(onBackClick: () -> Unit) {
+internal fun OffersTopBar(
+    onBackClick: () -> Unit,
+    title: String = stringResource(R.string.offers_title),
+    subtitle: String = stringResource(R.string.offers_subtitle),
+) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Row(
         modifier =
@@ -553,18 +557,14 @@ private fun OffersTopBar(onBackClick: () -> Unit) {
         Spacer(modifier = Modifier.width(4.dp))
         Column(modifier = Modifier.weight(1f)) {
             SectionHeader(
-                title = stringResource(R.string.offers_title),
+                title = title,
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = stringResource(R.string.offers_subtitle),
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = extendedColors.subtleText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }

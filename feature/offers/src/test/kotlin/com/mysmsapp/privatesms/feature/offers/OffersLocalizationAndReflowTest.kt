@@ -6,11 +6,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -18,17 +26,20 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
 class OffersLocalizationAndReflowTest {
     @get:Rule
@@ -153,6 +164,131 @@ class OffersLocalizationAndReflowTest {
 
         assertTrue(retryBounds.right <= bannerBounds.right)
         assertTrue(dismissBounds.right <= bannerBounds.right)
+    }
+
+    @Test
+    fun offersTopBar_rendersFullTitleAndSubtitleWithoutTruncationAt200PercentFontScaleOn320dpWidth() {
+        val longTitle = "Promotional Offers & Coupons"
+        val subtitle = "Offline · Mined from Promotions SMS"
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        OffersTopBar(
+                            onBackClick = {},
+                            title = longTitle,
+                            subtitle = subtitle,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val topBarBounds = composeRule.onNodeWithTag(OffersTestTags.TOP_BAR).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val backButtonNode = composeRule.onNodeWithTag(OffersTestTags.BACK_BUTTON)
+        backButtonNode
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        val backBounds = backButtonNode.getUnclippedBoundsInRoot()
+
+        val titleNode =
+            composeRule
+                .onNodeWithText(longTitle)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val subtitleNode =
+            composeRule
+                .onNodeWithText(subtitle)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+
+        val titleLayout = titleNode.fetchTextLayoutResult()
+        val subtitleLayout = subtitleNode.fetchTextLayoutResult()
+
+        assertTrue("Expected multi-line title at 200% font scale on 320dp width", titleLayout.lineCount > 1)
+        assertFalse("Expected title not to overflow visually", titleLayout.hasVisualOverflow)
+        assertFalse("Expected title not to ellipsize", (0 until titleLayout.lineCount).any { titleLayout.isLineEllipsized(it) })
+
+        assertTrue("Expected multi-line subtitle at 200% font scale on 320dp width", subtitleLayout.lineCount > 1)
+        assertFalse("Expected subtitle not to overflow visually", subtitleLayout.hasVisualOverflow)
+        assertFalse("Expected subtitle not to ellipsize", (0 until subtitleLayout.lineCount).any { subtitleLayout.isLineEllipsized(it) })
+
+        val titleBounds = titleNode.getUnclippedBoundsInRoot()
+        val subtitleBounds = subtitleNode.getUnclippedBoundsInRoot()
+        assertTrue("Title clipped past top bar right edge", titleBounds.right <= topBarBounds.right)
+        assertTrue("Subtitle clipped past top bar right edge", subtitleBounds.right <= topBarBounds.right)
+        assertTrue("Title overlaps back button", titleBounds.left >= backBounds.right)
+        assertTrue("Subtitle overlaps back button", subtitleBounds.left >= backBounds.right)
+    }
+
+    @Test
+    fun offersScreen_topBarSubtitleWrapsCleanlyAt200PercentFontScaleOn320dpWidth() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        val title = resources.getString(R.string.offers_title)
+        val subtitle = resources.getString(R.string.offers_subtitle)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        OffersScreen(
+                            state = OffersUiState(isLoading = false),
+                            onBackClick = {},
+                            onQueryChange = {},
+                            onSelectFilter = {},
+                            onSelectOffer = {},
+                            onCopyCode = {},
+                            onMarkAsUsed = {},
+                            onMarkAsActive = {},
+                            onDismissOffer = {},
+                            onOpenSourceSms = { _, _ -> },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val topBarBounds = composeRule.onNodeWithTag(OffersTestTags.TOP_BAR).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val titleNode =
+            composeRule
+                .onNodeWithText(title)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val subtitleNode = composeRule.onNodeWithText(subtitle).assertIsDisplayed()
+
+        val titleLayout = titleNode.fetchTextLayoutResult()
+        val subtitleLayout = subtitleNode.fetchTextLayoutResult()
+
+        assertEquals("Expected all Offers title characters to be laid out", title.length, titleLayout.getLineEnd(titleLayout.lineCount - 1))
+        assertFalse("Expected Offers title not to overflow vertically", titleLayout.didOverflowHeight)
+        assertFalse("Expected Offers title not to ellipsize", (0 until titleLayout.lineCount).any { titleLayout.isLineEllipsized(it) })
+        assertTrue("Expected Offers subtitle to wrap onto multiple lines", subtitleLayout.lineCount > 1)
+        assertEquals(
+            "Expected all Offers subtitle characters to be laid out",
+            subtitle.length,
+            subtitleLayout.getLineEnd(subtitleLayout.lineCount - 1),
+        )
+        assertFalse("Expected Offers subtitle not to overflow visually", subtitleLayout.hasVisualOverflow)
+        assertFalse(
+            "Expected Offers subtitle not to ellipsize",
+            (0 until subtitleLayout.lineCount).any { subtitleLayout.isLineEllipsized(it) },
+        )
+        assertTrue(titleNode.getUnclippedBoundsInRoot().right <= topBarBounds.right)
+        assertTrue(subtitleNode.getUnclippedBoundsInRoot().right <= topBarBounds.right)
+    }
+
+    private fun SemanticsNodeInteraction.fetchTextLayoutResult(): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        val action = fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action
+        assertTrue("Expected GetTextLayoutResult semantics action to succeed", action?.invoke(results) == true)
+        assertTrue("Expected non-empty TextLayoutResult list", results.isNotEmpty())
+        return results.first()
     }
 
     @Test
