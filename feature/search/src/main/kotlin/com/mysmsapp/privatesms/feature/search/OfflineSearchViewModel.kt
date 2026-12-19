@@ -29,6 +29,8 @@ data class OfflineSearchUiState(
     val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
     val filters: SearchFilterCriteria = SearchFilterCriteria(),
     val recentQueries: List<String> = emptyList(),
+    val isSearchHistoryEnabled: Boolean = true,
+    val savedSearches: List<SavedSearchPreset> = emptyList(),
     val isDualSimAvailable: Boolean = true,
     val isContactsPermissionGranted: Boolean = false,
     val isContactsPermissionPermanentlyDenied: Boolean = false,
@@ -38,25 +40,28 @@ data class OfflineSearchUiState(
 )
 
 @HiltViewModel
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 class OfflineSearchViewModel(
     private val repository: MessageSearchRepository,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val savedSearchStore: SearchPreferencesAndSavedSearchStore = SearchPreferencesAndSavedSearchStore(),
 ) : ViewModel() {
     @Inject
     constructor(
         repository: MessageSearchRepository,
         activeSimProvider: ActiveSimProvider,
         contactsResolver: ContactsResolver,
+        savedSearchStore: SearchPreferencesAndSavedSearchStore,
     ) : this(
         repository = repository,
         activeSimProvider = activeSimProvider,
         ioDispatcher = Dispatchers.IO,
         debounceMillis = DEFAULT_DEBOUNCE_MILLIS,
         contactsResolver = contactsResolver,
+        savedSearchStore = savedSearchStore,
     )
 
     private val _uiState =
@@ -75,6 +80,16 @@ class OfflineSearchViewModel(
         viewModelScope.launch {
             repository.observeRecentQueries().collect { recents ->
                 _uiState.update { it.copy(recentQueries = recents) }
+            }
+        }
+        viewModelScope.launch {
+            savedSearchStore.observeSearchHistoryEnabled().collect { enabled ->
+                _uiState.update { it.copy(isSearchHistoryEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            savedSearchStore.observeSavedSearches().collect { presets ->
+                _uiState.update { it.copy(savedSearches = presets) }
             }
         }
     }
@@ -96,13 +111,81 @@ class OfflineSearchViewModel(
     }
 
     fun recordCurrentQueryAsRecent() {
-        val trimmed = _uiState.value.query.trim()
+        val state = _uiState.value
+        if (!state.isSearchHistoryEnabled) return
+        val trimmed = state.query.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
                     repository.recordRecentQuery(trimmed)
                 }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+        }
+    }
+
+    fun setSearchHistoryEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(isSearchHistoryEnabled = enabled) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    savedSearchStore.setSearchHistoryEnabled(enabled)
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+        }
+    }
+
+    fun toggleSearchHistoryEnabled() {
+        setSearchHistoryEnabled(!_uiState.value.isSearchHistoryEnabled)
+    }
+
+    fun saveCurrentSearch(name: String? = null) {
+        val snapshot = _uiState.value
+        val trimmed = snapshot.query.trim()
+        if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    savedSearchStore.saveSearch(
+                        name = name,
+                        query = trimmed,
+                        filters = snapshot.filters,
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+        }
+    }
+
+    fun applySavedSearch(preset: SavedSearchPreset) {
+        pendingRetryAction = null
+        val granted = contactsResolver.hasReadContactsPermission()
+        _uiState.update { current ->
+            current.copy(
+                query = preset.query,
+                filters = preset.filters,
+                isContactsPermissionGranted = granted,
+                isContactsPermissionPermanentlyDenied = if (granted) false else current.isContactsPermissionPermanentlyDenied,
+                errorMessage = null,
+                errorMessageRes = null,
+            )
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun deleteSavedSearch(presetId: String) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    savedSearchStore.deleteSavedSearch(presetId)
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
             }
         }
     }
@@ -405,7 +488,9 @@ class OfflineSearchViewModel(
                     runCatching {
                         withContext(ioDispatcher) {
                             val found = repository.searchFilteredInboxMessagesWithMetadata(trimmed, activeFilters)
-                            if (recordRecent && trimmed.isNotEmpty()) repository.recordRecentQuery(trimmed)
+                            if (recordRecent && trimmed.isNotEmpty() && _uiState.value.isSearchHistoryEnabled) {
+                                repository.recordRecentQuery(trimmed)
+                            }
                             found
                         }
                     }.onFailure { error -> if (error is CancellationException) throw error }

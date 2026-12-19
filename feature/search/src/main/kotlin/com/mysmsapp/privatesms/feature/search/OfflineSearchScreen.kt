@@ -9,14 +9,10 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,15 +26,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,12 +46,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -71,7 +60,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 
@@ -170,6 +158,12 @@ fun OfflineSearchRoute(
         errorMessage = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage,
         filters = state.filters,
         recentQueries = state.recentQueries,
+        isSearchHistoryEnabled = state.isSearchHistoryEnabled,
+        savedSearches = state.savedSearches,
+        onToggleSearchHistoryEnabled = viewModel::setSearchHistoryEnabled,
+        onSaveCurrentSearch = viewModel::saveCurrentSearch,
+        onApplySavedSearch = viewModel::applySavedSearch,
+        onDeleteSavedSearch = viewModel::deleteSavedSearch,
         onClearQuery = viewModel::clearQuery,
         onSelectRecentQuery = viewModel::selectRecentQuery,
         onDeleteRecentQuery = viewModel::deleteRecentQuery,
@@ -235,6 +229,12 @@ fun OfflineSearchTab(
     onSetCustomDateRange: ((Long?, Long?) -> Unit)? = null,
     onSetSimFilter: ((SearchSimFilter) -> Unit)? = null,
     onSetSenderTypeFilter: ((SearchSenderTypeFilter) -> Unit)? = null,
+    isSearchHistoryEnabled: Boolean = true,
+    savedSearches: List<SavedSearchPreset> = emptyList(),
+    onToggleSearchHistoryEnabled: ((Boolean) -> Unit)? = null,
+    onSaveCurrentSearch: ((String?) -> Unit)? = null,
+    onApplySavedSearch: ((SavedSearchPreset) -> Unit)? = null,
+    onDeleteSavedSearch: ((String) -> Unit)? = null,
 ) {
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
@@ -256,6 +256,7 @@ fun OfflineSearchTab(
         )
     val showSearchResultsMode = query.isNotBlank() || filters.hasActiveFilters
     var showFiltersSheet by rememberSaveable { mutableStateOf(false) }
+    var showSaveSearchDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier =
@@ -275,11 +276,13 @@ fun OfflineSearchTab(
             onSubmitSearch = onSubmitSearch,
         )
 
-        if (filterCallbacks.hasAnyFilterCallback) {
+        if (filterCallbacks.hasAnyFilterCallback || (showSearchResultsMode && onSaveCurrentSearch != null)) {
             OfflineSearchCompactFilterBar(
                 filters = filters,
                 callbacks = filterCallbacks,
                 onOpenFiltersSheet = { showFiltersSheet = true },
+                canSaveCurrentSearch = showSearchResultsMode,
+                onSaveCurrentSearch = onSaveCurrentSearch?.let { { showSaveSearchDialog = true } },
             )
         }
 
@@ -305,7 +308,13 @@ fun OfflineSearchTab(
             query = query,
             categoriesByMetaId = categoriesByMetaId,
             filters = filters,
+            filterCallbacks = filterCallbacks,
+            savedSearches = savedSearches,
+            onApplySavedSearch = onApplySavedSearch,
+            onDeleteSavedSearch = onDeleteSavedSearch,
             recentQueries = recentQueries,
+            isSearchHistoryEnabled = isSearchHistoryEnabled,
+            onToggleSearchHistoryEnabled = onToggleSearchHistoryEnabled,
             onSelectRecentQuery = onSelectRecentQuery,
             onDeleteRecentQuery = onDeleteRecentQuery,
             onClearAllRecentQueries = onClearAllRecentQueries,
@@ -333,6 +342,20 @@ fun OfflineSearchTab(
             onDismissRequest = { showFiltersSheet = false },
         )
     }
+
+    if (showSaveSearchDialog && onSaveCurrentSearch != null && showSearchResultsMode) {
+        val defaultName = buildDefaultSavedSearchName(query, filters)
+        val previewPreset = SavedSearchPreset(id = "", name = defaultName, query = query.trim(), filters = filters)
+        SaveSearchPresetDialog(
+            initialName = defaultName,
+            summaryText = formatSavedSearchSubtitle(previewPreset),
+            onConfirm = { chosenName ->
+                onSaveCurrentSearch(chosenName)
+                showSaveSearchDialog = false
+            },
+            onDismissRequest = { showSaveSearchDialog = false },
+        )
+    }
 }
 
 private tailrec fun Context.findActivity(): Activity? =
@@ -352,7 +375,13 @@ private fun OfflineSearchBodyContent(
     query: String,
     categoriesByMetaId: Map<Long, SmsCategory>,
     filters: SearchFilterCriteria,
+    filterCallbacks: OfflineSearchFilterCallbacks,
+    savedSearches: List<SavedSearchPreset>,
+    onApplySavedSearch: ((SavedSearchPreset) -> Unit)?,
+    onDeleteSavedSearch: ((String) -> Unit)?,
     recentQueries: List<String>,
+    isSearchHistoryEnabled: Boolean,
+    onToggleSearchHistoryEnabled: ((Boolean) -> Unit)?,
     onSelectRecentQuery: (String) -> Unit,
     onDeleteRecentQuery: (String) -> Unit,
     onClearAllRecentQueries: () -> Unit,
@@ -362,8 +391,14 @@ private fun OfflineSearchBodyContent(
 ) {
     when {
         !showSearchResultsMode ->
-            OfflineSearchRecentSection(
+            OfflineSearchEmptyAndHistoryContent(
+                filterCallbacks = filterCallbacks,
+                savedSearches = savedSearches,
+                onApplySavedSearch = onApplySavedSearch,
+                onDeleteSavedSearch = onDeleteSavedSearch,
                 recentQueries = recentQueries,
+                isSearchHistoryEnabled = isSearchHistoryEnabled,
+                onToggleSearchHistoryEnabled = onToggleSearchHistoryEnabled,
                 onSelectRecentQuery = onSelectRecentQuery,
                 onDeleteRecentQuery = onDeleteRecentQuery,
                 onClearAllRecentQueries = onClearAllRecentQueries,
@@ -509,148 +544,6 @@ private fun OfflineSearchErrorBanner(
         trailingContent = if (stackActions) null else retryButton,
         actionsContent = if (stackActions) ({ retryButton() }) else null,
     )
-}
-
-@Composable
-private fun OfflineSearchRecentSection(
-    recentQueries: List<String>,
-    onSelectRecentQuery: (String) -> Unit,
-    onDeleteRecentQuery: (String) -> Unit,
-    onClearAllRecentQueries: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    if (recentQueries.isEmpty()) {
-        Box(
-            modifier =
-                modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 24.dp, horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(36.dp),
-                )
-                Text(
-                    text = stringResource(R.string.offline_search_empty_recent_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                    text = stringResource(R.string.offline_search_empty_recent_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-        return
-    }
-
-    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.offline_search_recent_header),
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.semantics { heading() },
-            )
-            TextButton(
-                onClick = onClearAllRecentQueries,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("clear_all_recent_searches"),
-            ) {
-                Text(stringResource(R.string.offline_search_recent_clear_all))
-            }
-        }
-        LazyColumn(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("recent_searches_list"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(recentQueries.withIndex().toList(), key = { it.value }) { (idx, recent) ->
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, controlBorder),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clickable(role = Role.Button) { onSelectRecentQuery(recent) }
-                                    .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
-                                    .testTag("recent_search_item_$idx"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = null,
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = recent,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onDeleteRecentQuery(recent) },
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("delete_recent_search_$idx"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.offline_search_delete_recent_cd, recent),
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable
