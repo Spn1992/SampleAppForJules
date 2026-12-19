@@ -619,7 +619,11 @@ class StandardDriveSyncTest {
                     context = redirectContext,
                     redirectUriString = "com.mysmsapp.privatesms:/oauth2redirect?code=legit_code&state=${request.state}",
                 )
-            assertEquals("Google Drive connected", legitResult)
+            assertEquals(
+                com.mysmsapp.privatesms.feature.backup.ui.DriveOAuthFlowOutcome
+                    .Connected("Google Drive connected"),
+                legitResult,
+            )
             assertEquals(null, repo.getPendingDriveOAuthRequest())
             assertEquals("ya29.legit_token", repo.getDriveAccessToken())
         }

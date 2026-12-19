@@ -1,12 +1,15 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupExecutionReport
 import kotlinx.coroutines.CoroutineDispatcher
+import java.text.ChoiceFormat
 import java.util.Locale
 
 data class BackupSettingsViewModelOptions(
@@ -20,6 +23,7 @@ internal fun buildInitialBackupSettingsUiState(
     configRepository: BackupConfigRepository,
     nowEpochMs: Long,
     driveSupported: Boolean,
+    resources: Resources? = null,
 ): BackupSettingsUiState {
     val saf = configRepository.getSafFolderConfig()
     val drive = configRepository.getDriveSyncStatus()
@@ -28,7 +32,7 @@ internal fun buildInitialBackupSettingsUiState(
         lastVerifiedLabel = formatSafMetadata(saf),
         isDriveSupportedInFlavor = driveSupported,
         driveStatus = if (driveSupported) drive else drive.copy(enabled = false),
-        driveBannerAlert = if (driveSupported) DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs) else null,
+        driveBannerAlert = if (driveSupported) DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs, resources) else null,
         printableRecoveryKey = "",
         scheduleConfig = configRepository.getScheduleConfig(),
         contentSelection = configRepository.getContentSelection(),
@@ -51,41 +55,72 @@ internal fun mergeHydratedBackupSettingsUiState(
 
 internal data class BackupExecutionOutcomeStatus(
     val message: String,
+    val statusKind: BackupStatusKind = BackupStatusKind.SUCCESS,
     val failedOperation: BackupRetryOperation? = null,
 )
 
-internal fun formatBackupExecutionOutcome(report: BackupExecutionReport): BackupExecutionOutcomeStatus {
-    val msgLabel = if (report.messageCount == 1) "1 message" else "${report.messageCount} messages"
-    val baseMessage = "Encrypted backup verified ($msgLabel)"
+private val BACKUP_VERIFIED_COUNT_FALLBACK_FORMAT =
+    ChoiceFormat(
+        "0#Encrypted backup verified (%d messages)|" +
+            "1#Encrypted backup verified (%d message)|" +
+            "1<Encrypted backup verified (%d messages)",
+    )
+
+internal fun formatBackupExecutionOutcome(
+    report: BackupExecutionReport,
+    resources: Resources? = null,
+): BackupExecutionOutcomeStatus {
+    val baseMessage =
+        resources?.getQuantityString(
+            R.plurals.backup_verified_message_count,
+            report.messageCount,
+            report.messageCount,
+        ) ?: String.format(
+            Locale.ROOT,
+            BACKUP_VERIFIED_COUNT_FALLBACK_FORMAT.format(report.messageCount.toDouble()),
+            report.messageCount,
+        )
     return when {
         report.driveMirrored ->
-            BackupExecutionOutcomeStatus("$baseMessage · Synced to Google Drive")
+            BackupExecutionOutcomeStatus(
+                message = "$baseMessage · Synced to Google Drive",
+                statusKind = BackupStatusKind.SUCCESS,
+            )
         report.driveError == DriveOAuthErrorType.INVALID_GRANT ->
             BackupExecutionOutcomeStatus(
-                "$baseMessage · Google Drive needs reconnection (sign-in expired or revoked)",
-                BackupRetryOperation.DriveSync,
+                message = "$baseMessage · Google Drive needs reconnection (sign-in expired or revoked)",
+                statusKind = BackupStatusKind.ERROR,
+                failedOperation = BackupRetryOperation.DriveSync,
             )
         report.driveError == DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
             BackupExecutionOutcomeStatus(
-                "$baseMessage · Google Drive connection mismatch — reconnect required",
-                BackupRetryOperation.DriveSync,
+                message = "$baseMessage · Google Drive connection mismatch — reconnect required",
+                statusKind = BackupStatusKind.ERROR,
+                failedOperation = BackupRetryOperation.DriveSync,
             )
         report.driveError == DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
             BackupExecutionOutcomeStatus(
-                "$baseMessage · Google Drive needs reconnection (missing folder permissions)",
-                BackupRetryOperation.DriveSync,
+                message = "$baseMessage · Google Drive needs reconnection (missing folder permissions)",
+                statusKind = BackupStatusKind.ERROR,
+                failedOperation = BackupRetryOperation.DriveSync,
             )
         report.driveError == DriveOAuthErrorType.NETWORK_UNAVAILABLE ->
             BackupExecutionOutcomeStatus(
-                "$baseMessage · Google Drive sync deferred (network unavailable)",
-                BackupRetryOperation.LocalBackup,
+                message = "$baseMessage · Google Drive sync deferred (network unavailable)",
+                statusKind = BackupStatusKind.ERROR,
+                failedOperation = BackupRetryOperation.LocalBackup,
             )
         report.driveError == DriveOAuthErrorType.NONE && report.driveErrorDiagnosticCode != null ->
             BackupExecutionOutcomeStatus(
-                "$baseMessage · ${DriveOAuthTokenTracker.formatNonAuthDriveRejectionMessage(report.driveErrorDiagnosticCode)}",
-                BackupRetryOperation.LocalBackup,
+                message = "$baseMessage · ${DriveOAuthTokenTracker.formatNonAuthDriveRejectionMessage(report.driveErrorDiagnosticCode)}",
+                statusKind = BackupStatusKind.ERROR,
+                failedOperation = BackupRetryOperation.LocalBackup,
             )
-        else -> BackupExecutionOutcomeStatus(baseMessage)
+        else ->
+            BackupExecutionOutcomeStatus(
+                message = baseMessage,
+                statusKind = BackupStatusKind.SUCCESS,
+            )
     }
 }
 
@@ -132,6 +167,25 @@ private val TECHNICAL_ERROR_TOKENS =
         "invalid_client",
         "oauth",
         "pkce",
+        "documentsprovider",
+        "documentscontract",
+        "documentfile",
+        "contentresolver",
+        "tree root",
+        "tree uri",
+        "treeuri",
+        "inputstream",
+        "outputstream",
+        "input stream",
+        "output stream",
+        "stream",
+        "sidecar blob",
+        "blobs/",
+    )
+
+private val TECHNICAL_ERROR_PATTERNS =
+    listOf(
+        Regex("\\bsaf\\b"),
     )
 
 internal fun sanitizeBackupErrorMessage(
@@ -141,6 +195,8 @@ internal fun sanitizeBackupErrorMessage(
     val trimmed = raw?.trim().orEmpty()
     if (trimmed.isEmpty()) return fallback
     val lower = trimmed.lowercase(Locale.ROOT)
-    val containsTechnicalJargon = TECHNICAL_ERROR_TOKENS.any { token -> lower.contains(token) }
+    val containsTechnicalJargon =
+        TECHNICAL_ERROR_TOKENS.any { token -> lower.contains(token) } ||
+            TECHNICAL_ERROR_PATTERNS.any { pattern -> pattern.containsMatchIn(lower) }
     return if (containsTechnicalJargon) fallback else trimmed
 }

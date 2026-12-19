@@ -120,6 +120,35 @@ interface SafTreeGateway {
         )
 }
 
+internal object SafStorageErrorMessages {
+    const val FOLDER_ACCESS_EXPIRED =
+        "Backup folder access expired. Choose the backup folder again to restore access."
+    const val UNABLE_TO_OPEN_FOLDER =
+        "Unable to open the selected backup folder. Please choose the folder again."
+    const val UNABLE_TO_CREATE_BACKUP_FILE =
+        "Could not create the backup file in the selected folder."
+    const val UNABLE_TO_WRITE_BACKUP_FILE =
+        "Could not write to the backup file in the selected folder."
+    const val BACKUP_FILE_NOT_FOUND =
+        "Backup file could not be found in the selected folder."
+    const val UNABLE_TO_READ_BACKUP_FILE =
+        "Could not read the backup file from the selected folder."
+    const val UNABLE_TO_ACCESS_ATTACHMENTS_FOLDER =
+        "Could not access the media attachments folder inside the backup folder."
+    const val UNABLE_TO_CREATE_ATTACHMENT =
+        "Could not save a media attachment in the backup folder."
+    const val UNABLE_TO_WRITE_ATTACHMENT =
+        "Could not write a media attachment to the backup folder."
+    const val ATTACHMENTS_FOLDER_NOT_FOUND =
+        "Media attachments folder was not found in the backup folder."
+    const val ATTACHMENT_NOT_FOUND =
+        "A required media attachment could not be found in the backup folder."
+    const val UNABLE_TO_READ_ATTACHMENT =
+        "Could not read a media attachment from the backup folder."
+    const val UNABLE_TO_VERIFY_BACKUP_FILE =
+        "Backup file could not be verified in the selected folder."
+}
+
 class AndroidDocumentFileTreeGateway(
     private val context: Context,
 ) : SafTreeGateway {
@@ -139,20 +168,20 @@ class AndroidDocumentFileTreeGateway(
     ): SafArchiveWriteSession {
         val uri = Uri.parse(treeUri)
         if (!hasWritePermission(treeUri)) {
-            throw SecurityException("Missing persisted read/write SAF permission for selected folder")
+            throw SecurityException(SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED)
         }
         val root =
             DocumentFile.fromTreeUri(context, uri)
-                ?: throw IOException("Unable to resolve SAF tree root")
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_OPEN_FOLDER)
 
         root.findFile(fileName)?.delete()
         val created =
             root.createFile(PSMSBAK_MIME_TYPE, fileName)
-                ?: throw IOException("DocumentsProvider refused to create $fileName")
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_CREATE_BACKUP_FILE)
 
         val rawOut =
             context.contentResolver.openOutputStream(created.uri, "wt")
-                ?: throw IOException("Failed to open SAF output stream")
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_WRITE_BACKUP_FILE)
         val countingOut = CountingOutputStream(rawOut)
 
         return SafArchiveWriteSession(
@@ -178,12 +207,12 @@ class AndroidDocumentFileTreeGateway(
             } else {
                 val root =
                     DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
-                        ?: throw IOException("Unable to resolve SAF tree root")
+                        ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_OPEN_FOLDER)
                 root.findFile(fileUriOrName)?.uri
-                    ?: throw IOException("Archive not found in SAF folder: $fileUriOrName")
+                    ?: throw IOException(SafStorageErrorMessages.BACKUP_FILE_NOT_FOUND)
             }
         return context.contentResolver.openInputStream(targetUri)
-            ?: throw IOException("Failed to open SAF input stream")
+            ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_READ_BACKUP_FILE)
     }
 
     override fun listArchives(treeUri: String): List<SafArchiveEntry> {
@@ -232,20 +261,20 @@ class AndroidDocumentFileTreeGateway(
         writer: (OutputStream) -> Unit,
     ): Long {
         if (!hasWritePermission(treeUri)) {
-            throw SecurityException("Missing persisted read/write SAF permission for selected folder")
+            throw SecurityException(SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED)
         }
         val blobsDir =
             findBlobsDir(treeUri, createIfMissing = true)
-                ?: throw IOException("Unable to resolve or create SAF blobs/ directory")
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_ACCESS_ATTACHMENTS_FOLDER)
         val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
         blobsDir.findFile(fileName)?.delete()
         val created =
             blobsDir.createFile(PSMSBAK_MIME_TYPE, fileName)
-                ?: throw IOException("DocumentsProvider refused to create blob $fileName")
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_CREATE_ATTACHMENT)
 
         val rawOut =
             context.contentResolver.openOutputStream(created.uri, "wt")
-                ?: throw IOException("Failed to open SAF blob output stream")
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_WRITE_ATTACHMENT)
         val countingOut = CountingOutputStream(rawOut)
         try {
             countingOut.use { out ->
@@ -265,13 +294,13 @@ class AndroidDocumentFileTreeGateway(
     ): InputStream {
         val blobsDir =
             findBlobsDir(treeUri, createIfMissing = false)
-                ?: throw IOException("SAF blobs/ directory does not exist")
+                ?: throw IOException(SafStorageErrorMessages.ATTACHMENTS_FOLDER_NOT_FOUND)
         val fileName = SidecarBlobCipher.blobFileName(sha256Hex)
         val blobFile =
             blobsDir.findFile(fileName)
-                ?: throw IOException("Sidecar blob not found in SAF blobs/: $fileName")
+                ?: throw IOException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
         return context.contentResolver.openInputStream(blobFile.uri)
-            ?: throw IOException("Failed to open SAF blob input stream for $fileName")
+            ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_READ_ATTACHMENT)
     }
 
     override fun listBlobs(treeUri: String): Set<String> {
@@ -343,7 +372,7 @@ class DirectoryBackedSafTreeGateway(
         epochMs: Long,
     ): SafArchiveWriteSession {
         if (!hasWritePermission(treeUri)) {
-            throw SecurityException("Missing persisted SAF write permission")
+            throw SecurityException(SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED)
         }
         val folder = folderForUri(treeUri).apply { mkdirs() }
         val file = File(folder, fileName)
@@ -368,7 +397,7 @@ class DirectoryBackedSafTreeGateway(
     ): InputStream {
         val file = resolveArchiveFile(treeUri, fileUriOrName)
         if (!file.exists()) {
-            throw IOException("Archive does not exist: ${file.name}")
+            throw IOException(SafStorageErrorMessages.BACKUP_FILE_NOT_FOUND)
         }
         return FileInputStream(file)
     }
@@ -414,7 +443,7 @@ class DirectoryBackedSafTreeGateway(
         writer: (OutputStream) -> Unit,
     ): Long {
         if (!hasWritePermission(treeUri)) {
-            throw SecurityException("Missing persisted SAF write permission")
+            throw SecurityException(SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED)
         }
         val dir = blobsDir(treeUri).apply { mkdirs() }
         val finalFile = File(dir, SidecarBlobCipher.blobFileName(sha256Hex))
@@ -445,7 +474,7 @@ class DirectoryBackedSafTreeGateway(
     ): InputStream {
         val file = blobFile(treeUri, sha256Hex)
         if (!file.exists()) {
-            throw IOException("Sidecar blob does not exist: ${file.name}")
+            throw IOException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
         }
         return FileInputStream(file)
     }
@@ -643,7 +672,7 @@ class SafBackupStorage(
         require(keepLastN >= 1) { "keepLastN must be at least 1" }
         if (!gateway.hasWritePermission(treeUri)) {
             logger.error("saf_backup_permission_missing")
-            throw SecurityException("Persisted SAF folder permission is missing or revoked")
+            throw SecurityException(SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED)
         }
 
         val formattedTime = timestampFormatter.format(Instant.ofEpochMilli(nowEpochMs))
@@ -671,7 +700,7 @@ class SafBackupStorage(
         val finalizedEntry =
             writtenEntry
                 ?: gateway.listArchives(treeUri).firstOrNull { it.name == fileName }
-                ?: throw IOException("Written SAF archive entry could not be resolved: $fileName")
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_VERIFY_BACKUP_FILE)
 
         val rotatedCount = rotateStaleArchives(treeUri, keepLastN)
         val retainedArchives = gateway.listArchives(treeUri)

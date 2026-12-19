@@ -49,8 +49,9 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
+import com.mysmsapp.privatesms.feature.backup.ui.BackupStatusKind
 import com.mysmsapp.privatesms.feature.backup.ui.BackupWaveU2TestTags
-import com.mysmsapp.privatesms.feature.backup.ui.isBackupStatusErrorMessage
+import com.mysmsapp.privatesms.feature.backup.ui.isBackupStatusError
 import com.mysmsapp.privatesms.feature.backup.ui.shouldAutoScrollBackupStatusToTop
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
@@ -327,78 +328,100 @@ class WaveAK5ReviewFixesTest {
     }
 
     @Test
-    fun statusErrorClassification_usesFailedOperationAndPlainCopyTokens_andClearsOnNonErrorUpdates() {
+    fun statusErrorClassification_usesTypedStatusKindAndFailedOperation_andClearsOnNonErrorUpdates() {
         val failedOpState =
             BackupSettingsUiState(
                 statusMessage = "Something unexpected happened",
                 failedOperation = BackupRetryOperation.LocalBackup,
             )
-        assertTrue(isBackupStatusErrorMessage("Something unexpected happened", failedOpState))
+        assertTrue(isBackupStatusError(failedOpState))
 
-        val plainState = BackupSettingsUiState()
-        assertTrue(isBackupStatusErrorMessage("Backup folder storage is not set up", plainState))
-        assertTrue(isBackupStatusErrorMessage("No encrypted backups found in the selected folder", plainState))
-        assertTrue(isBackupStatusErrorMessage("Folder permission is required to continue", plainState))
-        assertTrue(isBackupStatusErrorMessage("Verify your identity before exporting unencrypted messages.", plainState))
-        assertFalse(isBackupStatusErrorMessage("Backup content updated: SMS, MMS", plainState))
-
-        // Non-error ViewModel updates must clear stale failedOperation
-        val (viewModel, _) = createTestViewModel()
-        viewModel.onConfirmDeleteAllDriveBackups()
-        assertEquals(BackupRetryOperation.DriveDeleteAll, viewModel.uiState.value.failedOperation)
-
-        viewModel.onUpdateContentSelection(BackupContentSelection(includeMmsAttachments = false))
-        assertNull(viewModel.uiState.value.failedOperation)
+        assertTrue(
+            isBackupStatusError(
+                BackupSettingsUiState(
+                    statusMessage = "localized error copy without english tokens",
+                    statusKind = BackupStatusKind.ERROR,
+                ),
+            ),
+        )
         assertFalse(
-            isBackupStatusErrorMessage(
-                viewModel.uiState.value.statusMessage
-                    .orEmpty(),
-                viewModel.uiState.value,
+            isBackupStatusError(
+                BackupSettingsUiState(
+                    statusMessage = "Backup content updated: SMS, MMS",
+                    statusKind = BackupStatusKind.CONTENT_UPDATED,
+                ),
+            ),
+        )
+        assertFalse(
+            isBackupStatusError(
+                BackupSettingsUiState(
+                    statusMessage = "Encrypted backup verified (12 messages)",
+                    statusKind = BackupStatusKind.SUCCESS,
+                ),
             ),
         )
 
-        // Passphrase save clears stale failedOperation
+        // Non-error ViewModel updates must clear stale failedOperation and set typed non-error kind
+        val (viewModel, _) = createTestViewModel()
+        viewModel.onConfirmDeleteAllDriveBackups()
+        assertEquals(BackupRetryOperation.DriveDeleteAll, viewModel.uiState.value.failedOperation)
+        assertEquals(BackupStatusKind.ERROR, viewModel.uiState.value.statusKind)
+
+        viewModel.onUpdateContentSelection(BackupContentSelection(includeMmsAttachments = false))
+        assertNull(viewModel.uiState.value.failedOperation)
+        assertEquals(BackupStatusKind.CONTENT_UPDATED, viewModel.uiState.value.statusKind)
+        assertFalse(isBackupStatusError(viewModel.uiState.value))
+
+        // Passphrase save clears stale failedOperation and marks SUCCESS
         viewModel.onConfirmDeleteAllDriveBackups()
         assertEquals(BackupRetryOperation.DriveDeleteAll, viewModel.uiState.value.failedOperation)
         viewModel.onPassphraseChangeAuthenticated()
         viewModel.onSaveBackupPassphrase("strongpass123".toCharArray())
         waitUntilMainIdle { viewModel.uiState.value.failedOperation == null }
         assertNull(viewModel.uiState.value.failedOperation)
+        assertEquals(BackupStatusKind.SUCCESS, viewModel.uiState.value.statusKind)
     }
 
     @Test
     fun autoScrollToTop_skipsContentSelectionToggleMessages_butScrollsForErrorsAndActionResults() {
-        val baseState = BackupSettingsUiState()
         assertFalse(
             "Content selection switch toggles must not auto-scroll user to top",
             shouldAutoScrollBackupStatusToTop(
-                statusMessage = "Backup content updated: SMS, MMS",
                 recoveryAuthError = null,
-                state = baseState,
+                state =
+                    BackupSettingsUiState(
+                        statusMessage = "Inhalt aktualisiert: SMS, MMS",
+                        statusKind = BackupStatusKind.CONTENT_UPDATED,
+                    ),
             ),
         )
         assertTrue(
             "Recovery auth errors must auto-scroll to top",
             shouldAutoScrollBackupStatusToTop(
-                statusMessage = null,
                 recoveryAuthError = "Biometric verification cancelled.",
-                state = baseState,
+                state = BackupSettingsUiState(),
             ),
         )
         assertTrue(
             "Error status messages must auto-scroll to top",
             shouldAutoScrollBackupStatusToTop(
-                statusMessage = "Backup folder storage is not set up",
                 recoveryAuthError = null,
-                state = baseState,
+                state =
+                    BackupSettingsUiState(
+                        statusMessage = "Speicherordner nicht eingerichtet",
+                        statusKind = BackupStatusKind.ERROR,
+                    ),
             ),
         )
         assertTrue(
             "Action result summaries must auto-scroll to top",
             shouldAutoScrollBackupStatusToTop(
-                statusMessage = "Encrypted backup verified (12 messages)",
                 recoveryAuthError = null,
-                state = baseState,
+                state =
+                    BackupSettingsUiState(
+                        statusMessage = "Encrypted backup verified (12 messages)",
+                        statusKind = BackupStatusKind.SUCCESS,
+                    ),
             ),
         )
     }

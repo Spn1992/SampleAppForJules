@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
@@ -228,19 +229,22 @@ internal suspend fun canReuseExistingDriveAuthorization(
 internal suspend fun runBackupNowAndFormatOutcome(
     orchestrator: com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator,
     nowEpochMs: Long,
+    resources: Resources? = null,
 ): BackupExecutionOutcomeStatus =
     try {
-        formatBackupExecutionOutcome(orchestrator.runBackupNow(nowEpochMs))
+        formatBackupExecutionOutcome(orchestrator.runBackupNow(nowEpochMs), resources)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: SecurityException) {
         BackupExecutionOutcomeStatus(
             message = sanitizeBackupErrorMessage(e.message, "SMS permission is required to back up messages"),
+            statusKind = BackupStatusKind.ERROR,
             failedOperation = BackupRetryOperation.LocalBackup,
         )
     } catch (e: Exception) {
         BackupExecutionOutcomeStatus(
             message = sanitizeBackupErrorMessage(e.message, "Local folder backup could not be completed. Please try again."),
+            statusKind = BackupStatusKind.ERROR,
             failedOperation = BackupRetryOperation.LocalBackup,
         )
     }
