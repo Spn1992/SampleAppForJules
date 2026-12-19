@@ -72,6 +72,7 @@ internal class StreamingDeviceBackupDataSource(
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
     private val currentBatchSmsCustomFolders = HashMap<Long, String>()
     private val currentBatchSmsThreadIds = HashMap<Long, Long>()
+    private val reminderSourceMessageIds = HashMap<String, Long>()
     private val addressNormalizer = SenderAddressNormalizer()
     private val hiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> by lazy {
         loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE)
@@ -95,6 +96,7 @@ internal class StreamingDeviceBackupDataSource(
     override fun close() {
         currentBatchSmsCustomFolders.clear()
         currentBatchSmsThreadIds.clear()
+        reminderSourceMessageIds.clear()
         while (true) {
             val resource = openResources.poll() ?: break
             runCatching { resource.close() }
@@ -306,12 +308,22 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun reminders(): Sequence<ReminderRecord> =
         runBlocking {
-            database
-                .reminderScheduleDao()
-                .observeAllRemindersWithSchedules()
-                .first()
-                .map { it.toReminderRecord() }
+            val bundles =
+                database
+                    .reminderScheduleDao()
+                    .observeAllRemindersWithSchedules()
+                    .first()
+            reminderSourceMessageIds.clear()
+            for (bundle in bundles) {
+                val srcId = bundle.reminder.sourceMessageId
+                if (srcId != null && srcId > 0L) {
+                    reminderSourceMessageIds[bundle.reminder.reminderId] = srcId
+                }
+            }
+            bundles.map { it.toReminderRecord() }
         }.asSequence()
+
+    override fun reminderSourceMessageId(reminderId: String): Long? = reminderSourceMessageIds[reminderId]
 
     override fun financeTransactions(): Sequence<FinanceTransactionRecord> =
         runBlocking {

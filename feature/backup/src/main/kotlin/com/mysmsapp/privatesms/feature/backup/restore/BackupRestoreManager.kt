@@ -130,6 +130,13 @@ data class VaultTrashBatchRestoreResult(
     val warnings: List<String> = emptyList(),
 )
 
+data class RestorableReminderRecord(
+    val record: ReminderRecord,
+    val sourceMessageId: Long? = null,
+    val sourceMessageFingerprint: String? = null,
+    val protocol: String? = null,
+)
+
 /**
  * Scoped restore session opened once per restore run to reuse local SMS indices across
  * emptiness checks, Pass 1 conflict scanning, and Pass 2 batched merges.
@@ -168,6 +175,13 @@ interface SmsRestoreStore {
     suspend fun currentReminders(): List<ReminderRecord>
 
     suspend fun replaceReminders(reminders: List<ReminderRecord>)
+
+    suspend fun replaceRemindersWithSourceLinks(
+        reminders: List<RestorableReminderRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ) {
+        replaceReminders(reminders.map { it.record })
+    }
 
     suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord>
 
@@ -471,15 +485,24 @@ interface SmsRestoreStore {
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
 
-    suspend fun restorePassbookTransactionOverridesBatch(overrides: List<PassbookTransactionOverrideBackupRecord>): Int = 0
+    suspend fun restorePassbookTransactionOverridesBatch(
+        overrides: List<PassbookTransactionOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
 
-    suspend fun restorePassbookCategoryOverridesBatch(overrides: List<PassbookCategoryOverrideBackupRecord>): Int = 0
+    suspend fun restorePassbookCategoryOverridesBatch(
+        overrides: List<PassbookCategoryOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
 
     suspend fun restoreTrustedSendersBatch(senders: List<TrustedSenderBackupRecord>): Int = 0
 
     suspend fun restorePassbookMonthlyBudgetsBatch(budgets: List<PassbookMonthlyBudgetBackupRecord>): Int = 0
 
-    suspend fun restoreSavedOfferBookmarksBatch(offers: List<SavedOfferBookmarkBackupRecord>): Int = 0
+    suspend fun restoreSavedOfferBookmarksBatch(
+        offers: List<SavedOfferBookmarkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
 }
 
 private object NullOutputStream : OutputStream() {
@@ -715,12 +738,18 @@ class InMemorySmsRestoreStore(
         return records.size
     }
 
-    override suspend fun restorePassbookTransactionOverridesBatch(overrides: List<PassbookTransactionOverrideBackupRecord>): Int {
+    override suspend fun restorePassbookTransactionOverridesBatch(
+        overrides: List<PassbookTransactionOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
         passbookTransactionOverrides.addAll(overrides)
         return overrides.size
     }
 
-    override suspend fun restorePassbookCategoryOverridesBatch(overrides: List<PassbookCategoryOverrideBackupRecord>): Int {
+    override suspend fun restorePassbookCategoryOverridesBatch(
+        overrides: List<PassbookCategoryOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
         passbookCategoryOverrides.addAll(overrides)
         return overrides.size
     }
@@ -735,7 +764,10 @@ class InMemorySmsRestoreStore(
         return budgets.size
     }
 
-    override suspend fun restoreSavedOfferBookmarksBatch(offers: List<SavedOfferBookmarkBackupRecord>): Int {
+    override suspend fun restoreSavedOfferBookmarksBatch(
+        offers: List<SavedOfferBookmarkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
         savedOfferBookmarks.addAll(offers)
         return offers.size
     }
@@ -1236,6 +1268,7 @@ class BackupRestoreManager(
                     incomingScopedRules = acc.incomingScopedRules,
                     incomingReminders = acc.incomingReminders,
                     incomingFinance = acc.incomingFinance,
+                    resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
                 )
             val orgCounts = flushOrganizationRecords(store, acc, session)
             logStreamingRestoreCompleted(acc, orgCounts, scan.schemaVersion)
@@ -1352,7 +1385,15 @@ class BackupRestoreManager(
             is NdjsonArchiveRecord.SuppressionTombstone,
             -> processVaultTrashStreamingRecord(store, record, acc, blobTable, blobSource)
             is NdjsonArchiveRecord.Rule -> accumulateRuleRecord(record, acc)
-            is NdjsonArchiveRecord.Reminder -> acc.incomingReminders.add(record.record)
+            is NdjsonArchiveRecord.Reminder ->
+                acc.incomingReminders.add(
+                    RestorableReminderRecord(
+                        record = record.record,
+                        sourceMessageId = record.sourceMessageId,
+                        sourceMessageFingerprint = record.sourceMessageFingerprint,
+                        protocol = record.protocol,
+                    ),
+                )
             is NdjsonArchiveRecord.Finance -> acc.incomingFinance.add(record.record)
             is NdjsonArchiveRecord.BlobRef -> Unit
             else -> processOrganizationStreamingRecord(record, acc)
@@ -1534,8 +1575,9 @@ class BackupRestoreManager(
                 mergeAuxiliaryRecords(
                     store = store,
                     incomingRules = payload.senderRules,
-                    incomingReminders = payload.reminders,
+                    incomingReminders = payload.reminders.map { RestorableReminderRecord(it) },
                     incomingFinance = payload.financeTransactions,
+                    resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
                 )
 
             logger.info(
@@ -1620,7 +1662,7 @@ private class StreamingApplyAccumulator(
     val incomingSettings = LinkedHashMap<String, String>()
     val incomingRules = ArrayList<SenderRuleRecord>()
     val incomingScopedRules = ArrayList<ScopedSenderRuleBackupRecord>()
-    val incomingReminders = ArrayList<ReminderRecord>()
+    val incomingReminders = ArrayList<RestorableReminderRecord>()
     val incomingFinance = ArrayList<FinanceTransactionRecord>()
 
     val blockRuleBuffer = ArrayList<BlockRuleBackupRecord>()
@@ -1736,7 +1778,7 @@ private suspend fun flushOrganizationRecords(
         } else {
             0
         }
-    flushPassbookOverrideBuffers(store, acc)
+    flushPassbookOverrideBuffers(store, acc, session)
     return RestoredOrganizationCounts(
         blockRulesRestored = acc.blockRulesRestored,
         keywordSortingRulesRestored = acc.keywordSortingRulesRestored,
@@ -1816,16 +1858,19 @@ private suspend inline fun <T> flushChunkedOrgBuffer(
 private suspend fun flushPassbookOverrideBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
+    session: SmsRestoreSession,
 ) {
     if (acc.passbookTransactionOverrideBuffer.isNotEmpty()) {
         for (chunk in acc.passbookTransactionOverrideBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
-            acc.passbookTransactionOverridesRestored += store.restorePassbookTransactionOverridesBatch(chunk)
+            acc.passbookTransactionOverridesRestored +=
+                store.restorePassbookTransactionOverridesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
         acc.passbookTransactionOverrideBuffer.clear()
     }
     if (acc.passbookCategoryOverrideBuffer.isNotEmpty()) {
         for (chunk in acc.passbookCategoryOverrideBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
-            acc.passbookCategoryOverridesRestored += store.restorePassbookCategoryOverridesBatch(chunk)
+            acc.passbookCategoryOverridesRestored +=
+                store.restorePassbookCategoryOverridesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
         acc.passbookCategoryOverrideBuffer.clear()
     }
@@ -1843,18 +1888,21 @@ private suspend fun flushPassbookOverrideBuffers(
     }
     if (acc.savedOfferBookmarkBuffer.isNotEmpty()) {
         for (chunk in acc.savedOfferBookmarkBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
-            acc.savedOfferBookmarksRestored += store.restoreSavedOfferBookmarksBatch(chunk)
+            acc.savedOfferBookmarksRestored +=
+                store.restoreSavedOfferBookmarksBatch(chunk, session::resolveSmsProviderIdByFingerprint)
         }
         acc.savedOfferBookmarkBuffer.clear()
     }
 }
 
+@Suppress("LongParameterList")
 private suspend fun mergeAuxiliaryRecords(
     store: SmsRestoreStore,
     incomingRules: List<SenderRuleRecord>,
-    incomingReminders: List<ReminderRecord>,
+    incomingReminders: List<RestorableReminderRecord>,
     incomingFinance: List<FinanceTransactionRecord>,
     incomingScopedRules: List<ScopedSenderRuleBackupRecord> = emptyList(),
+    resolveSmsProviderId: (String) -> Long? = { null },
 ): AuxMergeCounts {
     val existingRules = store.currentSenderRules()
     var rulesAdded = 0
@@ -1875,9 +1923,12 @@ private suspend fun mergeAuxiliaryRecords(
 
     val existingReminders = store.currentReminders()
     val existingReminderIds = existingReminders.map { it.id }.toSet()
-    val newReminders = incomingReminders.filter { it.id !in existingReminderIds }
+    val newReminders = incomingReminders.filter { it.record.id !in existingReminderIds }
     if (newReminders.isNotEmpty()) {
-        store.replaceReminders(existingReminders + newReminders)
+        store.replaceRemindersWithSourceLinks(
+            reminders = existingReminders.map { RestorableReminderRecord(it) } + newReminders,
+            resolveSmsProviderId = resolveSmsProviderId,
+        )
     }
 
     val existingFinance = store.currentFinanceTransactions()

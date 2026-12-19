@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentMmsAndVaultRestoreHelper
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.syntheticVaultedThreadId
+import com.mysmsapp.privatesms.feature.backup.worker.resolveFingerprintAndProtocol
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -27,6 +28,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -238,5 +241,296 @@ class CrossDeviceRestoreIdRemappingTest {
             assertTrue(persisted.getValue("thread:99").isPinned)
             assertTrue(persisted.getValue("thread:99").isMuted)
             assertTrue(persisted.getValue("addr:+15559990000").isStarred)
+        }
+
+    @Test
+    fun savedOfferBookmarks_remapSourceSmsIdAndDeterministicOfferId_andSurvivePruning() =
+        runBlocking {
+            val store = createPersistentRestoreStore()
+            val matchedFp = smsInboxFingerprint("VM-SWIGGY", 1_765_000_000_000L, "Use code SAVE50 for 50% off")
+            val unmatchedFp = smsInboxFingerprint("VM-ZOMATO", 1_765_000_000_500L, "Use code EAT20")
+            val targetSmsByFingerprint = mapOf(matchedFp to 909L)
+
+            val restoredCount =
+                store.restoreSavedOfferBookmarksBatch(
+                    offers =
+                        listOf(
+                            sampleSavedOfferRecord("101", "VM-SWIGGY", "swiggy", "Swiggy", "SAVE50", matchedFp),
+                            sampleSavedOfferRecord("202", "VM-ZOMATO", "zomato", "Zomato", "EAT20", unmatchedFp),
+                        ),
+                    resolveSmsProviderId = { fp -> targetSmsByFingerprint[fp] },
+                )
+
+            assertEquals(1, restoredCount)
+            val offers = database.extractedOfferDao().getAllOffersSnapshot()
+            assertEquals(1, offers.size)
+            val offer = offers.single()
+            assertEquals("909", offer.sourceSmsId)
+            assertEquals(
+                com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
+                    .deterministicOfferId(sourceSmsId = "909", couponCode = "SAVE50"),
+                offer.offerId,
+            )
+
+            database.extractedOfferDao().deleteBySourceSmsIds(listOf("101"))
+            assertEquals(1, database.extractedOfferDao().getAllOffersSnapshot().size)
+        }
+
+    @Test
+    fun passbookOverrides_remapTxnPrefixedIds_preserveManualIds_andSkipUnmatched() =
+        runBlocking {
+            val store = createPersistentRestoreStore()
+            val matchedFp = smsInboxFingerprint("HDFCBK", 1_765_000_010_000L, "INR 500 debited at Swiggy")
+            val unmatchedFp = smsInboxFingerprint("ICICIB", 1_765_000_020_000L, "INR 900 debited at Amazon")
+            val targetSmsByFingerprint = mapOf(matchedFp to 777L)
+
+            val txOverrides =
+                listOf(
+                    PassbookTransactionOverrideBackupRecord(
+                        "txn_sms:42",
+                        null,
+                        "Swiggy Dinner",
+                        1_765_000_010_000L,
+                        matchedFp,
+                        MessageProtocol.SMS.name,
+                    ),
+                    PassbookTransactionOverrideBackupRecord(
+                        "txn_sms:88",
+                        null,
+                        "Amazon",
+                        1_765_000_020_000L,
+                        unmatchedFp,
+                        MessageProtocol.SMS.name,
+                    ),
+                    PassbookTransactionOverrideBackupRecord("txn_manual_abc", null, "Cash", 1_765_000_030_000L),
+                )
+            assertEquals(2, store.restorePassbookTransactionOverridesBatch(txOverrides) { targetSmsByFingerprint[it] })
+            val persistedTx = database.passbookDao().getOverridesSnapshot().associateBy { it.transactionId }
+            assertEquals(setOf("txn_sms:777", "txn_manual_abc"), persistedTx.keys)
+            assertEquals("Swiggy Dinner", persistedTx.getValue("txn_sms:777").overriddenMerchantName)
+
+            val catOverrides =
+                listOf(
+                    PassbookCategoryOverrideBackupRecord("txn_sms:42", "Food", 1_765_000_010_000L, matchedFp, MessageProtocol.SMS.name),
+                    PassbookCategoryOverrideBackupRecord(
+                        "txn_sms:88",
+                        "Shopping",
+                        1_765_000_020_000L,
+                        unmatchedFp,
+                        MessageProtocol.SMS.name,
+                    ),
+                )
+            assertEquals(1, store.restorePassbookCategoryOverridesBatch(catOverrides) { targetSmsByFingerprint[it] })
+            val persistedCat = database.passbookCategoryOverrideDao().getAllSnapshot()
+            assertEquals(1, persistedCat.size)
+            assertEquals("txn_sms:777", persistedCat.single().transactionId)
+            assertEquals("Food", persistedCat.single().categoryName)
+        }
+
+    private fun createPersistentRestoreStore(): PersistentSmsRestoreStore =
+        PersistentSmsRestoreStore(
+            context = application,
+            databaseProvider = Provider { database },
+            smsRoleController = AlwaysDefaultSmsRoleController,
+            logger = PrivacySafeLogger(),
+            dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+        )
+
+    private fun smsInboxFingerprint(
+        address: String,
+        timestampEpochMs: Long,
+        body: String,
+    ): String =
+        MessageDeduplicator.messageFingerprint(
+            address = address,
+            timestampEpochMs = timestampEpochMs,
+            body = body,
+            messageType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+        )
+
+    @Suppress("LongParameterList")
+    private fun sampleSavedOfferRecord(
+        sourceSmsId: String,
+        senderAddress: String,
+        merchantNormalized: String,
+        merchantDisplayName: String,
+        couponCode: String,
+        fingerprint: String,
+    ): SavedOfferBookmarkBackupRecord =
+        SavedOfferBookmarkBackupRecord(
+            offerId =
+                com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
+                    .deterministicOfferId(sourceSmsId = sourceSmsId, couponCode = couponCode),
+            sourceSmsId = sourceSmsId,
+            senderAddress = senderAddress,
+            merchantNormalized = merchantNormalized,
+            merchantDisplayName = merchantDisplayName,
+            couponCode = couponCode,
+            discountSummary = "50% off",
+            expiryEpochMillis = 1_770_000_000_000L,
+            confidence = 0.95f,
+            status = "ACTIVE",
+            sourceBodyPreview = "Use code $couponCode",
+            receivedAtEpochMillis = 1_765_000_000_000L,
+            createdAtEpochMillis = 1_765_000_000_000L,
+            updatedAtEpochMillis = 1_765_000_000_000L,
+            isSaved = true,
+            sourceMessageFingerprint = fingerprint,
+            protocol = MessageProtocol.SMS.name,
+        )
+
+    @Test
+    fun reminders_reconcileSourceMessageIdCrossDevice_whilePreservingReferenceCode() =
+        runBlocking {
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val store =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = dispatcherProvider,
+                )
+            val matchedFp =
+                MessageDeduplicator.messageFingerprint(
+                    address = "BESCOM",
+                    timestampEpochMs = 1_765_000_050_000L,
+                    body = "Electricity bill due tomorrow",
+                    messageType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                )
+            val targetSmsByFingerprint = mapOf(matchedFp to 808L)
+
+            store.replaceRemindersWithSourceLinks(
+                reminders =
+                    listOf(
+                        com.mysmsapp.privatesms.feature.backup.restore.RestorableReminderRecord(
+                            record =
+                                com.mysmsapp.privatesms.core.model.ReminderRecord(
+                                    id = "rem-1",
+                                    title = "Pay BESCOM bill",
+                                    dueEpochMs = 1_765_086_400_000L,
+                                    status = "ACTIVE",
+                                    sourceMessageFingerprint = "REF-123",
+                                ),
+                            sourceMessageId = 15L,
+                            sourceMessageFingerprint = matchedFp,
+                            protocol = MessageProtocol.SMS.name,
+                        ),
+                        com.mysmsapp.privatesms.feature.backup.restore.RestorableReminderRecord(
+                            record =
+                                com.mysmsapp.privatesms.core.model.ReminderRecord(
+                                    id = "rem-legacy",
+                                    title = "Legacy reminder",
+                                    dueEpochMs = 1_765_172_800_000L,
+                                    status = "ACTIVE",
+                                    sourceMessageFingerprint = "LEGACY-99",
+                                ),
+                            sourceMessageId = null,
+                            sourceMessageFingerprint = null,
+                            protocol = null,
+                        ),
+                    ),
+                resolveSmsProviderId = { fp -> targetSmsByFingerprint[fp] },
+            )
+
+            val persisted = database.reminderDao().getAllReminders().associateBy { it.reminderId }
+            assertEquals(2, persisted.size)
+            assertEquals(808L, persisted.getValue("rem-1").sourceMessageId)
+            assertEquals("REF-123", persisted.getValue("rem-1").referenceCode)
+            assertEquals(null, persisted.getValue("rem-legacy").sourceMessageId)
+            assertEquals("LEGACY-99", persisted.getValue("rem-legacy").referenceCode)
+        }
+
+    @Test
+    fun resolveFingerprintAndProtocol_explicitSmsPrefixNeverFallsBackToMms_ambiguousDoes() {
+        val mmsMap = mapOf(42L to "mms-fp-42")
+        val smsMap = emptyMap<Long, String>()
+
+        val explicitSms =
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parse("sms:42"),
+                existingProtocol = null,
+                smsFingerprintsByProviderId = smsMap,
+                mmsFingerprintsByProviderId = mmsMap,
+            )
+        assertEquals(null to CanonicalMessageIdCodec.PROTOCOL_SMS, explicitSms)
+
+        val explicitTxnSms =
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parseTransactionId("txn_sms:42"),
+                existingProtocol = null,
+                smsFingerprintsByProviderId = smsMap,
+                mmsFingerprintsByProviderId = mmsMap,
+            )
+        assertEquals(null to CanonicalMessageIdCodec.PROTOCOL_SMS, explicitTxnSms)
+
+        val ambiguousRaw =
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parse("42"),
+                existingProtocol = null,
+                smsFingerprintsByProviderId = smsMap,
+                mmsFingerprintsByProviderId = mmsMap,
+            )
+        assertEquals("mms-fp-42" to CanonicalMessageIdCodec.PROTOCOL_MMS, ambiguousRaw)
+
+        val ambiguousTxn =
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parseTransactionId("txn_42"),
+                existingProtocol = null,
+                smsFingerprintsByProviderId = smsMap,
+                mmsFingerprintsByProviderId = mmsMap,
+            )
+        assertEquals("mms-fp-42" to CanonicalMessageIdCodec.PROTOCOL_MMS, ambiguousTxn)
+    }
+
+    @Test
+    fun unmatchedExplicitSmsOverride_doesNotTriggerMmsBinaryHashingFallback() =
+        runBlocking {
+            val openPartCalls = AtomicInteger(0)
+            val gateway =
+                object : FakeTelephonyProviderGateway() {
+                    override fun openMmsPartInputStream(partId: Long): InputStream {
+                        openPartCalls.incrementAndGet()
+                        return super.openMmsPartInputStream(partId)
+                    }
+                }
+            gateway.seedMms(
+                SeedMmsSpec(
+                    dateSeconds = 1_765_000_000L,
+                    sender = "+15551112222",
+                    text = "Existing MMS",
+                    fileName = "photo.jpg",
+                    contentType = "image/jpeg",
+                    binaryBytes = "mms-binary-bytes".toByteArray(),
+                ),
+            )
+            val store =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+                    providerGateway = gateway,
+                )
+
+            val restored =
+                store.restorePassbookTransactionOverridesBatch(
+                    overrides =
+                        listOf(
+                            PassbookTransactionOverrideBackupRecord(
+                                "txn_sms:99",
+                                null,
+                                "Unmatched SMS",
+                                1_765_000_000_000L,
+                                "unmatched-sms-fp",
+                                CanonicalMessageIdCodec.PROTOCOL_SMS,
+                            ),
+                        ),
+                    resolveSmsProviderId = { null },
+                )
+
+            assertEquals(0, restored)
+            assertEquals("Explicit SMS lookup must not trigger MMS binary part hashing", 0, openPartCalls.get())
         }
 }

@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
@@ -88,7 +89,10 @@ internal suspend fun resolveValidDriveAccessToken(
     return DriveTokenResolution.Failure(missingTokenError)
 }
 
-internal fun formatDriveAuthErrorMessage(errorType: DriveOAuthErrorType): String =
+internal fun formatDriveAuthErrorMessage(
+    errorType: DriveOAuthErrorType,
+    diagnosticCode: String? = null,
+): String =
     when (errorType) {
         DriveOAuthErrorType.INVALID_GRANT ->
             "Google Drive sign-in expired or was revoked. Reconnect Google Drive to continue."
@@ -99,7 +103,11 @@ internal fun formatDriveAuthErrorMessage(errorType: DriveOAuthErrorType): String
         DriveOAuthErrorType.NETWORK_UNAVAILABLE ->
             "Network unavailable. Connect to the internet and try again."
         DriveOAuthErrorType.NONE ->
-            "Google Drive is not connected. Enable Google Drive sync to restore cloud backups."
+            if (!diagnosticCode.isNullOrBlank()) {
+                DriveOAuthTokenTracker.formatNonAuthDriveRejectionMessage(diagnosticCode)
+            } else {
+                "Google Drive is not connected. Enable Google Drive sync to restore cloud backups."
+            }
     }
 
 internal suspend fun resolveDriveAccessTokenForRestore(
@@ -169,7 +177,9 @@ internal suspend fun loadRemoteDriveArchivesForPicker(
         is DriveArchiveListOutcome.Success -> DriveArchivePickerLoadResult.Loaded(listOutcome.archives)
         is DriveArchiveListOutcome.Failure -> {
             recordDriveOAuthErrorIfEnabled(configRepository, listOutcome.errorType)
-            DriveArchivePickerLoadResult.Failed(formatDriveAuthErrorMessage(listOutcome.errorType))
+            DriveArchivePickerLoadResult.Failed(
+                formatDriveAuthErrorMessage(listOutcome.errorType, listOutcome.diagnosticCode),
+            )
         }
     }
 }

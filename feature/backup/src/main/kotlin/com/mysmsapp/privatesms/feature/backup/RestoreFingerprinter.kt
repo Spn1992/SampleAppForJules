@@ -68,41 +68,11 @@ class RestoreFingerprinter(
         val canonicalMessageId = resolveCanonicalMessageId(input.messageId)
         val timestampSeconds = input.timestamp.toMmsProviderSeconds()
         val canonicalSubject = normalizeMmsSubject(input.subject)
-
-        val normalizedAddresses =
-            input.addresses
-                .mapNotNull { role ->
-                    val normalizedAddr = addressNormalizer.normalize(role.address)
-                    if (normalizedAddr.isEmpty()) {
-                        null
-                    } else {
-                        role.type to normalizedAddr
-                    }
-                }.distinct()
-
-        val hasRecipientRoles =
-            normalizedAddresses.any { (type, _) ->
-                type != MmsAddressRole.TYPE_FROM
-            }
-        val effectiveAddresses =
-            if (
-                input.messageBox != Telephony.Mms.MESSAGE_BOX_INBOX && hasRecipientRoles
-            ) {
-                normalizedAddresses.filter { (type, _) -> type != MmsAddressRole.TYPE_FROM }
-            } else {
-                normalizedAddresses
-            }
-        val sortedAddresses =
-            effectiveAddresses
-                .sortedWith(compareBy({ it.first }, { it.second }))
+        val sortedAddresses = canonicalizeMmsAddresses(input.messageBox, input.addresses)
 
         val orderedParts =
             input.parts.map { part ->
-                val normalizedContentType =
-                    part.contentType
-                        .trim()
-                        .lowercase(Locale.ROOT)
-                        .ifEmpty { DEFAULT_CONTENT_TYPE }
+                val normalizedContentType = normalizePartContentType(part.contentType)
                 val normalizedFileName = normalizePartFileName(part.fileName)
                 require(part.byteSize >= 0L) {
                     "Part byteSize must be non-negative (got ${part.byteSize})"
@@ -148,6 +118,74 @@ class RestoreFingerprinter(
 
         return RestoreFingerprint(frame.finishHex())
     }
+
+    /**
+     * Computes a deterministic coarse metadata-only MMS key (`restore-fingerprint:v2:mms-meta`)
+     * using the exact same timestamp, message-box, canonical `MESSAGE_ID`, subject, participant
+     * address, and part `(contentType, fileName)` normalization as [fingerprintMms], without
+     * streaming or hashing binary attachment payloads.
+     */
+    fun mmsMetadataKey(input: MmsMetadataKeyInput): String {
+        val canonicalMessageId = resolveCanonicalMessageId(input.messageId)
+        val timestampSeconds = input.timestamp.toMmsProviderSeconds()
+        val canonicalSubject = normalizeMmsSubject(input.subject)
+        val sortedAddresses = canonicalizeMmsAddresses(input.messageBox, input.addresses)
+
+        val frame =
+            CanonicalFrameDigester(DOMAIN_MMS_META_V2)
+                .appendField(timestampSeconds.toString())
+                .appendField(input.messageBox.toString())
+                .appendField(canonicalMessageId)
+                .appendField(canonicalSubject)
+                .appendField(sortedAddresses.size.toString())
+
+        for ((type, normalizedAddress) in sortedAddresses) {
+            frame.appendField(type.toString())
+            frame.appendField(normalizedAddress)
+        }
+
+        frame.appendField(input.parts.size.toString())
+        for (part in input.parts) {
+            frame.appendField(normalizePartContentType(part.contentType))
+            frame.appendField(normalizePartFileName(part.fileName))
+        }
+
+        return frame.finishHex()
+    }
+
+    private fun canonicalizeMmsAddresses(
+        messageBox: Int,
+        addresses: List<MmsAddressRole>,
+    ): List<Pair<Int, String>> {
+        val normalizedAddresses =
+            addresses
+                .mapNotNull { role ->
+                    val normalizedAddr = addressNormalizer.normalize(role.address)
+                    if (normalizedAddr.isEmpty()) {
+                        null
+                    } else {
+                        role.type to normalizedAddr
+                    }
+                }.distinct()
+
+        val hasRecipientRoles =
+            normalizedAddresses.any { (type, _) ->
+                type != MmsAddressRole.TYPE_FROM
+            }
+        val effectiveAddresses =
+            if (messageBox != Telephony.Mms.MESSAGE_BOX_INBOX && hasRecipientRoles) {
+                normalizedAddresses.filter { (type, _) -> type != MmsAddressRole.TYPE_FROM }
+            } else {
+                normalizedAddresses
+            }
+        return effectiveAddresses.sortedWith(compareBy({ it.first }, { it.second }))
+    }
+
+    private fun normalizePartContentType(contentType: String): String =
+        contentType
+            .trim()
+            .lowercase(Locale.ROOT)
+            .ifEmpty { DEFAULT_CONTENT_TYPE }
 
     /**
      * Computes an SMS [RestoreFingerprint] directly from a `content://sms` [Cursor] positioned on a row.
@@ -289,6 +327,7 @@ class RestoreFingerprinter(
     companion object {
         const val DOMAIN_SMS_V2: String = "restore-fingerprint:v2:sms"
         const val DOMAIN_MMS_V2: String = "restore-fingerprint:v2:mms"
+        const val DOMAIN_MMS_META_V2: String = "restore-fingerprint:v2:mms-meta"
         private const val DEFAULT_CONTENT_TYPE: String = "application/octet-stream"
         private const val PART_ORDER_BY: String =
             "${Telephony.Mms.Part.SEQ} ASC, ${BaseColumns._ID} ASC"

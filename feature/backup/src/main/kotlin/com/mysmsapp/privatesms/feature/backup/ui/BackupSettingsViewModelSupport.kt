@@ -80,6 +80,11 @@ internal fun formatBackupExecutionOutcome(report: BackupExecutionReport): Backup
                 "$baseMessage · Google Drive sync deferred (network unavailable)",
                 BackupRetryOperation.LocalBackup,
             )
+        report.driveError == DriveOAuthErrorType.NONE && report.driveErrorDiagnosticCode != null ->
+            BackupExecutionOutcomeStatus(
+                "$baseMessage · ${DriveOAuthTokenTracker.formatNonAuthDriveRejectionMessage(report.driveErrorDiagnosticCode)}",
+                BackupRetryOperation.LocalBackup,
+            )
         else -> BackupExecutionOutcomeStatus(baseMessage)
     }
 }
