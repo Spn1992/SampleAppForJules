@@ -1455,10 +1455,9 @@ class LiveConversationViewModel(
         val unarchivedAny =
             withContext(ioDispatcher) {
                 val now = System.currentTimeMillis()
-                val existingByKey = dao.getByThreadKeysMap(candidateKeys)
                 val updatedRows =
                     candidateKeys.mapNotNull { key ->
-                        val existing = existingByKey[key] ?: return@mapNotNull null
+                        val existing = dao.getByThreadKey(key) ?: return@mapNotNull null
                         if (existing.isArchived && activityTimestampEpochMs > existing.updatedAtMillis) {
                             existing.copy(isArchived = false, updatedAtMillis = now)
                         } else {
@@ -4295,8 +4294,9 @@ class LiveConversationViewModel(
             )
         val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
         val triageMuted =
-            candidateKeys.isNotEmpty() &&
-                (threadTriageStateDao?.getByThreadKeysMap(candidateKeys)?.values?.any { it.isMuted } == true)
+            threadTriageStateDao?.let { dao ->
+                candidateKeys.any { key -> dao.getByThreadKey(key)?.isMuted == true }
+            } == true
         val mode =
             effectivePref?.let { pref ->
                 ChatNotificationMode.fromAlertLevel(
