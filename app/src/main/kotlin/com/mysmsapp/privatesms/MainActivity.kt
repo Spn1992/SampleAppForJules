@@ -2952,25 +2952,13 @@ class MainActivity : FragmentActivity() {
                                         biometricAuthenticator = vaultBiometricAuthenticator,
                                         onNavigateUpFromHub = { navController.popBackStack() },
                                         onLaunchSystemDefaultSmsPicker = {
-                                            val launched =
-                                                runCatching {
-                                                    startActivity(
-                                                        defaultSmsRoleController
-                                                            .get()
-                                                            .createSwitchDefaultSmsAppSettingsIntent(),
-                                                    )
-                                                }
-                                            if (launched.isFailure) {
-                                                preLockScope.launch {
-                                                    inboxSnackbarHostState.showSnackbar(
-                                                        message =
-                                                            getString(
-                                                                R.string.inbox_feedback_default_sms_picker_unavailable,
-                                                            ),
-                                                        duration = SnackbarDuration.Long,
-                                                    )
-                                                }
-                                            }
+                                            runCatching {
+                                                startActivity(
+                                                    defaultSmsRoleController
+                                                        .get()
+                                                        .createSwitchDefaultSmsAppSettingsIntent(),
+                                                )
+                                            }.isSuccess
                                         },
                                         onRequestEncryptedSafBackup = {
                                             navController.navigate(AppRoutes.BACKUP)
